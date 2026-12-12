@@ -48,8 +48,7 @@ MODULE_PATH_ESI_FETCH = "structures.helpers.esi_fetch"
 
 class TestEveSovereigntyMapManagerUpdateFromEsi(TestCaseWithClearCache):
     @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
+    def setUpTestData(cls):
         alliance_3001 = EveAllianceInfoFactory(id=3001)
         corp_2001 = EveCorporationInfoFactory(id=2001)
         corp_2001.alliance = alliance_3001
@@ -133,8 +132,7 @@ class TestEveSovereigntyMapManagerUpdateFromEsi(TestCaseWithClearCache):
 
 class TestEveSovereigntyMapManagerOther(NoSocketsTestCase):
     @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
+    def setUpTestData(cls):
         cls.corporation = EveCorporationInfoFactory()
         cls.sov_solar_system = EveSolarSystemFactory(security_status=-1)
         EveSovereigntyMapFactory(
@@ -189,9 +187,8 @@ class TestEveSovereigntyMapManagerOther(NoSocketsTestCase):
 
 class TestStructureManagerEsi(TestCase):
     @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        cls.owner = OwnerFactory()
+    def setUpTestData(cls):
+        cls.owner = OwnerFactory(characters=True)
         cls.token = cls.owner.fetch_token()
 
     @pook.on
@@ -280,7 +277,8 @@ class TestStructureManagerEsi(TestCase):
             reply=500,
             response_json={"error": "some error"},
         )
-        with self.assertRaises(Exception):
+        # exception type depends on the django-esi version
+        with self.assertRaises(Exception):  # noqa: B017
             Structure.objects.update_or_create_esi(id=1000000000001, token=self.token)
 
     @pook.on
@@ -292,8 +290,7 @@ class TestStructureManagerEsi(TestCase):
 
 class TestStructureQuerySet(NoSocketsTestCase):
     @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
+    def setUpTestData(cls):
         cls.owner = OwnerFactory()
         cls.structure = StructureFactory(owner=cls.owner)
         cls.poco = CustomsOfficeFactory(owner=cls.owner)
@@ -335,8 +332,7 @@ class TestStructureQuerySet(NoSocketsTestCase):
 
 class TestStructureQuerySetVisibleForUser(NoSocketsTestCase):
     @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
+    def setUpTestData(cls):
         cls.owner = OwnerFactory()
         # same alliance
         alliance = EveAllianceInfoFactory()
@@ -446,8 +442,7 @@ class TestStructureQuerySetVisibleForUser(NoSocketsTestCase):
 
 class TestStructureQuerySetFilterTags(NoSocketsTestCase):
     @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
+    def setUpTestData(cls):
         owner = OwnerFactory()
         tag_a = StructureTagFactory(name="tag_a")
         tag_b = StructureTagFactory(name="tag_b")
@@ -496,8 +491,7 @@ class TestStructureQuerySetFilterTags(NoSocketsTestCase):
 
 class TestStructureManagerCreateFromDict(NoSocketsTestCase):
     @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
+    def setUpTestData(cls):
         cls.owner = OwnerFactory()
 
     def test_can_create_full(self):
@@ -696,8 +690,7 @@ class TestStructureManagerCreateFromDict(NoSocketsTestCase):
 
 class TestStructureTagManager(NoSocketsTestCase):
     @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
+    def setUpTestData(cls):
         cls.corporation = EveCorporationInfoFactory()
         solar_system = EveSolarSystemNullSecFactory()
         EveSovereigntyMapFactory(

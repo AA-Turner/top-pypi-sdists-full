@@ -34,6 +34,11 @@ pub(crate) const QUERY_CANCELED_CODE: &str = "57014";
 /// Cut-off sessions kept for the health probe to report; older ones are dropped once logged.
 pub(crate) const PENDING_CUT_OFFS: usize = 16;
 
+/// How long a SQLite control-store connection waits for another to let go of the database, and for a new file to become a WAL database.
+pub(crate) const SQLITE_BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+/// The pause between attempts to make a new SQLite file a WAL database while another connection is doing the same.
+pub(crate) const WAL_SWITCH_PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
+
 /// A SQLite WAL past this size is reset right after the commit that grew it.
 pub(crate) const LARGE_WAL_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -49,3 +54,5 @@ pub(crate) const UNREADABLE_SNAPSHOT: &str = "this run's snapshot was published 
 pub(crate) const RUN_RECORD_UNREADABLE: &str = "run_record_unreadable";
 /// Why a request that reads a published snapshot that no longer decodes, such as a job page, a group run request or an ad hoc plan, fails on its own.
 pub(crate) const UNREADABLE_PUBLICATION: &str = "this location's published snapshot came from an earlier SQLBuild release and this server can't read it; it works again after the location publishes again";
+/// The most JSON bytes of rows one statement sends as its array parameter, so rows go in a number of statements that grows with their size, never with their count, and no statement grows without bound.
+pub(crate) const JSON_STATEMENT_BYTES: usize = 4 * 1024 * 1024;

@@ -453,6 +453,26 @@ class FinanceLedger:
         "  txn_id TEXT NOT NULL DEFAULT '',"
         "  recorded_at TEXT NOT NULL DEFAULT ''"
         ")",
+        # ── 2026-12-11 — duplicate-audit evidence per transaction. Two
+        # writers, two column sets: an import states what its source says
+        # about a row (source_kind / entered_at / source_record /
+        # source_item), and the optical check stores what a receipt image
+        # shows (identity_json + the file hash it was read from, and a
+        # perceptual fingerprint). Neither changes the transaction row, so
+        # no category, project or edit a person made is touched.
+        "CREATE TABLE IF NOT EXISTS finance_txn_evidence ("
+        "  txn_id TEXT PRIMARY KEY,"
+        "  source_kind TEXT NOT NULL DEFAULT '',"
+        "  entered_at TEXT NOT NULL DEFAULT '',"
+        "  source_record TEXT NOT NULL DEFAULT '',"
+        "  source_item TEXT NOT NULL DEFAULT '',"
+        "  identity_json TEXT NOT NULL DEFAULT '{}',"
+        "  identity_file_hash TEXT NOT NULL DEFAULT '',"
+        "  identity_model TEXT NOT NULL DEFAULT '',"
+        "  identity_read_at TEXT NOT NULL DEFAULT '',"
+        "  image_fingerprint TEXT NOT NULL DEFAULT '',"
+        "  updated_at TEXT NOT NULL DEFAULT ''"
+        ")",
     ]
 
     def __init__(
@@ -480,6 +500,7 @@ class FinanceLedger:
         self._mem_consumed: list[dict] = []   # rows of {budget_id, txn_id, amount, currency, ts}
         self._mem_dup_suppressions: dict[str, dict] = {}   # group_key → row
         self._mem_intake_names: dict[str, dict] = {}   # intake_name → row
+        self._mem_txn_evidence: dict[str, dict] = {}   # txn_id → evidence row
 
         # Health counters (mirrors DecisionLogger.health()).
         self._record_attempts = 0
@@ -3893,6 +3914,102 @@ class FinanceLedger:
             log.exception("Failed to patch VAT fields on transaction %s", txn_id)
             return False
 
+    async def patch_amount_fields(
+        self,
+        txn_id: str,
+        *,
+        total: str | None = None,
+        item_id: str | None = None,
+        quantity: str | None = None,
+        unit_price: str | None = None,
+        tax_rate: str | None = None,
+        amount: str | None = None,
+    ) -> bool:
+        """Non-destructively patch ONLY the amount columns of a stored row.
+
+        Sibling of ``patch_vat_fields``, for the fields no other in-place
+        method reaches: the transaction ``total`` and one line's ``quantity``
+        / ``unit_price`` / ``tax_rate`` / ``amount``. A structured import uses
+        it to complete rows it committed earlier WITHOUT retiring them, so
+        the categories and projects a person has assigned since stay put.
+
+        Every arg defaults to ``None`` = leave unchanged. The line fields
+        need ``item_id``, and that line must belong to ``txn_id`` — a line id
+        from another transaction updates nothing. This layer writes what it
+        is given: the caller decides WHETHER a value may be written (a fill
+        only ever targets a blank). Returns True iff a row changed.
+        """
+        if not self._initialized:
+            await self.initialize()
+
+        txn_sets: list[str] = []
+        txn_params: list = []
+        if total is not None:
+            txn_sets.append("total = ?")
+            txn_params.append(_normalize_amount(total))
+        line: dict[str, str] = {}
+        if quantity is not None:
+            line["quantity"] = str(quantity)
+        if unit_price is not None:
+            line["unit_price"] = str(unit_price)
+        if tax_rate is not None:
+            line["tax_rate"] = str(tax_rate)
+        if amount is not None:
+            line["amount"] = _normalize_amount(amount)
+        if line and not item_id:
+            return False
+        if not txn_sets and not line:
+            return True
+
+        if self._db is None:
+            row = self._mem_txns.get(txn_id)
+            if row is None:
+                return False
+            changed = False
+            if line:
+                for item in self._mem_items.get(txn_id, []):
+                    if item.get("item_id") == item_id:
+                        item.update(line)
+                        changed = True
+                        break
+                else:
+                    return False
+            if total is not None:
+                row["total"] = _normalize_amount(total)
+                changed = True
+            return changed
+
+        try:
+            async with self._lock:
+                changed = 0
+                if line:
+                    cur = await self._db.execute(
+                        f"UPDATE finance_line_items SET {', '.join(f'{k} = ?' for k in line)} "
+                        "WHERE item_id = ? AND txn_id = ?",
+                        (*line.values(), item_id, txn_id),
+                    )
+                    changed += cur.rowcount or 0
+                    await cur.close()
+                    if not changed:
+                        # The line is not this transaction's: write nothing,
+                        # the total included, rather than half the patch.
+                        await self._db.rollback()
+                        return False
+                if txn_sets:
+                    cur = await self._db.execute(
+                        f"UPDATE finance_transactions SET {', '.join(txn_sets)} WHERE txn_id = ?",
+                        (*txn_params, txn_id),
+                    )
+                    changed += cur.rowcount or 0
+                    await cur.close()
+                await self._db.commit()
+            return changed > 0
+        except Exception as exc:
+            self._last_error = f"patch_amount: {type(exc).__name__}: {exc}"
+            self._last_error_ts = _now_iso()
+            log.exception("Failed to patch amount fields on transaction %s", txn_id)
+            return False
+
     async def update_source_file(self, txn_id: str, source_file: str) -> bool:
         """Update the ``source_file`` pointer on an existing transaction row.
 
@@ -4017,6 +4134,178 @@ class FinanceLedger:
             self._last_error_ts = _now_iso()
             log.exception("Failed to list duplicate suppressions")
             return []
+
+    # ────────────────────────────────────────────────────────────────────
+    # Duplicate-audit evidence (finance/duplicate_audit.py reads it). Two
+    # writers own disjoint columns, so neither can erase the other's facts:
+    # set_source_evidence (an import) and set_identity_read (the optical
+    # check). Empty arguments leave a stored value alone.
+    # ────────────────────────────────────────────────────────────────────
+    _SOURCE_EVIDENCE_COLUMNS = ("source_kind", "entered_at", "source_record", "source_item")  # arch:deterministic — column names of finance_txn_evidence
+    _IDENTITY_COLUMNS = (  # arch:deterministic — column names of finance_txn_evidence
+        "identity_json", "identity_file_hash", "identity_model",
+        "identity_read_at", "image_fingerprint",
+    )
+
+    async def _upsert_evidence(self, txn_id: str, values: dict[str, str]) -> bool:
+        values = {k: v for k, v in values.items() if v not in (None, "")}
+        if not txn_id or not values:
+            return False
+        values["updated_at"] = _now_iso()
+        if self._db is None:
+            row = self._mem_txn_evidence.setdefault(txn_id, {"txn_id": txn_id})
+            row.update(values)
+            return True
+        cols = list(values)
+        try:
+            await self._db.execute(
+                f"INSERT INTO finance_txn_evidence (txn_id, {', '.join(cols)}) "  # noqa: S608 — column names are this class's own constants
+                f"VALUES (?, {', '.join('?' for _ in cols)}) "
+                f"ON CONFLICT(txn_id) DO UPDATE SET "
+                + ", ".join(f"{c} = excluded.{c}" for c in cols),
+                (txn_id, *[values[c] for c in cols]),
+            )
+            await self._db.commit()
+            return True
+        except Exception as exc:
+            self._last_error = f"_upsert_evidence: {type(exc).__name__}: {exc}"
+            self._last_error_ts = _now_iso()
+            log.exception("Failed to store duplicate-audit evidence for %s", txn_id)
+            return False
+
+    async def set_source_evidence(
+        self,
+        txn_id: str,
+        *,
+        source_kind: str = "",
+        entered_at: str = "",
+        source_record: str = "",
+        source_item: str = "",
+    ) -> bool:
+        """What an import's source says about one ledger row."""
+        return await self._upsert_evidence(txn_id, {
+            "source_kind": source_kind,
+            "entered_at": entered_at,
+            "source_record": source_record,
+            "source_item": source_item,
+        })
+
+    async def set_identity_read(
+        self,
+        txn_id: str,
+        *,
+        identity: dict,
+        file_hash: str,
+        model: str = "",
+        fingerprint: str = "",
+    ) -> bool:
+        """What an optical read of the row's document image found."""
+        return await self._upsert_evidence(txn_id, {
+            "identity_json": json.dumps(identity or {}, ensure_ascii=False, sort_keys=True),
+            "identity_file_hash": file_hash,
+            "identity_model": model,
+            "identity_read_at": _now_iso(),
+            "image_fingerprint": fingerprint,
+        })
+
+    async def get_txn_evidence(self, txn_ids: list[str] | None = None) -> dict[str, dict]:
+        """Evidence rows keyed by txn_id (all rows when ``txn_ids`` is None),
+        with ``identity`` decoded. Empty dict on any failure — the audit then
+        runs on its evidence-free rules, never on a partial guess."""
+        wanted = set(txn_ids) if txn_ids is not None else None
+
+        def _decode(row: dict) -> dict:
+            out = dict(row)
+            try:
+                out["identity"] = json.loads(out.pop("identity_json", "") or "{}")
+            except (ValueError, TypeError):
+                out["identity"] = {}
+            return out
+
+        if self._db is None:
+            return {
+                k: _decode(v) for k, v in self._mem_txn_evidence.items()
+                if wanted is None or k in wanted
+            }
+        cols = ("txn_id", *self._SOURCE_EVIDENCE_COLUMNS, *self._IDENTITY_COLUMNS, "updated_at")
+        try:
+            db = self._db_read or self._db
+            cur = await db.execute(
+                f"SELECT {', '.join(cols)} FROM finance_txn_evidence"  # noqa: S608 — constant column list
+            )
+            out: dict[str, dict] = {}
+            for raw in await cur.fetchall():
+                row = dict(zip(cols, raw, strict=True))
+                if wanted is not None and row["txn_id"] not in wanted:
+                    continue
+                out[row["txn_id"]] = _decode(row)
+            return out
+        except Exception as exc:
+            self._last_error = f"get_txn_evidence: {type(exc).__name__}: {exc}"
+            self._last_error_ts = _now_iso()
+            log.exception("Failed to read duplicate-audit evidence")
+            return {}
+
+    async def txn_ids_with_flag_prefixes(self, prefixes: list[str]) -> list[str]:
+        """Active rows (draft or verified) carrying an audit flag that starts
+        with any of ``prefixes`` — the rows the dedup re-check revisits."""
+        if not self._initialized:
+            await self.initialize()
+        wanted = [p for p in prefixes if p]
+        if not wanted:
+            return []
+        active = (TransactionStatus.VERIFIED.value, TransactionStatus.DRAFT.value)
+        if self._db is None:
+            out = []
+            for txn_id, txn in self._mem_txns.items():
+                if str(txn.get("status", "")) not in active:
+                    continue
+                try:
+                    flags = json.loads(txn.get("audit_flags_json") or "[]")
+                except (TypeError, ValueError):
+                    flags = []
+                if any(str(f).startswith(p) for f in flags for p in wanted):
+                    out.append(txn_id)
+            return out
+        clause = " OR ".join("audit_flags_json LIKE ?" for _ in wanted)
+        try:
+            db = self._db_read or self._db
+            cur = await db.execute(
+                f"SELECT txn_id FROM finance_transactions WHERE status IN (?, ?) AND ({clause})",  # noqa: S608 — placeholders only
+                (*active, *[f'%"{p}%' for p in wanted]),
+            )
+            rows = await cur.fetchall()
+            await cur.close()
+        except Exception as exc:
+            self._last_error = f"txn_ids_with_flag_prefixes: {type(exc).__name__}: {exc}"
+            self._last_error_ts = _now_iso()
+            log.exception("Failed to read flagged rows")
+            return []
+        return [str(r[0]) for r in rows]
+
+    async def set_audit_flags(self, txn_id: str, flags: list[str]) -> bool:
+        """Replace one row's audit flags, and nothing else on the row."""
+        if not self._initialized:
+            await self.initialize()
+        payload = json.dumps(list(flags), ensure_ascii=False)
+        if self._db is None:
+            row = self._mem_txns.get(txn_id)
+            if row is None:
+                return False
+            row["audit_flags_json"] = payload
+            return True
+        try:
+            cur = await self._db.execute(
+                "UPDATE finance_transactions SET audit_flags_json = ? WHERE txn_id = ?",
+                (payload, txn_id),
+            )
+            await self._db.commit()
+            return (cur.rowcount or 0) > 0
+        except Exception as exc:
+            self._last_error = f"set_audit_flags: {type(exc).__name__}: {exc}"
+            self._last_error_ts = _now_iso()
+            log.exception("Failed to set audit flags for %s", txn_id)
+            return False
 
     async def reopen_transaction(self, txn_id: str) -> bool:
         """Flip a verified or archived row back to ``draft``.

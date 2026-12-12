@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: airflow-common
-Version: 0.7.13
+Version: 0.7.14
 Summary: Common operators and tasks for airflow
 Project-URL: Repository, https://github.com/airflow-laminar/airflow-common
 Project-URL: Homepage, https://github.com/airflow-laminar/airflow-common
@@ -17,7 +17,7 @@ Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 Requires-Python: >=3.11
-Requires-Dist: airflow-pydantic<1.8,>=1.6
+Requires-Dist: airflow-pydantic<1.9,>=1.6
 Requires-Dist: pydantic>=2
 Provides-Extra: airflow
 Requires-Dist: apache-airflow-providers-ssh; extra == 'airflow'

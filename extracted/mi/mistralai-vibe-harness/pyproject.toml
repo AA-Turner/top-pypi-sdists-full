@@ -1,6 +1,6 @@
 [project]
 name = "mistralai-vibe-harness"
-version = "0.1.40"
+version = "0.1.43"
 description = "Mistral Vibe Harness runtime & bindings"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -90,6 +90,8 @@ enableExperimentalFeatures = true
 venvPath = "."
 venv = ".venv"
 extraPaths = ["../.."]
+# The generators run against released packages, not against this source tree.
+ignore = ["tests/fixtures/saved_by_released_builds/generate_*.py"]
 
 [tool.pytest.ini_options]
 addopts = "--strict-markers"

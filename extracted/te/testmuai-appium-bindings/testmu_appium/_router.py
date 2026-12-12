@@ -49,7 +49,7 @@ ROUTED_NAMES = (
     "inject_media", "network_throttle", "network_mock",
     "verify_assertion", "verify_schema_assertion", "evaluate_math", "assertion", "evaluate_branch", "math",
     "textual_query", "vision_query", "check_until_condition", "execute_kane_cli",
-    "execute_api", "execute_js", "execute_db", "network_query", "network_capture_query",
+    "execute_api", "execute_js", "execute_db", "execute_custom_script", "custom_execution_query", "network_query", "network_capture_query",
     "network_capture_capabilities", "evaluate_network_assertion",
     "textual_analyzer", "textual_analyzer_authoring",
     "HealHit", "HealNoMatch", "HealUnavailable", "HealDisabled", "HealProtocolError",

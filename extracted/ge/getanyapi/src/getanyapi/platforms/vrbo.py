@@ -33,6 +33,8 @@ class VrboListingInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    preferQuality: NotRequired[Literal["best_value", "best_quality"]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
     propertyId: Required[str]
     """Vrbo property ID: the id vrbo.search returns for a listing (e.g. 69764328)."""
     source: NotRequired[list[str]]
@@ -68,6 +70,8 @@ class VrboSearchInput(TypedDict, total=False):
     """Number of listings to skip, for paging: send offset 20 with limit 20 for the second page. Range: 0 to 1000. Default: 0."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    preferQuality: NotRequired[Literal["best_value", "best_quality"]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
     priceMax: NotRequired[int]
     """Maximum price in the currency results are priced in (each listing's currency), per night or for the whole stay as priceType says (e.g. 400). With a price filter, only listings Vrbo prices for your dates are returned. Range: 1 to 1000000."""
     priceMin: NotRequired[int]
@@ -489,7 +493,7 @@ class VrboNamespace:
         returns.
 
         Example:
-            res = client.vrbo.listing(adults=2, checkIn="2027-01-10", checkOut="2027-01-13", propertyId="69764328")
+            res = client.vrbo.listing(adults=2, checkIn="2027-01-11", checkOut="2027-01-14", propertyId="69764328")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "vrbo.listing", dict(input), options
@@ -509,7 +513,7 @@ class VrboNamespace:
         Page with offset; the price is the same whatever the limit.
 
         Example:
-            res = client.vrbo.search(adults=2, checkIn="2027-01-10", checkOut="2027-01-13", location="Lake Tahoe")
+            res = client.vrbo.search(adults=2, checkIn="2027-01-11", checkOut="2027-01-14", location="Lake Tahoe")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "vrbo.search", dict(input), options
@@ -540,7 +544,7 @@ class AsyncVrboNamespace:
         returns.
 
         Example:
-            res = client.vrbo.listing(adults=2, checkIn="2027-01-10", checkOut="2027-01-13", propertyId="69764328")
+            res = client.vrbo.listing(adults=2, checkIn="2027-01-11", checkOut="2027-01-14", propertyId="69764328")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "vrbo.listing", dict(input), options
@@ -560,7 +564,7 @@ class AsyncVrboNamespace:
         Page with offset; the price is the same whatever the limit.
 
         Example:
-            res = client.vrbo.search(adults=2, checkIn="2027-01-10", checkOut="2027-01-13", location="Lake Tahoe")
+            res = client.vrbo.search(adults=2, checkIn="2027-01-11", checkOut="2027-01-14", location="Lake Tahoe")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "vrbo.search", dict(input), options

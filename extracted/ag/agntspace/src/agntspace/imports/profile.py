@@ -19,7 +19,16 @@ Sections (all optional except ``collection``):
       taxonomy: [{table, id_column, name_column, parent_table, parent_fk, predicate, entity_type}]
       instances: {entity_type, edges: [{predicate, object: {kind, column|lookup}, object_type}]}
     finance: {table, id_column, date_column, amount_column, currency_column, currency_const,
-              tax_column, merchant_lookup, link_via, notes_columns: [...]}
+              tax_column, merchant_lookup, link_via, notes_columns: [...],
+              fill: {quantity, unit_price, tax, tax_rate, amount, date, project, notes},
+              source_edits: replace|report}
+
+``finance.fill`` completes rows IN PLACE (blank fields only) and is never part
+of the change fingerprint — see :mod:`agntspace.imports.fill`. The columns
+listed before it DO feed the fingerprint: adding one of those to a profile
+that has already been imported makes every stored row look edited.
+``source_edits: report`` leaves a stored row alone when its source row
+changed, and reports it, instead of retiring and re-committing it.
     tasks: {table, id_column, title_column, brief_column, filter: {col: val}, project_slug, project_name}
     scopes: {collection, graph, finance, tasks}
 
@@ -130,6 +139,23 @@ class Profile:
             problems.append("collection.table is required")
         if not coll.get("title_columns"):
             problems.append("collection.title_columns must list at least one column")
+        fin = self.finance or {}
+        if fin.get("fill") is not None:
+            from agntspace.imports.fill import validate_fill
+
+            fin_table = dataset.table(fin.get("table") or "") if dataset is not None else None
+            problems.extend(validate_fill(
+                fin.get("fill"), self.lookups, aggregates=self.aggregates,
+                columns=set(fin_table.column_names()) if fin_table is not None else None))
+        if fin.get("evidence") is not None:
+            from agntspace.imports.evidence import validate_evidence
+
+            fin_table = dataset.table(fin.get("table") or "") if dataset is not None else None
+            problems.extend(validate_evidence(
+                fin.get("evidence"), self.lookups, aggregates=self.aggregates,
+                columns=set(fin_table.column_names()) if fin_table is not None else None))
+        if fin.get("source_edits") not in (None, "", "replace", "report"):
+            problems.append("finance.source_edits must be 'replace' or 'report'")
         if dataset is not None:
             self._validate_refs(dataset, problems)
         return problems
@@ -168,8 +194,12 @@ class Profile:
             if not spec.get("equals_source"):
                 problems.append(f"aggregate {name!r}: 'equals_source' is required")
             op = spec.get("reduce", "count")
-            if op != "count" and not spec.get("value"):
-                problems.append(f"aggregate {name!r}: reduce {op!r} needs a 'value' column")
+            if op != "count" and not spec.get("value") and not spec.get("value_lookup"):
+                problems.append(
+                    f"aggregate {name!r}: reduce {op!r} needs a 'value' column or a 'value_lookup'")
+            if spec.get("value_lookup") and spec["value_lookup"] not in self.lookups:
+                problems.append(
+                    f"aggregate {name!r}: value_lookup {spec['value_lookup']!r} undefined")
 
 
 class LookupEngine:
@@ -252,11 +282,17 @@ class AggregateEngine:
         equals_source: AID_Item_Instance   # source-row column the key must equal
         reduce: sum                  # sum|count|min|max|avg|first|last|concat
         value: Price_Paid_SEK        # child column to reduce (ignored for count)
+        value_lookup: txn_merchant   # ...or a lookup applied to each child row,
+                                     # for a value that lives a join away
         filter: {Void: "False"}      # optional: keep only matching child rows
         decimals: 2                  # optional: round sum/avg
-        format: date                 # optional: trim min/max result to YYYY-MM-DD
+        format: date                 # optional: trim a result to YYYY-MM-DD
+        format: hyperlink            # ...or read an Access hyperlink cell
+                                     # (display#address#) as plain text
         separator: ", "              # optional: concat join (default ", ")
         distinct: true               # optional: concat dedupes
+        exclude: ["_Unspecified"]    # optional: values that stand for "none"
+                                     # in the source and are not reduced
 
     Child rows are bucketed by source key once per aggregate (one pass over the
     child table), so per-source-row resolution is O(bucket size).
@@ -297,16 +333,29 @@ class AggregateEngine:
         flt = spec.get("filter")
         if flt:
             rows = [r for r in rows if all(str(r.get(k)) == str(v) for k, v in flt.items())]
+        # ``value_lookup`` reduces a value that lives a join away from the
+        # child row (the merchant NAME behind a transaction's organisation
+        # id) — the child column itself would only yield the foreign key.
+        value_lookup = spec.get("value_lookup")
+        if value_lookup and spec.get("reduce", "count") != "count":
+            hops = self._profile.lookups.get(value_lookup, [])
+            return self._reduce(spec, rows, [self._lookups.resolve(r, hops) for r in rows])
         return self._reduce(spec, rows)
 
     @staticmethod
-    def _reduce(spec: dict[str, Any], rows: list[dict[str, Any]]) -> Any:
+    def _reduce(spec: dict[str, Any], rows: list[dict[str, Any]],
+                values: list[Any] | None = None) -> Any:
         op = spec.get("reduce", "count")
         if op == "count":
             return len(rows)
         value_col = spec.get("value", "")
-        raw = [r.get(value_col) for r in rows]
-        present = [v for v in raw if v is not None and str(v).strip() != ""]
+        raw = values if values is not None else [r.get(value_col) for r in rows]
+        # A source's own word for "nothing here" (a placeholder supplier, a
+        # dash) is not a value: reduced like one, it becomes every item's
+        # merchant.
+        exclude = {str(x).strip() for x in spec.get("exclude") or []}
+        present = [v for v in raw
+                   if v is not None and str(v).strip() != "" and str(v).strip() not in exclude]
         if op in ("sum", "avg"):
             nums = [n for n in (_to_float(v) for v in present) if n is not None]
             if not nums:
@@ -331,7 +380,8 @@ class AggregateEngine:
             return AggregateEngine._maybe_date(present[-1], spec) if present else ""
         if op == "concat":
             sep = spec.get("separator", ", ")
-            parts = [str(v).strip() for v in present if str(v).strip()]
+            parts = [str(AggregateEngine._maybe_date(v, spec)).strip() for v in present]
+            parts = [p for p in parts if p]
             if spec.get("distinct"):
                 seen: set[str] = set()
                 parts = [p for p in parts if not (p in seen or seen.add(p))]
@@ -340,6 +390,10 @@ class AggregateEngine:
 
     @staticmethod
     def _maybe_date(value: Any, spec: dict[str, Any]) -> Any:
+        if spec.get("format") == "hyperlink":
+            from agntspace.imports.fill import hyperlink_text
+
+            return hyperlink_text(value)
         if spec.get("format") == "date":
             m = _DATE_PREFIX_RE.match(str(value))
             if m:

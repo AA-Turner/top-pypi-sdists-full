@@ -2,11 +2,15 @@
 
 from types import SimpleNamespace
 
+from prompt_toolkit.completion import CompleteEvent
+from prompt_toolkit.document import Document
 import pytest
 import sqlparse
 from sqlparse.sql import Identifier, IdentifierList, Token, TokenList
 from sqlparse.tokens import DML, Keyword, Punctuation
 
+from mycli.packages.completion.completion_engine import suggest_type
+from mycli.packages.completion.sql_completer import SQLCompleter
 from mycli.packages.utils import sql_utils, sqlparse_utils
 from mycli.packages.utils.sql_utils import (
     extract_columns_from_select,
@@ -143,6 +147,76 @@ def test_join_table_schema_qualified():
 def test_join_as_table():
     tables = extract_tables('SELECT * FROM my_table AS m WHERE m.a > 5')
     assert tables == [(None, 'my_table', 'm')]
+
+
+JOIN_VARIANTS: list[tuple[str, bool]] = [
+    ('JOIN', True),
+    ('LEFT JOIN', True),
+    ('RIGHT JOIN', True),
+    ('INNER JOIN', True),
+    ('LEFT OUTER JOIN', True),
+    ('RIGHT OUTER JOIN', True),
+    ('CROSS JOIN', True),
+    ('STRAIGHT_JOIN', True),
+    ('NATURAL JOIN', False),
+    ('NATURAL INNER JOIN', False),
+    ('NATURAL LEFT JOIN', False),
+    ('NATURAL RIGHT JOIN', False),
+    ('NATURAL LEFT OUTER JOIN', False),
+    ('NATURAL RIGHT OUTER JOIN', False),
+    ('left\njoin', True),
+    ('RIGHT\tOUTER JOIN', True),
+    ('INNER   JOIN', True),
+]
+
+
+def _query_with_second_join(join: str, has_condition: bool, suffix: str) -> str:
+    condition = ' ON b.id = c.id' if has_condition else ''
+    return f'SELECT * FROM alpha a JOIN beta b ON a.id = b.id {join} gamma c{condition} WHERE {suffix}'
+
+
+@pytest.mark.parametrize(('join', 'has_condition'), JOIN_VARIANTS)
+def test_extract_tables_after_join_condition(join: str, has_condition: bool) -> None:
+    query = _query_with_second_join(join, has_condition, 'c.gamma_key = 1')
+    assert extract_tables(query) == [(None, 'alpha', 'a'), (None, 'beta', 'b'), (None, 'gamma', 'c')]
+
+
+@pytest.mark.parametrize(('join', 'has_condition'), JOIN_VARIANTS)
+def test_column_suggestions_after_join_condition(join: str, has_condition: bool) -> None:
+    query = _query_with_second_join(join, has_condition, 'c.')
+    columns = [suggestion for suggestion in suggest_type(query, query) if suggestion['type'] == 'column']
+    assert columns == [{'type': 'column', 'tables': [(None, 'gamma', 'c')]}]
+
+
+@pytest.mark.parametrize(('join', 'has_condition'), JOIN_VARIANTS)
+def test_column_completions_after_join_condition(join: str, has_condition: bool) -> None:
+    query = _query_with_second_join(join, has_condition, 'c.')
+    completer = SQLCompleter()
+    completer.set_dbname('test_schema')
+    completer.extend_schemata('test_schema')
+    completer.extend_relations([('alpha',), ('beta',), ('gamma',)], kind='tables')
+    completer.extend_columns([('alpha', 'alpha_key'), ('beta', 'beta_key'), ('gamma', 'gamma_key')], kind='tables')
+    completions = completer.get_completions(Document(query), CompleteEvent(completion_requested=True))
+    assert {completion.text for completion in completions} == {'*', 'gamma_key'}
+
+
+@pytest.mark.parametrize(
+    ('query', 'expected'),
+    [
+        (
+            'SELECT * FROM alpha a JOIN beta b ON a.id = b.id ORDER BY a.id',
+            [(None, 'alpha', 'a'), (None, 'beta', 'b')],
+        ),
+        ("SELECT 'LEFT JOIN gamma' FROM alpha a WHERE a.name = 'STRAIGHT_JOIN'", [(None, 'alpha', 'a')]),
+        ('SELECT * FROM alpha a WHERE a.id IN (SELECT id FROM beta)', [(None, 'alpha', 'a')]),
+        (
+            'SELECT * FROM alpha a JOIN beta b ON a.id = b.id UNION SELECT * FROM gamma c',
+            [(None, 'alpha', 'a'), (None, 'beta', 'b'), (None, 'gamma', 'c')],
+        ),
+    ],
+)
+def test_extract_tables_preserves_keyword_and_subquery_scope(query: str, expected: list[tuple[str | None, str, str | None]]) -> None:
+    assert extract_tables(query) == expected
 
 
 def test_extract_tables_from_complete_statements():
@@ -341,6 +415,7 @@ def test_extract_table_identifiers_uses_name_when_identifier_has_no_real_name():
         ('select * from foo where a = 1 and b = 2', 'where', 'select * from foo where'),
         ('select * from foo where a between 1 and 2', 'where', 'select * from foo where'),
         ('select count(', '(', 'select count('),
+        ('select * from foo order by a desc, ', 'order by', 'select * from foo order by'),
     ],
 )
 def test_find_prev_keyword(sql, expected_keyword, expected_text):
@@ -416,24 +491,7 @@ def test_extract_tables_from_complete_statements_returns_empty_for_falsey_rough_
     assert extract_tables_from_complete_statements('select * from t') == []
 
 
-def test_extract_tables_from_complete_statements_skips_cte_table_identifiers(monkeypatch):
-    class FakeParentSelect:
-        def sql(self):
-            return 'WITH cte AS (SELECT 1) SELECT * FROM cte'
-
-    class FakeIdentifier:
-        parent_select = FakeParentSelect()
-        db = ''
-        name = 'cte'
-        alias = ''
-
-    class FakeStatement:
-        def find_all(self, _table_type):
-            return [FakeIdentifier()]
-
-    monkeypatch.setattr(sql_utils.sqlparse, 'parse', lambda _sql: ['stmt'])
-    monkeypatch.setattr(sql_utils.sqlglot, 'parse_one', lambda *_args, **_kwargs: FakeStatement())
-
+def test_extract_tables_from_complete_statements_skips_cte_table_identifiers() -> None:
     assert extract_tables_from_complete_statements('with cte as (select 1) select * from cte') == []
 
 
@@ -803,3 +861,60 @@ def test_is_mutating(status_plain, expected):
 )
 def test_is_select(status_plain, expected):
     assert is_select(status_plain) is expected
+
+
+@pytest.mark.parametrize(
+    ('query', 'expected'),
+    [
+        (
+            'WITH limits AS (SELECT 1 AS minimum) SELECT * FROM records',
+            [(None, 'records', None)],
+        ),
+        (
+            'WITH records AS (SELECT 1 AS id) SELECT * FROM app.records',
+            [('app', 'records', None)],
+        ),
+        (
+            'WITH limits AS (SELECT 1 AS minimum) SELECT * FROM records r JOIN limits l ON r.id >= l.minimum',
+            [(None, 'records', 'r')],
+        ),
+        (
+            'WITH filtered AS (SELECT id FROM app.items) SELECT * FROM app.records JOIN filtered ON records.id = filtered.id',
+            [('app', 'records', None), ('app', 'items', None)],
+        ),
+        (
+            'WITH limits AS (SELECT 1 AS id) SELECT * FROM records WHERE id IN (SELECT id FROM limits)',
+            [(None, 'records', None)],
+        ),
+        (
+            'WITH RECURSIVE seq AS (SELECT 1 AS id UNION ALL SELECT id + 1 FROM seq WHERE id < 3) '
+            'SELECT * FROM records JOIN seq ON records.id = seq.id',
+            [(None, 'records', None)],
+        ),
+        (
+            'WITH limits AS (SELECT 1 AS id) SELECT * FROM records WHERE id IN '
+            '(WITH limits AS (SELECT id FROM app.allowed) SELECT id FROM limits)',
+            [(None, 'records', None), ('app', 'allowed', None)],
+        ),
+        (
+            'WITH limits AS (SELECT 1 AS id) SELECT * FROM records AS limits',
+            [(None, 'records', 'limits')],
+        ),
+        (
+            'WITH Limits AS (SELECT 1 AS id) SELECT * FROM records WHERE id IN (SELECT id FROM limits)',
+            [(None, 'records', None)],
+        ),
+    ],
+)
+def test_extract_physical_tables_with_ctes(query: str, expected: list[tuple[str | None, str, str | None]]) -> None:
+    assert extract_tables_from_complete_statements(query) == expected
+
+
+def test_extract_physical_tables_preserves_non_cte_statement_order() -> None:
+    query = 'SELECT * FROM first_table f; INSERT INTO app.second_table (id) VALUES (1); UPDATE third_table SET id = 2'
+
+    assert extract_tables_from_complete_statements(query) == [
+        (None, 'first_table', 'f'),
+        ('app', 'second_table', None),
+        (None, 'third_table', None),
+    ]

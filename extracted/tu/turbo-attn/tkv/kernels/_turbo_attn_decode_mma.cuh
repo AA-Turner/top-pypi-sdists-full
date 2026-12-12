@@ -1174,9 +1174,20 @@ __device__ __forceinline__ void tq_decode_mma_split(
         int pidx;
         tq_compute_page_entry(t, p_start, page_size, page_indices, pidx, entry);
         slot = (long long)tq_slot_offset(pidx, page_stride, entry, token_stride);
-        const int ri = t >= zone_win
-            ? (int)TkvDecodeLoader::ring_entry(lt, (int64_t)pidx * page_size + entry)
-            : -1;
+        int ri = -1;
+        if (t >= zone_win) {
+            if (lt.ring_w < 0 && (page_size & 15) == 0) {
+                // 16-chunk mode: lane 0 of each 16-lane half-warp probes once and broadcasts.
+                int base = -1;
+                if ((tx & 15) == 0)
+                    base = TkvDecodeLoader::ring_chunk_base(
+                        lt, (int64_t)pidx * page_size + (entry & ~15));
+                base = __shfl_sync(0xffffffffu, base, tx & ~15);
+                ri = base >= 0 ? (base + (entry & 15)) : -1;
+            } else {
+                ri = (int)TkvDecodeLoader::ring_entry(lt, (int64_t)pidx * page_size + entry);
+            }
+        }
         return ri >= 0 ? ri : -1;
     };
     // Every codec arm stages its zone this way when a ring row fits the warp's

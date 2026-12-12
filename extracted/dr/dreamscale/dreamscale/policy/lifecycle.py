@@ -10,7 +10,7 @@ from collections.abc import Awaitable, Callable
 from concurrent.futures import Future as ThreadFuture
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from numbers import Number
 from typing import Any
 
@@ -282,6 +282,8 @@ class PolicyConnection:
     # that follow its path.
     quic_upgrade: asyncio.Task[Any] | None = None
     transport_reports: ModalTransportReports | None = None
+    control_plane_url: str | None = None
+    api_key: str | None = field(default=None, repr=False)
 
     async def close(self) -> None:
         if self.closed:
@@ -656,6 +658,8 @@ async def open_policy_connection(
             ),
             quic_upgrade=quic_upgrade,
             transport_reports=transport_reports,
+            control_plane_url=config.control_plane_url,
+            api_key=config.api_key,
         )
     except BaseException:
         if quic_upgrade is not None:

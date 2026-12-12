@@ -164,3 +164,41 @@ export function refetchedHistory(h, entries, tail) {
 export function loadEarlier(h) {
   h.start = alignStart(h.entries, h.start - HISTORY_PAGE);
 }
+
+/**
+ * The message an entry of the chat's record is in: the one of its run whose
+ * entries (`at`, from the server) hold its index. -1 when none does — a
+ * rewind cut it, the chat was another's, or its run hasn't finished.
+ * @param {any[]} entries
+ * @param {{ run: string, index: number }} entry
+ */
+export function findEntry(entries, { run, index }) {
+  return entries.findIndex(
+    (it) => it.at?.run === run && it.at.first <= index && index <= it.at.last,
+  );
+}
+
+/**
+ * The entries message actions name the user message at `i` and its reply by
+ * (`msg.entry`): its own, and its reply's first answer — the first assistant
+ * message after it, before the next user message. Null where that message
+ * has no `at`.
+ * @param {any[]} entries
+ * @param {number} i
+ * @returns {{ question: LoviaEntryAt | null, answer: LoviaEntryAt | null }}
+ */
+export function turnEntries(entries, i) {
+  const first = (/** @type {any} */ it) => (it?.at ? { run: it.at.run, index: it.at.first } : null);
+  let j = i + 1;
+  while (j < entries.length && entries[j].role !== 'user' && entries[j].role !== 'assistant') j++;
+  return { question: first(entries[i]), answer: entries[j]?.role === 'assistant' ? first(entries[j]) : null };
+}
+
+/**
+ * Widen the window so it holds message `i`, back to its turn.
+ * @param {HistoryWindow} h
+ * @param {number} i
+ */
+export function landAt(h, i) {
+  h.start = Math.min(h.start, alignStart(h.entries, i));
+}

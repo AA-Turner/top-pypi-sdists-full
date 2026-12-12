@@ -24,6 +24,7 @@ from shipmill.config import loads
 from shipmill.github import FileChange, SpecIssue
 from shipmill.policy import Policy
 from shipmill.review import parse as parse_review
+from shipmill.workflows import events
 
 from . import test_decide_cli as decide_cli
 from .conftest import POLICY, copy_tree, no_auto_maintenance
@@ -391,7 +392,8 @@ def run_gate(
         # head lacks (default 0: every head contains the tip, #1944)
         "behind": behind or {},
         # GitHub's compare of a head with the base's tip, by `<head>...<tip>`: each file the base
-        # changed since their merge base, [path, old path or None] (default none, D-151)
+        # changed since their merge base, [path, old path or None, a spec's patch or None] (default
+        # none, D-151, #2406)
         "gained": gained or {},
     }
     text = json.dumps(fake)
@@ -2542,6 +2544,127 @@ def test_2341_park_stops_when_it_cant_park(
     assert said in proc.stderr
 
 
+# #2712: --park also parks a reviewed PR held PENDING only by zero checks in a repository whose
+# default branch has no workflow on pull_request, pull_request_target, or merge_group; the
+# verdict and the exit code stay PENDING (#1776)
+
+NO_CI_PARKED = (
+    "  parked: labelled role:maintainer and assigned `@romamo`; no workflow under .github/workflows/ runs on"
+    " pull_request, pull_request_target, or merge_group, so its head gets no checks: it waits on pull-request"
+    " CI or their hand merge (#2712)"
+)
+NO_CHECKS = f"  no checks: none ran on {HEAD_SHA[:7]}; a repository that runs no CI on pull requests stays PENDING"
+
+
+def unchecked_pr() -> dict[str, Any]:
+    """An agent's PR whose head ran no checks, as no pull-request CI leaves it"""
+    found = pr()
+    found["statusCheckRollup"] = []
+    found["assignees"] = []
+    return found
+
+
+def test_2712_park_parks_a_reviewed_pr_with_no_checks_in_a_repo_without_pr_ci(tmp_path: Path, agents: Path) -> None:
+    record = park_as(tmp_path, {7: []}, ["romamo"])
+    reviews = {7: [recorded("merge")]}
+    proc = run_gate(tmp_path, agents, {7: unchecked_pr()}, "--bot-login", BOT, "--park", reviews=reviews)
+    assert proc.returncode == gate.PENDING == 3, proc.stdout + proc.stderr
+    lines = proc.stdout.splitlines()
+    assert lines[0].startswith("#7 PENDING state=OPEN")
+    assert lines[1:] == [NO_CHECKS, NO_CI_PARKED]
+    assert uvx_calls(record)[-1][3:] == [
+        "gh", "pr", "edit", "7", "--add-label", "role:maintainer", "--add-assignee", "romamo",
+    ]  # fmt: skip
+
+
+def test_2712_without_park_the_reviewed_pr_with_no_checks_is_left_as_it_is(tmp_path: Path, agents: Path) -> None:
+    record = park_as(tmp_path, {7: []}, ["romamo"])
+    proc = run_gate(tmp_path, agents, {7: unchecked_pr()}, "--bot-login", BOT, reviews={7: [recorded("merge")]})
+    assert (proc.returncode, proc.stdout.splitlines()[1:]) == (gate.PENDING, [NO_CHECKS])
+    assert [c[3] for c in uvx_calls(record)] == ["decide"]
+
+
+@pytest.mark.parametrize(
+    "reviews",
+    [
+        [],  # unreviewed
+        [recorded("refuse")],
+        [recorded("merge", writer=AUTHOR)],  # written by the session that pushed it (spec 118)
+        [recorded("merge", commit="0" * 40)],  # of another head
+    ],
+)
+def test_2712_park_leaves_a_pr_without_a_counting_review_record(
+    tmp_path: Path, agents: Path, reviews: list[dict[str, Any]]
+) -> None:
+    record = park_as(tmp_path, {7: []}, ["romamo"])
+    proc = run_gate(tmp_path, agents, {7: unchecked_pr()}, "--bot-login", BOT, "--park", reviews={7: reviews})
+    assert (proc.returncode, proc.stdout.splitlines()[1:]) == (gate.PENDING, [NO_CHECKS]), proc.stderr
+    assert [c[3] for c in uvx_calls(record)] == ["decide"]
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("ci.yml", "on: pull_request\njobs: {}\n"),
+        ("ci.yaml", "name: CI\non: [push, pull_request_target]\n"),
+        ("ci.yml", "on:\n  - push\n  - merge_group\n"),
+        ("ci.yml", "'on':\n  push:\n    branches: [main]\n  pull_request:\n    types: [opened]\n"),
+        # shapes the trigger reading doesn't parse: a mention of the event is read as running (Q-1)
+        ("ci.yml", "on: {pull_request: {branches: [main]}, push: {}}\n"),
+        ("ci.yml", 'on:\n  "pull_request":\n    branches: [main]\n'),
+        ("ci.yml", "on: [\n  push,\n  merge_group\n]\n"),
+        ("ci.yml", "﻿on: pull_request_target\n"),
+    ],
+)
+def test_2712_park_leaves_a_pr_with_no_checks_in_a_repo_with_pr_ci(tmp_path: Path, name: str, text: str) -> None:
+    files = {"docs/product.md": DIRECTION, "REVIEW.md": REVIEW, ".github/shipmill.toml": AGENTS}
+    work = checkout(tmp_path, {**files, f".github/workflows/{name}": text})
+    record = park_as(tmp_path, {7: []}, ["romamo"])
+    reviews = {7: [recorded("merge")]}
+    proc = run_gate(tmp_path, work, {7: unchecked_pr()}, "--bot-login", BOT, "--park", reviews=reviews)
+    assert (proc.returncode, proc.stdout.splitlines()[1:]) == (gate.PENDING, [NO_CHECKS]), proc.stderr
+    assert [c[3] for c in uvx_calls(record)] == ["decide"]
+
+
+def test_2712_park_leaves_a_pr_with_a_check_pending_or_failing(tmp_path: Path, agents: Path) -> None:
+    for state, conclusion, code in (("IN_PROGRESS", None, gate.PENDING), ("COMPLETED", "FAILURE", gate.FAILED)):
+        record = park_as(tmp_path, {7: []}, ["romamo"])
+        pull = unchecked_pr()
+        pull["statusCheckRollup"] = [{"name": "test", "status": state, "conclusion": conclusion}]
+        proc = run_gate(tmp_path, agents, {7: pull}, "--bot-login", BOT, "--park", reviews={7: [recorded("merge")]})
+        assert proc.returncode == code, proc.stdout + proc.stderr
+        assert "parked:" not in proc.stdout
+        assert [c[3] for c in uvx_calls(record)] == ["decide"]
+        record.unlink()
+
+
+def test_2712_a_workflow_called_only_by_others_is_no_pr_ci(tmp_path: Path) -> None:
+    files = {"docs/product.md": DIRECTION, "REVIEW.md": REVIEW, ".github/shipmill.toml": AGENTS}
+    work = checkout(tmp_path, {**files, ".github/workflows/reuse.yml": "on:\n  workflow_call:\n"})
+    park_as(tmp_path, {7: []}, ["romamo"])
+    reviews = {7: [recorded("merge")]}
+    proc = run_gate(tmp_path, work, {7: unchecked_pr()}, "--bot-login", BOT, "--park", reviews=reviews)
+    assert (proc.returncode, proc.stdout.splitlines()[1:]) == (gate.PENDING, [NO_CHECKS, NO_CI_PARKED])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "on: pull_request\n",
+        "on: [push, pull_request]\n",
+        "on: [ 'push', \"merge_group\" ]  # both\n",
+        '"on":\n  - push\n  - pull_request_target\n',
+        "on:\n- push\n- pull_request\njobs:\n  a: {}\n",
+        "on:\n  push:\n    branches: [main]\n  pull_request:\n  workflow_dispatch:\n",
+        "on:\n  # nothing yet\n  workflow_call:\n    inputs:\n      ref: {type: string}\n",
+        "name: x\njobs: {}\n",
+        "on:\n",
+    ],
+)
+def test_2712_the_scripts_trigger_reading_is_doctors(text: str) -> None:
+    assert gate.workflow_events(text) == events(text)
+
+
 def test_s030_12_an_ask_zone_needs_a_decision_until_the_maintainer_accepts(tmp_path: Path, agents: Path) -> None:
     classify_as(tmp_path, {7: [PROTECTED_ZONE]})
     proc = run_gate(tmp_path, agents, {7: pr(files=("src/land.py",))}, "--bot-login", BOT)
@@ -4210,10 +4333,12 @@ def test_s055_14_a_record_covers_no_head_with_one_more_file_named_as_the_log_aft
     "files",
     [
         ("README.md",),
-        ("docs/guide.md", "notes.txt", "docs/api.rst", "docs/page.mdx"),
+        ("docs/guide.md", "docs/notes.txt", "docs/api.rst", "docs/page.mdx"),
         ("docs/specs/030-decision-policy.md", "docs/decisions.md"),  # a spec pull request among them
         ("docs/diagram.svg",),  # under docs/
         ("sub/notes.md",),
+        ("changelog.d/1-x.md",),  # #2406: a changelog fragment
+        ("docs/tests/notes.md",),  # #2406: under docs/, whatever its folders
     ],
 )
 def test_s055_15_a_docs_only_pr_needs_no_record(tmp_path: Path, files: tuple[str, ...]) -> None:
@@ -4242,6 +4367,14 @@ def test_s055_15_a_renamed_files_old_path_is_a_file_it_touches(tmp_path: Path, o
         ("REVIEW.md",),
         ("docs/guide.md", "src/app.py"),
         ("docs/guide.md", "Makefile"),
+        # #2406: a .txt outside docs/ is code, as is a markdown file a test reads
+        ("requirements.txt",),
+        ("constraints.txt",),
+        ("CMakeLists.txt",),
+        ("LICENSE.txt",),
+        ("tests/fixtures/x.md",),
+        ("src/test/golden.md",),
+        ("pkg/fixture/answer.rst",),
     ],
 )
 def test_s055_15_the_agents_instructions_or_any_other_file_needs_a_record(
@@ -5175,7 +5308,14 @@ GAINED_COMPARE = f"repos/{{owner}}/{{repo}}/compare/{HEAD_SHA}...{BASE_SHA}"
 
 
 def test_2342_a_head_behind_only_by_a_docs_specs_commit_reads_ready(tmp_path: Path) -> None:
-    gained = {f"{HEAD_SHA}...{BASE_SHA}": [["docs/specs/120-a-spec.md", None], ["CHANGELOG.md", None]]}
+    gained = {
+        f"{HEAD_SHA}...{BASE_SHA}": [
+            ["docs/specs/120-a-spec.md", None, TO_APPROVED],
+            ["CHANGELOG.md", None, None],
+            ["docs/notes.txt", None, None],
+            ["changelog.d/1-x.md", None, None],
+        ]
+    }
     data = pr(body="Fixes #7", login="amy")
     proc = run_gate(tmp_path, None, {7: data}, behind={f"{BASE_SHA}...{HEAD_SHA}": 2}, gained=gained)
     assert (proc.returncode, proc.stdout) == (0, MAIN_READY), proc.stderr
@@ -5185,14 +5325,20 @@ def test_2342_a_head_behind_only_by_a_docs_specs_commit_reads_ready(tmp_path: Pa
 @pytest.mark.parametrize(
     "files",
     [
-        pytest.param([["src/app.py", None]], id="code"),
-        pytest.param([["docs/specs/120-a-spec.md", None], ["src/app.py", None]], id="mixed"),
-        pytest.param([["docs/app.md", "src/app.py"]], id="renamed-out-of-code"),
-        pytest.param([["skills/x/SKILL.md", None]], id="instructions"),
-        pytest.param([[f"docs/n{i}.md", None] for i in range(300)], id="cut-at-300-files"),
+        pytest.param([["src/app.py", None, None]], id="code"),
+        pytest.param([["docs/specs/120-a-spec.md", None, TO_APPROVED], ["src/app.py", None, None]], id="mixed"),
+        pytest.param([["docs/app.md", "src/app.py", None]], id="renamed-out-of-code"),
+        pytest.param([["skills/x/SKILL.md", None, None]], id="instructions"),
+        pytest.param([[f"docs/n{i}.md", None, None] for i in range(300)], id="cut-at-300-files"),
         pytest.param([], id="no-files"),
         pytest.param(None, id="unreadable"),
-        pytest.param([["docs/a.md"]], id="not-a-pair"),
+        pytest.param([["docs/a.md"]], id="not-a-triple"),
+        pytest.param([["docs/a.md", None]], id="no-patch-read"),
+        # #2406: a .txt outside docs/, a test's markdown, and a spec the base set to built, as docs_only reads them
+        pytest.param([["requirements.txt", None, None]], id="requirements-txt"),
+        pytest.param([["tests/fixtures/x.md", None, None]], id="test-fixture-md"),
+        pytest.param([["docs/specs/120-a-spec.md", None, TO_BUILT]], id="spec-set-built"),
+        pytest.param([["docs/specs/120-a-spec.md", None, None]], id="spec-patch-unread"),
     ],
 )
 def test_2342_a_head_behind_by_code_or_an_unreadable_compare_reads_blocked(

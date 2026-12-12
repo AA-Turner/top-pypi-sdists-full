@@ -47,6 +47,15 @@ def test_autofix_decode_bytes():
     assert_that(data, equal_to(b'hello world'))
 
 
+def test_autofix_leading_confusable_decode():
+    # Leading characters that autofix treats as the zero digit ('1') must be
+    # counted as leading-zero bytes, just like a literal leading '1'.
+    # '11StV1DL6CwTryKyV' decodes to b'\0\0hello world'; replacing the leading
+    # '1's with their confusables 'I' and 'l' must give the same result.
+    data = b58decode(b'IlStV1DL6CwTryKyV', autofix=True)
+    assert_that(data, equal_to(b'\0\0hello world'))
+
+
 def test_leadingz_decode():
     data = b58decode('11StV1DL6CwTryKyV')
     assert_that(data, equal_to(b'\0\0hello world'))
@@ -127,6 +136,14 @@ def test_large_integer():
     assert_that(b58encode_int(number), equal_to(BITCOIN_ALPHABET[1:]))
 
 
+@pytest.mark.parametrize("number", [-1, -58, -(58 ** 10)])
+def test_encode_int_negative(number):
+    # negative integers used to loop forever in b58encode_int
+    assert_that(
+        calling(b58encode_int).with_args(number),
+        raises(ValueError, "negative"))
+
+
 def test_invalid_input():
     data = 'xyz\b'   # backspace is not part of the bitcoin base58 alphabet
     assert_that(
@@ -147,3 +164,40 @@ def test_decode_random(benchmark, length) -> None:
     encoded = b58encode(origdata)
     data = benchmark(lambda: b58decode(encoded))
     assert_that(data, equal_to(origdata))
+
+
+@pytest.mark.parametrize('data', ['n', '4h3c6RH'])
+def test_too_short_checksum(data) -> None:
+    # Verify the correct exception is raised when decoded data is shorter than
+    # an accepted checksum
+    assert_that(
+        calling(b58decode_check).with_args(data),
+        raises(ValueError, "Invalid checksum"))
+
+
+@pytest.mark.parametrize('data', [b'$', b'\0$', b'\0\0$', b'\x06x'])
+@pytest.mark.parametrize('as_text', [False, True])
+def test_decode_preserves_trailing_space_digits(data, as_text):
+    encoded = b58encode(data, alphabet=BASE45_ALPHABET)
+    assert encoded.endswith(b' ')
+    value = encoded.decode('ascii') if as_text else encoded
+    assert b58decode(value, alphabet=BASE45_ALPHABET) == data
+
+
+@pytest.mark.parametrize('as_text', [False, True])
+def test_decode_check_preserves_trailing_space_digit(as_text):
+    data = b'1'
+    encoded = b58encode_check(data, alphabet=BASE45_ALPHABET)
+    assert encoded.endswith(b' ')
+    value = encoded.decode('ascii') if as_text else encoded
+    assert b58decode_check(value, alphabet=BASE45_ALPHABET) == data
+
+
+@pytest.mark.parametrize('alphabet', [BITCOIN_ALPHABET, XRP_ALPHABET])
+@pytest.mark.parametrize('suffix', [b' ', b'\t\n'])
+@pytest.mark.parametrize('as_text', [False, True])
+def test_decode_still_ignores_trailing_whitespace(alphabet, suffix, as_text):
+    data = b'\0hello world'
+    encoded = b58encode(data, alphabet=alphabet) + suffix
+    value = encoded.decode('ascii') if as_text else encoded
+    assert b58decode(value, alphabet=alphabet) == data

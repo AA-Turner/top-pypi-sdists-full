@@ -165,6 +165,22 @@ class WaffleTests(TestCase):
         response = process_request(request, views.flag_in_view)
         self.assertEqual(b'off', response.content)
 
+    def test_user_signal_clear(self):
+        """Test the per-user switch cache with clear."""
+        user = get_user_model().objects.create(username='foo')
+        flag = waffle.get_waffle_flag_model().objects.create(name='myflag')
+        flag.users.add(user)
+
+        request = get()
+        request.user = user
+        response = process_request(request, views.flag_in_view)
+        self.assertEqual(b'on', response.content)
+
+        # Unsetting the flag on a user should have an effect.
+        flag.users.clear()
+        response = process_request(request, views.flag_in_view)
+        self.assertEqual(b'off', response.content)
+
     def test_remove_from_user(self):
         """Same operation of `test_user` but performed with reverse relation"""
         user = get_user_model().objects.create(username='foo')
@@ -185,6 +201,21 @@ class WaffleTests(TestCase):
         # Unsetting the flag on a user should have an effect.
         user.flag_set.remove(flag)
         request.user = user
+        response = process_request(request, views.flag_in_view)
+        self.assertEqual(b'off', response.content)
+
+    def test_clear_from_user(self):
+        """Same operation of `test_user_signal_clear` but performed with reverse relation"""
+        user = get_user_model().objects.create(username='foo')
+        flag = waffle.get_waffle_flag_model().objects.create(name='myflag')
+        flag.users.add(user)
+
+        request = get()
+        request.user = user
+        response = process_request(request, views.flag_in_view)
+        self.assertEqual(b'on', response.content)
+
+        user.flag_set.clear()
         response = process_request(request, views.flag_in_view)
         self.assertEqual(b'off', response.content)
 
@@ -215,6 +246,25 @@ class WaffleTests(TestCase):
         response = process_request(request, views.flag_in_view)
         self.assertEqual(b'off', response.content)
 
+    def test_group_signal_clear(self):
+        """Test the per-group switch cache update when using clear."""
+        group = Group.objects.create(name='foo')
+        user = get_user_model().objects.create(username='bar')
+        user.groups.add(group)
+
+        flag = waffle.get_waffle_flag_model().objects.create(name='myflag')
+        flag.groups.add(group)
+
+        request = get()
+        request.user = user
+        response = process_request(request, views.flag_in_view)
+        self.assertEqual(b'on', response.content)
+
+        # Unsetting the flag on a group should have an effect.
+        flag.groups.clear()
+        response = process_request(request, views.flag_in_view)
+        self.assertEqual(b'off', response.content)
+
     def test_remove_from_group(self):
         """Same operation of `test_group` but performed with reverse relation"""
         group = Group.objects.create(name='foo')
@@ -239,6 +289,24 @@ class WaffleTests(TestCase):
         # Unsetting the flag on a group should have an effect.
         group.flag_set.remove(flag)
         request.user = user
+        response = process_request(request, views.flag_in_view)
+        self.assertEqual(b'off', response.content)
+
+    def test_clear_from_group(self):
+        """Same operation of `test_group_signal_clear` but performed with reverse relation"""
+        group = Group.objects.create(name='foo')
+        user = get_user_model().objects.create(username='bar')
+        user.groups.add(group)
+
+        flag = waffle.get_waffle_flag_model().objects.create(name='myflag')
+        flag.groups.add(group)
+
+        request = get()
+        request.user = user
+        response = process_request(request, views.flag_in_view)
+        self.assertEqual(b'on', response.content)
+
+        group.flag_set.clear()
         response = process_request(request, views.flag_in_view)
         self.assertEqual(b'off', response.content)
 
@@ -291,11 +359,22 @@ class WaffleTests(TestCase):
         self.assertEqual(b'off', response.content)
         assert 'dwf_myflag' not in response.cookies
 
-    def test_percent(self):
-        """If you have no cookie, you get a cookie!"""
+    @mock.patch.object(random, 'uniform')
+    def test_percent(self, uniform):
+        """Test the 'percent' switch uses a random percent to decide on/off and sets cookie."""
+        # < 50. Flag is True.
         waffle.get_waffle_flag_model().objects.create(name='myflag', percent='50.0')
         request = get()
+        uniform.return_value = '10'
         response = process_request(request, views.flag_in_view)
+        self.assertEqual(b'on', response.content)
+        assert 'dwf_myflag' in response.cookies
+
+        # > 50. Flag is False.
+        request = get() # Fresh request
+        uniform.return_value = '80'
+        response = process_request(request, views.flag_in_view)
+        self.assertEqual(b'off', response.content)
         assert 'dwf_myflag' in response.cookies
 
     @mock.patch.object(random, 'uniform')
@@ -455,7 +534,7 @@ class WaffleTests(TestCase):
     def test_no_logging_missing_flag_by_default(self, mock_logger):
         request = get()
         waffle.flag_is_active(request, 'foo')
-        mock_logger.log.call_count == 0
+        mock_logger.log.assert_not_called()
 
     @override_settings(WAFFLE_LOG_MISSING_FLAGS=logging.WARNING)
     @mock.patch('waffle.models.logger')
@@ -578,7 +657,7 @@ class SwitchTests(TestCase):
     @mock.patch('waffle.models.logger')
     def test_no_logging_missing_switch_by_default(self, mock_logger):
         waffle.switch_is_active('foo')
-        mock_logger.log.call_count == 0
+        mock_logger.log.assert_not_called()
 
     @override_settings(WAFFLE_LOG_MISSING_SWITCHES=logging.WARNING)
     @mock.patch('waffle.models.logger')
@@ -659,7 +738,7 @@ class SampleTests(TestCase):
     @mock.patch('waffle.models.logger')
     def test_no_logging_missing_sample_by_default(self, mock_logger):
         waffle.switch_is_active('foo')
-        mock_logger.log.call_count == 0
+        mock_logger.log.assert_not_called()
 
     @override_settings(WAFFLE_LOG_MISSING_SAMPLES=logging.WARNING)
     @mock.patch('waffle.models.logger')
@@ -839,3 +918,12 @@ class WaffleFlagEveryoneSettingTests(TestCase):
             is_staff=True,
         )
         self.assertFalse(flag.is_active_for_user(staff_user))
+
+    def test_is_active_for_user_respects_everyone_off_for_targeted_users(self):
+        """
+        Test flag.is_active_for_user returns False when everyone is set to False even if users or groups are targeted.
+        """
+        user = get_user_model().objects.create(username='foo')
+        flag = waffle.get_waffle_flag_model().objects.create(name='feature_flag_name', everyone=False)
+        flag.users.add(user)
+        self.assertFalse(flag.is_active_for_user(user))

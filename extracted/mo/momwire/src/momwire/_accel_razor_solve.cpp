@@ -869,9 +869,13 @@ py::dict razor_buried_stages(py::dict kw, int64_t chunk_elems, std::string below
 // Python fills its own cross terms under its own levers. The one lever the
 // table route reads is the column twin's momwire#1860 L1 (`factored_columns`,
 // the fill's own, handed in); no other feature reaches it.
+// `z_rows` (momwire#2323): a RESTRICTED fill -- per basis row its row of Z,
+// -1 for a row the fill does not keep -- into Z of (m, n_basis), any
+// strides; every kept row the square fill's, bit for bit
+// (`crossing_blocks_cheb`'s `KeptRows`).
 std::string razor_crossing_cheb(py::dict kw, double k, py::array Z, py::array_t<double> seg_p0,
                                 py::array_t<int64_t> wing_seg, bool factored_columns, int64_t chunk_elems,
-                                uintptr_t cancel_flag) {
+                                uintptr_t cancel_flag, py::object z_rows, bool replay) {
     mw::razor::FrontInputs in;
     try {
         in = front_inputs(kw);
@@ -898,9 +902,32 @@ std::string razor_crossing_cheb(py::dict kw, double k, py::array Z, py::array_t<
     if (!why.empty() && why != mw::razor::BURIED_FILL_PENDING) return why;
     if (f.buried != mw::razor::Buried::crossing && f.buried != mw::razor::Buried::detached) return "not-crossing";
     const ptrdiff_t n = f.n_basis;
-    if (!py::isinstance<py::array_t<cd>>(Z) || Z.ndim() != 2 || Z.shape(0) != n || Z.shape(1) != n ||
-        !(Z.flags() & py::array::f_style) || !Z.writeable())
+    std::vector<char> keep;
+    std::vector<int64_t> zrow;
+    mw::razor::KeptRows kr;
+    if (!z_rows.is_none()) {
+        const py::array_t<int64_t> zr = py::cast<py::array_t<int64_t>>(z_rows);
+        if (!py::isinstance<py::array_t<cd>>(Z) || Z.ndim() != 2 || Z.shape(1) != n || !Z.writeable() ||
+            zr.ndim() != 1 || zr.shape(0) != n)
+            return "matrix";
+        const int64_t m = Z.shape(0);
+        const int64_t s0 = Z.strides(0), s1 = Z.strides(1), sz = static_cast<int64_t>(sizeof(cd));
+        if (s0 <= 0 || s1 <= 0 || s0 % sz || s1 % sz) return "matrix";
+        zrow.assign(zr.data(), zr.data() + n);
+        keep.assign(static_cast<size_t>(n), 0);
+        for (ptrdiff_t r = 0; r < n; r++) {
+            if (zrow[static_cast<size_t>(r)] < -1 || zrow[static_cast<size_t>(r)] >= m) return "matrix";
+            keep[static_cast<size_t>(r)] = zrow[static_cast<size_t>(r)] >= 0;
+        }
+        kr.keep = &keep;
+        kr.zrow = zrow.data();
+        kr.ds0 = s0 / sz;
+        kr.ds1 = s1 / sz;
+        kr.replay = replay;
+    } else if (!py::isinstance<py::array_t<cd>>(Z) || Z.ndim() != 2 || Z.shape(0) != n || Z.shape(1) != n ||
+               !(Z.flags() & py::array::f_style) || !Z.writeable()) {
         return "matrix";
+    }
     const auto p0 = seg_p0.unchecked<2>();
     const auto ws = wing_seg.unchecked<2>();
     if (p0.shape(0) != f.n_seg || p0.shape(1) != 3 || ws.shape(0) != n || ws.shape(1) != 2) return "other-geometry";
@@ -918,7 +945,7 @@ std::string razor_crossing_cheb(py::dict kw, double k, py::array Z, py::array_t<
         lever.factored_columns = factored_columns;
         const ni_eval::ActiveFeatures scope(lever);
         try {
-            served = mw::razor::crossing_terms_cheb(f, k, z, cancel_flag, &small);
+            served = mw::razor::crossing_terms_cheb(f, k, z, cancel_flag, &small, zrow.empty() ? nullptr : &kr);
         } catch (const ni_core::Aborted &) {
             aborted = true;  // the column twin's abort, or the table loops'
         }
@@ -945,21 +972,45 @@ std::string razor_crossing_cheb(py::dict kw, double k, py::array Z, py::array_t<
 // products and the far blocks' ACA call them where numpy does. `cross_keyed` is `CrossingContext.cross_keyed` (`pair_reuse`'s
 // keyed cross family); `factored_columns` the fill's momwire#1860 L1. No
 // other lever reaches the table route.
+// `z_rows` (momwire#2320): a RESTRICTED fill -- per basis row its row of Z,
+// -1 for a row the fill does not keep -- into Z of (m, n_basis), any
+// strides; every kept row the square serve's, bit for bit. "keyed" for a
+// restricted fill under `cross_keyed`, which the table route does not take:
+// a class map's representatives depend on what is asked.
 std::string bspline_crossing_cheb(py::array Z, darr seg_l, darr seg_r, darr h_per_seg, darr tangents,
                                   iarr seg_offsets, iarr supp_seg, darr polys, int degree, py::tuple medium,
                                   double ground_z, double omega, double mu, double eps, iarr a_idx, iarr b_idx,
                                   double a_wire, double a_above, double a_below, std::vector<double> wire_radius,
                                   std::vector<uintptr_t> blas, bool cross_keyed, bool factored_columns,
-                                  uintptr_t cancel_flag) {
+                                  uintptr_t cancel_flag, py::object z_rows) {
     if (degree < 1 || supp_seg.ndim() != 2 || supp_seg.shape(1) != degree + 1 || polys.ndim() != 3 ||
         polys.shape(0) != supp_seg.shape(0) || polys.shape(1) != degree + 1 || polys.shape(2) != degree + 1)
         return "basis";
     const int64_t n = supp_seg.shape(0);
-    if (!py::isinstance<py::array_t<cd>>(Z) || Z.ndim() != 2 || Z.shape(0) != n || Z.shape(1) != n ||
-        !Z.writeable())
-        return "matrix";
+    std::vector<char> keep;
+    std::vector<int64_t> zrow;
     int64_t ds0, ds1;
-    if (Z.flags() & py::array::c_style) {
+    if (!z_rows.is_none()) {
+        if (cross_keyed) return "keyed";
+        const iarr zr = py::cast<iarr>(z_rows);
+        if (!py::isinstance<py::array_t<cd>>(Z) || Z.ndim() != 2 || Z.shape(1) != n || !Z.writeable() ||
+            zr.ndim() != 1 || zr.shape(0) != n)
+            return "matrix";
+        const int64_t m = Z.shape(0);
+        const int64_t s0 = Z.strides(0), s1 = Z.strides(1), sz = static_cast<int64_t>(sizeof(cd));
+        if (s0 <= 0 || s1 <= 0 || s0 % sz || s1 % sz) return "matrix";
+        ds0 = s0 / sz;
+        ds1 = s1 / sz;
+        zrow.assign(zr.data(), zr.data() + n);
+        keep.assign(static_cast<size_t>(n), 0);
+        for (int64_t r = 0; r < n; r++) {
+            if (zrow[static_cast<size_t>(r)] < -1 || zrow[static_cast<size_t>(r)] >= m) return "matrix";
+            keep[static_cast<size_t>(r)] = zrow[static_cast<size_t>(r)] >= 0;
+        }
+    } else if (!py::isinstance<py::array_t<cd>>(Z) || Z.ndim() != 2 || Z.shape(0) != n || Z.shape(1) != n ||
+               !Z.writeable()) {
+        return "matrix";
+    } else if (Z.flags() & py::array::c_style) {
         ds0 = n;
         ds1 = 1;
     } else if (Z.flags() & py::array::f_style) {
@@ -1025,7 +1076,8 @@ std::string bspline_crossing_cheb(py::array Z, darr seg_l, darr seg_r, darr h_pe
             served = mw::bspline::crossing_serve_cheb(z, ds0, ds1, g, b, a_wire, bm, ground_z, omega, mu, eps, ai, bi,
                                                       np, nullptr, a_above, a_below,
                                                       wire_radius.empty() ? nullptr : &wire_radius, cancel_flag,
-                                                      &small);
+                                                      &small, zrow.empty() ? nullptr : &keep,
+                                                      zrow.empty() ? nullptr : zrow.data());
         } catch (const ni_core::Aborted &) {
             aborted = true;  // the table's twin calls saw the cancel flag
         } catch (const mw::bspline::FrontNotPorted &e) {
@@ -1038,6 +1090,41 @@ std::string bspline_crossing_cheb(py::array Z, darr seg_l, darr seg_r, darr h_pe
     if (!not_ported.empty()) return "not-ported";
     if (small) return "small";
     return served ? "" : "declined";
+}
+
+// Whether bs2's crossing serve over these above / below segments is inside
+// `crossing_cheb`'s size scope: the serve's own measure (`cheb_size`) and
+// bound (`ni_eval::crossing_cheb_scope_holds`), asked before any fill and
+// counted nowhere. The sector routes read it at construction (momwire#2316).
+bool bspline_crossing_cheb_in_scope(darr seg_l, darr seg_r, darr h_per_seg, iarr a_idx, iarr b_idx, double ground_z,
+                                    double a_wire) {
+    const int64_t n_seg = h_per_seg.size();
+    if (seg_l.size() != 3 * n_seg || seg_r.size() != 3 * n_seg) throw py::value_error("geometry: (n, 3) endpoints");
+    mw::bspline::Geometry g;
+    g.n_segs_total = n_seg;
+    g.seg_l.assign(seg_l.data(), seg_l.data() + seg_l.size());
+    g.seg_r.assign(seg_r.data(), seg_r.data() + seg_r.size());
+    g.h_per_seg.assign(h_per_seg.data(), h_per_seg.data() + h_per_seg.size());
+    const std::vector<int64_t> ai(a_idx.data(), a_idx.data() + a_idx.size()),
+        bi(b_idx.data(), b_idx.data() + b_idx.size());
+    for (const auto *v : {&ai, &bi})
+        for (int64_t s : *v)
+            if (s < 0 || s >= n_seg) throw py::value_error("geometry: a segment index out of range");
+    return ni_eval::crossing_cheb_scope_holds(mw::bspline::cheb_size(g, ai, bi, ground_z, a_wire));
+}
+
+// Whether razor's crossing serve over these segments is inside
+// `crossing_cheb`'s size scope (`mw::razor::crossing_cheb_scope_of`), asked
+// before any fill and counted nowhere: the sector routes' cost rule reads it
+// at construction (momwire#2323).
+bool razor_crossing_cheb_in_scope(darr z_lo, darr z_hi, darr seg_h, darr radius, iarr below, double ground_z) {
+    const int64_t n = seg_h.size();
+    if (z_lo.size() != n || z_hi.size() != n || radius.size() != n || below.size() != n)
+        throw py::value_error("geometry: one value per segment");
+    std::vector<char> b(static_cast<size_t>(n));
+    for (int64_t g = 0; g < n; g++) b[static_cast<size_t>(g)] = below.data()[g] != 0;
+    return mw::razor::crossing_cheb_scope_of(z_lo.data(), z_hi.data(), seg_h.data(), radius.data(), b.data(), n,
+                                             ground_z);
 }
 
 py::dict crossing_cheb_counts(bool reset) {
@@ -2295,9 +2382,13 @@ void register_razor_solve(py::module_ &m) {
     m.attr("crossing_cheb_bs2") = true;
     m.def("razor_crossing_cheb", &razor_crossing_cheb, py::arg("kwargs"), py::arg("k"), py::arg("Z"),
           py::arg("seg_p0"), py::arg("wing_seg"), py::arg("factored_columns"),
-          py::arg("chunk_elems") = 2000000, py::arg("cancel_flag") = 0,
+          py::arg("chunk_elems") = 2000000, py::arg("cancel_flag") = 0, py::arg("z_rows") = py::none(),
+          py::arg("replay") = true,
           "The opt-in crossing_cheb: the cross blocks and node charges from the C++ table route, "
-          "added into Z in place; '' when added, else why not.");
+          "added into Z in place; '' when added, else why not. z_rows: a restricted fill's row map "
+          "(basis row -> its row of Z, -1 off the kept rows), Z then (m, n_basis) of any strides.");
+    m.attr("razor_crossing_cheb_rows_2323") = true;
+    m.attr("razor_crossing_cheb_rows_noreplay") = true;
     m.def("crossing_cheb_counts", &crossing_cheb_counts, py::arg("reset") = false,
           "TEST HOOK (crossing_cheb): what the crossing tables did, per process.");
     m.def("bspline_crossing_cheb", &bspline_crossing_cheb, py::arg("Z"), py::arg("seg_l"), py::arg("seg_r"),
@@ -2306,11 +2397,24 @@ void register_razor_solve(py::module_ &m) {
           py::arg("a_idx"), py::arg("b_idx"), py::arg("a_wire"), py::arg("a_above") = 0.0, py::arg("a_below") = 0.0,
           py::arg("wire_radius") = std::vector<double>(), py::arg("blas") = std::vector<uintptr_t>(),
           py::arg("cross_keyed") = false, py::arg("factored_columns") = false, py::arg("cancel_flag") = 0,
+          py::arg("z_rows") = py::none(),
           "The opt-in crossing_cheb on bs2: the whole crossing serve by the C++ table route, folded into Z in "
-          "place; '' when served, else why not.");
+          "place; '' when served, else why not. z_rows: a restricted fill's row map (basis row -> its row of Z, "
+          "-1 off the kept rows).");
+    m.def("bspline_crossing_cheb_in_scope", &bspline_crossing_cheb_in_scope, py::arg("seg_l"), py::arg("seg_r"),
+          py::arg("h_per_seg"), py::arg("a_idx"), py::arg("b_idx"), py::arg("ground_z"), py::arg("a_wire"),
+          "Whether bs2's crossing serve over these segments is inside crossing_cheb's size scope; counted "
+          "nowhere (momwire#2316).");
+    m.def("razor_crossing_cheb_in_scope", &razor_crossing_cheb_in_scope, py::arg("z_lo"), py::arg("z_hi"),
+          py::arg("seg_h"), py::arg("radius"), py::arg("below"), py::arg("ground_z"),
+          "Whether razor's crossing serve over these segments is inside crossing_cheb's size scope; counted "
+          "nowhere (momwire#2323).");
     m.def("crossing_cheb_set_max_built", &ni_eval::crossing_cheb_set_max_built, py::arg("boxes"),
           "TEST HOOK (crossing_cheb): the boxes a table may build before its fill declines it (0: the "
           "shipped limit); returns the previous setting.");
+    m.def("crossing_cheb_set_preload", &ni_eval::crossing_cheb_set_preload, py::arg("on"),
+          "TEST HOOK (crossing_cheb, momwire#2320): False makes a restricted fill's table build only what "
+          "its own asks need, in its own calls; returns the previous setting.");
     m.def("crossing_cheb_set_check", &ni_eval::crossing_cheb_set_check, py::arg("per_box"),
           "TEST HOOK (crossing_cheb): check every later table's boxes against the column twin at "
           "per_box points each (0: off); returns the previous setting.");

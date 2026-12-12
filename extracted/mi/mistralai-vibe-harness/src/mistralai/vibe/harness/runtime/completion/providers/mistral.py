@@ -8,7 +8,6 @@ import inspect
 import json
 import math
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
-from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, Self
@@ -591,26 +590,17 @@ class _ThinkingBlockStream:
         )
 
 
-@asynccontextmanager
-async def _managed_event_stream(stream: Any) -> AsyncIterator[Any]:
-    try:
-        yield stream
-    finally:
-        close_stream = getattr(stream, "close", None)
-        if callable(close_stream):
-            closed = close_stream()
-            if inspect.isawaitable(closed):
-                await closed
-        elif (aexit := getattr(stream, "__aexit__", None)) is not None and callable(aexit):
-            closed = aexit(None, None, None)
-            if inspect.isawaitable(closed):
-                await closed
-        elif (response := getattr(stream, "response", None)) is not None:
-            aclose = getattr(response, "aclose", None)
-            if callable(aclose):
-                closed = aclose()
-                if inspect.isawaitable(closed):
-                    await closed
+async def _close_event_stream(stream: Any) -> None:
+    if callable(close_stream := getattr(stream, "close", None)):
+        closed = close_stream()
+    elif callable(aexit := getattr(stream, "__aexit__", None)):
+        closed = aexit(None, None, None)
+    elif callable(aclose := getattr(getattr(stream, "response", None), "aclose", None)):
+        closed = aclose()
+    else:
+        return
+    if inspect.isawaitable(closed):
+        await closed
 
 
 async def _stream_events(stream: AsyncIterator[Any]) -> AsyncIterator[Any]:
@@ -997,10 +987,13 @@ class MistralCompletionProvider(DescribedCompletionProvider):
         content_chunk_count = 0
         thinking_chunk_count = 0
         tool_chunk_count = 0
+        saw_finish_reason = False
+        active_error: BaseException | None = None
         thinking = _ThinkingBlockStream(self.model)
+        close_record = utils.record_response_close_error(getattr(stream, "response", None))
 
-        async with _managed_event_stream(stream) as managed_stream:
-            async for event in _stream_events(managed_stream):
+        try:
+            async for event in _stream_events(stream):
                 chunk_data = event.data
                 if identity := response_identity_chunk(
                     getattr(chunk_data, "id", None), getattr(chunk_data, "model", None)
@@ -1065,16 +1058,18 @@ class MistralCompletionProvider(DescribedCompletionProvider):
                             )
                         )
 
+                finish_reason = (
+                    None
+                    if (raw_finish := getattr(choice, "finish_reason", None)) is None
+                    else map_finish_reason(WireFormat.MISTRAL, raw_finish)
+                )
+                saw_finish_reason = saw_finish_reason or finish_reason is not None
                 for provider_event in thinking.feed(
                     [
                         *ordered_subchunk_deltas,
                         ProviderCompletionChunk(
                             tool_call_deltas=tool_call_deltas,
-                            finish_reason=(
-                                None
-                                if (raw_finish := getattr(choice, "finish_reason", None)) is None
-                                else map_finish_reason(WireFormat.MISTRAL, raw_finish)
-                            ),
+                            finish_reason=finish_reason,
                             usage=usage,
                         ),
                     ]
@@ -1082,6 +1077,16 @@ class MistralCompletionProvider(DescribedCompletionProvider):
                     yield provider_event
             if held := thinking.finish():
                 yield ProviderEvent(*held)
+        except BaseException as error:
+            active_error = error
+            raise
+        finally:
+            await utils.close_response_after_stream(
+                partial(_close_event_stream, stream),
+                recorded=close_record,
+                completed=saw_finish_reason and active_error is None,
+                active_error=active_error,
+            )
 
         logger.debug(
             "mistral_stream_end",

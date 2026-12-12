@@ -7118,14 +7118,10 @@ def _duplicate_audit_cfg(request: Request) -> dict:
 
 
 async def _compute_duplicate_audit(request: Request):
-    from agntspace.finance.duplicate_audit import (
-        find_duplicate_groups,
-        load_verified_transactions,
-    )
+    from agntspace.finance.duplicate_audit import run_duplicate_audit
 
     ledger = _ledger(request)
-    txns = await load_verified_transactions(ledger)
-    result = find_duplicate_groups(txns, _duplicate_audit_cfg(request))
+    result = await run_duplicate_audit(ledger, _duplicate_audit_cfg(request))
     suppressions = await ledger.list_duplicate_suppressions()
     return result, suppressions
 
@@ -7145,6 +7141,9 @@ def _serialize_group(g, suppressed_keys: set[str]) -> dict:
         "items_identical": g.items_identical,
         "suggested_keep": g.suggested_keep,
         "suppressed": g.group_id in suppressed_keys,
+        # What the images show, compared across members: same | different |
+        # partly_same | partly_different | "" (not compared yet).
+        "images": g.images,
         "members": [
             {
                 "txn_id": m.txn_id,
@@ -7157,6 +7156,12 @@ def _serialize_group(g, suppressed_keys: set[str]) -> dict:
                 "item_count": m.item_count,
                 "attachment_url": _attachment_url(m),
                 "attachment_kind": _attachment_kind(m),
+                # Evidence from the import's source (when it declared it).
+                "entered_at": m.entered_at,
+                "source_record": m.source_record,
+                # Evidence from the optical read (when the image was read).
+                "identity": dict(m.identity),
+                "identity_read_at": m.identity_read_at,
             }
             for m in g.members
         ],
@@ -7251,6 +7256,51 @@ async def resolve_duplicate_group(
             },
         )
     return {"ok": True, "group_id": group_id, "kept": body.keep_txn_id, "archived": archived}
+
+
+class DuplicateReadImagesBody(BaseModel):
+    # True re-reads images already read (the owner doubts a read);
+    # false reads only the members not read yet.
+    force: bool = False
+
+
+@router.post("/duplicates/{group_id}/read-images")
+async def read_duplicate_group_images(
+    request: Request, group_id: str, body: DuplicateReadImagesBody | None = None
+) -> dict:
+    """Queue an optical read of every document in the group (finance/
+    receipt_identity.py). Each read is one vision call through the work
+    queue, so a failed call is retried, never lost (Rule 10). The verdict
+    changes on the next audit once the reads are stored."""
+    result, _ = await _compute_duplicate_audit(request)
+    group = _find_group(result, group_id)
+    if group is None:
+        raise HTTPException(status_code=404, detail=f"Duplicate group not found: {group_id}")
+    docs = [m for m in group.members if m.source_kind == "doc"]
+    if not docs:
+        raise HTTPException(
+            status_code=409,
+            detail="This group has no receipt images to compare: its rows were imported, "
+            "not photographed.",
+        )
+    force = bool(body.force) if body else False
+    targets = [m.txn_id for m in docs if force or not m.identity_read_at]
+    work_queue = getattr(request.app.state, "work_queue", None)
+    if work_queue is None:
+        raise HTTPException(status_code=503, detail="The work queue is not running.")
+    queued: list[str] = []
+    for txn_id in targets:
+        job_id = await work_queue.enqueue(
+            "finance_identity_read", {"txn_id": txn_id, "force": force},
+        )
+        if job_id is not None:
+            queued.append(txn_id)
+    return {
+        "ok": True,
+        "group_id": group_id,
+        "queued": queued,
+        "already_read": [m.txn_id for m in docs if m.txn_id not in targets],
+    }
 
 
 @router.post("/duplicates/{group_id}/suppress")

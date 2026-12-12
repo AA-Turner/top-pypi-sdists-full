@@ -34,7 +34,7 @@ class Rot90(Operation):
         self.axes = axes
 
     def call(self, array):
-        return backend.ops.numpy.rot90(array, k=self.k, axes=self.axes)
+        return _rot90(array, k=self.k, axes=self.axes)
 
     def compute_output_spec(self, array):
         array_shape = list(array.shape)
@@ -96,7 +96,40 @@ def rot90(array, k=1, axes=(0, 1)):
     """
     if any_symbolic_tensors((array,)):
         return Rot90(k=k, axes=axes).symbolic_call(array)
-    return backend.ops.numpy.rot90(array, k=k, axes=axes)
+    return _rot90(array, k=k, axes=axes)
+
+
+def _rot90(array, k=1, axes=(0, 1)):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "rot90"
+    ):
+        return backend.ops.numpy.rot90(array, k=k, axes=axes)
+    array = backend.ops.convert_to_tensor(array)
+    ndim = len(array.shape)
+    if ndim < 2:
+        raise ValueError(
+            "Input array must have at least 2 dimensions. "
+            f"Received: array.ndim={ndim}"
+        )
+    if len(axes) != 2:
+        raise ValueError(
+            f"Invalid axes: {axes}. Axes must be a tuple of "
+            "two different dimensions."
+        )
+    axis1 = canonicalize_axis(axes[0], ndim)
+    axis2 = canonicalize_axis(axes[1], ndim)
+    if axis1 == axis2:
+        raise ValueError(
+            f"Invalid axes: {axes}. Axes must be a tuple of "
+            "two different dimensions."
+        )
+    k = k % 4
+    if k == 0:
+        return array
+    if k == 2:
+        return backend.ops.numpy.flip(array, axis=(axis1, axis2))
+    array = backend.ops.numpy.flip(array, axis=axis2 if k == 1 else axis1)
+    return backend.ops.numpy.swapaxes(array, axis1, axis2)
 
 
 def shape_equal(shape1, shape2, axis=None, allow_none=True):
@@ -7516,11 +7549,7 @@ class Ptp(Operation):
         self.keepdims = keepdims
 
     def call(self, x):
-        return backend.ops.numpy.ptp(
-            x,
-            axis=self.axis,
-            keepdims=self.keepdims,
-        )
+        return _ptp(x, axis=self.axis, keepdims=self.keepdims)
 
     def compute_output_spec(self, x):
         dtype = canonicalize_dtype(x.dtype)
@@ -7574,7 +7603,19 @@ def ptp(x, axis=None, keepdims=False):
     """
     if any_symbolic_tensors((x,)):
         return Ptp(axis=axis, keepdims=keepdims).symbolic_call(x)
-    return backend.ops.numpy.ptp(x, axis=axis, keepdims=keepdims)
+    return _ptp(x, axis=axis, keepdims=keepdims)
+
+
+def _ptp(x, axis=None, keepdims=False):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "ptp"
+    ):
+        return backend.ops.numpy.ptp(x, axis=axis, keepdims=keepdims)
+    x = backend.ops.convert_to_tensor(x)
+    return backend.ops.numpy.subtract(
+        backend.ops.numpy.max(x, axis=axis, keepdims=keepdims),
+        backend.ops.numpy.min(x, axis=axis, keepdims=keepdims),
+    )
 
 
 class Quantile(Operation):
@@ -7955,11 +7996,7 @@ class SearchSorted(Operation):
         self.side = side
 
     def call(self, sorted_sequence, values):
-        sorted_sequence = backend.ops.convert_to_tensor(sorted_sequence)
-        values = backend.ops.convert_to_tensor(values)
-        return backend.ops.numpy.searchsorted(
-            sorted_sequence, values, side=self.side
-        )
+        return _searchsorted(sorted_sequence, values, side=self.side)
 
     def compute_output_spec(self, sorted_sequence, values):
         if len(sorted_sequence.shape) != 1:
@@ -7994,10 +8031,67 @@ def searchsorted(sorted_sequence, values, side="left"):
     """
     if any_symbolic_tensors((sorted_sequence, values)):
         return SearchSorted(side=side).symbolic_call(sorted_sequence, values)
+    return _searchsorted(sorted_sequence, values, side=side)
 
+
+def _searchsorted(sorted_sequence, values, side="left"):
     sorted_sequence = backend.ops.convert_to_tensor(sorted_sequence)
     values = backend.ops.convert_to_tensor(values)
-    return backend.ops.numpy.searchsorted(sorted_sequence, values, side=side)
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "searchsorted"
+    ):
+        return backend.ops.numpy.searchsorted(
+            sorted_sequence, values, side=side
+        )
+    if side not in ("left", "right"):
+        raise ValueError(
+            f"`side` must be either `left` or `right`. Received: side={side}"
+        )
+    if len(sorted_sequence.shape) != 1:
+        raise ValueError(
+            "`searchsorted` only supports 1-D sorted sequences. "
+            "You can use `keras.ops.vectorized_map` "
+            "to extend it to N-D sequences. Received: "
+            f"sorted_sequence.shape={sorted_sequence.shape}"
+        )
+    sequence_len = sorted_sequence.shape[0]
+    out_type = (
+        "int32"
+        if sequence_len is not None and sequence_len <= np.iinfo(np.int32).max
+        else "int64"
+    )
+    if sequence_len == 0:
+        return backend.ops.numpy.zeros_like(values, dtype=out_type)
+    if sequence_len is None:
+        sequence_len = backend.ops.shape(sorted_sequence)[0]
+        num_steps = backend.ops.numpy.where(
+            backend.ops.numpy.greater(sequence_len, 0), 31, 0
+        )
+    else:
+        num_steps = sequence_len.bit_length()
+    low = backend.ops.numpy.zeros_like(values, dtype=out_type)
+    high = backend.ops.numpy.full_like(values, sequence_len, dtype=out_type)
+
+    def body(_, state):
+        low, high = state
+        mid = backend.ops.numpy.add(
+            low,
+            backend.ops.numpy.floor_divide(
+                backend.ops.numpy.subtract(high, low), 2
+            ),
+        )
+        mid_value = backend.ops.numpy.take(sorted_sequence, mid)
+        if side == "left":
+            go_left = backend.ops.numpy.less_equal(values, mid_value)
+        else:
+            go_left = backend.ops.numpy.less(values, mid_value)
+        return (
+            backend.ops.numpy.where(go_left, low, mid),
+            backend.ops.numpy.where(go_left, mid, high),
+        )
+
+    _, high = backend.ops.fori_loop(0, num_steps, body, (low, high))
+    return high
 
 
 class Sign(ElementwiseUnaryOperation):
@@ -10324,7 +10418,7 @@ def _histogram(x, bins=10, range=None):
     bin_edges = backend.ops.numpy.linspace(
         min_val, max_val, bins + 1, dtype=dtype
     )
-    bin_indices = backend.ops.numpy.searchsorted(bin_edges, x, side="right")
+    bin_indices = _searchsorted(bin_edges, x, side="right")
     bin_indices = backend.ops.numpy.where(
         backend.ops.numpy.equal(x, bin_edges[-1]), bins, bin_indices
     )

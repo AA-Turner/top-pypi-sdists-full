@@ -950,8 +950,10 @@ class SpecialistMissionWorkflow:
                 trace_id=request.trace_id,
                 template_id=request.template_id,
                 agent_name=request.agent_name,
-                mission_id=request.mission_request_id,
-                mission_request_id=request.mission_request_id,
+                # A mission proposed straight to the agent has no mission_request_id (Sutram sets one): without
+                # this fallback MissionManifest refused None and the workflow task retried forever (12 Dec)
+                mission_id=request.mission_request_id or request.session_id,
+                mission_request_id=request.mission_request_id or request.session_id,
                 final_report=report_data,
                 mission_status=final_status,
                 callback_url=request.callback_url,

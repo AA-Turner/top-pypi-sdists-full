@@ -26,13 +26,15 @@ PAGE = {"limit": LIMIT, "nextToken": STRING}
 from .content_item_lifecycle import CONTENT_ITEM_STAGES, RETIRED_STAGE  # noqa: E402
 
 STAGE = {"type": "string", "enum": [*CONTENT_ITEM_STAGES, RETIRED_STAGE]}
-STORY_DISCOVERY = {"stage": STAGE, "status": STRING, "type": {"type": "string", "enum": ["article", "post"]}, "section": STRING, "minStars": STARS,
+# The Story types a site offers are its own (``storyTypes`` in its projection.json), so the rule names no list; the handler checks the name (``story_types.checked_type_argument``).
+STORY_TYPE = {"type": "string", "minLength": 1}
+STORY_DISCOVERY = {"stage": STAGE, "status": STRING, "type": STORY_TYPE, "section": STRING, "minStars": STARS,
                    "since": STRING, "includeArchived": {"type": "boolean"}, "language": STRING,
                    "sort": {"type": "string", "enum": ["quality", "recent", "stars"]}, **PAGE}
 REFERENCE_DISCOVERY = {"status": {"type": "string", "enum": ["pending", "accepted", "rejected"]}, "section": STRING, "minStars": STARS,
                        "minPrediction": {"type": "number", "minimum": 0, "maximum": 1}, "since": STRING,
                        "sort": {"type": "string", "enum": ["quality", "recent", "stars", "prediction"]}, **PAGE}
-STORY_LIST = {"stage": STAGE, "status": STRING, "type": {"type": "string", "enum": ["article", "post"]}, "since": STRING, **PAGE}
+STORY_LIST = {"stage": STAGE, "status": STRING, "type": STORY_TYPE, "since": STRING, "includeTranslations": {"type": "boolean"}, **PAGE}
 REFERENCE_LIST = {"status": {"type": "string", "enum": ["pending", "accepted", "rejected"]}, "since": STRING, "sort": {"type": "string", "enum": ["recent", "prediction"]}, **PAGE}
 # --- end ranked discovery ---
 
@@ -98,14 +100,24 @@ from .hints.receipts import FLAG_RULE as GUIDANCE   # noqa: E402 - a picture wri
 _STORY_NEW = {"writes": "writes", "signed_in_only": True}   # every new stories command: a write, reached only through the grammar
 # --- end stories group ---
 
+_TOPIC_SCOPE = {"run": STRING, "section": STRING, "period": {"type": "string", "enum": ["week", "month", "quarter", "year"]}, "fromDay": STRING, "toDay": STRING,
+                "sample": {"type": "integer", "minimum": 1}, "seed": STRING}
 REGISTRY: tuple[RegisteredCommand, ...] = (
     _command("references", "search", STAFF, "reference_search", {"query": STRING}, REFERENCE_DISCOVERY),
     _command("references", "show", STAFF, "reference_get", LINEAGE),
     _command("knowledge", "concepts-search", STAFF, "knowledge_concept_search", {}, {"query": STRING, "list": {"type": "boolean"}, **PAGE}),
     _command("knowledge", "concepts-show", STAFF, "knowledge_concept_show", {"id": STRING}),
+    _command("ideas", "leads-list", STAFF, "ideas_leads_list", {}, PAGE),
+    _command("ideas", "leads-show", STAFF, "ideas_leads_show", {"id": STRING}),
+    _command("topics", "model", STAFF, "topics_model", {}, {"section": STRING, "period": {"type": "string", "enum": ["week", "month", "quarter", "year"]}, "fromDay": STRING, "toDay": STRING,
+                                                            "sample": {"type": "integer", "minimum": 1}, "seed": STRING, "dryRun": {"type": "boolean"}}),
+    _command("topics", "list", STAFF, "topics_list", {}, {**_TOPIC_SCOPE, "uncovered": {"type": "boolean"}}),
+    _command("topics", "show", STAFF, "topics_show", {"id": STRING}, _TOPIC_SCOPE),
+    _command("topics", "members", STAFF, "topics_members", {"id": STRING}, {**_TOPIC_SCOPE, **PAGE}),
     _command("stories", "search", STAFF, "story_search", {"query": STRING}, STORY_DISCOVERY),
     _command("stories", "show", STAFF, "story_get", LINEAGE, {"version": {"type": "integer", "minimum": 1}, "bucket": {"type": "string", "enum": ["day", "week", "none"]}}),
     _command("stories", "versions-list", STAFF, "story_versions_list", LINEAGE),
+    _command("stories", "preview-show", STAFF, "story_preview_show", LINEAGE, {"version": {"type": "integer", "minimum": 1}, "full": {"type": "boolean"}}),
     _command("stories", "evidence-list", STAFF, "story_evidence_list", LINEAGE, PAGE),
     _command("stories", "procedure-show", STAFF, "story_procedure_show", LINEAGE, {"verbose": {"type": "boolean"}}),
     # PPY-50ce3b: the Story is optional here and required of anyone who is not an operator (the handler says so); queue, status, type and section narrow one Story's list.
@@ -136,7 +148,7 @@ REGISTRY: tuple[RegisteredCommand, ...] = (
     _command("stories", "create", STAFF, "story_create", {"title": STRING}, {"type": STRING, "section": STRING, "stage": STAGE3, "summary": STRING, "reference": STRING, "withAssignment": {"type": "boolean"}}, **_STORY_NEW),
     _command("stories", "update", STAFF, "story_update", REVISION,
              {"title": STRING, "subtitle": STRING, "blurb": STRING, "slug": SLUG, "section": STRING, "type": STRING, "reason": REASON}, **_STORY_NEW),
-    _command("stories", "save-revision-from-files", STAFF, "story_save_revision_from_files", {**VERSION, "body": STRING, "reason": STRING}, {"images": STRING, "frontMatter": {"type": "string"}, "advance": {"type": "boolean"}, "stage": STRING, "guidance": GUIDANCE}, **_STORY_NEW),
+    _command("stories", "save-revision-from-files", STAFF, "story_save_revision_from_files", {**VERSION, "body": STRING, "reason": STRING}, {"images": STRING, "frontMatter": {"type": "string"}, "advance": {"type": "boolean"}, "stage": STRING, "dryRun": {"type": "boolean"}, "guidance": GUIDANCE}, **_STORY_NEW),
     _command("stories", "set-stage", STAFF, "story_move_stage", {**REVISION, "stage": STRING}, {"reason": REASON}, **_STORY_NEW),
     _command("stories", "steps-complete", STAFF, "story_complete_step", {**LINEAGE, "step": STRING},
              {"state": STEP_STATE, "reason": STRING, "note": STRING, "evidence": STRING, "onInstructionOf": STRING, "quote": STRING}, **_STORY_NEW),
@@ -145,6 +157,9 @@ REGISTRY: tuple[RegisteredCommand, ...] = (
              **{**_STORY_NEW, "writes": "reads"}),
     _command("stories", "references-link", STAFF, "story_link_reference", {**LINEAGE, "reference": STRING, "role": ROLE},
              {"note": STRING, "citationKey": STRING}, **_STORY_NEW),
+    _command("stories", "citations-worklist", STAFF, "story_citation_worklist", LINEAGE, {"version": {"type": "integer", "minimum": 1}},
+             **{**_STORY_NEW, "writes": "reads"}),
+    _command("stories", "citations-record", STAFF, "story_record_citation_check", {**LINEAGE, "body": STRING}, {"version": {"type": "integer", "minimum": 1}}, **_STORY_NEW),
     _command("stories", "references-unlink", STAFF, "story_unlink_reference", {**LINEAGE, "reference": STRING}, **_STORY_NEW),
     _command("stories", "concepts-link", STAFF, "story_link_concept", {**LINEAGE, "concept": STRING}, {"note": STRING}, **_STORY_NEW),
     _command("stories", "concepts-unlink", STAFF, "story_unlink_concept", {**LINEAGE, "concept": STRING}, **_STORY_NEW),
@@ -230,8 +245,9 @@ from .command_sets import guidelines as _cs_guidelines  # noqa: E402
 from .command_sets import system as _cs_system  # noqa: E402
 
 from .command_sets import skills as _cs_skills  # noqa: E402
+from .command_sets import files as _cs_files  # noqa: E402
 
-REGISTRY = REGISTRY + _cs_images.COMMANDS + _cs_figures.COMMANDS + _cs_guidelines.COMMANDS + _cs_system.COMMANDS + _cs_skills.COMMANDS
+REGISTRY = REGISTRY + _cs_images.COMMANDS + _cs_figures.COMMANDS + _cs_guidelines.COMMANDS + _cs_system.COMMANDS + _cs_skills.COMMANDS + _cs_files.COMMANDS
 # --- end images, figures, guidelines and system command sets ---
 # --- remaining editorial groups (PPY-e509d3): the two rating commands that run rows of the operation table ---
 from .registry_automation import operation_command  # noqa: E402
@@ -327,6 +343,9 @@ class Verb:
     # site makes its own client when it needs one, so the old offline commands keep working with no site selected.
     local: bool = False
     # --- end PPY-9ee137 ---
+    # True: picture work, which runs on a person's sign-in and never on the AWS lane (PPY-7ddedb). The site's image door admits the editors group through a
+    # user-pool token and names the client the person signed in through; AWS credentials carry neither, so ``papyrus --auth iam`` is refused before anything runs.
+    sign_in_only: bool = False
     # --- operator and session groups (PPY-6326a5) ---
     # True: the verb runs before the checkout root guard and before any --site check (login, logout, whoami, doctor and links always did).
     before_site_checks: bool = False
@@ -408,8 +427,10 @@ from .grammar import (  # noqa: E402
 )
 from .grammar import images as _images, figures as _figures, guidelines as _guidelines  # noqa: E402
 from .grammar import skills as _skills  # noqa: E402
+from .grammar import files as _files  # noqa: E402
 # --- remaining editorial groups (PPY-e509d3) ---
 from .grammar import ideas as _ideas  # noqa: E402
+from .grammar import topics as _topics  # noqa: E402
 from .grammar import editions as _editions  # noqa: E402
 from .grammar import videos as _videos  # noqa: E402
 from .grammar import readers as _readers  # noqa: E402
@@ -432,12 +453,14 @@ _GROUP_MODULES = (
     _figures,
     _guidelines,
     _skills,
+    _files,
     _sites,
     _session,
     _system,
     _search_verbs,   # verbs only (no GROUP): stories list/search, references list/search (PPY-388a28)
     _stories_extra,  # verbs only (no GROUP): stories rating suggest, confirm-rating, raise-rating-review, backfill-reference-links (PPY-e509d3)
     _ideas,
+    _topics,
     _editions,
     _videos,
     _readers,

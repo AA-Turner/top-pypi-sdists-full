@@ -130,7 +130,7 @@ def test_approve_and_reject_send_accept_and_reject_to_the_decide_handler():
 
 def test_a_command_not_in_available_commands_is_unavailable():
     staff = Recorder()
-    staff.available_commands = frozenset(staff.available_commands - {"stories save-revision", "references search"})
+    staff.available_commands = frozenset(staff.available_commands - {"stories save-revision", "stories save-revision-from-files", "references search"})   # the second is command line only (hosted_commands)
     answer = run(staff, "papyrus_write", command="stories save-revision s1 --version-id v --reason r", body="x")
     assert (answer["error"]["code"], answer["error"]["message"]) == ("unavailable", "papyrus stories save-revision is not available on this site.")
     assert run(staff, "papyrus", command="references search x")["error"]["code"] == "unavailable"
@@ -178,7 +178,7 @@ def test_a_failure_from_the_site_carries_the_commands_usage_line():
 def test_tool_descriptions_stay_within_the_layer_0_budget():
     for tool in list_tools(PRINCIPAL, staff=Recorder()):
         if tool["name"] in ("papyrus", "papyrus_write"):
-            assert len(tool["description"].split()) <= 230, tool["name"]   # each group adds a summary to the description: 200 words fitted the first ten groups, and the four visual and system groups add about 28
+            assert len(tool["description"].split()) <= 245, tool["name"]   # each group adds a summary to the description: 200 words fitted the first ten groups, the four visual and system groups add about 28, and files about 11
     papyrus = next(tool for tool in list_tools(PRINCIPAL, staff=Recorder()) if tool["name"] == "papyrus")
     assert "knowledge (Concepts, sections, doctrine and relations)" in papyrus["description"]
 
@@ -332,5 +332,5 @@ def test_the_write_tools_description_names_only_verbs_that_exist_and_write():
 def test_a_verb_that_names_a_view_names_one_the_registry_serves():
     from .mcp_tools import VIEW_COMMANDS, VIEW_VERBS
 
-    assert {" ".join(path): view for path, view in VIEW_VERBS.items()} == {"stories show": "story", "references show": "reference", "today": "queue", "reviews list": "queue"}
+    assert {" ".join(path): view for path, view in VIEW_VERBS.items()} == {"stories show": "story", "references show": "reference", "today": "queue", "reviews list": "queue", "files request": "upload", "stories preview show": "preview"}
     assert set(VIEW_VERBS.values()) == set(VIEW_COMMANDS)

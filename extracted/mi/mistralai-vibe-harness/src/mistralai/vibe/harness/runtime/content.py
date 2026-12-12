@@ -449,6 +449,16 @@ def _to_session_embedded_resource(
             assert_never(resource)
 
 
+def is_image_media_type(media_type: str | None) -> bool:
+    """Whether ``media_type`` names an image, read regardless of case as Core reads it.
+
+    The rule of ``embedded_image`` in Core's ``model_input_projection.rs``, which turns an
+    embedded resource that holds an image into ``[Image]`` for a model without image input. A
+    notice about that replacement must match it.
+    """
+    return (media_type or "").lower().startswith("image/")
+
+
 def _to_core_resource(
     block: session_content.EmbeddedResourceContentBlock,
 ) -> core_protocol.TextResourceContents | core_protocol.BlobResourceContents:
@@ -459,7 +469,7 @@ def _to_core_resource(
     if block.blob is None:
         # A validated Session block holds exactly one of the two.
         raise AssertionError("embedded resources hold text or blob")
-    if not block.blob and (block.media_type or "").lower().startswith("image/"):
+    if not block.blob and is_image_media_type(block.media_type):
         # A model would get an image with no bytes, which a provider refuses.
         raise ValueError("embedded image data must not be empty")
     return core_protocol.BlobResourceContents(
@@ -473,6 +483,7 @@ __all__ = [
     "RUNTIME_META_KEY_PREFIX",
     "RUNTIME_META_KEY_PREFIXES",
     "content_refusal_text",
+    "is_image_media_type",
     "is_model_visible",
     "is_runtime_meta_key",
     "model_text",

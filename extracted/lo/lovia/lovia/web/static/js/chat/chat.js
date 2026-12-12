@@ -19,6 +19,7 @@ import {
   initMessageFooter,
   renderAllMessageActions,
   renderMessageActions,
+  setTurnEntries,
   stampDuration,
   updateEditButton,
   updateRegenButton,
@@ -115,10 +116,13 @@ import { renderEmptyState } from './chat-welcome.js';
 import { pollForTitle, stopTitlePolling } from './chat-title.js';
 import { noteEvent, openStream, requestStop, streamEnd } from './run-session.js';
 import {
+  findEntry,
   indexHistory,
+  landAt,
   loadEarlier,
   loadHistory,
   refetchedHistory,
+  turnEntries,
 } from './history-window.js';
 import {
   draftId,
@@ -134,6 +138,7 @@ import {
 import {
   guardSwap,
   holdAnchor,
+  holdInView,
   initChatScroll,
   resumeAutoScroll,
   scrollBtn,
@@ -1072,9 +1077,10 @@ function appendMcpUnavailable(/** @type {{ servers: { name: string, error: strin
 initMessageFooter({ rewindTo, filesSince });
 
 // A run named its user turns (the `refs` frame, just before `done`): they are
-// the last confirmed ones on screen. Stamp them, then redraw the actions of
-// every message from the first — a reply's ref is its user turn's.
-function stampRefs(refs) {
+// the last confirmed ones on screen. Stamp them and their entries, then
+// redraw the actions of every message from the first — a reply's ref is its
+// user turn's, its entry its user turn's answer.
+function stampRefs(refs, entries) {
   const transcriptEl = document.getElementById('transcript');
   if (!transcriptEl || !refs?.length) return;
   const users = [...transcriptEl.querySelectorAll(':scope > .lv-turn.lv-user:not(.lv-queued)')]
@@ -1086,6 +1092,7 @@ function stampRefs(refs) {
   users.forEach((node, i) => {
     const turn = /** @type {HTMLElement} */ (node);
     turn.dataset.ref = refs[skip + i];
+    setTurnEntries(turn, entries?.[skip + i]);
     const entry = cached[Number(turn.dataset.userTurn)];
     if (entry) entry.ref = refs[skip + i];
   });
@@ -1384,7 +1391,94 @@ export function renderHistory(entries, tail = null) {
   }
   loadHistory(viewHistory, entries, tail, { streaming: !!store.streaming });
   emitHistoryTouches(viewHistory.entries);
-  renderHistoryWindow({ stickBottom: true });
+  const at = takeLanding(tail);
+  if (at >= 0) landAt(viewHistory, at);
+  renderHistoryWindow({ stickBottom: at < 0 });
+  if (at >= 0) showLanded(at);
+}
+
+// ---- Landing on a message (lovia.openChat(id, { entry }), a search hit) --
+// The message an open asked for: drawn with the chat's history, or in the
+// chat on screen at once. A history window marks the element each of its
+// messages drew into with `data-msg` (its index in the history), so a landing
+// finds what to scroll to and flash.
+/** @type {{ epoch: number, entry: { run: string, index: number } } | null} */
+let _landing = null;
+/** @type {Animation | null} */
+let _flash = null;
+
+/** @param {number} i @returns {HTMLElement | null} */
+const drawnAt = (i) => document.querySelector(`#transcript [data-msg="${i}"]`);
+
+/**
+ * Land on `entry` in the chat being opened, or in the chat on screen.
+ * @param {{ run: string, index: number }} entry
+ */
+export function landOn(entry) {
+  _landing = { epoch: store.chatEpoch, entry };
+  if (_viewReady) void landShown();
+}
+
+/**
+ * The message the pending landing names in the history just loaded, or -1.
+ * A chat with a run still going draws again from the snapshot its stream
+ * re-attaches with: the landing waits for that draw too.
+ * @param {{ active_run_id?: string | null } | null} tail
+ */
+function takeLanding(tail) {
+  const landing = _landing;
+  const at =
+    landing && landing.epoch === store.chatEpoch
+      ? findEntry(viewHistory.entries, landing.entry)
+      : -1;
+  if (at < 0 || !tail?.active_run_id) _landing = null;
+  return at;
+}
+
+/** In the chat on screen: refetch a stale history, widen the window, land. */
+async function landShown() {
+  const landing = _landing;
+  _landing = null;
+  const sessionId = store.sessionId;
+  if (!landing || !sessionId) return;
+  let at = findEntry(viewHistory.entries, landing.entry);
+  // A redraw mid-run would wipe the live answer: then only what is drawn.
+  if (!drawnAt(at) && !store.streaming) {
+    if (!(await freshHistory(sessionId))) return;
+    at = findEntry(viewHistory.entries, landing.entry);
+    if (at >= 0 && !drawnAt(at)) {
+      landAt(viewHistory, at);
+      renderHistoryWindow({ stickBottom: false });
+    }
+  }
+  if (at >= 0) showLanded(at);
+}
+
+/**
+ * Scroll message `at` (or the nearest drawn one before it — a tool result
+ * is drawn in its call's card) into view, and flash it once.
+ * @param {number} at
+ */
+function showLanded(at) {
+  const el = document.getElementById('transcript');
+  let i = at;
+  while (i >= viewHistory.start && !drawnAt(i)) i--;
+  const node = drawnAt(i);
+  if (!el || !node) return;
+  holdInView(el, node);
+  _flash?.cancel(); // its own cleanup unmarks the node it flashed
+  node.classList.add('lv-flash'); // draws the wash (styles.css); the animation fades it
+  // Reduced motion: shown, held, gone — no fade.
+  const fade = matchMedia('(prefers-reduced-motion: reduce)').matches
+    ? { opacity: [1, 1] }
+    : { opacity: [0, 1, 1, 0], offset: [0, 0.25, 0.55, 1] };
+  const flash = node.animate(fade, { duration: 1500, easing: 'ease', pseudoElement: '::after' });
+  const done = () => {
+    node.classList.remove('lv-flash');
+    if (_flash === flash) _flash = null;
+  };
+  flash.finished.then(done, done);
+  _flash = flash;
 }
 
 /**
@@ -1424,12 +1518,36 @@ function syncLoadEarlier() {
   btn.title = store.streaming ? t('chat.loadEarlierBusy') : '';
 }
 
-// "Load earlier" redraws the whole window from the history in hand, so when a run
-// has streamed turns since they were fetched it refetches them first: those
-// turns aren't in the snapshot and would vanish. History only grows at the
-// tail, so the window's start index holds across the refetch. A redraw
-// mid-stream would wipe the live answer, so the button waits out a run
-// (syncLoadEarlier).
+// Widening the window ("load earlier", a landing) redraws it from the history
+// in hand, so when a run has streamed turns since they were fetched it
+// refetches them first: those turns aren't in the snapshot and would vanish.
+// History only grows at the tail, so the window's start index holds across
+// the refetch. A redraw mid-stream would wipe the live answer, so both wait
+// out a run (syncLoadEarlier).
+/**
+ * Make the history in hand current. False when the fetch failed (said in a
+ * toast) or was superseded: another chat, or this one changed (a run, a
+ * redraw) meanwhile — the fetched history may predate what's on screen now.
+ * @param {string} sessionId
+ */
+async function freshHistory(sessionId) {
+  if (!viewHistory.stale) return true;
+  const epoch = store.chatEpoch;
+  const version = viewVersion;
+  let data;
+  try {
+    data = await api.getSession(sessionId);
+  } catch {
+    toast(t('toast.loadChatsFailed'), { type: 'error' });
+    return false;
+  }
+  if (store.chatEpoch !== epoch || store.sessionId !== sessionId || viewVersion !== version) {
+    return false;
+  }
+  refetchedHistory(viewHistory, data.entries, data);
+  return true;
+}
+
 async function loadEarlierHistory() {
   const el = document.getElementById('transcript');
   const sessionId = store.sessionId;
@@ -1444,15 +1562,7 @@ async function loadEarlierHistory() {
       btn.dataset.loading = '1';
       btn.textContent = t('chat.loadEarlierLoading');
     }
-    const epoch = store.chatEpoch;
-    const version = viewVersion;
-    let data;
-    try {
-      data = await api.getSession(sessionId);
-    } catch {
-      toast(t('toast.loadChatsFailed'), { type: 'error' });
-      data = null;
-    }
+    const fresh = await freshHistory(sessionId);
     // The button is restored whenever it is still on screen: a run that
     // started meanwhile bumps the version without redrawing, and would
     // otherwise leave it stuck on "Loading…" (a redraw swaps in its own).
@@ -1461,12 +1571,7 @@ async function loadEarlierHistory() {
       delete btn.dataset.loading;
       syncLoadEarlier();
     }
-    // Superseded: another chat, or this one changed (a run, a redraw)
-    // meanwhile — the fetched history may predate what's on screen now.
-    const superseded =
-      store.chatEpoch !== epoch || store.sessionId !== sessionId || viewVersion !== version;
-    if (!data || superseded) return;
-    refetchedHistory(viewHistory, data.entries, data);
+    if (!fresh) return;
   }
   const anchor = viewAnchor(el);
   loadEarlier(viewHistory);
@@ -1552,6 +1657,7 @@ function renderHistoryWindow({ stickBottom }) {
   };
   const shown = entries.slice(start);
   for (const [i, it] of shown.entries()) {
+    const msg = String(start + i); // data-msg: see "Landing on a message"
     if (it.role === 'user') {
       currentBubble = null;
       if (it.timestamp) {
@@ -1560,6 +1666,7 @@ function renderHistoryWindow({ stickBottom }) {
       const turn = makeTurn('user', it.timestamp);
       turn.dataset.userTurn = String(userIdx++);
       if (it.ref) turn.dataset.ref = it.ref;
+      setTurnEntries(turn, turnEntries(entries, start + i));
       const bubble = turn.querySelector('.lv-bubble');
       // A turn's attachments survive in stored history only as the note the
       // server appends to the text (attachments.py `_attachment_note`); recover
@@ -1571,6 +1678,7 @@ function renderHistoryWindow({ stickBottom }) {
       if (attachments.length) appendBubbleContent(bubble, makeAttachmentsBlock(attachments));
       if (bodyText) appendUserText(turn, bubble, bodyText, it.origin);
       ensureFooter(bubble);
+      /** @type {HTMLElement} */ (bubble).dataset.msg = msg;
       transcriptEl.appendChild(turn); // first: its actions look for the user turn above
       if (!turn.classList.contains('lv-report')) addMessageActions(bubble);
     } else if (it.role === 'assistant') {
@@ -1589,11 +1697,12 @@ function renderHistoryWindow({ stickBottom }) {
         details.appendChild(rc);
         appendBubbleContent(currentBubble, details);
       }
-      if (text) appendAnswerBody(currentBubble, text);
+      if (text) appendAnswerBody(currentBubble, text).dataset.msg = msg;
       if (it.tool_calls) {
-        for (const call of it.tool_calls) {
+        for (const [k, call] of it.tool_calls.entries()) {
           const result = pendingResults.get(call);
           const node = buildToolNode(call);
+          if (!text && !k) node.dataset.msg = msg;
           // A plan update's row, noted before it settles so it reads as one.
           if (planCalls.has(call)) markPlanRow(toolKey(node));
           // Attached first, so a UI component renders into a laid-out card.
@@ -2031,7 +2140,7 @@ async function applyEvent({ event, data }, stream) {
     }
 
     case 'refs':
-      stampRefs(data?.refs);
+      stampRefs(data?.refs, data?.entries);
       break;
 
     case 'timing':

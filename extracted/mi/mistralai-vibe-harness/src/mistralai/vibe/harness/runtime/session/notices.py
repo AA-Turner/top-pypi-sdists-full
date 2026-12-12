@@ -29,6 +29,7 @@ from ..capabilities.models import (
 )
 from ..capabilities.plugins.mistral_connectors import MISTRAL_CONNECTORS_SOURCE_ID
 from ..completion.profile import IMAGES_REPLACED, CompletionWarning
+from ..content import is_image_media_type
 from .commands import ContextMessage
 from .continuation import NOTICE_KEY_ANNOTATION
 from .events.production import append_event_batch, build_session_notice_event
@@ -497,13 +498,16 @@ def warn_when_images_are_replaced(state: RuntimeSessionState, *, emitted_at: int
 
 
 def holds_images(content: list[core_protocol.ContentBlock]) -> bool:
-    """Whether content has an image block or an embedded resource that holds an image."""
+    """Whether content has an image block or an embedded resource that holds an image.
+
+    The media type is read by `is_image_media_type`: Core's `embedded_image` rule.
+    """
     return any(
         isinstance(block, core_protocol.ImageContentBlock)
         or (
             isinstance(block, core_protocol.EmbeddedResourceContentBlock)
             and isinstance(block.resource, core_protocol.BlobResourceContents)
-            and (block.resource.mime_type or "").startswith("image/")
+            and is_image_media_type(block.resource.mime_type)
         )
         for block in content
     )

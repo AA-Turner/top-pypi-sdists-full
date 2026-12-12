@@ -61,6 +61,7 @@ _BLOCK_SCOPES = frozenset(
     }
 )
 _VARIABLES = frozenset({"const", "let", "var"})
+_IDENTIFIER = "identifier"
 
 
 def unwrap(node):
@@ -147,6 +148,16 @@ def _imported_member(source: str | None, imported: str | None):
     return source, "*" if imported in {"*", "default"} else imported
 
 
+def _writes_member(node) -> bool:
+    target = unwrap(
+        node.child_by_field_name("left") or node.child_by_field_name("argument")
+    )
+    return target is not None and target.type in {
+        "member_expression",
+        "subscript_expression",
+    }
+
+
 class JsModuleNames:
     """Declarations and module bindings of one TS/JS file."""
 
@@ -157,13 +168,17 @@ class JsModuleNames:
     def text(self, node) -> str:
         return self.source[node.start_byte : node.end_byte].decode("utf-8", "replace")
 
-    def binding(self, ident):
+    def binding(self, ident, *, allow_assigned: bool = False):
         """(kind, value, source, imported, declared) for the one declaration
         of an identifier visible at its use, or None when that is unsure."""
         name = self.text(ident)
         table = self.bindings
-        if table.dynamic_scope or name in table.assigned:
+        if table.dynamic_scope or (name in table.assigned and not allow_assigned):
             return None
+        return self._visible_binding(ident, name)
+
+    def _visible_binding(self, ident, name: str):
+        table = self.bindings
         best = None
         for entry, declared in zip(
             table.bindings.get(name, ()), table.declaration_nodes.get(name, ())
@@ -183,6 +198,30 @@ class JsModuleNames:
     def is_global(self, name: str) -> bool:
         table = self.bindings
         return not table.dynamic_scope and table.unbound(name)
+
+    def is_global_at(self, ident, *, allow_member_writes: bool = False) -> bool:
+        """Whether an identifier can only refer to a global at this use."""
+        name = self.text(ident)
+        table = self.bindings
+        if table.dynamic_scope or self._global_reassigned(name, allow_member_writes):
+            return False
+        for entry, declared in zip(
+            table.bindings.get(name, ()), table.declaration_nodes.get(name, ())
+        ):
+            scope = _scope(entry[0], declared)
+            if scope is None or _contains(scope, ident):
+                return False
+        return True
+
+    def _global_reassigned(self, name: str, allow_member_writes: bool) -> bool:
+        if name not in self.bindings.assigned:
+            return False
+        if not allow_member_writes:
+            return True
+        return any(
+            not _writes_member(node)
+            for node in self.bindings.assignment_nodes.get(name, ())
+        )
 
     def string(self, node) -> str | None:
         """The value of a string literal without escape sequences."""
@@ -204,7 +243,7 @@ class JsModuleNames:
         args = call_arguments(node)
         if (
             callee is None
-            or callee.type != "identifier"
+            or callee.type != _IDENTIFIER
             or self.text(callee) != "require"
             or not self.is_global("require")
             or len(args) != 1
@@ -238,7 +277,7 @@ class JsModuleNames:
                 key is not None
                 and key.type == "property_identifier"
                 and value is not None
-                and value.type == "identifier"
+                and value.type == _IDENTIFIER
                 and self.text(value) == name
             ):
                 return self.text(key)
@@ -253,20 +292,25 @@ class JsModuleNames:
         key = self._pattern_key(declared, self.text(ident))
         return None if module is None or key is None else (module, key)
 
-    def module_member(self, ident) -> tuple[str, str] | None:
-        """(module, member) an identifier is bound to by ``import`` or
-        ``require``; member ``*`` is the module object itself."""
+    def import_binding(self, ident) -> tuple[str, str] | None:
+        """Resolve a runtime import, keeping default and namespace imports distinct."""
         found = self.binding(ident)
         if found is None:
             return None
         kind, value, source, imported, declared = found
         if kind == "import":
-            return _imported_member(source, imported)
+            return (source, imported) if source and imported is not None else None
         if kind not in _VARIABLES:
             return None
         if value is not None:
             return self._required_member(value)
         return self._destructured_member(declared, ident)
+
+    def module_member(self, ident) -> tuple[str, str] | None:
+        """(module, member) an identifier is bound to by ``import`` or
+        ``require``; member ``*`` is the module object itself."""
+        bound = self.import_binding(ident)
+        return _imported_member(*bound) if bound is not None else None
 
     def bound_value(self, ident):
         """The initial value of a variable visible at this identifier."""
@@ -278,24 +322,32 @@ class JsModuleNames:
     def module_object(self, node, modules) -> bool:
         """``fs`` from ``import * as fs from 'fs'`` or ``require('fs')``."""
         node = unwrap(node)
-        if node is None or node.type != "identifier":
+        if node is None or node.type != _IDENTIFIER:
             return False
         bound = self.module_member(node)
         return bound is not None and bound[0] in modules and bound[1] == "*"
 
     def module_function(self, callee, modules, name: str) -> bool:
         """``tmpdir`` imported from a module, or ``os.tmpdir``."""
+        target = self.invoked_member(callee)
+        return target is not None and target[0] in modules and target[1] == name
+
+    def invoked_member(self, callee) -> tuple[str, str] | None:
+        """Resolve a direct imported call or a member of a module object."""
         callee = unwrap(callee)
         if callee is None:
-            return False
-        if callee.type == "identifier":
-            bound = self.module_member(callee)
-            return bound is not None and bound[0] in modules and bound[1] == name
+            return None
+        if callee.type == _IDENTIFIER:
+            return self.module_member(callee)
         if callee.type != "member_expression":
-            return False
+            return None
+        obj = unwrap(callee.child_by_field_name("object"))
         prop = callee.child_by_field_name("property")
-        return (
-            prop is not None
-            and self.text(prop) == name
-            and self.module_object(callee.child_by_field_name("object"), modules)
+        bound = (
+            self.module_member(obj)
+            if obj is not None and obj.type == _IDENTIFIER
+            else None
         )
+        if prop is None or bound is None or bound[1] != "*":
+            return None
+        return bound[0], self.text(prop)

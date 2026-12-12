@@ -1120,6 +1120,16 @@ class TrafficManagerBackend(TrafficBackend):
             del self._unticked[handle]
         self._forget_actor(int(actor.id))
 
+    def released_background(self, world: "carla.World") -> set[str]:
+        """The background vehicles taken off autopilot for an adversity
+        (:meth:`release_actor`) and not resumed yet."""
+        del world
+        return {
+            handle
+            for handle, actor in self._background.items()
+            if actor.id in self._released
+        }
+
     def remove_background(self, world: "carla.World", handle: str) -> None:
         """Destroy the background vehicle *handle*."""
         if handle not in self._background:
@@ -1523,9 +1533,10 @@ class TrafficManagerBackend(TrafficBackend):
 
         ``set_desired_speed`` is a target, not a jump: the TrafficManager gets
         the vehicle there under its own acceleration limits.  A rate asked for
-        by the scenario is therefore a walk of *targets*, stepped by the action
-        once per tick from the vehicle's own speed, and this call is one step
-        of it.  The value given here stays in force until it is changed, which
+        by the scenario is therefore a walk of *targets*, which the action
+        moves at the rate on its own clock from the vehicle's speed when it
+        began (held within a band of the vehicle's speed), and this call is
+        one step of it.  The value given here stays in force until it is changed, which
         is why the action reissues only when it has a rate to walk.
         """
         actor = _require_actor(entity, "set_desired_speed")

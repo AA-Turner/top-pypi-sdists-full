@@ -1,6 +1,6 @@
 [package]
 name = "jsonschema"
-version = "0.65.0"
+version = "0.66.0"
 description = "JSON schema validaton library"
 keywords = ["jsonschema", "validation"]
 categories = ["web-programming"]
@@ -54,23 +54,20 @@ reqwest = { version = "0.13", default-features = false, features = [
 # Crypto provider for TLS: aws-lc-rs by default, or ring when tls-ring feature is enabled
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12"], optional = true }
 
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-getrandom = { version = "0.3.4", features = ["wasm_js"] }
-
 # Mirror reqwest's wasm cfg; other wasm targets get native deps that don't build.
 [target.'cfg(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none")))'.dependencies]
 reqwest = { version = "0.13", features = ["json"], default-features = false, optional = true }
 
 [dependencies]
 ahash.workspace = true
-jsonschema-macros = { version = "0.65.0", path = "../jsonschema-macros", optional = true }
-jsonschema-regex = { version = "0.65.0", path = "../jsonschema-regex" }
-jsonschema-value = { version = "0.65.0", path = "../jsonschema-value" }
+jsonschema-macros = { version = "0.66.0", path = "../jsonschema-macros", optional = true }
+jsonschema-regex = { version = "0.66.0", path = "../jsonschema-regex" }
+jsonschema-value = { version = "0.66.0", path = "../jsonschema-value" }
 async-trait = { version = "0.1.86", optional = true }
 bytecount = { version = "0.6", features = ["runtime-dispatch-simd"] }
 data-encoding = "2.9"
 email_address = "0.2.9"
-fancy-regex = "0.20.2"
+fancy-regex = "0.21.0"
 fraction = { version = "0.17", default-features = false, optional = true, features = [
   "with-bigint",
 ] }
@@ -82,8 +79,8 @@ num-traits = "0.2.19"
 percent-encoding = "2.3"
 magnus = { version = "0.9", optional = true, features = ["rb-sys"] }
 pyo3 = { version = "0.30", optional = true }
-jsonschema-graph = { version = "0.65.0", path = "../jsonschema-graph" }
-referencing = { version = "0.65.0", path = "../jsonschema-referencing" }
+jsonschema-graph = { version = "0.66.0", path = "../jsonschema-graph" }
+referencing = { version = "0.66.0", path = "../jsonschema-referencing" }
 regex = "1.13.2"
 serde.workspace = true
 # `float_roundtrip`: canonical JSON serialization round-trips floats through re-parses downstream.
@@ -116,71 +113,3 @@ all-features = true
 
 [lints]
 workspace = true
-
-[[test]]
-name = "codegen"
-required-features = ["macros"]
-
-[[test]]
-name = "suite"
-required-features = ["macros"]
-
-[[bench]]
-harness = false
-name = "jsonschema"
-required-features = ["macros"]
-
-[[bench]]
-harness = false
-name = "codegen"
-required-features = ["macros"]
-
-[[bench]]
-harness = false
-name = "keywords"
-
-[[bench]]
-harness = false
-name = "errors"
-
-[[bench]]
-harness = false
-name = "location"
-
-[[bench]]
-harness = false
-name = "unevaluated_properties"
-
-[[bench]]
-harness = false
-name = "unevaluated_items"
-
-[[bench]]
-harness = false
-name = "metaschema"
-required-features = ["macros"]
-
-[[bench]]
-harness = false
-name = "canonicalize"
-required-features = ["macros"]
-
-[[bench]]
-harness = false
-name = "canonicalize_many"
-required-features = ["macros"]
-
-[[bench]]
-harness = false
-name = "canonical_difference"
-required-features = ["macros"]
-
-[[bench]]
-harness = false
-name = "jsonb"
-required-features = ["jsonb"]
-
-[[bench]]
-harness = false
-name = "json_text"
-required-features = ["json-text"]

@@ -30,7 +30,7 @@ from numtag.tokenize import COMPOUND_MARK, SUFFIX_MARK, Script, Token, fold
 
 _HERE = Path(__file__).parent
 
-FORMAT_VERSION = 25
+FORMAT_VERSION = 29
 # The verdicts of a context cue.
 CUE_VERDICTS = ("number", "word", "homograph")
 # The cue classes that need no word list.
@@ -213,6 +213,7 @@ class Lexicon:
     unit_ten_one_word: bool
     # A count of one before an ordinal scale word makes a fraction ("um milésimo").
     one_before_ordinal_scale_is_fraction: bool
+    scale_ordinal_after_count: bool
     # Ordinal values that stay ordinals before a part noun (hi "दूसरा भाग").
     part_noun_skips_ordinals: frozenset[str]
     # The joiner before an ordinal word stands where it stands before the
@@ -310,12 +311,21 @@ class Lexicon:
     # A denominator after a numerator above one takes its plural form
     # ("dois terços"); False where it keeps one form ("két harmad").
     fraction_agreement: bool = True
+    # With fraction_agreement: a count that ends in one but not in eleven takes
+    # the singular part word ("двадцать одна вторая").
+    fraction_one_ending_is_singular: bool = False
+    # A plural ordinal that the count and the ordinal word compose stays the
+    # ordinal, not the fraction ("двадцать третьих" is the 23rd, "десять третьих" is 10/3).
+    ordinal_composes_by_place: bool = False
     # After a decimal marker a numerator and a power-of-ten denominator
     # give the decimals ("öt egész két tized" is 5.2).
     decimal_fraction: bool = False
     # A count glued to the part word of a hundred or more multiplies it, as
     # it multiplies the scale word ("kétszázad" is 1/200, as "kétszáz" is 200).
     glued_denominators: bool = False
+    # With glued_denominators: the count of ten, a hundred or a thousand stands apart from the part word
+    # ("dez milésimas" is 1/10000).
+    spaced_denominator_counts: bool = False
     # The glued part word with no number before it is one part of the
     # product ("háromszázad" is 1/300); False where it names no number.
     glued_denominator_alone: bool = False
@@ -613,6 +623,7 @@ DEFAULT_SETTINGS = {
     "tens_order": TensOrder.TEN_UNIT.value,
     "joiner_unit_ten": Joiner.REQUIRED.value,
     "one_before_ordinal_scale_is_fraction": True,
+    "scale_ordinal_after_count": False,
     "part_noun_skips_ordinals": [],
     "ordinal_joiner_by_place": False,
     "ten_joins_unit_ordinal": True,
@@ -634,8 +645,11 @@ DEFAULT_SETTINGS = {
     "cardinal_count_top": 3,
     "dotted_i": False,
     "fraction_agreement": True,
+    "fraction_one_ending_is_singular": False,
+    "ordinal_composes_by_place": False,
     "decimal_fraction": False,
     "glued_denominators": False,
+    "spaced_denominator_counts": False,
     "glued_denominator_alone": False,
     "glued_denominator_alone_ambiguous": False,
     "dot_ordinal": False,
@@ -733,7 +747,7 @@ FORM_KEYS = frozenset(("variants", "gender", "case", "minimum", "maximum", "scal
 VARIANT_KEYS = frozenset(("ruleset", "reason", "source", "names"))
 DECIMAL_CASE_KEYS = frozenset(("numerator", "one", "other", "whole"))
 DECIMAL_KEYS = frozenset(("word", "variant_word", "places", "read", "variant_read", "whole_ruleset", "by_case",
-                          "source"))
+                          "fraction_limit", "source"))
 SCIENTIFIC_KEYS = frozenset(("times", "source"))
 FRACTION_KEYS = frozenset((
     "limit",
@@ -743,6 +757,8 @@ FRACTION_KEYS = frozenset((
     "words",
     "mixed_words",
     "mixed_words_below",
+    "numerator_by_denominator",
+    "mixed_words_not_after",
     "mixed_named",
     "denominator",
     "single",
@@ -752,6 +768,7 @@ FRACTION_KEYS = frozenset((
     "ruleset",
     "by_count",
     "variant_by_count",
+    "mixed_for_ordinals",
     "numerator",
     "variant_words",
     "scale_words",
@@ -893,6 +910,9 @@ def _check_writer(lang: str, writer: dict) -> None:
     for rule in [*fraction.get("by_count", []), *(r for rules in fraction.get("variant_by_count", []) for r in rules)]:
         if rule["ruleset"] not in writer["rulesets"]:
             raise ValueError(f"{lang}: the fraction names the unknown rule set {rule['ruleset']!r}")
+    for name in fraction.get("numerator_by_denominator", {}).values():
+        if name not in writer["rulesets"]:
+            raise ValueError(f"{lang}: the fraction names the unknown rule set {name!r}")
 
 
 def _read(lang: str) -> dict:
@@ -1103,6 +1123,7 @@ def load(lang: str, scale: Scale | None = None) -> Lexicon:
         joiner_unit_ten=Joiner(settings["joiner_unit_ten"]),
         unit_ten_one_word=settings["unit_ten_one_word"],
         one_before_ordinal_scale_is_fraction=settings["one_before_ordinal_scale_is_fraction"],
+        scale_ordinal_after_count=settings["scale_ordinal_after_count"],
         part_noun_skips_ordinals=frozenset(settings["part_noun_skips_ordinals"]),
         ordinal_joiner_by_place=settings["ordinal_joiner_by_place"],
         ten_joins_unit_ordinal=settings["ten_joins_unit_ordinal"],
@@ -1150,8 +1171,11 @@ def load(lang: str, scale: Scale | None = None) -> Lexicon:
         ordinal_suffix_cased=suffix_cased,
         dotted_i=settings["dotted_i"],
         fraction_agreement=settings["fraction_agreement"],
+        fraction_one_ending_is_singular=settings["fraction_one_ending_is_singular"],
+        ordinal_composes_by_place=settings["ordinal_composes_by_place"],
         decimal_fraction=settings["decimal_fraction"],
         glued_denominators=settings["glued_denominators"],
+        spaced_denominator_counts=settings["spaced_denominator_counts"],
         glued_denominator_alone=settings["glued_denominator_alone"],
         glued_denominator_alone_ambiguous=settings["glued_denominator_alone_ambiguous"],
         dot_ordinal=settings["dot_ordinal"],

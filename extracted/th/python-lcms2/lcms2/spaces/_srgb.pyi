@@ -13,5 +13,9 @@ def srgb_encode(v: np.ndarray) -> np.ndarray: ...
 
 class SRGBSpace(RGBSpace):
     name: str
+    @staticmethod
+    def decode(v: np.ndarray) -> np.ndarray: ...
+    @staticmethod
+    def encode(v: np.ndarray) -> np.ndarray: ...
 
 srgb: SRGBSpace

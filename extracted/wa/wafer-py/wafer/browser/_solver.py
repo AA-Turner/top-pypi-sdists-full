@@ -11,11 +11,14 @@ WAF-specific logic lives in dedicated modules:
 - ``_akamai`` — Akamai _abck
 - ``_datadome`` — DataDome
 - ``_awswaf`` — AWS WAF JS challenge
+- ``_fastly`` - Fastly client challenge interstitial
+- ``_discourse`` - Discourse hosting's client challenge
 - ``_perimeterx`` — PerimeterX press-and-hold
 - ``_shape`` — F5 Shape interstitial
 - ``_imperva`` — Imperva / Incapsula reese84
 - ``_drag`` — GeeTest / Alibaba drag/slider puzzle
 - ``_hcaptcha`` — hCaptcha checkbox
+- ``_ebay`` — eBay's captcha page (whichever widget it renders)
 - ``_recaptcha`` — reCAPTCHA v2 checkbox
 - ``_recaptcha_grid`` — reCAPTCHA v2 image grid (EfficientNet + D-FINE)
 """
@@ -53,19 +56,31 @@ from urllib.parse import parse_qs, unquote, urldefrag, urlparse, urlsplit
 from wafer._brave import is_brave_challenge
 from wafer._challenge import (
     ChallengeType,
+    detect_challenge,
+    ebay_splash_return_url,
     is_akamai_denial,
+    is_discourse_challenge,
+    is_ebay_captcha,
     is_ebay_splash_challenge,
+    is_fastly_challenge,
     loads_cf_challenge_platform,
 )
 from wafer._cookies import browser_cookie_matches_host, registrable_domain
 from wafer._errors import ResponseTooLarge, TooManyRedirects
 from wafer._fingerprint import chrome_full_version
+from wafer._markup import (
+    executable_scripts,
+    loaded_resources,
+    markup_tags,
+    script_identifiers,
+)
 from wafer._solvers import (
     amazon_session_url,
     is_cookie_gate,
     is_reddit_captcha_gate,
     is_reddit_verification,
 )
+from wafer._urls import url_for_log as _url_for_log
 from wafer._urls import valid_browser_url
 from wafer.browser._pump import bind_page, idle, unbind_page
 
@@ -177,6 +192,10 @@ _CHROME_VERSION_RE = re.compile(
     r"(\d+\.\d+\.\d+\.\d+)(?:\s|$)"
 )
 
+# Executables (real paths) whose --version named Google's own Chrome, not
+# Chrome for Testing or Chromium, which report other brands to pages.
+_GOOGLE_CHROME_BUILDS: set[str] = set()
+
 
 def _browser_executable_version(path: str, timeout: float | None = None) -> str:
     """Return Chrome's exact version, rejecting unusable binaries."""
@@ -197,6 +216,8 @@ def _browser_executable_version(path: str, timeout: float | None = None) -> str:
     match = _CHROME_VERSION_RE.search(output)
     if result.returncode != 0 or match is None:
         raise RuntimeError("Browser executable did not report a Chrome version")
+    if match.group().startswith("Google Chrome ") and "Testing" not in match.group():
+        _GOOGLE_CHROME_BUILDS.add(os.path.realpath(path))
     return match.group(1)
 
 
@@ -417,21 +438,46 @@ def _page_snapshot(page) -> tuple[str, str, frozenset] | None:
     return url, dom, cookies
 
 
+_TITLE_RE = re.compile(r"<title[^<>]*>([^<]*)</title", re.IGNORECASE)
+_DATADOME_HOST_RE = re.compile(r"['\"](?:https?:)?(?://)?[a-z]+\.captcha-delivery\.com\b")
+# PerimeterX's captcha mount, as an element id.
+_PX_CAPTCHA_ID_RE = re.compile(r"""\sid\s*=\s*["']?px-captcha\b""")
+
+
 def _is_passthrough_challenge_html(html: str) -> bool:
-    """Reject structurally identifiable WAF bodies in shared passthroughs."""
+    """Reject structurally identifiable WAF bodies in shared passthroughs.
+
+    The vendor words count only in the page's own markup: the code and
+    attributes of scripts it runs and the URLs its tags load. A page writing
+    about a vendor (a blog post titled "PerimeterX bypass guide") has them in
+    text, and render() then re-read it as that vendor's challenge and waited
+    out the solve (issue #4's class, 2026-12-09 review).
+    """
 
     head = html[:10000].lower()
+    markup = script_identifiers(head) + " " + loaded_resources(head)
+    title = _TITLE_RE.search(head)
     return (
-        "kpsdk" in head
-        or "captcha-delivery" in head
-        or ("akamai" in head and "_abck" in head)
-        or "perimeterx" in head
-        or "px-captcha" in head
-        or "reese84" in head
-        or "just a moment" in head
-        or "cf_chl" in head
-        or loads_cf_challenge_platform(head)
-        or "chl_page" in head
+        "kpsdk" in markup
+        or "captcha-delivery" in markup
+        # DataDome's config object names its host in an unspaced string, which
+        # the string-free scan drops; a dotted host is no slug or prose.
+        or _DATADOME_HOST_RE.search(executable_scripts(head)) is not None
+        or (
+            "akamai" in executable_scripts(head) and "_abck" in executable_scripts(head)
+        )
+        or "perimeterx" in markup
+        or "px-captcha" in markup
+        or _PX_CAPTCHA_ID_RE.search(markup_tags(head)) is not None
+        or "reese84" in markup
+        or (
+            title is not None
+            and "just a moment" in title.group(1)
+            and ("cf_chl" in html.lower() or loads_cf_challenge_platform(html.lower()))
+        )
+        or "cf_chl" in markup
+        or loads_cf_challenge_platform(markup)
+        or "chl_page" in markup
         # Reddit's network-security copy can occur near the end of a ~190 KiB
         # Shreddit response, so it must not be limited to the generic 10 KiB
         # marker prefix.
@@ -444,6 +490,14 @@ def _is_passthrough_challenge_html(html: str) -> bool:
         or is_cookie_gate(html)
         or is_brave_challenge(html)
         or is_ebay_splash_challenge(html)
+        or is_ebay_captcha(html)
+        # Fastly's interstitial, still on screen until the runner's reload
+        # commits, and for good when that reload became a download (a file
+        # URL): the replay carries the token instead. The whole page, since
+        # its visible text is part of the verdict.
+        or is_fastly_challenge(html)
+        # Discourse hosting's interstitial, on screen until its reload commits.
+        or is_discourse_challenge(html)
     )
 
 
@@ -472,7 +526,12 @@ def _is_cloudflare_absent_challenge_html(html: str) -> bool:
 
 
 def _origin_path_identity(parsed) -> tuple[str, str, int | None, str]:
-    """Return a URL identity stable across query/fragment history rewrites."""
+    """Return a URL identity stable across query/fragment history rewrites.
+
+    The path keeps its ``;params``: ``urlparse`` splits them off, and a
+    redirect from ``/shop`` to ``/shop;jsessionid=...`` then looked like no
+    redirect at all.
+    """
 
     port = parsed.port
     if port is None:
@@ -480,11 +539,15 @@ def _origin_path_identity(parsed) -> tuple[str, str, int | None, str]:
             port = 443
         elif parsed.scheme == "http":
             port = 80
+    path = parsed.path or "/"
+    params = getattr(parsed, "params", "")
+    if params:
+        path = f"{path};{params}"
     return (
         parsed.scheme,
         (parsed.hostname or "").rstrip(".").lower(),
         port,
-        parsed.path or "/",
+        path,
     )
 
 
@@ -568,6 +631,261 @@ def _main_document_response(records: list[tuple], landed):
         except ValueError:
             continue
     return None
+
+
+# Chrome ends a navigation after this many server redirects.
+_BROWSER_MAX_REDIRECTS = 20
+
+
+def _is_main_document_request(request, page) -> bool:
+    """Whether *request* is a document for *page*'s main frame.
+
+    Playwright's ``request.frame`` raises for a navigation of a frame not yet
+    created (an iframe's first document) and for a service worker's request.
+    """
+    try:
+        return request.resource_type == "document" and request.frame == page.main_frame
+    except Exception:
+        return False
+
+
+def _download_of(downloads: list[str], url: str) -> str | None:
+    """The download among *downloads* (URLs as Playwright reports them) of
+    *url* itself: the navigation to the URL asked for became a download, so
+    the page will never show it. A download of any other URL (a file the
+    page itself offers) says nothing about it. *url* is compared as Chrome
+    writes it; a download's URL is taken as already in that form, coming
+    from Chrome (inferred: only ASCII downloads have been seen)."""
+    from wafer._base import _chrome_url
+
+    wanted = _chrome_url(url) or url
+    for downloaded in downloads:
+        if downloaded == wanted:
+            return downloaded
+    return None
+
+
+# Pages whose main-frame navigation a _MainNavigation tracks, so a challenge
+# handler can tell whether reading the DOM would wait for one. The entry
+# holds its page only weakly, or no page would ever leave it.
+_MAIN_NAVIGATIONS: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+
+
+class _MainNavigation:
+    """The main-frame navigation *page* has asked for and the server not yet
+    answered: a document request from the main frame with neither a response
+    nor a ``requestfailed`` yet (a navigation that fails at the network gets
+    only that). The latest one counts, as a navigation supersedes the one
+    before it; the page's other requests do not.
+
+    Playwright's DOM read waits for that navigation to commit, past any
+    deadline: metacpan.org answered the reload of its sitemap behind Fastly
+    (a 504) after 66 s, and the solve's read waited that long (2026-12-11).
+    """
+
+    def __init__(self, page) -> None:
+        self.pending = None
+        self._page = weakref.ref(page)
+        page.on("request", self._requested)
+        page.on("response", lambda answer: self._ended(answer.request))
+        page.on("requestfailed", self._ended)
+        _MAIN_NAVIGATIONS[page] = self
+
+    def _requested(self, request) -> None:
+        # The page is alive while it emits its own events.
+        if _is_main_document_request(request, self._page()):
+            self.pending = request
+
+    def _ended(self, request) -> None:
+        if request is self.pending:
+            self.pending = None
+
+
+def _navigation_pending(page) -> bool:
+    """Whether *page* has a main-frame navigation unanswered (False for a
+    page no :class:`_MainNavigation` tracks)."""
+    try:
+        tracked = _MAIN_NAVIGATIONS.get(page)
+    except TypeError:
+        return False
+    return tracked is not None and tracked.pending is not None
+
+
+def _log_main_document(response) -> None:
+    """DEBUG line for one main-frame document response, so a log shows which
+    documents a page went through and which one a result came from."""
+    if not logger.isEnabledFor(logging.DEBUG):
+        return
+    try:
+        request = response.request
+        logger.debug(
+            "Main document %s %s %s%s",
+            int(response.status),
+            request.method,
+            _url_for_log(response.url),
+            " (redirect target)" if request.redirected_from is not None else "",
+        )
+    except Exception:
+        return
+
+
+def _navigated_url(first_response, requested_url: str) -> str:
+    """*requested_url* as Chrome sent it (percent-encoded, normalized): the
+    first request behind *first_response*, the first main-frame document of
+    the navigation to it. *requested_url* when that cannot be read."""
+    try:
+        request = first_response.request
+        for _ in range(_BROWSER_MAX_REDIRECTS + 1):
+            if request.redirected_from is None:
+                return str(request.url)
+            request = request.redirected_from
+    except Exception:
+        pass
+    return requested_url
+
+
+def _redirected_elsewhere(response, requested_url: str) -> bool:
+    """Whether a main-frame document answered a server redirect to a URL other
+    than *requested_url* (query included; *requested_url* in Chrome's form,
+    see ``_navigated_url``). A challenge's own round trip, a 3xx from its
+    token URL back to the requested one, ends on the requested URL and is not
+    counted. Unreadable counts as redirected."""
+    try:
+        if response.request.redirected_from is None:
+            return False
+        return _network_url_identity(urlparse(str(response.url))) != (
+            _network_url_identity(urlparse(requested_url))
+        )
+    except Exception:
+        return True
+
+
+def _at_requested_page(response, requested_url: str) -> bool:
+    """Whether a main-frame document is at *requested_url* (in Chrome's form,
+    see ``_navigated_url``): the same scheme, host, port and path. The query
+    is not compared, as a challenge's own reload can add one. Either URL
+    unreadable counts as another page."""
+    try:
+        return _origin_path_identity(urlparse(str(response.url))) == (
+            _origin_path_identity(urlparse(requested_url))
+        )
+    except Exception:
+        return False
+
+
+def _redirect_arrival(records: list[tuple], response, requested_url: str):
+    """The main-frame document by which the page got to *response*'s path
+    through a server redirect away from *requested_url*: *response* itself,
+    or an earlier document at the same path that the page then reloaded (a
+    reload, a ``location.search`` assignment or a meta refresh carries no
+    redirect of its own). The query is not compared at that path, as at the
+    requested URL's own (``_at_requested_page``): a challenge's reload can
+    add one. Walking back from *response*, the first document at the path
+    decides that was either *requested_url* itself, query included (its
+    load, or a challenge's round trip back to it: the URL's own document,
+    whatever redirect came before), or brought there by a redirect (that
+    one). A document that cannot be read is passed over. None when no
+    redirect brought the page there, or when *response*'s URL or
+    *requested_url* cannot be read: no redirect is known, and the callers
+    then read those URLs again (``_at_requested_page``) and count the page
+    as another. ``records`` holds every main-frame document's
+    ``(url, status, response)``."""
+    try:
+        target = _origin_path_identity(urlparse(str(response.url)))
+        requested = _network_url_identity(urlparse(requested_url))
+    except Exception:
+        return None
+    reached = False
+    for record in reversed(records):
+        document = record[2]
+        if document is response:
+            reached = True
+        if not reached:
+            continue
+        try:
+            identity = _network_url_identity(urlparse(str(document.url)))
+        except Exception:
+            continue
+        if identity[:4] != target:
+            continue
+        if identity == requested:
+            return None
+        if _redirected_elsewhere(document, requested_url):
+            return document
+    if not reached and _redirected_elsewhere(response, requested_url):
+        return response
+    return None
+
+
+def _redirect_hops(
+    records: list[tuple], response, requested_url: str, label: str
+) -> list[tuple[int, str]] | None:
+    """The server redirects the browser followed to reach *response*, as
+    ``(status, url)`` of each 3xx, oldest first: the shape of
+    ``WaferResponse.history``. Only when they began with a GET of
+    *requested_url* (Chrome's form), whose hop is labelled *label*, the URL
+    the caller asked for. None when they began elsewhere (a challenge's own
+    POST, a script's navigation) or cannot be read: then they are not the
+    request's redirects. ``records`` holds every main-frame document's
+    ``(url, status, response)``; a 3xx hop is one of them."""
+    try:
+        chain = []
+        request = response.request.redirected_from
+        while request is not None:
+            if len(chain) >= _BROWSER_MAX_REDIRECTS:
+                return None
+            chain.append(request)
+            request = request.redirected_from
+        chain.reverse()
+        if not chain:
+            return []
+        first = chain[0]
+        if str(first.method).upper() != "GET" or _network_url_identity(
+            urlparse(str(first.url))
+        ) != _network_url_identity(urlparse(requested_url)):
+            return None
+        hops = []
+        for hop in chain:
+            status = next(
+                (r[1] for r in records if r[2].request is hop), None
+            )
+            if not isinstance(status, int) or not 300 <= status < 400:
+                return None
+            hops.append((status, label if hop is first else str(hop.url)))
+        return hops
+    except Exception:
+        return None
+
+
+def _render_redirects(
+    records: list[tuple], response, requested_url: str
+) -> tuple[list[tuple[int, str]], bool]:
+    """How a render's main-frame document *response* stands to its
+    navigation to *requested_url*, by the rules the solve's passthrough
+    applies: the server redirects of that navigation it followed to get
+    there, as ``_redirect_hops`` gives them, and whether the page is another
+    page, not the request's answer: a document at another path that no
+    redirect brought the page to (a script's navigation, a meta refresh), one
+    a redirect that did not begin with the navigation led to (a challenge's
+    own POST: not the request's, so no hop), or none recorded or readable.
+    ``records`` holds every main-frame document's ``(url, status,
+    response)``."""
+    requested = _navigated_url(records[0][2] if records else response, requested_url)
+    arrival = _redirect_arrival(records, response, requested)
+    if arrival is None:
+        return [], not _at_requested_page(response, requested)
+    hops = _redirect_hops(records, arrival, requested, requested_url)
+    return hops or [], hops is None
+
+
+def _follows_browser_redirects(replay, hops) -> bool:
+    """Whether the request a solve was run for would itself follow *hops*
+    (``_redirect_hops``): its replay says it follows redirects and has that
+    many left. A solve with no replay is not known to."""
+    if not isinstance(replay, dict) or replay.get("follow_redirects") is not True:
+        return False
+    left = replay.get("redirects_left")
+    return hops is not None and isinstance(left, int) and len(hops) <= left
 
 
 def _track_challenged_fetches(page, max_size: int | None) -> None:
@@ -680,6 +998,17 @@ def _response_headers(response) -> tuple[dict[str, str], list[str]]:
     return dict(headers), list(set_cookie)
 
 
+def _detection_headers(response) -> dict[str, str]:
+    """A main-frame document's headers as ``detect_challenge`` reads a
+    response's: lowercase names, its Set-Cookie lines joined. None, or one
+    whose headers cannot be read, has none (``_response_headers`` never
+    raises), which detection reads as an HTML page."""
+    headers, cookies = _response_headers(response)
+    if cookies:
+        headers["set-cookie"] = "\n".join(cookies)
+    return headers
+
+
 def _read_response_headers(response) -> tuple[dict[str, str], list[str]]:
     headers: dict[str, str] = {}
     raw_headers_read = False
@@ -755,13 +1084,200 @@ _GATE_CLEARANCE_MIN_SECONDS = 6.0
 _GATE_RESERVE_SECONDS = 3.0
 _GATE_PASS_SECONDS = 15.0
 
+# The generic wait waits for the network to go idle in slices this long, and
+# between them looks at where the page is (_shown_elsewhere).
+_GENERIC_IDLE_SLICE_SECONDS = 1.0
+# How long a page must stay on a document of another origin, nothing about it
+# changing, before the generic wait stops waiting for the network to go idle.
+# A bound, not a measured time: it outlasts a meta refresh (LinkedIn's guest
+# 429 has a 1 s one) and a script's next navigation after a page loads.
+_GENERIC_ELSEWHERE_SECONDS = 5.0
+# A page past this many characters is not read for the challenge check below:
+# challenge pages are small (eBay's splash 13 KB, its captcha 41 KB), and
+# eBay's sign-in page is about 970 KB.
+_GENERIC_ELSEWHERE_READ_LIMIT = 1_000_000
+_DOCUMENT_UNLESS_LARGE = (
+    "(() => { const root = document.documentElement; "
+    "const html = root ? root.outerHTML : ''; "
+    f"return html.length > {_GENERIC_ELSEWHERE_READ_LIMIT} ? null : html; }})()"
+)
+
+
+def _origin_of(url: str) -> tuple:
+    """Scheme, host and port of *url*, as ``_origin_path_identity`` reads them."""
+    return _origin_path_identity(urlparse(url))[:3]
+
+
+def _shown_elsewhere(page, documents: list | None) -> tuple | None:
+    """Where *page* stands when it shows a document of another origin than the
+    one its navigation went to, after it was shown a page of that origin: a
+    challenge page that ran and sent the browser on. eBay's splash goes back to
+    a sold-listings search, which eBay redirects to signin.ebay.com for a
+    logged-out reader (2026-12-11).
+
+    ``(address, latest document)`` when, besides, no navigation is pending,
+    the latest main-frame document is no redirect and is at the page's
+    origin, and the parser is done with it; else None. A navigation that only
+    redirected to another origin (http to https, a bare domain to www) showed
+    nothing before it and is left alone. *documents* is the live list of
+    main-frame ``(url, status, response)``, the navigation's first document
+    first.
+    """
+    if not documents or _navigation_pending(page):
+        return None
+    try:
+        address = str(page.url)
+        if urlparse(address).scheme not in ("http", "https"):
+            return None
+        here = _origin_of(address)
+        latest = documents[-1]
+        if not isinstance(latest[1], int) or 300 <= latest[1] < 400:
+            return None
+        if _origin_of(str(latest[0])) != here:
+            return None
+        start = _origin_of(str(documents[0][0]))
+        if start == here or not any(
+            isinstance(entry[1], int)
+            and not 300 <= entry[1] < 400
+            and _origin_of(str(entry[0])) == start
+            for entry in documents[:-1]
+        ):
+            return None
+        if _quiet_read(page, "document.readyState") not in ("interactive", "complete"):
+            return None
+    except Exception:
+        return None
+    return address, latest
+
+
+def _challenge_shown(page, latest, address: str) -> bool:
+    """Whether the page on screen is a challenge, judged as the session judges
+    a response: at the status and with the headers of *latest*, its
+    main-frame document. A page that cannot be read counts as one, and one
+    past ``_GENERIC_ELSEWHERE_READ_LIMIT`` as none."""
+    try:
+        html = _quiet_read(page, _DOCUMENT_UNLESS_LARGE)
+    except Exception:
+        return True
+    if html is None:
+        return False
+    if not isinstance(html, str):
+        return True
+    response = latest[2] if len(latest) > 2 else None
+    return (
+        detect_challenge(latest[1], _detection_headers(response), html, url=address)
+        is not None
+    )
+
+
+def _back_from_ebay_splash(page, documents: list | None) -> str | None:
+    """The URL of the page *page* is on when it is the one an eBay splash it
+    was shown sends the browser back to (the splash's same-origin ``ru=``,
+    ``ebay_splash_return_url``), else None: the latest main-frame document,
+    no redirect, at that page's scheme, host, port and path (the query not
+    compared), after a 2xx splash document, with no navigation pending and
+    the parser done with it. The splash's script went there 1.1 s after the
+    splash arrived (www.ebay.com, 2026-12-11).
+    """
+    if not documents or len(documents) < 2:
+        return None
+    latest = documents[-1]
+    if not isinstance(latest[1], int) or 300 <= latest[1] < 400:
+        return None
+    target = None
+    for entry in reversed(documents[:-1]):
+        if isinstance(entry[1], int) and 200 <= entry[1] < 300:
+            target = ebay_splash_return_url(str(entry[0]))
+            if target is not None:
+                break
+    if target is None:
+        return None
+    from wafer._base import _chrome_url
+
+    try:
+        if _origin_path_identity(urlparse(str(latest[0]))) != _origin_path_identity(
+            urlparse(_chrome_url(target) or target)
+        ):
+            return None
+        if _navigation_pending(page):
+            return None
+        if _quiet_read(page, "document.readyState") not in ("interactive", "complete"):
+            return None
+    except Exception:
+        return None
+    return str(latest[0])
+
+
+def _generic_network_wait(page, idle_ms: int, documents: list | None) -> bool:
+    """Wait up to *idle_ms* for *page*'s network to go idle, for the generic
+    wait, ending sooner once the page has stayed ``_GENERIC_ELSEWHERE_SECONDS``
+    on a page of another origin (``_shown_elsewhere``). ``solve()`` replays
+    rather than pass such a page through, and the network of one like eBay's
+    sign-in page never goes idle: the solve sat on it for 40 s, 56 s in
+    another run (2026-12-11). A page there that detection calls a challenge
+    is waited on as before, as it may still go back. *documents* is the
+    solve's live list of main-frame ``(url, status, response)``.
+
+    True, at once, when the page is back where an eBay splash sends it
+    (``_back_from_ebay_splash``): the challenge is over there, and eBay's
+    results page never went idle within 40 s (55.6 s for fetchaller).
+    """
+    until = time.monotonic() + idle_ms / 1000
+    resting = None
+    judged = None
+    while True:
+        back = _back_from_ebay_splash(page, documents)
+        if back is not None:
+            logger.debug(
+                "Generic wait: back on %s from eBay's splash; done",
+                _url_for_log(back),
+            )
+            return True
+        left = until - time.monotonic()
+        if left <= 0:
+            break
+        step = min(_GENERIC_IDLE_SLICE_SECONDS, left)
+        started = time.monotonic()
+        try:
+            page.wait_for_load_state("networkidle", timeout=max(1, int(step * 1000)))
+            return False
+        except Exception:
+            if time.monotonic() - started < step / 2:
+                # Not the slice running out: the wait itself failed (a closed
+                # page). One failed wait always ended it.
+                break
+        shown = _shown_elsewhere(page, documents)
+        if shown is None:
+            resting = None
+            continue
+        key = (shown[0], len(documents))
+        now = time.monotonic()
+        if resting is None or resting[0] != key:
+            resting = (key, now)
+            continue
+        if now - resting[1] < _GENERIC_ELSEWHERE_SECONDS or judged == key:
+            continue
+        judged = key
+        if _challenge_shown(page, shown[1], shown[0]):
+            continue
+        logger.debug(
+            "Generic wait: the page has stayed on %s for %.0fs; not waiting "
+            "for the network to go idle",
+            urlparse(shown[0]).hostname,
+            now - resting[1],
+        )
+        return False
+    logger.debug("Generic wait: network did not go idle within %dms", idle_ms)
+    return False
+
 # The challenges whose in-place solve can outrun an ordinary render budget:
 # a reCAPTCHA that escalates to image grids took 61.6s over two rounds on
 # Google's /sorry/ page and up to 112s over three (2026-10-06), against the
 # session's 30s default. A render that lands on one may run to the caller's
 # challenge_budget instead (session.render() passes it only when the caller
-# gave no timeout of its own).
-_SLOW_INPLACE_CHALLENGES = frozenset({"recaptcha"})
+# gave no timeout of its own). eBay's captcha page can show reCAPTCHA v2 (its
+# /captcha/init reply named it as the fallback, 2026-12-11).
+_SLOW_INPLACE_CHALLENGES = frozenset({"recaptcha", "ebay_captcha"})
 
 # The only content types whose serialized DOM is the resource. Everything else
 # Chrome shows inside a generated viewer document.
@@ -793,7 +1309,15 @@ def _capture_navigation_passthrough(
     requested_url: str,
     max_size: int | None,
 ) -> "CapturedResponse | None":
-    """Validate and capture a challenge-free main-document GET response."""
+    """Validate and capture a challenge-free main-document GET response.
+
+    The requested URL and the browser's are compared as Chrome writes them
+    (``_chrome_url``): the caller's ``/crème/?q=é`` or Unicode host is the
+    page Chrome reports as ``/cr%C3%A8me/?q=%C3%A9`` or in punycode, and
+    was passed over as another URL (loopback, Chrome 159, 2026-12-10).
+    """
+
+    from wafer._base import _chrome_url
 
     if response is None:
         return None
@@ -801,20 +1325,20 @@ def _capture_navigation_passthrough(
         status = int(response.status)
         response_url = str(response.url)
         page_url = str(page.url)
-        requested = urlparse(requested_url)
+        redirected = response.request.redirected_from is not None
+        requested_form = _chrome_url(requested_url)
+        requested = urlparse(requested_form or requested_url)
         final_response = urlparse(response_url)
         final_page = urlparse(page_url)
-        requested_network_identity = _network_url_identity(requested)
-        response_network_identity = _network_url_identity(final_response)
         response_document_identity = _origin_path_identity(final_response)
         page_document_identity = _origin_path_identity(final_page)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, AttributeError):
         return None
 
     if not 200 <= status < 300:
         return None
     if (
-        requested.scheme not in {"http", "https"}
+        requested_form is None
         or final_response.scheme != requested.scheme
         or final_page.scheme != requested.scheme
         or registrable_domain(requested.hostname or "")
@@ -826,8 +1350,10 @@ def _capture_navigation_passthrough(
 
     # Chromium follows server redirects inside page.goto(). Wafer cannot return
     # that final 2xx without either violating follow_redirects=False or losing
-    # redirect history. Fail closed and leave redirects to the normal transport.
-    if requested_network_identity != response_network_identity:
+    # redirect history. Fail closed and leave redirects to the normal transport:
+    # any redirect, one that comes back to the requested URL included, and any
+    # final document at another URL.
+    if redirected or _chrome_url(response_url) != requested_form:
         return None
 
     # goto() returns the final server-redirect response. Reject a different
@@ -873,6 +1399,7 @@ def _capture_navigation_passthrough(
         headers=headers,
         body=body,
         set_cookie=set_cookie,
+        _page_url=page_url,
     )
 
 
@@ -952,6 +1479,7 @@ def _capture_tmd_browser_passthrough(
         headers=headers,
         body=body,
         set_cookie=set_cookie,
+        _page_url=page_url,
     )
 
 
@@ -1167,10 +1695,15 @@ def _tmd_x5sec_signatures(
 
 
 def _valid_proxy_url(value: str) -> bool:
+    from wafer._proxy import proxy_read_alike
+
     if (
         not isinstance(value, str)
         or not value
         or any(ord(char) <= 0x20 or ord(char) == 0x7F for char in value)
+        # Read as one proxy by urllib.parse, which builds Chrome's proxy
+        # option here, and by wreq: a backslash made them two.
+        or not proxy_read_alike(value)
     ):
         return False
     try:
@@ -1179,7 +1712,7 @@ def _valid_proxy_url(value: str) -> bool:
     except (TypeError, ValueError):
         return False
     return (
-        parsed.scheme in {"http", "https", "socks5"}
+        parsed.scheme in {"http", "https", "socks5", "socks5h"}
         and bool(parsed.hostname)
         and port not in {None, 0}
         and parsed.path in {"", "/"}
@@ -1187,6 +1720,23 @@ def _valid_proxy_url(value: str) -> bool:
         and not parsed.query
         and not parsed.fragment
     )
+
+
+def _check_browser_proxy(value: str) -> None:
+    """Refuse an upstream proxy the browser cannot use, before any launch."""
+
+    if not _valid_proxy_url(value):
+        raise ValueError("proxy must be a valid HTTP(S) or SOCKS5 proxy URL")
+    parsed = urlparse(value)
+    if parsed.scheme.startswith("socks5") and (
+        parsed.username is not None or parsed.password is not None
+    ):
+        # Patchright refuses it at launch ("Browser does not support socks5
+        # proxy authentication"), so every solve would fail to start.
+        raise ValueError(
+            "Chromium does not support SOCKS5 proxy authentication; use an "
+            "http:// or https:// proxy for a proxy with credentials"
+        )
 
 
 def _valid_egress_guard_url(value: str) -> bool:
@@ -1208,11 +1758,16 @@ def _valid_egress_guard_url(value: str) -> bool:
 
 
 def _proxy_identity(value: str) -> tuple[str, str, int, str | None, str | None]:
-    """Canonical fields used to compare proxy configurations safely."""
+    """Canonical fields used to compare proxy configurations safely.
+
+    ``socks5h://`` (wreq's name for SOCKS5 that resolves names at the proxy)
+    is Chrome's ``socks5://``, which always resolves them there.
+    """
 
     parsed = urlparse(value)
+    scheme = parsed.scheme.lower()
     return (
-        parsed.scheme.lower(),
+        "socks5" if scheme == "socks5h" else scheme,
         (parsed.hostname or "").rstrip(".").lower(),
         parsed.port or 0,
         unquote(parsed.username) if parsed.username is not None else None,
@@ -1577,14 +2132,28 @@ def hardened_driver_env():
     changes nothing but a Playwright driver's shared-worker auto-attach and
     its empty per-page user-agent override).
     """
+    with _driver_env(_ua_params_file()):
+        yield
+
+
+@contextlib.contextmanager
+def _driver_env(params_file: str | None):
+    """:func:`hardened_driver_env`, with no override file for ``None``.
+
+    The file is keyed by user agent and shared by the process, so a headed
+    Google Chrome, which gets no override, would otherwise take the one a
+    headless solver published for the same user agent.
+    """
     escaped = _DRIVER_PRELOAD.replace("\\", "\\\\").replace('"', '\\"')
     option = f'--require "{escaped}"'
-    params_file = _ua_params_file()
     with _DRIVER_ENV_LOCK:
         previous = os.environ.get("NODE_OPTIONS")
         previous_params = os.environ.get("WAFER_UA_PARAMS")
         os.environ["NODE_OPTIONS"] = f"{previous} {option}" if previous else option
-        os.environ["WAFER_UA_PARAMS"] = params_file
+        if params_file is None:
+            os.environ.pop("WAFER_UA_PARAMS", None)
+        else:
+            os.environ["WAFER_UA_PARAMS"] = params_file
         try:
             yield
         finally:
@@ -1831,10 +2400,51 @@ class HardenedLaunch:
     init_scripts: tuple[str, ...]
 
 
+def _environment_names_a_proxy() -> bool:
+    """Whether wreq would take a proxy from the environment for some URL
+    (HTTP_PROXY / HTTPS_PROXY / ALL_PROXY by wreq's rules, see
+    ``wafer._proxy.EnvProxies``). Chrome on Linux reads those variables
+    itself when it has no proxy flag, so a solver without a proxy of its own
+    is not forced direct then: that would send it around a proxy wreq uses.
+    """
+    from wafer._proxy import EnvProxies
+
+    env = EnvProxies.from_environ()
+    return env.http is not None or env.https is not None
+
+
+def _environment_browser_proxy() -> str | None:
+    """The environment's HTTPS proxy (HTTPS_PROXY, else ALL_PROXY, by wreq's
+    rules), which wreq uses for https URLs, for a browser that does not read
+    the environment itself (macOS, Windows); None when it names none.
+    ``ValueError`` when the browser cannot be kept on it: a value wafer
+    cannot read, or a proxy Chrome cannot use (SOCKS4, SOCKS5 with
+    credentials). Launching direct would go around it."""
+    from wafer._proxy import UNKNOWN, EnvProxies
+
+    env = EnvProxies.from_environ()
+    if env.https is UNKNOWN:
+        raise ValueError(
+            f"the environment's HTTPS proxy ({env.https_from}) is a value wafer "
+            "cannot read, so the browser cannot be kept on it; pass "
+            "BrowserSolver(proxy=...)"
+        )
+    if env.https is not None:
+        try:
+            _check_browser_proxy(env.https)
+        except ValueError as exc:
+            raise ValueError(
+                f"the browser cannot use the environment's HTTPS proxy "
+                f"({env.https_from}): {exc}"
+            ) from None
+    return env.https
+
+
 def hardened_launch_config(
     *,
     headless: bool,
     proxied: bool = False,
+    direct: bool = False,
     platform: str | None = None,
     user_agent: str | None = None,
     viewport: tuple[int, int] | None = None,
@@ -1853,6 +2463,22 @@ def hardened_launch_config(
     when a proxy is configured, so a direct browser's launch fingerprint stays
     unchanged. ``platform`` defaults to :data:`sys.platform`; pass it to build
     another host's configuration, which is also how this gets tested off-target.
+
+    ``direct`` adds ``--no-proxy-server``: the browser connects directly,
+    where wafer's wreq clients go when the session has no proxy (wafer always
+    gives them their route, so wreq never reads the OS settings), instead of
+    following the system proxy settings Chrome reads without a proxy flag
+    (macOS and Windows, and the desktop's or the environment's on Linux).
+    :class:`BrowserSolver` sets it whenever it launches without a proxy,
+    except on Linux with a proxy in the environment and no session that
+    goes direct (:meth:`BrowserSolver.configure_direct`): Linux Chrome then
+    follows the environment as wreq does. macOS and Windows Chrome read only
+    the system settings, so a solver there takes the environment's HTTPS
+    proxy itself unless a session configured it. Pass it only for a
+    launch with no ``proxy`` option: Chrome lets ``--no-proxy-server``
+    override the ``--proxy-server`` that option adds, whatever their order
+    (Chrome 159, loopback, 2026-12-10). With ``proxied`` it raises
+    ``ValueError``.
 
     ``user_agent`` matters only when ``headless``. Chrome puts ``HeadlessChrome``
     in its own user agent whenever the ``--headless`` switch is present, and
@@ -1901,6 +2527,10 @@ def hardened_launch_config(
     page, so :func:`harden_page` needs no window script. ``viewport`` defaults
     to the largest common size whose window fits the display's work area.
     """
+    if direct and proxied:
+        raise ValueError(
+            "direct=True switches every proxy off, so it cannot be proxied"
+        )
     host = sys.platform if platform is None else platform
     args = [
         "--disable-blink-features=AutomationControlled",
@@ -1948,6 +2578,10 @@ def hardened_launch_config(
                 "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
             ]
         )
+    if direct:
+        # No proxy: leave directly, as wreq does, not through the system
+        # proxy settings. Browser-process routing only, invisible to pages.
+        args.append("--no-proxy-server")
     if host == "darwin":
         args.append("--use-angle=metal")
 
@@ -2029,12 +2663,6 @@ def scrub_headless_ua(user_agent: str) -> str:
     return user_agent.replace("HeadlessChrome", "Chrome")
 
 
-# For the launch that only reads the browser's own user agent. Launched
-# without --user-agent, its background traffic carries HeadlessChrome: a
-# Chrome network-time request to clients2.google.com went out through the
-# configured proxy with that UA (measured 2026-10-06). It never needs the
-# network, so it gets none: a proxy nothing listens on, and no background
-# services.
 def _wire_matches_default(version: str | None) -> bool:
     """Whether Chrome *version* sends the navigation wire of wafer's default
     profile: that profile's own major, or a release measured identical to it
@@ -2049,6 +2677,24 @@ def _wire_matches_default(version: str | None) -> bool:
     return wire_identical_chrome(major, DEFAULT_EMULATION)
 
 
+def _default_wire() -> str:
+    """What wafer's default session sends, e.g. "Chrome 159.0.8154.58 over
+    wreq's Chrome154 TLS": the presented version and the profile under it."""
+    from wafer._base import DEFAULT_EMULATION
+    from wafer._fingerprint import emulation_major_version
+
+    return (
+        f"Chrome {chrome_full_version(DEFAULT_EMULATION)} over wreq's "
+        f"Chrome{emulation_major_version(DEFAULT_EMULATION)} TLS"
+    )
+
+
+# For the launch that only reads the browser's own user agent. Launched
+# without --user-agent, its background traffic carries HeadlessChrome: a
+# Chrome network-time request to clients2.google.com went out through the
+# configured proxy with that UA (measured 2026-10-06). It never needs the
+# network, so it gets none: a proxy nothing listens on, and no background
+# services.
 _OFFLINE_ARGS = [
     "--proxy-server=http://127.0.0.1:9",
     "--proxy-bypass-list=<-loopback>",
@@ -3185,10 +3831,13 @@ def _quiet_read(page, expression: str):
             "userGesture": False,
         },
     )
-    if reply.get("exceptionDetails"):
-        raise RuntimeError(
-            f"Page read failed: {reply['exceptionDetails'].get('text')}"
-        )
+    details = reply.get("exceptionDetails")
+    if details:
+        # "text" is CDP's generic "Uncaught"; the thrown value's description
+        # says what failed (a TypeError on a document mid-replacement, ...).
+        thrown = (details.get("exception") or {}).get("description") or ""
+        reason = thrown.splitlines()[0] if thrown else details.get("text")
+        raise RuntimeError(f"Page read failed: {reason}")
     return (reply.get("result") or {}).get("value")
 
 
@@ -3300,7 +3949,9 @@ def harden_page(page, *, headless: bool, user_agent: str | None = None) -> None:
     - in headless mode on macOS, the window and screen patch with one
       geometry for the page and all its iframes, and ``color-gamut``.
 
-    This is the same per-page setup :class:`BrowserSolver` applies.
+    This is the same per-page setup :class:`BrowserSolver` applies, except that
+    the solver leaves headed Google Chrome's own user agent alone, which this
+    cannot tell from Chromium over CDP.
 
     Call it on a new page before its first navigation, with the same
     ``headless`` the browser was launched with, and do not pass
@@ -3434,6 +4085,11 @@ class CapturedResponse:
     preserves the individual ``Set-Cookie`` values, which the flat dict would
     collapse (a response can carry several Set-Cookie headers and they must
     stay separate to round-trip into the wreq jar).
+
+    ``url`` is the URL the body answered. ``history`` lists the server
+    redirects the browser followed from the requested URL to reach it, as
+    ``(status, url)`` of each 3xx, oldest first; a session appends them to
+    ``WaferResponse.history``.
     """
 
     url: str
@@ -3441,6 +4097,21 @@ class CapturedResponse:
     headers: dict[str, str]
     body: bytes
     set_cookie: list[str] = field(default_factory=list)
+    history: list[tuple[int, str]] = field(default_factory=list)
+    # Internal: the page's address when the solver captured it, as its own
+    # script left it (history.replaceState can take a token query off it).
+    # Chrome's next navigation from the page sends this as its Referer, so
+    # the session records it rather than ``url``. None: ``url`` is it.
+    _page_url: str | None = field(default=None, repr=False, compare=False)
+    # Internal, set by render(): True when the page's main-frame document is
+    # not the request's answer by the rules the solve's passthrough applies
+    # (``_render_redirects``): a page the browser went to by itself (a
+    # script's navigation, a meta refresh), one a challenge's own redirect
+    # led to, or no document. A get() reading the page in the browser does
+    # not return it. None: not judged, as on a custom solver's render, on
+    # render's empty HTTP error read from Chrome's error page, and on every
+    # solve's passthrough.
+    _another_page: bool | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass
@@ -3489,25 +4160,14 @@ def _same_page_url(a: str, b: str) -> bool:
     """The same scheme, host, port, path and query; the fragment ignored.
 
     Chrome reports a URL normalized (``https://host:443/`` as
-    ``https://host/``, the host lowercased), so the default port and the
-    host's case do not tell two spellings of one page apart.
+    ``https://host/``, the host lowercased and in punycode, the path and
+    query percent-encoded), so neither spelling tells two forms of one page
+    apart: both are compared as Chrome writes them (``_chrome_url``).
     """
+    from wafer._base import _chrome_url
 
-    def parts(value: str):
-        split = urlsplit(value)
-        scheme = split.scheme.lower()
-        host = (split.hostname or "").rstrip(".")
-        try:
-            host = host.encode("idna").decode("ascii")
-        except UnicodeError:
-            pass
-        port = split.port or {"http": 80, "https": 443}.get(scheme)
-        return scheme, host.lower(), port, split.path or "/", split.query
-
-    try:
-        return parts(a) == parts(b)
-    except ValueError:
-        return False
+    chrome_a = _chrome_url(a)
+    return chrome_a is not None and chrome_a == _chrome_url(b)
 
 
 def _response_status(response) -> int:
@@ -3611,8 +4271,8 @@ class BrowserSolver:
         # browser-operation lock in that read path.
         self._identity_snapshot: tuple[str, str] | None = None
         self._identity_lock = threading.Lock()
-        if proxy is not None and not _valid_proxy_url(proxy):
-            raise ValueError("proxy must be a valid HTTP(S) or SOCKS5 proxy URL")
+        if proxy is not None:
+            _check_browser_proxy(proxy)
         if egress_guard_proxy is not None and not _valid_egress_guard_url(
             egress_guard_proxy
         ):
@@ -3623,6 +4283,8 @@ class BrowserSolver:
             raise ValueError("proxy and egress_guard_proxy cannot be combined")
         self._proxy_server = proxy
         self._egress_guard_proxy = egress_guard_proxy
+        # Set by a session whose requests go direct (configure_direct).
+        self._direct = False
         if executable_path is not None:
             executable_path = os.fspath(executable_path)
             if not executable_path:
@@ -3726,8 +4388,7 @@ class BrowserSolver:
     def configure_proxy(self, proxy: str) -> None:
         """Configure browser-wide proxying before Chromium is launched."""
 
-        if not _valid_proxy_url(proxy):
-            raise ValueError("proxy must be a valid HTTP(S) or SOCKS5 proxy URL")
+        _check_browser_proxy(proxy)
         with self._lock:
             if self._browser is not None:
                 raise RuntimeError(
@@ -3738,6 +4399,19 @@ class BrowserSolver:
                     "an upstream proxy cannot be combined with the browser egress guard"
                 )
             self._proxy_server = proxy
+
+    def configure_direct(self) -> None:
+        """Mark an unstarted solver as serving a session that goes direct.
+
+        A solver no session configured follows the environment's proxy at
+        launch: outside Linux it takes the HTTPS one itself, as Chrome there
+        reads only the OS settings, and on Linux Chrome reads the variables.
+        A session with no proxy (``resolve=`` takes none) has it launch with
+        ``--no-proxy-server`` instead, on every platform, unless it has a
+        proxy or an egress guard of its own. Lock-free, so a busy shared
+        solver does not hold up the session; no effect once launched."""
+
+        self._direct = True
 
     def configure_egress_guard(self, proxy: str) -> None:
         """Configure a browser-only local SOCKS5 guard before launch."""
@@ -3796,6 +4470,27 @@ class BrowserSolver:
             )
         return chrome
 
+    def _overrides_user_agent(self) -> bool:
+        """Whether this browser's pages need the user-agent override.
+
+        All but headed Google Chrome's do: headless says HeadlessChrome, and
+        Chrome for Testing and Chromium report brands of their own. One that
+        updated under a running solver does too: a relaunch keeps the identity
+        sessions are pinned to (see ``_ensure_browser``), not the new Chrome's.
+        """
+
+        if self._headless:
+            return True
+        if self._browser is not None and (
+            self._browser.version != self._browser_version
+        ):
+            return True
+        try:
+            path = self._browser_executable()
+        except RuntimeError:
+            return True
+        return os.path.realpath(path) not in _GOOGLE_CHROME_BUILDS
+
     def _ensure_browser_installed(self, deadline: float | None = None) -> None:
         """Validate the exact Chrome version before Patchright launches it."""
 
@@ -3837,12 +4532,12 @@ class BrowserSolver:
             if actual != expected:
                 if not _wire_matches_default(actual):
                     logger.warning(
-                        "Installed Chrome %s differs from wafer's default "
-                        "emulation Chrome %s; the TLS shape may diverge "
-                        "(bump DEFAULT_EMULATION/_CHROME_BUILDS once wreq "
-                        "ships this Chrome)",
+                        "Installed Chrome %s has not been measured against "
+                        "what wafer sends (%s); its TLS may differ (measure "
+                        "it and add it to _WIRE_IDENTICAL_RELEASES, or update "
+                        "wreq)",
                         actual,
-                        expected,
+                        _default_wire(),
                     )
                 else:
                     logger.debug(
@@ -3919,21 +4614,38 @@ class BrowserSolver:
         if deadline is not None and time.monotonic() >= deadline:
             raise TimeoutError("Browser startup exceeded solve timeout")
 
-        proxied = bool(self._proxy_server or self._egress_guard_proxy)
         linux = sys.platform.startswith("linux")
+        # Set when this launch takes the environment's proxy, which a failed
+        # launch must not leave behind.
+        adopted = False
+        if not (
+            linux or self._proxy_server or self._egress_guard_proxy or self._direct
+        ):
+            # Chrome outside Linux takes no proxy from the environment, only
+            # the OS settings, which wreq is never left to read: a solver no
+            # session configured takes the environment's HTTPS proxy, the one
+            # wreq uses for https URLs, as a session would have given it
+            # (BaseSession._browser_egress). Kept for every relaunch.
+            self._proxy_server = _environment_browser_proxy()
+            adopted = self._proxy_server is not None
+        proxied = bool(self._proxy_server or self._egress_guard_proxy)
         if linux and self._linux_gpu is None:
             self._linux_gpu = _linux_gpu_available()
 
         try:
             logger.debug("Starting playwright driver...")
-            with hardened_driver_env():
+            with _driver_env(
+                _ua_params_file() if self._overrides_user_agent() else None
+            ):
                 self._playwright = sync_playwright().start()
             if deadline is not None and time.monotonic() >= deadline:
                 raise TimeoutError("Playwright startup exceeded solve timeout")
             if self._headless and self._browser_ua is None:
                 # The scrubbed UA has to be on the command line (see
                 # hardened_launch_config), so read the real one from a first
-                # launch. An idle relaunch keeps the UA it already has.
+                # launch. An idle relaunch keeps the UA it already has. Never
+                # direct: its dead proxy (_OFFLINE_ARGS) is what keeps it off
+                # the network, and --no-proxy-server would override it.
                 self._launch_chromium(
                     hardened_launch_config(
                         headless=True,
@@ -3954,6 +4666,18 @@ class BrowserSolver:
                     hardened_launch_config(
                         headless=self._headless,
                         proxied=proxied,
+                        # No proxy: direct, where wreq goes, never the OS
+                        # proxy settings, which wafer never lets wreq read
+                        # (BaseSession._wreq_proxy_kwargs). With one in the
+                        # environment, Linux Chrome reads the same variables
+                        # wreq does, so it is left to them, unless the
+                        # session it serves goes direct (configure_direct):
+                        # a resolve= session's wreq takes no proxy.
+                        direct=not proxied
+                        and (
+                            self._direct
+                            or not (linux and _environment_names_a_proxy())
+                        ),
                         user_agent=self._browser_ua if self._headless else None,
                         viewport=self._solver_viewport(),
                         gpu=self._linux_gpu,
@@ -3982,6 +4706,8 @@ class BrowserSolver:
                     launch()
         except Exception:
             self._close_browser(preserve_identity=True)
+            if adopted:
+                self._proxy_server = None
             raise
 
         try:
@@ -3990,10 +4716,10 @@ class BrowserSolver:
             if launched_version != expected_version:
                 if not _wire_matches_default(launched_version):
                     logger.warning(
-                        "Launched Chrome %s differs from wafer's default "
-                        "emulation Chrome %s; the TLS shape may diverge",
+                        "Launched Chrome %s has not been measured against "
+                        "what wafer sends (%s); its TLS may differ",
                         launched_version,
-                        expected_version,
+                        _default_wire(),
                     )
                 else:
                     logger.debug(
@@ -4028,6 +4754,8 @@ class BrowserSolver:
             # A browser that failed these checks must not survive to the next
             # call, which would find it connected and skip them.
             self._close_browser(preserve_identity=True)
+            if adopted:
+                self._proxy_server = None
             raise
 
         self._publish_browser_identity()
@@ -4548,7 +5276,10 @@ class BrowserSolver:
         - ``Emulation.setUserAgentOverride`` with ``userAgentMetadata`` (the
           languages come from the launch's ``--accept-lang``), so ``sec-ch-ua``,
           ``navigator.userAgentData``
-          and ``navigator.languages`` agree with the user agent.
+          and ``navigator.languages`` agree with the user agent. Not on headed
+          Google Chrome (see ``_overrides_user_agent``), whose own values are
+          the ones it would set: any override moves User-Agent up in a worker
+          script's request, an order stock Chrome never sends.
         - The screenX/screenY fix for the CDP mouse event bug
           (Chromium #40280325), when the real-input probe proved it.
 
@@ -4620,7 +5351,9 @@ class BrowserSolver:
                 raise RuntimeError("Headless solver page has no user agent")
         else:
             ua = self._browser_ua or page.evaluate("navigator.userAgent")
-        ua_params = _ua_override_params(ua, self._browser_version) if ua else None
+        ua_params = None
+        if ua and self._overrides_user_agent():
+            ua_params = _ua_override_params(ua, self._browser_version)
         # The pages the driver sets up itself, popups included, start with it.
         _publish_ua_override(ua, ua_params)
 
@@ -5761,16 +6494,28 @@ class BrowserSolver:
                     try:
                         request = response.request
                         if (
-                            request.resource_type == "document"
-                            and request.frame == page.main_frame
+                            request.resource_type != "document"
+                            or request.frame != page.main_frame
                         ):
-                            main_documents.append(
-                                (str(response.url), int(response.status), response)
-                            )
+                            return
+                        main_documents.append(
+                            (str(response.url), int(response.status), response)
+                        )
                     except Exception:
                         return
+                    _log_main_document(response)
 
                 page.on("response", _record_main_document)
+
+                # What the page downloaded. A navigation whose answer Chrome
+                # saves instead of showing (a file behind a challenge whose
+                # solve ends in a reload) leaves the challenge on screen.
+                downloads: list[str] = []
+                page.on("download", lambda download: downloads.append(download.url))
+
+                # The main-frame navigation the page has asked for and the
+                # server not yet answered, which a DOM read would wait for.
+                navigation = _MainNavigation(page)
 
                 # Navigate the origin page when one was supplied
                 # (solve_origin / a non-Imperva embedder): the request URL is
@@ -6068,6 +6813,8 @@ class BrowserSolver:
                     and passthrough_method == "GET"
                     and main_documents
                 ):
+                    from wafer._base import _chrome_url
+
                     # Cap the passthrough wait at the overall deadline so
                     # a near-deadline solve can't overshoot the caller's
                     # request timeout.
@@ -6079,6 +6826,12 @@ class BrowserSolver:
                                 int(size_guard["size"]),
                                 max_size,
                             )
+                        if navigation.pending is not None:
+                            # The page's navigation is on its way, and reading
+                            # the DOM now would wait for it (_MainNavigation).
+                            # Once this window ends, the replay asks the server.
+                            idle(1)
+                            continue
                         try:
                             html = self._bounded_page_content(
                                 page,
@@ -6086,20 +6839,44 @@ class BrowserSolver:
                             )
                         except Exception:
                             html = ""
+                        downloaded = _download_of(downloads, url)
+                        if downloaded is not None:
+                            # The navigation to the URL became a download: a
+                            # file behind the challenge (the reload Fastly's
+                            # runner ends with, at a gzip sitemap). The page
+                            # still shows what was there before, which is never
+                            # the file, and Chrome reports the download as a
+                            # main-frame document whose body cannot be read,
+                            # so a capture would fall back to that page. The
+                            # replay fetches the file with the cookies.
+                            logger.info(
+                                "%s solve: the browser downloaded %s; replaying",
+                                challenge_type or "unknown",
+                                _url_for_log(downloaded),
+                            )
+                            break
                         is_challenge = _is_passthrough_challenge_html(html)
+                        # The page's address, read once for this poll.
+                        address = str(page.url)
                         # Detect soft-block pages (e.g. F5 Shape
                         # redirects to siteclosed/invitation.html).
-                        page_url = page.url.lower()
+                        page_url = address.lower()
                         is_block = "invitation" in page_url or "siteclosed" in page_url
-                        landed = urlparse(page.url)
+                        landed = urlparse(address)
+                        # The requested origin as Chrome writes it: a caller's
+                        # Unicode host is the punycode one the page reports.
                         if _origin_path_identity(landed)[:3] != _origin_path_identity(
-                            urlparse(url)
+                            urlparse(_chrome_url(url) or url)
                         )[:3]:
                             # The browser followed a redirect to another
                             # origin. Returning that page would hide the
                             # redirect from follow_redirects=False and from the
                             # caller's per-hop checks, so keep the cookies and
-                            # let the replay surface it.
+                            # let the replay surface it. Chrome's own upgrade
+                            # of an HSTS host to https is one too (a 307
+                            # "Internal Redirect"): wreq does no HSTS, so the
+                            # replay asks for http and meets the server's own
+                            # answer.
                             logger.info(
                                 "%s solve landed on another origin (%s); "
                                 "replaying instead of passing the page through",
@@ -6134,6 +6911,59 @@ class BrowserSolver:
                             net_response = _main_document_response(
                                 main_documents, landed,
                             )
+                            # The document the page grew from: the one at its
+                            # address, else the last one served (a client-side
+                            # path change).
+                            source = (
+                                net_response
+                                if net_response is not None
+                                else main_documents[-1][2]
+                            )
+                            requested = _navigated_url(main_documents[0][2], url)
+                            arrival = _redirect_arrival(
+                                main_documents, source, requested
+                            )
+                            redirected = arrival is not None
+                            browser_hops: list[tuple[int, str]] = []
+                            if redirected:
+                                hops = _redirect_hops(
+                                    main_documents, arrival, requested, url
+                                )
+                                if not _follows_browser_redirects(replay, hops):
+                                    # As for another origin: the page would
+                                    # hide the redirect from
+                                    # follow_redirects=False and max_redirects
+                                    # (www.bjs.com's ?recToken=, 2026-12-10),
+                                    # so the replay meets it instead.
+                                    logger.info(
+                                        "%s solve was redirected to %s; "
+                                        "replaying instead of passing the "
+                                        "page through",
+                                        challenge_type or "unknown",
+                                        _url_for_log(source.url),
+                                    )
+                                    break
+                                browser_hops = hops
+                            elif not _at_requested_page(source, requested):
+                                # At neither the URL's path nor one a redirect
+                                # of the request led to (any query, in both):
+                                # the page's own script or a meta refresh took
+                                # the browser here, and this is not the
+                                # request's answer. The replay meets the
+                                # server's answer instead.
+                                # (A solve returned www.linkedin.com's guest
+                                # home page as a job posting on 2026-12-10; on
+                                # 2026-12-11 the browser was seen going on to
+                                # that page by itself from LinkedIn's guest
+                                # 429, which has a 1 s refresh to it.)
+                                logger.info(
+                                    "%s solve left the requested page for %s; "
+                                    "replaying instead of passing that page "
+                                    "through",
+                                    challenge_type or "unknown",
+                                    _url_for_log(source.url),
+                                )
+                                break
                             body = None
                             headers: dict[str, str] = {}
                             set_cookie: list[str] = []
@@ -6150,17 +6980,83 @@ class BrowserSolver:
                                         net_response,
                                     )
                                     used_network = True
+                                    # A challenge can clear in place, with no
+                                    # new document: F5 Shape on nordstrom.com
+                                    # (2026-12-09) left the page showing the
+                                    # real site while the only document the
+                                    # server sent was the 257 KB interstitial,
+                                    # and that went back as content. When the
+                                    # document is the challenge being solved,
+                                    # the page itself is what the solve earned,
+                                    # once it is no longer that challenge too.
+                                    # Another verdict (a login page's own
+                                    # GeeTest) leaves the network bytes as is.
+                                    network_verdict = detect_challenge(
+                                        landed_status or 200,
+                                        {
+                                            **headers,
+                                            "set-cookie": "\n".join(set_cookie),
+                                        },
+                                        body.decode("utf-8", errors="replace"),
+                                        url=page.url,
+                                    )
+                                    if network_verdict is not None:
+                                        dom_verdict = detect_challenge(
+                                            landed_status or 200,
+                                            {"content-type": "text/html"},
+                                            html,
+                                            url=page.url,
+                                        )
+                                        if dom_verdict is None:
+                                            # Cleared in place, whatever the
+                                            # document was typed as.
+                                            body = None
+                                            set_cookie = []
+                                            used_network = False
+                                        elif network_verdict.value in (
+                                            challenge_type,
+                                            dispatch_type,
+                                        ):
+                                            # Still the challenge on screen.
+                                            idle(1)
+                                            continue
+                                        # Otherwise the page carries a verdict
+                                        # of its own (a login page's widget):
+                                        # its network bytes stand.
                             if body is None:
                                 body = html.encode("utf-8")
                                 headers = {
                                     "content-type": "text/html; charset=utf-8",
                                 }
+                            # The URL the body belongs to. The server's bytes
+                            # answered their document's own URL, which a
+                            # script's history.replaceState() can take off the
+                            # page's address. A serialized DOM is named by the
+                            # page's address, which its links resolve against
+                            # (loopback, 2026-12-10), and so, as before, are
+                            # the bytes of a document that answered something
+                            # other than a GET (a challenge's form POST, whose
+                            # URL carries its token). Redirects on the way are
+                            # in history either way. The page's address goes
+                            # along as well: Chrome's next navigation from the
+                            # page sends it as the Referer, whichever URL the
+                            # bytes answered.
+                            try:
+                                source_method = str(source.request.method).upper()
+                            except Exception:
+                                source_method = ""
+                            if used_network and source_method == "GET":
+                                returned_url = str(net_response.url)
+                            else:
+                                returned_url = address
                             captured = CapturedResponse(
-                                url=page.url,
+                                url=returned_url,
                                 status=landed_status or 200,
                                 headers=headers,
                                 body=body,
                                 set_cookie=set_cookie,
+                                history=browser_hops,
+                                _page_url=address,
                             )
                             logger.info(
                                 "%s passthrough (%d bytes, %d cookies, "
@@ -6170,6 +7066,19 @@ class BrowserSolver:
                                 len(cookies),
                                 "network" if used_network else "dom",
                             )
+                            try:
+                                elsewhere = _network_url_identity(
+                                    urlparse(returned_url)
+                                ) != _network_url_identity(urlparse(requested))
+                            except ValueError:
+                                elsewhere = True
+                            if elsewhere:
+                                logger.info(
+                                    "%s passthrough is the page at %s, not "
+                                    "the URL requested",
+                                    challenge_type or "unknown",
+                                    _url_for_log(returned_url),
+                                )
                             break
                         idle(1)
 
@@ -6288,6 +7197,10 @@ class BrowserSolver:
         generated viewer document, and serializing that would hand back the
         wrapper instead of the resource.
 
+        Chrome's own error page is never returned: a navigation that reached
+        no server gives None, and an HTTP error with an empty body, which
+        Chrome shows the same way, comes back as that status with no body.
+
         ``challenge_budget`` (seconds from the call) lets a render that lands
         on a challenge whose solve can outrun ``timeout`` (a reCAPTCHA that
         escalates to image grids) run that long instead; it never shortens
@@ -6395,7 +7308,10 @@ class BrowserSolver:
                     self._publish_browser_identity()
                     logger.debug("Browser UA: %s", self._browser_ua)
 
-                logger.info("Browser rendering %s", url)
+                logger.info("Browser rendering %s", _url_for_log(url))
+                # The main-frame navigation the page has asked for and the
+                # server not yet answered: the DOM is never read under one.
+                _MainNavigation(page)
                 # Track main-frame document responses so the status and headers
                 # returned describe the SAME document as the captured DOM. A
                 # page that client-side redirects after load (location.href)
@@ -6424,8 +7340,13 @@ class BrowserSolver:
                         )
                     except Exception:
                         return
+                    _log_main_document(response)
 
                 page.on("response", _record_document)
+                # What the page downloaded: a navigation Chrome saved instead
+                # of showing, which leaves the page as it was.
+                downloads: list[str] = []
+                page.on("download", lambda download: downloads.append(download.url))
                 navigation_response = None
                 try:
                     navigation_response = page.goto(
@@ -6446,7 +7367,13 @@ class BrowserSolver:
                 if size_guard["exceeded"]:
                     raise ResponseTooLarge(url, int(size_guard["size"]), max_size)
 
-                html = self._bounded_page_content(page, max_size)
+                # Fastly's runner reloads the page 0.3 s after its interstitial
+                # loads: a slow origin leaves that reload unanswered here.
+                html = (
+                    self._bounded_page_content(page, max_size)
+                    if self._navigation_answered(page, overall_deadline)
+                    else ""
+                )
                 if not html:
                     html = self._reread_moved_document(
                         page, max_size, overall_deadline
@@ -6616,7 +7543,13 @@ class BrowserSolver:
                                     int(size_guard["size"]),
                                     max_size,
                                 )
-                            candidate = self._bounded_page_content(page, max_size)
+                            # Not read while its navigation is unanswered: a
+                            # window that ends first keeps the page from before.
+                            candidate = (
+                                ""
+                                if _navigation_pending(page)
+                                else self._bounded_page_content(page, max_size)
+                            )
                             if candidate:
                                 html = candidate
                                 nav_status = _response_status(
@@ -6634,6 +7567,18 @@ class BrowserSolver:
                                     is None
                                 ):
                                     break
+                            downloaded = _download_of(downloads, url)
+                            if downloaded is not None:
+                                # The navigation to the URL became a download
+                                # (a file behind the challenge): the page will
+                                # never show it, so waiting out the window only
+                                # delays the answer.
+                                logger.info(
+                                    "Render: the browser downloaded %s; not "
+                                    "waiting for the page",
+                                    _url_for_log(downloaded),
+                                )
+                                break
                             if not _sleep_before_deadline(settle_deadline, 0.5):
                                 break
                 if not solved_challenge:
@@ -6652,6 +7597,57 @@ class BrowserSolver:
                             "Render cleared a Cloudflare challenge while the "
                             "page settled"
                         )
+                # The document currently in the page, which is the one the DOM
+                # above was serialized from. Falls back to the goto() response
+                # when the listener recorded nothing (a cached or synthetic
+                # document that produced no response event).
+                final_response = _current_document(
+                    document_responses, navigation_response
+                )
+                status = _response_status(final_response)
+                # The page's address, as its own script left it: what the
+                # DOM's links resolve against and Chrome's next Referer. A
+                # server redirect on the way is in history instead, where a
+                # get() under follow_redirects=False sees it although the
+                # script put the requested URL back (www.bjs.com's
+                # ?recToken=, 2026-12-10).
+                page_url = str(page.url) or url
+                browser_hops, another_page = _render_redirects(
+                    handler_documents, final_response, url
+                )
+                if urlsplit(page_url).scheme == "chrome-error":
+                    # Chrome's own error page, never the site's document. Render
+                    # returned it as a 200 page at chrome-error://chromewebdata/
+                    # (or, under a small cap, as too large) when the navigation
+                    # failed at the network (loopback, 2026-12-10).
+                    if final_response is None or status < 400:
+                        logger.warning(
+                            "Render got no document for %s (browser error page)",
+                            _url_for_log(url),
+                        )
+                        return None
+                    # Chrome shows the same page for an HTTP error with an
+                    # empty body: the site answered, with that status and
+                    # nothing to render.
+                    served_headers, served_cookies = _response_headers(
+                        final_response
+                    )
+                    self._last_used = time.monotonic()
+                    return SolveResult(
+                        cookies=context.cookies(),
+                        user_agent=self._browser_ua or "",
+                        extras=None,
+                        response=CapturedResponse(
+                            url=str(final_response.url) or url,
+                            status=status,
+                            headers=served_headers,
+                            body=b"",
+                            set_cookie=served_cookies,
+                            history=browser_hops,
+                        ),
+                        browser_version=self._browser_version,
+                        challenge_absent=not solved_challenge,
+                    )
                 if not html and max_size is not None:
                     # _bounded_page_content returns "" for both an absent
                     # document and one over the cap. Ask which it was, so a DOM
@@ -6666,19 +7662,10 @@ class BrowserSolver:
                         and rendered_length > max_size
                     ):
                         raise ResponseTooLarge(
-                            str(page.url) or url,
+                            page_url,
                             int(rendered_length),
                             max_size,
                         )
-                # The document currently in the page, which is the one the DOM
-                # above was serialized from. Falls back to the goto() response
-                # when the listener recorded nothing (a cached or synthetic
-                # document that produced no response event).
-                final_response = _current_document(
-                    document_responses, navigation_response
-                )
-                status = _response_status(final_response)
-                page_url = str(page.url) or url
 
                 # A non-HTML resource has no DOM worth serializing: Chrome
                 # displays JSON, plain text, XML and images inside a generated
@@ -6711,7 +7698,7 @@ class BrowserSolver:
                         self._last_used = time.monotonic()
                         logger.info(
                             "Rendered %s as %s (%d bytes, not serialized)",
-                            page_url,
+                            _url_for_log(page_url),
                             served_type,
                             len(raw_body),
                         )
@@ -6725,13 +7712,18 @@ class BrowserSolver:
                                 headers=served_headers,
                                 body=raw_body,
                                 set_cookie=served_cookies,
+                                history=browser_hops,
+                                _page_url=page_url,
+                                _another_page=another_page,
                             ),
                             browser_version=self._browser_version,
                             challenge_absent=not solved_challenge,
                         )
 
                 if not html:
-                    logger.warning("Render produced no document for %s", url)
+                    logger.warning(
+                        "Render produced no document for %s", _url_for_log(url)
+                    )
                     return None
                 body = html.encode("utf-8")
                 if max_size is not None and len(body) > max_size:
@@ -6741,7 +7733,7 @@ class BrowserSolver:
                 self._last_used = time.monotonic()
                 logger.info(
                     "Rendered %s (%d bytes, %d cookies)",
-                    page_url,
+                    _url_for_log(page_url),
                     len(body),
                     len(cookies),
                 )
@@ -6758,6 +7750,9 @@ class BrowserSolver:
                         headers=headers,
                         body=body,
                         set_cookie=set_cookie,
+                        history=browser_hops,
+                        _page_url=page_url,
+                        _another_page=another_page,
                     ),
                     browser_version=self._browser_version,
                     # A plain render earns no clearance identity, so the session
@@ -6841,17 +7836,9 @@ class BrowserSolver:
         # 200 page's own cookies (Akamai sets _abck on every page) say
         # nothing at a status the server never sent.
         headers = {"content-type": "text/html"}
-        served = dict(headers)
-        if response is not None:
-            try:
-                served_headers, served_cookies = _response_headers(response)
-            except Exception:
-                served_headers, served_cookies = {}, []
-            served = {**served_headers}
-            served.setdefault("content-type", "text/html")
-            if served_cookies:
-                served["set-cookie"] = "\n".join(served_cookies)
-        challenge = detect_challenge(status, served, html, url=url)
+        challenge = detect_challenge(
+            status, _detection_headers(response), html, url=url
+        )
         if (
             challenge is None
             and status != 403
@@ -6984,6 +7971,10 @@ class BrowserSolver:
         if not is_destination():
             return ""
         self._wait_for_hydration(page, deadline)
+        # Fastly's handler returns on its token with the runner's reload
+        # still out (metacpan.org, 2026-12-11).
+        if not self._navigation_answered(page, deadline):
+            return ""
         html = self._bounded_page_content(page, max_size)
         if len(html) <= _RENDER_IN_PLACE_MIN_CHARS or not is_destination():
             return ""
@@ -6991,6 +7982,16 @@ class BrowserSolver:
         if detect_challenge(status, {"content-type": "text/html"}, html, url=url):
             return ""
         return html
+
+    @staticmethod
+    def _navigation_answered(page, deadline: float) -> bool:
+        """Wait until *deadline* for *page*'s unanswered main-frame navigation;
+        whether none is left. A DOM read under one waits for it to commit,
+        past any deadline (:class:`_MainNavigation`)."""
+        while _navigation_pending(page):
+            if not _sleep_before_deadline(deadline, _RENDER_POLL_INTERVAL):
+                return False
+        return True
 
     def _reread_moved_document(
         self, page, max_size: int | None, deadline: float
@@ -7030,7 +8031,7 @@ class BrowserSolver:
             if html:
                 logger.info(
                     "Render read the document the page moved to (%s)",
-                    str(page.url) or "?",
+                    _url_for_log(page.url),
                 )
                 return html
         return ""
@@ -7071,7 +8072,7 @@ class BrowserSolver:
         if not wait_for_kasada_sdk(page, overall_deadline):
             logger.warning(
                 "Kasada SDK never became ready on %s; cannot sign the request",
-                embedder,
+                _url_for_log(embedder),
             )
             return None
         remaining_ms = int((overall_deadline - time.monotonic()) * 1000)
@@ -7083,7 +8084,7 @@ class BrowserSolver:
         self._last_used = time.monotonic()
         logger.info(
             "Kasada signed request from %s (HTTP %d, %d bytes)",
-            embedder,
+            _url_for_log(embedder),
             res["status"],
             len(res["body"]),
         )
@@ -7155,6 +8156,14 @@ class BrowserSolver:
             from wafer.browser._awswaf import wait_for_awswaf
 
             return wait_for_awswaf(self, page, timeout_ms)
+        elif challenge_type == "fastly":
+            from wafer.browser._fastly import wait_for_fastly
+
+            return wait_for_fastly(self, page, timeout_ms)
+        elif challenge_type == "discourse":
+            from wafer.browser._discourse import wait_for_discourse
+
+            return wait_for_discourse(self, page, timeout_ms, documents=documents)
         elif challenge_type == "kasada":
             from wafer.browser._kasada import wait_for_kasada
 
@@ -7232,6 +8241,12 @@ class BrowserSolver:
             from wafer.browser._recaptcha import wait_for_recaptcha
 
             return wait_for_recaptcha(self, page, timeout_ms)
+        elif challenge_type == "ebay_captcha":
+            from wafer.browser._ebay import wait_for_ebay_captcha
+
+            return wait_for_ebay_captcha(
+                self, page, timeout_ms, documents=documents
+            )
         else:
             return self._wait_for_generic(page, timeout_ms, documents=documents)
 
@@ -7246,16 +8261,13 @@ class BrowserSolver:
             # when it consumed everything the settle below was skipped and the
             # solve reported failure on a page that had already cleared. Cap
             # it at half the budget and always fall through: the settle is
-            # what actually lets the challenge JS finish.
+            # what actually lets the challenge JS finish. A page that has
+            # gone on to another origin and stays there ends it sooner. One
+            # back where eBay's splash sends it ends the wait at once: the
+            # splash's script has run, and nothing is left to settle.
             idle_ms = int(max(0.0, deadline - time.monotonic()) * 1000 * 0.5)
-            if idle_ms > 0:
-                try:
-                    page.wait_for_load_state("networkidle", timeout=idle_ms)
-                except Exception:
-                    logger.debug(
-                        "Generic wait: network did not go idle within %dms",
-                        idle_ms,
-                    )
+            if idle_ms > 0 and _generic_network_wait(page, idle_ms, documents):
+                return True
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return False

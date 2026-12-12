@@ -42,10 +42,12 @@ as it picks the settings.
 ``scenario-expand`` lists them.
 
 A config without a sweep is already concrete and expands to itself (one empty
-override list). Its ``controls`` are still checked, as a sweep's are
-(:func:`scenario_controls`). The Hydra sweeper (``hydra/sweeper=lanelet_constraint``) runs
-these in one process; ``scenario-expand`` hands them to a caller that runs them
-elsewhere -- e.g. a test suite fanning them out over a cluster.
+override list): a ``sweep.case_index`` of 0 keeps that case, and one past it
+is refused, as a logical sweep's is. Its ``controls`` are still checked, as a
+sweep's are (:func:`scenario_controls`). The Hydra sweeper
+(``hydra/sweeper=lanelet_constraint``) runs these in one process;
+``scenario-expand`` hands them to a caller that runs them elsewhere -- e.g. a
+test suite fanning them out over a cluster.
 """
 
 from __future__ import annotations
@@ -53,7 +55,7 @@ from __future__ import annotations
 import difflib
 import logging
 import random
-from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence, cast
+from typing import TYPE_CHECKING, Any, Callable, Collection, Mapping, Sequence, cast
 
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
@@ -307,6 +309,7 @@ def expand_sweep(
             arguments=run_overrides,
             config_value=config_value,
             grid=grid,
+            sweep_keys=_sweep_set_keys(grid, distributions, base_cases),
         )
     if solver is not None and base_cases:
         judged = base_cases
@@ -342,14 +345,24 @@ def expand_sweep(
         )
     if grid.tags and base_cases:
         base_cases = _with_case_tags(base_cases, grid, run_overrides, config_value)
-    if index is not None:
-        if not 0 <= index < len(base_cases):
-            raise ValueError(
-                f"sweep.case_index {index} is out of range: the sweep expands "
-                f"to {len(base_cases)} case(s)"
-            )
-        base_cases = [base_cases[index]]
+    base_cases = _keep_case(base_cases, index)
     return [[*case, *arguments] for case in base_cases]
+
+
+def _keep_case(cases: list[list[str]], index: int | None) -> list[list[str]]:
+    """*cases*, or only the one at ``sweep.case_index`` *index* when it is set.
+
+    Raises:
+        ValueError: If *index* is past *cases*.
+    """
+    if index is None:
+        return cases
+    if not 0 <= index < len(cases):
+        raise ValueError(
+            f"sweep.case_index {index} is out of range: the sweep expands "
+            f"to {len(cases)} case(s)"
+        )
+    return [cases[index]]
 
 
 def _with_defaults(
@@ -1020,6 +1033,26 @@ def _as_run(
     )
 
 
+def _sweep_set_keys(
+    grid: Grid, distributions: Mapping[str, Any], base_cases: Sequence[Sequence[str]]
+) -> set[str]:
+    """The keys a sweep sets in some case besides the ODD's draw: its grid's
+    (enumerated and derived), its distributions' (drawn after the ODD's
+    cases, so in none of *base_cases* yet), and those *base_cases* set (a
+    lanelet case's bindings, a route match's).  A cause of the visibility
+    among them has the visibility derived at run time, so the ODD draw gives
+    its quantile (#3391)."""
+    keys = {*grid.enumerated, *grid.derived, *distributions}
+    for case in base_cases:
+        for override in case:
+            if override.startswith("~"):
+                continue
+            key, _, value = override.partition("=")
+            if value.strip().lower() not in ("null", ""):
+                keys.add(_override_key(key))
+    return keys
+
+
 def _with_odd_samples(
     base_cases: list[list[str]],
     odd_sample: Mapping[Any, Any],
@@ -1034,6 +1067,7 @@ def _with_odd_samples(
     arguments: Sequence[str] = (),
     config_value: Callable[[str], Any] | None = None,
     grid: Grid | None = None,
+    sweep_keys: Collection[str] = (),
 ) -> list[list[str]]:
     """``odd_sample.count`` cases (as many as base cases by default), each a
     base case -- a lanelet or a route match -- and settings drawn from the ODD.
@@ -1053,7 +1087,9 @@ def _with_odd_samples(
     scenario's config holding a value there does (*config_value*,
     :func:`config_lookup`, #2750).  A key a drawn case sets that *grid* sets
     or a derived term of it reads is refused
-    (:func:`_refuse_case_set_grid_keys`)."""
+    (:func:`_refuse_case_set_grid_keys`).  *sweep_keys* are the keys the
+    sweep sets in a case besides the ODD's draw (:func:`_sweep_set_keys`): a
+    cause of the visibility among them has its quantile drawn (#3391)."""
     from openodd import ParameterSpace  # noqa: PLC0415
 
     from ..odd.control_fields import sets_any  # noqa: PLC0415
@@ -1110,6 +1146,7 @@ def _with_odd_samples(
         environment_rules=environment_rules,
         # A traffic mean the run's own overrides give counts too.
         config_value=_argument_reader(arguments, config_value),
+        sweep_keys=sweep_keys,
     )
     wanted = len(base_cases) if count is None else count
     if search is not None:
@@ -1240,7 +1277,9 @@ def _refuse_overridden(
 #: ``case_tags_filter`` by its grid (:func:`.grid.parse_grid`);
 #: ``case_index`` by :func:`expand_sweep` too; ``job_timeout_seconds`` and
 #: ``resume_from`` by the lanelet sweeper
-#: (:mod:`.lanelet_constraint_sweeper`).  Any other key is refused
+#: (:mod:`.lanelet_constraint_sweeper`) alone: a ``--multirun`` batch
+#: refuses the first and warns of the second (``examples.run``, #3386).  Any
+#: other key is refused
 #: (:func:`check_sweep_keys`, #3342).
 SWEEP_KEYS: tuple[str, ...] = (
     "constraints",
@@ -1947,8 +1986,9 @@ def expand_config(
             not it has a sweep -- as ``scenario-check`` refuses them
             (:func:`scenario_controls`).
         ValueError: When the sweep itself is invalid -- not a mapping
-            (:func:`sweep_section`), a ``case_index`` out
-            of range, a route search beside constraints, more than one
+            (:func:`sweep_section`), a ``case_index`` that is not a whole
+            number >= 0 or is out of range (a concrete config has one
+            case), a route search beside constraints, more than one
             constraint key, an empty constraints section, or a constraint or
             binding the parsers refuse (:func:`expand_sweep`) -- or when the
             run's ``seed``, or ``sweep.odd_sample``'s ``seed`` or ``count``,
@@ -1973,7 +2013,10 @@ def expand_config(
     # shape, not an empty sweep (#2134).
     lanelet_constraints = check_constraint_keys(sweep)[0]
     if not (sweep.get("constraints") or sweep.get("route") or sweep.get("odd_sample")):
-        return [list(arguments)]  # already concrete
+        # Already concrete: its one case.  A ``case_index`` is still checked
+        # and applied, as a logical sweep's is, rather than ignored (#3438):
+        # 0 keeps that case, 1 or more is past it.
+        return _keep_case([list(arguments)], _case_index(sweep.get("case_index")))
 
     odd = OmegaConf.select(cfg, "odd")
     # Before any map is read, as the constraint keys are.

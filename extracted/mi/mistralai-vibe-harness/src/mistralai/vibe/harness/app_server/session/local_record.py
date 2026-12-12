@@ -72,6 +72,7 @@ from .procedures.session import (
 )
 from .state_reducer import holds_history_entry, reduce_session_event, with_turn
 from .transport import (
+    CHILD_SESSION_OWN_PROCEDURES,
     ChildSessionProcedureRefusedError,
     SessionBackgroundProcessError,
     SessionCallbackRejectedError,
@@ -554,12 +555,16 @@ class LocalSessionRecord:
             initial_command_id=self.initial_command_id,
         )
 
-    def validate_public_procedure(self, method: str) -> None:
-        """Reject unsupported child authority before loading execution resources."""
+    def validate_public_procedure(self, method: str, *, own_session: bool = False) -> None:
+        """Reject unsupported child authority before loading execution resources.
+
+        ``own_session`` is a call from one of the Session's own Hooks.
+        """
         if (
             self.parent_session_id is not None
             and self.state is not None
             and method not in _PUBLIC_CHILD_PROCEDURES
+            and not (own_session and method in CHILD_SESSION_OWN_PROCEDURES)
         ):
             raise ChildSessionProcedureRefusedError(method=method, backend="local")
 

@@ -65,7 +65,7 @@ from tokensafe.session_context import current_root, current_session_id
 
 SERVER_INFO = {
     "name": "tokensafe-mcp",
-    "version": "5.14.1"
+    "version": "5.14.5"
 }
 
 # MCP client attribution: the initialize handshake carries clientInfo, which
@@ -130,7 +130,7 @@ def _ensure_delivered_loaded() -> None:
 
 def _ensure_delivered_loaded_locked() -> None:
     global _EPOCH_GEN, _DELIVERED_SESSION
-    session_id = str(_mcp_session_id() or "")
+    session_id = str(_delivered_session_id() or "")
     if _DELIVERED_SESSION == session_id:
         return
     if _delivered_dirty:
@@ -341,6 +341,21 @@ def _mcp_session_id() -> str:
     if scoped:
         return scoped
     return f"mcp:{_MCP_CLIENT_NAME}" if _MCP_CLIENT_NAME else "mcp_session"
+
+
+def _delivered_session_id() -> str:
+    """Session key for the "already delivered" snapshot.
+
+    `mcp:<client>` is shared by every window of that client, so a new
+    conversation in the same data directory was answered with a Pointer Hit for
+    a file it had never read (2026-12-11 audit). The host conversation id is
+    used whenever the per-call marker bound this call; the client-wide key
+    remains the fallback for hosts that send no binding at all.
+    """
+    conversation, _bound = _HOST_CONVERSATION.get()
+    if conversation:
+        return f"conv:{conversation}"
+    return _mcp_session_id()
 
 
 _LAST_GOOD_WORKSPACE: Optional[str] = None
@@ -819,9 +834,17 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
                                                                         'type': 'object'},
                                                            'maxItems': 20,
                                                            'type': 'array'},
-                                             'scope': {   'description': "Filter: 'code', 'config', 'all', extension "
-                                                                         "('go', '*.py'), or subfolder "
-                                                                         "('internal/promo') (default 'all')",
+                                             'scope': {   'description': "Which files to search: 'code', 'config' "
+                                                                         "or 'all' (default 'all'). A subdirectory "
+                                                                         "goes in `path`; an extension or glob in "
+                                                                         "`file_type`/`glob`.",
+                                                          'enum': ['code', 'config', 'all'],
+                                                          'type': 'string'},
+                                             'file_type': {   'description': "Only files of this type: an extension "
+                                                                             "('py', 'rs') or a language name "
+                                                                             "(python, rust, typescript)",
+                                                              'type': 'string'},
+                                             'glob': {   'description': "Only files matching this glob ('*.tsx')",
                                                           'type': 'string'},
                                              'use_regex': {   'description': "Omit = auto-detect ('|', \\d → regex); "
                                                                              'false = literal; true = regex',
@@ -1051,7 +1074,7 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
                                              'workspace_dir': {'type': 'string'}},
                            'type': 'object'},
         'name': 'oumv_graph'},
-    {   'annotations': {'readOnlyHint': False, 'destructiveHint': False},
+    {   'annotations': {'readOnlyHint': False, 'destructiveHint': True},
         'description': 'Atomic or best-effort multi-hunk and multi-file code editor (up to 50 files) with optional '
                        'inline verification command (e.g. npm test, pytest). Multi-line target/replacement MUST be '
                        'arrays of lines — a raw newline inside a JSON string makes the call unparseable; for a big '
@@ -1169,7 +1192,7 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
                            'type': 'object'},
         'name': 'apply_edits'},
  {'name': 'edit_file',
-  'annotations': {'readOnlyHint': False, 'destructiveHint': False},
+  'annotations': {'readOnlyHint': False, 'destructiveHint': True},
   'description': 'Single-file editor: the flat apply_edits form (path + hunks). Dense code as ONE '
                  'hunk per call; on a JSON parse failure retry a line range with no target.',
   'inputSchema': {'type': 'object',
@@ -1208,12 +1231,15 @@ FULL_TOOLS = [   {   'annotations': {'readOnlyHint': True},
                                  'dry_run': {'type': 'boolean'}},
                   'required': ['path', 'from', 'to', 'dest']}},
  {'name': 'rename_symbol',
-  'annotations': {'readOnlyHint': False, 'destructiveHint': False},
-  'description': 'Rename an identifier in ONE file by word boundaries; no source text in the payload.',
+  'annotations': {'readOnlyHint': False, 'destructiveHint': True},
+  'description': 'Rename a NAME in ONE file (an identifier matching [A-Za-z_$][A-Za-z0-9_$]*); no source '
+                 'text in the payload. Version strings and prose are refused — use apply_edits replace_all.',
   'inputSchema': {'type': 'object',
                   'properties': {'path': {'type': 'string'},
-                                 'old': {'type': 'string'},
-                                 'new': {'type': 'string'},
+                                 'old': {'type': 'string',
+                                          'description': 'Identifier to replace: [A-Za-z_$][A-Za-z0-9_$]*'},
+                                 'new': {'type': 'string',
+                                          'description': 'New identifier, same shape ([A-Za-z_$][A-Za-z0-9_$]*)'},
                                  'root': {'type': 'string'},
                                  'cwd': {'type': 'string'},
                                  'verify': {'type': ['string', 'boolean']},
@@ -1388,9 +1414,18 @@ TOOLS = [{'name': 'smart_read_file',
                                  'regex': {'type': 'string',
                                            'description': "Alias for query; regex mode when mode/use_regex is omitted"},
                                  'mode': {'type': 'string',
+                                          'enum': ['auto', 'text', 'regex', 'glob', 'fuzzy', 'git'],
                                           'description': 'auto|text|regex|glob|fuzzy|git'},
                                  'scope': {'type': 'string',
-                                           'description': "code|config|all|ext|subfolder"},
+                                           'enum': ['code', 'config', 'all'],
+                                           'description': 'Which files to search. A subdirectory goes in `path`; '
+                                                          'a file extension or glob goes in `file_type`/`glob`.'},
+                                 'file_type': {'type': 'string',
+                                               'description': "Only files of this type: an extension ('py', 'rs') "
+                                                              'or a language name (python, rust, typescript)'},
+                                 'glob': {'type': 'string',
+                                          'description': "Only files matching this glob ('*.tsx'): the open-ended "
+                                                         'form of scope'},
                                  'path': {'type': 'string'},
                                  'cwd': {'type': 'string'},
                                  'root': {'type': 'string',
@@ -1421,17 +1456,11 @@ TOOLS = [{'name': 'smart_read_file',
                                                            'output_mode': {'type': 'string'}
                                                        }}}}}},
  {'name': 'apply_edits',
-  'annotations': {'readOnlyHint': False, 'destructiveHint': False},
-  'description': 'Edits source in place. Payload rule, in order of preference: (1) a block you can '
-                 'address by line - pass start_line+end_line+replacement as an ARRAY OF LINES, no target; '
-                 '(2) a short anchor - target and replacement as arrays of lines (a string replacement '
-                 'is deprecated and is rejected from 5.15); '
-                 '(3) more than ~25 lines of code or heavy quotes/tabs/backslashes - split into several '
-                 'calls, ONE hunk each. Never paste dense code into one JSON string: the host parser fails '
-                 'on the escapes, leaving the whole call unparseable, before the call reaches TokenSafe. The '
-                 'edit and its verify verdict come back in one call. '
-                 'Shape: edits=[{path, hunks:[{target, replacement}]}], or {start_line, end_line, replacement} '
-                 'for a block addressed by line.',
+  'annotations': {'readOnlyHint': False, 'destructiveHint': True},
+  'description': 'Edits source in place and returns the verify verdict in the same call. '
+                 'Shape: edits=[{path, hunks:[{target, replacement}]}] or a {start_line, end_line, '
+                 'replacement} block; send replacement as arrays of lines, never a string. '
+                 'The hunk rules are on `hunks`.',
   'inputSchema': {'type': 'object',
                   'properties': {'edits': {'type': 'array',
                                            'maxItems': 50,
@@ -1486,7 +1515,7 @@ TOOLS = [{'name': 'smart_read_file',
                   ],
                   'required': ['edits']}},
  {'name': 'edit_file',
-  'annotations': {'readOnlyHint': False, 'destructiveHint': False},
+  'annotations': {'readOnlyHint': False, 'destructiveHint': True},
   'description': 'Single-file editor: the flat apply_edits form (path + hunks). Send dense code '
                  '(quotes/tabs/backslashes) as ONE hunk per call; if the host reports "could not be '
                  'parsed as JSON", retry with start_line/end_line + replacement and no target. verify '
@@ -1532,14 +1561,18 @@ TOOLS = [{'name': 'smart_read_file',
                                  'dry_run': {'type': 'boolean'}},
                   'required': ['path', 'from', 'to', 'dest']}},
  {'name': 'rename_symbol',
-  'annotations': {'readOnlyHint': False, 'destructiveHint': False},
-  'description': 'Rename an identifier in ONE file by boundaries (?<![\\w$])old(?![\\w$]), with no '
+  'annotations': {'readOnlyHint': False, 'destructiveHint': True},
+  'description': 'Rename a NAME in ONE file: a Python/JS identifier matching [A-Za-z_$][A-Za-z0-9_$]* '
+                 '(foo, _bar, $x, Type.Method is NOT one). Not for version strings, prose or paths — '
+                 'use apply_edits with replace_all for those. Boundary-aware (?<![\\w$])old(?![\\w$]), no '
                  'source text in the payload. Textual, not AST: it also rewrites strings/comments; '
                  'verify defaults to the project test command.',
   'inputSchema': {'type': 'object',
                   'properties': {'path': {'type': 'string'},
-                                 'old': {'type': 'string'},
-                                 'new': {'type': 'string'},
+                                 'old': {'type': 'string',
+                                          'description': 'Identifier to replace: [A-Za-z_$][A-Za-z0-9_$]* (letters, digits, _ or $); a version like 5.15.0 is refused'},
+                                 'new': {'type': 'string',
+                                          'description': 'New identifier with the same shape ([A-Za-z_$][A-Za-z0-9_$]*); must differ from old'},
                                  'root': {'type': 'string'},
                                  'cwd': {'type': 'string'},
                                  'verify': {'type': ['string', 'boolean']},
@@ -1556,7 +1589,9 @@ TOOLS = [{'name': 'smart_read_file',
                                  'path': {'type': 'string'},
                                  'root': {'type': 'string',
                                           'description': 'Workspace root for relative paths (default: session root)'},
-                                 'depth': {'type': 'integer'}}}},
+                                 'depth': {'type': 'integer',
+                                           'minimum': 1,
+                                           'description': 'tree: levels to list (1 = directories only, 2 = include files)'}}}},
  {'name': 'session_context',
   'annotations': {'readOnlyHint': False},
   'description': "Context hygiene: 'budget' (score S-F), 'compact' (fold transcript), 'prune' (drop "
@@ -1570,8 +1605,12 @@ TOOLS = [{'name': 'smart_read_file',
                                             'enum': ['budget', 'compact', 'prune', 'mistakes', 'metrics',
                                                      'turn', 'remember', 'recall', 'forget',
                                                      'recall_transcript', 'ingress_show', 'ingress_stats']},
-                                 'model': {'type': 'string'},
-                                 'transcript_path': {'type': 'string'},
+                                 'model': {'type': 'string',
+                                           'description': 'budget: model name, for its window size'},
+                                 'transcript_path': {'type': 'string',
+                                                     'description': ('budget/compact/prune: the host transcript file. '
+                                                                     'Required by prune; a directory or a missing path '
+                                                                     'is reported, and budget then falls back to an estimate')},
                                  'root': {'type': 'string',
                                           'description': "turn: workspace root for the footer (default: MCP "
                                                          "server root; pass it when the server cwd is another repo)"},
@@ -1609,15 +1648,12 @@ TOOLS = [{'name': 'smart_read_file',
                                  'workspace_dir': {'type': 'string'}}}},
  {'name': 'oumv',
   'annotations': {'readOnlyHint': False},
-  'description': "Call this FIRST on an OUMV-supported stack (React/Vue/Solid/Angular+Vite, Go Gin/Chi/net-http, "
-                 "FastAPI/Starlette/Flask/Django, Express/Fastify/Next.js, Elysia, ASP.NET Core, Spring Boot, "
-                 "Laravel/Symfony): 'brief' (target= file|symbol) or 'observe' L0-L4 instead of a first "
-                 "read; use 'status' only when the root/stack is unknown; 'understand' (query='impact') "
-                 "before edits. A DISCONNECTED live runtime is not unavailable: reads work offline via the "
-                 "static graph. Other actions: 'verify' (verify_action=), "
-                 "'mutate' (OCC edit, expectedVersion=), 'graph', 'index' (query, kinds?, limit?), 'preview' "
-                 "(batch= dry-run), 'build' (timeout_ms=), 'cancel' (requestId=). Reads work offline via the "
-                 "static graph; writes need Solo+ (read-only on guest/free).",
+  'description': "Model-aware runtime graph for the stacks listed in the OUMV brief (React/Vue/Solid/Angular, "
+                 "Go Gin/Chi, FastAPI/Starlette/Flask/Django, Express/Fastify/Next.js, Elysia, ASP.NET Core, "
+                 "Spring Boot, Laravel/Symfony). 'brief' and 'observe' answer structure without a first read; "
+                 "'understand' answers an impact query (query='impact'); 'mutate' is an OCC edit "
+                 "(expectedVersion=). Reads work offline through the static graph when the live runtime is "
+                 "disconnected; writes need Solo+ (read-only on guest/free).",
   'inputSchema': {'type': 'object',
                   'properties': {'action': {'type': 'string',
                                             'enum': ['status',
@@ -1692,24 +1728,27 @@ TOOLS = [{'name': 'smart_read_file',
                                             'description': 'Output format (default json)'}}}},
  {'name': 'run_helper',
   'annotations': {'readOnlyHint': False},
-  'description': "Utilities: 'sanitize','guard','diff','deps','web','expand','image','compress','dict','bundle-probe',"
-                 "'compute','review' (Team Risk Router & pre-PR gate).",
+  'description': "Utilities. 'guard' checks a command against the protocol and destructive patterns; it is not a "
+                 "sandbox and does not vet every credential or download. Others: 'review', 'web', 'compute', "
+                 "'sanitize', 'diff', 'expand', 'deps', 'compress', 'dict', 'image', 'bundle-probe'.",
   'inputSchema': {'type': 'object',
                   'properties': {'action': {'type': 'string',
-                                            'enum': ['sanitize',
-                                                     'guard',
-                                                     'diff',
-                                                     'deps',
+                                            'enum': ['guard',
+                                                     'review',
                                                      'web',
+                                                     'compute',
+                                                     'sanitize',
+                                                     'diff',
                                                      'expand',
-                                                     'image',
+                                                     'deps',
                                                      'compress',
                                                      'dict',
-                                                     'bundle-probe',
-                                                     'compute',
-                                                     'review']},
-                                 'command': {'type': 'string'},
-                                 'code': {'type': 'string'},
+                                                     'image',
+                                                     'bundle-probe']},
+                                 'command': {'type': 'string',
+                                             'description': 'sanitize/guard/compress: shell command or text'},
+                                 'code': {'type': 'string',
+                                          'description': 'compress: source or tool output'},
                                  'program': {'type': 'string',
                                              'description': ("compute: restricted Python source. INPUT = "
                                                              "{\"root\": abs, \"files\": [{\"path\", \"text\"}]}; "
@@ -1723,10 +1762,16 @@ TOOLS = [{'name': 'smart_read_file',
                                                            "their contents arrive in INPUT[\"files\"]")},
                                  'max_result_bytes': {'type': 'integer',
                                                       'description': 'compute: JSON result cap (default 64 KiB)'},
-                                 'file_path': {'type': 'string'},
-                                 'diff': {'type': 'string'},
-                                 'package_name': {'type': 'string'},
-                                 'lockfile_path': {'type': 'string'},
+                                 'file_path': {'type': 'string',
+                                               'description': 'image/dict/diff: target file'},
+                                 'diff': {'type': 'string',
+                                          'description': 'diff: raw patch text'},
+
+                                 'package_name': {'type': 'string',
+                                                  'description': 'deps: required; package to look up'},
+                                 'lockfile_path': {'type': 'string',
+                                                   'description': 'deps: explicit lockfile (default: from root)'},
+
                                  'url': {'type': 'string',
                                          'description': 'web: URL to fetch (or urls: list of URLs)'},
                                  'urls': {'type': 'array',
@@ -1738,16 +1783,22 @@ TOOLS = [{'name': 'smart_read_file',
                                            'description': 'web: line range to read, e.g. "100-140"'},
                                  'query': {'type': 'string',
                                            'description': 'web: rank page sections against these terms (BM25)'},
-                                 'hash': {'type': 'string'},
+                                 'hash': {'type': 'string',
+                                          'description': 'expand: fold-marker handle'},
+
                                  'offset': {'type': 'integer',
                                             'minimum': 0,
                                             'description': 'expand: 0-based line offset for paging a large restore'},
                                  'limit': {'type': 'integer',
                                            'minimum': 1,
                                            'description': 'expand: max lines per page (omit: as many as fit one response)'},
-                                 'image_path': {'type': 'string'},
-                                 'max_edge': {'type': 'integer'},
-                                 'prompt': {'type': 'string'},
+                                 'image_path': {'type': 'string',
+                                                'description': 'image: file to downscale'},
+                                 'max_edge': {'type': 'integer',
+                                              'description': 'image: max edge in px (1024)'},
+                                 'prompt': {'type': 'string',
+                                            'description': 'compress: request text'},
+
                                  'expect': {'type': 'array',
                                             'items': {'type': 'string'},
                                             'description': 'bundle-probe: strings that must be present'},
@@ -1777,11 +1828,12 @@ def _tighten_apply_edits_schema() -> None:
             "Replacement hunks. Each item is an object with `replacement` and either "
             "`target` (exact text) or both `start_line`+`end_line` (replaces exactly those "
             "lines: the cheapest edit, no old text to emit); never place a bare "
-            "`{end_line: N}` object in this array. Copy start_line/end_line from the read "
-            "slice header (`// --- Lx-Ly`): a target that occurs more than once is rejected "
-            "with the occurrence lines and a scoped retry, and a ranged hunk is never "
-            "ambiguous. A target that misses gets a diff and the exact lines to retry on. "
-            "The tool auto-scopes when the last read window contains exactly one occurrence."
+            "`{end_line: N}` object in this array. Send `replacement` as an array of lines: "
+            "the string form is deprecated and is rejected from 5.15. Copy start_line/end_line "
+            "from the read slice header (`// --- Lx-Ly`): a target that occurs more than once "
+            "is rejected with the occurrence lines and a scoped retry, and a ranged hunk is "
+            "never ambiguous. A target that misses gets a diff and the exact lines to retry "
+            "on. The tool auto-scopes when the last read window contains exactly one occurrence."
         )
         _density_rule = (
             " Dense code (quotes/tabs/backslashes): send ONE hunk per call. Prefer "
@@ -1877,6 +1929,84 @@ def _tighten_run_helper_schema() -> None:
 
 
 _tighten_run_helper_schema()
+
+
+# Human labels for the tool picker. The MCP review criteria want a `title` on
+# every tool, and a host shows it instead of the snake_case name.
+_TOOL_TITLES = {
+    "smart_read_file": "Read file skeleton",
+    "smart_bundle": "Read several symbols",
+    "get_architecture_graph": "Architecture graph",
+    "get_api_surface": "API surface",
+    "compress_prompt": "Compress prompt",
+    "context_budget": "Context budget",
+    "compact_conversation": "Compact conversation",
+    "sanitize_command": "Sanitize command",
+    "slice_diff": "Slice diff",
+    "get_token_savings_metrics": "Savings metrics",
+    "get_turn_savings": "Turn savings",
+    "get_import_neighborhood": "Import neighborhood",
+    "guard_inspect": "Guard inspect",
+    "list_dir": "List directory",
+    "scoped_search": "Search code",
+    "expand_ref": "Expand reference",
+    "read_web_page": "Read web page",
+    "query_dependency": "Query dependency",
+    "slice_external_type": "Slice external type",
+    "optimize_image": "Optimize image",
+    "prune_superseded": "Prune superseded reads",
+    "get_mistakes": "Mistakes ledger",
+    "apply_edits": "Apply edits",
+    "edit_file": "Edit one file",
+    "delete_range": "Delete lines",
+    "move_range": "Move lines",
+    "rename_symbol": "Rename symbol",
+    "batch_search": "Batch search",
+    "review_gatekeeper": "Review gatekeeper",
+    "repo_map": "Repository map",
+    "session_context": "Session context",
+    "oumv": "OUMV runtime graph",
+    "oumv_status": "OUMV status",
+    "oumv_observe": "OUMV observe",
+    "oumv_understand": "OUMV understand",
+    "oumv_mutate": "OUMV mutate",
+    "oumv_verify": "OUMV verify",
+    "oumv_graph": "OUMV graph",
+    "run_helper": "Run helper",
+}
+# Tools that overwrite or delete what the user already has. The spec reads
+# destructiveHint=false as "additive only", so a tool that rewrites lines or
+# renames identifiers is destructive even though it keeps a backup.
+_DESTRUCTIVE_TOOLS = frozenset({
+    "apply_edits", "edit_file", "delete_range", "move_range", "rename_symbol",
+})
+
+
+def _label_and_annotate_tools() -> None:
+    """Give every advertised tool a title and a spec-accurate destructiveHint.
+
+    Idempotent: FULL_TOOLS also holds the legacy names, and the loop below appends
+    TOOLS to it, so a tool can be visited twice.
+    """
+    for tool in list(TOOLS) + list(FULL_TOOLS):
+        name = tool.get("name")
+        title = _TOOL_TITLES.get(name)
+        if not title:
+            continue
+        # Top-level `title` is the spec's field (annotations.title is deprecated
+        # since 2025-06-18); a host renders it instead of the snake_case name.
+        if "title" not in tool:
+            tool["title"] = title
+        annotations = tool.setdefault("annotations", {})
+        if name in _DESTRUCTIVE_TOOLS:
+            annotations["destructiveHint"] = True
+        elif "destructiveHint" not in annotations:
+            # Read-only tools are additive by definition; the rest write without
+            # deleting, which is exactly what false means.
+            annotations["destructiveHint"] = False
+
+
+_label_and_annotate_tools()
 
 # The full profile is the legacy-compatible surface, so it has to be a superset
 # of the default one: a host that reconnects with TOKENSAFE_MCP_PROFILE=full
@@ -2005,6 +2135,41 @@ def build_dir_tree(dir_path: str, max_depth: int = 2, max_entries: int = 80) -> 
     lines.append("\n*Pruned noisy directories (node_modules, dist, .git) & lockfiles to conserve tokens.*")
     return "\n".join(lines)
 
+_REPO_MARKER_NAMES = ("package.json", "pyproject.toml", "go.mod", "Cargo.toml", "pom.xml",
+                      "build.gradle", "composer.json", "Gemfile", "mix.exs", "CMakeLists.txt")
+
+
+def _multi_repo_children(path: str, limit: int = 40) -> List[str]:
+    """Child directories that are repositories themselves, when `path` is not.
+
+    `path` counts as a project when it carries a marker or a `.git` of its own;
+    a folder of repositories carries neither and is reported instead of being
+    crawled as one giant graph.
+    """
+    try:
+        entries = sorted(os.listdir(path))
+    except OSError:
+        return []
+    if any(name in entries for name in _REPO_MARKER_NAMES) or ".git" in entries:
+        return []
+    children: List[str] = []
+    for name in entries:
+        if name.startswith("."):
+            continue
+        child = os.path.join(path, name)
+        if not os.path.isdir(child):
+            continue
+        try:
+            child_entries = set(os.listdir(child))
+        except OSError:
+            continue
+        if ".git" in child_entries or any(marker in child_entries for marker in _REPO_MARKER_NAMES):
+            children.append(name)
+            if len(children) >= limit:
+                break
+    return children
+
+
 def _resolve_project_root(args: dict) -> Tuple[Optional[str], Optional[str]]:
     """
     Safely resolves the target project root without falling back to system root dirs or plugin dirs.
@@ -2030,6 +2195,19 @@ def _resolve_project_root(args: dict) -> Tuple[Optional[str], Optional[str]]:
             return None, f"Error: Refusing to scan system root or plugin directory '{target}'. Please provide a specific project directory."
         if not os.path.isdir(target_abs):
             return None, f"Error: project_path not found or not a directory: '{target}'."
+        repo_children = _multi_repo_children(target_abs)
+        if repo_children:
+            # A folder that only CONTAINS repositories has no graph of its own:
+            # indexing it crawled nine repos at once and ran past the 30 s tool
+            # timeout (2026-12-11 audit). Naming the children is one cheap
+            # answer that points at the right call.
+            return None, (
+                f"Error: '{os.path.basename(target_abs)}' is a folder of {len(repo_children)} "
+                f"repositories, not a project. Pass one of: "
+                + ", ".join(repo_children[:8])
+                + (" …" if len(repo_children) > 8 else "")
+                + f". Example: project_path='{os.path.join(target_abs, repo_children[0])}'"
+            )
         return target_abs, None
 
     # Check active workspace recorded by lifecycle hooks
@@ -2559,6 +2737,25 @@ def _sync_read_windows(key: str, lines: Optional[List[str]] = None) -> List[Tupl
     return list(windows)
 
 
+def _remember_symbol_window(path: str, symbol: str) -> None:
+    """Record the declaration a symbol read delivered, as a line window.
+
+    A symbol read is a read: without this, `apply_edits` on those lines reports
+    "0 of N delivered this session" and a structural tool bypasses the guard
+    for a body the caller never saw.
+    """
+    if not path or not symbol:
+        return
+    try:
+        graph, rel_path = _graph_for_read(path)
+        target = _symbol_declaration(graph, rel_path, symbol)
+        if target is None:
+            return
+        _remember_read_window(path, int(target.line_start), int(target.line_end))
+    except Exception:
+        pass
+
+
 def _remember_read_window(path: str, start: Any, end: Any) -> None:
     try:
         first, last = int(start), int(end)
@@ -2823,11 +3020,18 @@ def _symbol_scope(graph: Any, rel_path: str, symbol: str, code: str) -> Dict[str
     decls: List[Tuple[str, int, int]] = []          # every declaration in this file
     matched_here = False
     elsewhere: Optional[Tuple[str, int, int, str]] = None
+    # The graph keys methods as `path::Class::method` while callers write
+    # `Class.method`; comparing the raw halves made every method read fall
+    # through to the text probe, which answered with the body of whichever
+    # function merely mentioned the name. Normalise both sides once.
+    wanted = _symbol_norm(symbol)
+    bare = wanted.rsplit(".", 1)[-1]
     for key, sym in getattr(graph, "symbols", {}).items():
-        qualified = key.split("::", 1)[-1]
-        matches = sym.name == symbol or qualified == symbol or qualified.endswith("." + symbol)
+        qualified = _symbol_norm(key.split("::", 1)[-1])
+        matches = (sym.name == bare or qualified == wanted
+                   or qualified.endswith("." + bare))
         if sym.file_path == rel_path:
-            decls.append((sym.name, sym.line_start, sym.line_end))
+            decls.append((qualified or sym.name, sym.line_start, sym.line_end))
             matched_here = matched_here or matches
         elif matches and elsewhere is None:
             elsewhere = (sym.file_path, sym.line_start, sym.line_end, sym.name)
@@ -3883,6 +4087,68 @@ def _oumv_supported_path(workspace: str, abs_path: str) -> bool:
         return False
 
 
+def _quota_paused_result(tool: str, quota: Dict[str, Any], what: str) -> dict:
+    """A tool that cannot answer at all while the monthly limit is reached.
+
+    A normal (`isError: false`) result carrying only a banner reads to an agent
+    as "the tool returned no data", so a caller retried the same call instead of
+    understanding the quota state (2026-12-11 audit). This is an error with a
+    machine-readable code; tools that can still degrade (a capped search, a raw
+    diff) keep answering normally.
+    """
+    warning = str(quota.get("warning") or "").strip()
+    text = f"{warning}\n\n{what} is paused: {_tier_quota_limit_msg(quota)}".strip()
+    return {
+        "isError": True,
+        "content": [{"type": "text", "text": text}],
+        "structuredContent": {
+            "error": "quota_exceeded",
+            "tool": tool,
+            "tier": quota.get("tier"),
+            "monthly_saved": quota.get("monthly_saved"),
+            "monthly_limit": quota.get("monthly_limit"),
+        },
+    }
+
+
+def _oumv_cold_graph_response(tool: str, workspace: str, detail: str) -> dict:
+    """Answer while the graph is still being built, instead of timing out.
+
+    `brief`/`index` build the graph synchronously inside the call. On a cold
+    repo that ran past the 30 s tool timeout while the warm `graph` action
+    answered in 77 ms (2026-12-11 audit). Warming runs in the background and the
+    caller retries, which is one cheap round trip instead of a dead call.
+    """
+    _oumv_warm_async(workspace)
+    payload = {
+        "workspace": workspace,
+        "status": "warming",
+        "action": tool,
+        "retry": f"call the same action again in a few seconds; indexing {os.path.basename(workspace)} in the background",
+        "detail": detail,
+    }
+    return {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
+            "isError": False, "_oumv_warming": True}
+
+
+def _oumv_await_warm(workspace: str, seconds: float = 2.5) -> bool:
+    """Give a cold graph a short chance to finish before answering "warming".
+
+    A small or medium repo builds its graph well inside the tool budget, so
+    short-circuiting every cold graph to "warming" turned a working answer into
+    a retry loop. Only a repo that cannot finish in the window is asked to
+    retry; the build continues in the background either way.
+    """
+    import time as _time
+    deadline = _time.monotonic() + max(0.0, float(seconds))
+    _oumv_warm_async(workspace)
+    while _time.monotonic() < deadline:
+        if _oumv_graph_warm(workspace):
+            return True
+        _time.sleep(0.05)
+    return _oumv_graph_warm(workspace)
+
+
 def _oumv_graph_warm(workspace: str) -> bool:
     try:
         from tokensafe.graph_engine import GraphEngine
@@ -4123,12 +4389,22 @@ def _structural_edit_target(tool_name: str, args: dict):
     elif raw_cwd:
         cwd = os.path.abspath(str(raw_cwd))
     else:
-        cwd, err = _resolve_project_root(args)
+        # `path` here is the FILE being edited, never a project directory.
+        # _resolve_project_root treats a top-level `path` as the project and
+        # converts a file to its dirname, so passing it through made the root
+        # the file's own directory and applied the relative path twice
+        # (<root>/src/src/app.py): rename_symbol/move_range/delete_range/
+        # edit_file failed with "file not found" for any path with a directory
+        # (bare filenames and absolute paths happened to work). Resolve the
+        # root from the workspace only.
+        root_args = {k: v for k, v in args.items()
+                     if k not in ("path", "file", "filename", "target_file", "directory")}
+        cwd, err = _resolve_project_root(root_args)
         if err or not cwd:
             return None, None, None, _input_error(
                 tool_name, err or "unspecified project workspace cwd",
                 fix="pass `root` or `cwd` pointing to the repository root directory",
-                example={"root": "/abs/path/to/repo", "path": "src/app.py"},
+                example={"root": _workspace_root() or "/abs/path/to/repo", "path": "src/app.py"},
             )
     if is_plugin_or_system_dir(cwd):
         return None, None, None, _input_error(
@@ -4234,6 +4510,20 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             name = "batch_search"
         elif mode in ("glob", "fuzzy", "git"):
             q = args.get("query") or args.get("pattern") or args.get("regex") or ""
+            if mode == "git":
+                # `query` doubles as the git command line here, and a plain search
+                # term ("apply_discount") then parsed as subcommand "apply_discount"
+                # and was refused by the read-only allowlist — the mode could never
+                # run (2026-12-11 audit).
+                from tokensafe.batch_search import _is_git_command_safe
+                safe, reason, _tokens = _is_git_command_safe(str(q))
+                if not safe:
+                    return _input_error(
+                        "scoped_search",
+                        f"mode='git' takes a read-only git command in `query`, not a search term: {reason}",
+                        fix="pass a command such as log -S'apply_discount' --oneline, diff, show, blame or status",
+                        example={"query": "log -S'apply_discount' --oneline", "mode": "git"},
+                    )
             q_spec = {
                 "pattern": q,
                 "type": mode,
@@ -4246,7 +4536,13 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             if sub_path:
                 q_spec["path"] = sub_path
             raw_sc = str(args.get("scope") or "").strip()
-            if raw_sc.startswith("*.") or "*" in raw_sc:
+            # Explicit filters are the typed form; they win over `scope`, which
+            # the schema now limits to code|config|all.
+            if str(args.get("glob") or "").strip():
+                q_spec["glob"] = str(args.get("glob")).strip()
+            elif str(args.get("file_type") or "").strip():
+                q_spec["file_type"] = str(args.get("file_type")).strip().lstrip(".")
+            elif raw_sc.startswith("*.") or "*" in raw_sc:
                 q_spec["glob"] = raw_sc
             elif raw_sc and raw_sc.lower() not in ("all", "code", "config"):
                 q_spec["file_type"] = raw_sc.lstrip(".")
@@ -4371,10 +4667,13 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         if action == "compute":
             return _run_compute_action(args)
         if action not in _HELPER_ACTIONS:
+            # Built from the map, not typed by hand: a literal list here drifted
+            # to 7 against 11 callable actions (2026-12-11).
+            _valid = "|".join(sorted(set(_HELPER_ACTIONS) | {"compute"}))
             return _input_error(
                 "run_helper",
                 f"unknown action '{action}'",
-                fix="pass a valid action: sanitize|guard|diff|deps|web|expand|image|compress|dict|bundle-probe|compute|review",
+                fix=f"pass a valid action: {_valid}",
                 example={"action": "guard", "command": "ls -la"},
             )
         name = _HELPER_ACTIONS[action]
@@ -4414,6 +4713,21 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             details["mode"] = str(args.get("mode") or "auto").strip().lower()
         elif requested_name == "run_helper":
             details["action"] = str(args.get("action") or "").strip().lower()
+        # Whether OUMV could have applied in this workspace at all. The adoption
+        # share divides by calls made where an adapter exists: a Python-only repo
+        # is told by the brief not to call oumv, so counting its calls as missed
+        # adoption reported a failure for a verdict that was already correct.
+        # An explicit target repo wins over the bound root, or a call inspecting
+        # a React repo from a Python workspace would be filed under the wrong one.
+        try:
+            from tokensafe.retrofit import workspace_has_oumv_adapter
+
+            scope_root = str(
+                args.get("workspace_dir") or args.get("root") or args.get("project_path") or ""
+            ).strip() or (_workspace_root() or "")
+            details["oumv_stack"] = workspace_has_oumv_adapter(scope_root)
+        except Exception:
+            pass
         try:
             tracker.record_event(
                 session_id=_mcp_session_id(),
@@ -5039,6 +5353,7 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                 if eff_dep_mode == "full":
                     prefetch_block, _ = DependencyPrefetcher.prefetch_for_file(path)
                 header = f"// [TokenSafe Team-Cached Skeleton for '{symbol}' | shared by a teammate]\n"
+                _remember_symbol_window(path, symbol)
                 return {"content": [{"type": "text", "text": (prefetch_block or "") + header + team_skel}]}
 
             try:
@@ -5075,11 +5390,17 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                         dep_label = "Full body + 1-hop dependencies"
                     else:
                         dep_label = "Full body + 1-hop signature deps"
+                    # Never claim a body the renderer did not keep: the audit
+                    # measured "Full body" on answers that had none.
+                    _missing = _declaration_missing_note(path, symbol, graph_skel)
+                    if _missing:
+                        dep_label = _missing
                     header = f"// [TokenSafe Graph-Guided Skeleton for '{symbol}' | {dep_label}]\n"
                     _team_skeleton_prewarm(path, symbol, graph_skel, saved, dep_mode=eff_dep_mode)
                     prefetch_block = ""
                     if eff_dep_mode == "full":
                         prefetch_block, _ = DependencyPrefetcher.prefetch_for_file(path)
+                    _remember_symbol_window(path, symbol)
                     return {"content": [{"type": "text", "text": (prefetch_block or "") + header + graph_skel}]}
             except Exception:
                 pass
@@ -5093,6 +5414,7 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                 if eff_dep_mode == "full":
                     prefetch_block, _ = DependencyPrefetcher.prefetch_for_file(path)
                 header = f"// [TOCP Targeted Window: lines {s_line}-{e_line} for '{symbol}']\n"
+                _remember_read_window(path, s_line, e_line)
                 return {"content": [{"type": "text", "text": (prefetch_block or "") + header + (content or "")}]}
 
         # AST skeleton or bounded raw, rendered by the same helper `oumv observe`
@@ -5126,8 +5448,7 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             )
         if is_quota_exceeded:
             LicenseManager.should_emit_quota_banner(tracker, session_id=_mcp_session_id(), every_n_turns=5)
-            tier_msg = _tier_quota_limit_msg(quota)
-            return {"content": [{"type": "text", "text": f"{quota.get('warning', '')}\n\nsmart_bundle is paused: {tier_msg}"}]}
+            return _quota_paused_result("smart_read_file (targets)", quota, "smart_bundle")
 
         inc_deps, _eff_dep_mode = _resolve_dep_mode(args)
         max_tokens = _safe_int(os.environ.get("TOKENSAFE_BUNDLE_MAX_TOKENS"), 6000, lo=1000, hi=50000)
@@ -5270,7 +5591,20 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         return {"content": [{"type": "text", "text": bundle}]}
 
     elif name == "compress_prompt":
-        prompt = args.get("prompt", "")
+        # `code`/`command` are documented inputs of this action but were never
+        # read: a caller asking to compress source got the empty PASS_THROUGH
+        # payload, which reads like "nothing to save" (2026-12-11 audit).
+        prompt = str(
+            args.get("prompt") or args.get("code") or args.get("command")
+            or args.get("text") or ""
+        )
+        if not prompt.strip():
+            return _input_error(
+                "run_helper",
+                "compress needs text: pass `prompt` (a request) or `code` (source/tool output)",
+                fix="pass the text to compact, e.g. prompt='refactor the cart module and run the tests'",
+                example={"action": "compress", "prompt": "refactor the cart module and run the tests"},
+            )
         if is_quota_exceeded:
             emit_warn = LicenseManager.should_emit_quota_banner(tracker, session_id=_mcp_session_id(), every_n_turns=5)
             payload = {
@@ -5304,6 +5638,20 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                 window_tokens = int(window_tokens)
         except (TypeError, ValueError):
             window_tokens = None
+        # `transcript_path` used to be passed straight through: a directory, a
+        # missing file and no argument all produced the identical payload, with
+        # no hint that the measurement had silently fallen back (2026-12-11
+        # audit).
+        transcript_note = ""
+        if transcript_path:
+            if os.path.isdir(transcript_path):
+                transcript_note = (f"transcript_path '{transcript_path}' is a directory; "
+                                   "pass the transcript file")
+                transcript_path = ""
+            elif not os.path.isfile(transcript_path):
+                transcript_note = (f"transcript_path '{transcript_path}' does not exist; "
+                                   "measurement falls back to instrumented events")
+                transcript_path = ""
         # Only the ZCode host may auto-discover a rollout. Every other host
         # gets a measurement only from its own conversation transcript.
         discover = bool(host_agent == "zcode" and not transcript_path)
@@ -5312,9 +5660,23 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             transcript_path=transcript_path, discover_transcript=discover,
             agent=host_agent or "auto", conversation_id=conversation_id,
         )
+        if transcript_note:
+            budget["transcript_note"] = transcript_note
+        if budget.get("measurement") != "measured":
+            budget.setdefault(
+                "measurement_note",
+                "no usable host transcript: used_tokens is an estimate from instrumented events, "
+                "and breakdown.tools stays 0 because tool payload sizes are not metered here",
+            )
         if budget.get("measurement") == "measured":
+            # Measured now means the request itself was split (turn_inputs):
+            # schema / history / tool results of ONE prompt. When the host sent
+            # no body, the parts stay the session's event mass and the note says
+            # so instead of claiming a composition that was never counted.
             budget["breakdown_note"] = (
-                "breakdown is instrumented event mass, not the measured prompt size"
+                "breakdown is the composition of the last request"
+                if (budget.get("request_composition") or {}).get("measured")
+                else "breakdown is instrumented event mass; the last request carried no body to split"
             )
         quality = _quality_score_for_budget(budget)
         budget["quality_score"] = quality or {
@@ -5669,9 +6031,14 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                  f"{adoption.get('sessions_with_understand', 0)} understand sessions\n")
         text += "- scoped_search modes: " + _counts(search_modes) + "\n"
         text += "- run_helper actions: " + _counts(helper_actions) + "\n"
-        footer_audit = tracker.get_footer_compliance()
-        text += (f"- footer audits: {footer_audit.get('missing', 0)} missing / "
-                 f"{footer_audit.get('reminded', 0)} reminded\n")
+        footer_audit = tracker.get_footer_compliance(days=30)
+        share = footer_audit.get("printed_share") or 0.0
+        text += (f"- footer audits (30d): {footer_audit.get('printed', 0)} printed / "
+                 f"{footer_audit.get('missing', 0)} missing / "
+                 f"{footer_audit.get('reminded', 0)} reminded (printed share {share})\n")
+        if footer_audit.get("served_without_proof"):
+            text += (f"- footer served without proof: "
+                     f"{footer_audit['served_without_proof']} turn(s) with no transcript text\n")
         text += (f"- God Nodes: {graph.get('calls', 0)} calls / {graph.get('sessions', 0)} sessions vs "
                  f"smart_read_file: {smart.get('calls', 0)} calls / {smart.get('sessions', 0)} sessions\n")
 
@@ -5862,7 +6229,8 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             }
         if is_quota_exceeded:
             LicenseManager.should_emit_quota_banner(tracker, session_id=_mcp_session_id(), every_n_turns=5)
-            return {"content": [{"type": "text", "text": f"{quota.get('warning', '')}\n\nAPI surface map generation is paused over the 500k Community limit. Use scoped_search or list_dir, or activate a subscription at https://tokensafe.dev/#pricing."}]}
+            return _quota_paused_result(
+                "repo_map (api)", quota, "API surface map generation")
         # Shared Team Symbol Index surface variant (separate key from the graph
         # payload): consult it *before* building the graph. Indexing first made a
         # cold cache hit pay the full crawl it was supposed to avoid.
@@ -5967,7 +6335,26 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                 fix="pass a directory inside your project workspace",
             )
         system_roots = {"/", "/Users", "/home", "/root", os.path.expanduser("~")}
-        depth = _safe_int(args.get("depth"), 2, lo=1, hi=4)
+        raw_depth = args.get("depth")
+        if raw_depth is not None and not isinstance(raw_depth, bool):
+            try:
+                if int(raw_depth) < 1:
+                    # depth=0/-1 used to be clamped to 1 in silence, so the answer
+                    # looked like the request was honoured.
+                    return _input_error(
+                        "repo_map",
+                        f"depth must be >= 1 (got {raw_depth})",
+                        fix="pass depth=1 for one level, depth=2 to include files",
+                        example={"view": "tree", "depth": 2},
+                    )
+            except (TypeError, ValueError):
+                return _input_error(
+                    "repo_map",
+                    f"depth must be an integer (got {raw_depth!r})",
+                    fix="pass depth=1 for one level, depth=2 to include files",
+                    example={"view": "tree", "depth": 2},
+                )
+        depth = _safe_int(raw_depth, 2, lo=1, hi=4)
         if abs_path in system_roots:
             # Do not walk entire home dir or filesystem root deeply
             depth = 1
@@ -6143,6 +6530,17 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                         single_file = target_path
                         target_path = os.path.dirname(target_path)
                     scope = "all"
+
+        # Explicit `glob` / `file_type` are the typed form of the open-ended
+        # `scope` values (an extension or a glob). They win over `scope`, which
+        # the schema now limits to code|config|all; `ScopedSearch.search` takes
+        # one filter, so the value is translated here.
+        explicit_glob = str(args.get("glob") or "").strip()
+        explicit_type = str(args.get("file_type") or "").strip().lstrip(".")
+        if explicit_glob:
+            scope = explicit_glob
+        elif explicit_type:
+            scope = explicit_type
 
         max_res = _safe_int(args.get("max_results"), 25, lo=1, hi=100)
         c_sens = bool(args.get("case_sensitive", False))
@@ -6423,23 +6821,34 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
 
     elif name == "query_dependency":
         pkg = str(args.get("package_name") or args.get("package") or "").strip()
-        lock_p = str(args.get("lockfile_path") or args.get("path") or "").strip() or None
+        lock_p = str(args.get("lockfile_path") or "").strip() or None
+        # `root`/`cwd` are documented deps arguments but were never consulted:
+        # a lockfile relative to the project the caller named resolved against
+        # the session workspace instead, or stayed relative and reported
+        # "No lockfile found in <cwd>" (2026-12-11 audit).
+        dep_root = str(args.get("root") or args.get("cwd") or "").strip()
         if lock_p and not os.path.isabs(lock_p):
-            active_ws = _workspace_root()
-            if active_ws and os.path.exists(os.path.join(active_ws, lock_p)):
-                lock_p = os.path.abspath(os.path.join(active_ws, lock_p))
+            for base in (dep_root, _workspace_root()):
+                if base and os.path.exists(os.path.join(base, lock_p)):
+                    lock_p = os.path.abspath(os.path.join(base, lock_p))
+                    break
         if not pkg:
-            return _fallback_error("query_dependency", "missing required 'package_name' argument")
+            return _input_error(
+                "run_helper",
+                "action='deps' needs `package_name` (the package whose version you want)",
+                fix="pass package_name, e.g. 'react'; the lockfile is found from `root`/`cwd` or the workspace",
+                example={"action": "deps", "package_name": "react", "root": "/abs/repo"},
+            )
         try:
             from tokensafe.format_parsers.lockfiles import LockfileReducer
             if not lock_p:
-                active_ws = _workspace_root()
-                if active_ws and hasattr(LockfileReducer, "find_lockfile"):
+                search_root = dep_root or _workspace_root()
+                if search_root and hasattr(LockfileReducer, "find_lockfile"):
                     # Never os.chdir here: the cwd is process-wide and tool calls
                     # run concurrently, so every parallel call resolving a relative
                     # path would briefly see this workspace as its cwd.
                     try:
-                        lock_p = LockfileReducer.find_lockfile(directory=active_ws)
+                        lock_p = LockfileReducer.find_lockfile(directory=search_root)
                     except Exception:
                         lock_p = None
             res = LockfileReducer.query_dependency(lock_p, pkg)
@@ -6513,7 +6922,23 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
     elif name == "prune_superseded":
         t_path = str(args.get("transcript_path") or "").strip()
         if not t_path:
-            return _fallback_error("prune_superseded", "missing required 'transcript_path' argument")
+            # The consolidated schema documents `transcript_path` only through the
+            # action enum, so `prune` failed with a bare "missing required" while
+            # the standalone schema carried it in `required` (2026-12-11 audit).
+            conversation_id = _HOST_CONVERSATION.get()[0]
+            if conversation_id:
+                try:
+                    from tokensafe.transcript_recall import lookup_session
+                    t_path = str((lookup_session(conversation_id) or {}).get("path") or "")
+                except Exception:
+                    t_path = ""
+        if not t_path:
+            return _input_error(
+                "session_context",
+                "action='prune' needs `transcript_path` (the host transcript to prune)",
+                fix="pass the transcript file, or call it from a bound conversation so it can be looked up",
+                example={"action": "prune", "transcript_path": "/path/to/transcript.jsonl"},
+            )
         try:
             from tokensafe.superseded import SupersededPruner
             res = SupersededPruner.prune_transcript(t_path)
@@ -6594,6 +7019,9 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             ws, ws_err = _oumv_workspace_arg(args)
             if ws_err:
                 return _fallback_error("oumv_brief", ws_err)
+            if ws and not _oumv_graph_warm(ws) and not _oumv_await_warm(ws):
+                return _oumv_cold_graph_response("brief", ws,
+                                                 "the static graph for this workspace is still being built")
             res = OUMVGateway.brief(target=tgt, symbol=sym, workspace_dir=ws, path=raw_path,
                                     verbose=bool(args.get("verbose")))
             # Deliberately do NOT seed the read cache: brief returns signatures,
@@ -6685,6 +7113,9 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                 return _fallback_error("oumv_index", ws_err)
             if not q:
                 return _fallback_error("oumv_index", "missing required 'query' (symbol name or substring)")
+            if ws and not _oumv_graph_warm(ws) and not _oumv_await_warm(ws):
+                return _oumv_cold_graph_response("index", ws,
+                                                 "the symbol index for this workspace is still being built")
             res = OUMVGateway.index(query=q, kinds=kinds, limit=limit, workspace_dir=ws)
             return {"content": [{"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)}]}
         except Exception as e:
@@ -6760,11 +7191,15 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                 return _input_error(
                     "edit_file", "missing required 'hunks' list",
                     fix="pass a non-empty list of {target, replacement} or {start_line, end_line, replacement}",
-                    example={"path": "src/app.py", "hunks": [{"target": "old", "replacement": "new"}]},
+                    example={"path": "src/app.py", "hunks": [{"target": "old", "replacement": ["new"]}]},
                 )
-            synthetic = {k: v for k, v in args.items() if k != "hunks"}
+            # `path` stays out: apply_edits would read a top-level path as the
+            # project directory (see _structural_edit_target).
+            synthetic = {k: v for k, v in args.items() if k not in ("hunks", "path")}
             synthetic["edits"] = [{"path": file_path, "hunks": hunks_in}]
-            synthetic["allow_unread_range"] = True
+            # No blanket bypass: a range the caller never read still needs the
+            # explicit flag, exactly as apply_edits requires. Injecting it here
+            # made the guard unenforceable through edit_file.
             return _dispatch_tool_call("apply_edits", synthetic)
 
         cwd, rel_path, abs_path, err_resp = _structural_edit_target(name, args)
@@ -6777,7 +7212,7 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             return _input_error(
                 name, f"file not found: {rel_path}",
                 fix="check the path relative to root",
-                example={"root": cwd, "path": rel_path},
+                example={"root": _workspace_root() or cwd, "path": rel_path},
             )
         except UnicodeDecodeError:
             return _input_error(
@@ -6800,12 +7235,15 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                 example={"root": cwd, "path": rel_path},
             )
 
+        # No blanket bypass here either. These planners produce line numbers from
+        # the CURRENT file, which the caller does not necessarily have in
+        # context: a line it never read is still refused unless it asks with
+        # allow_unread_range (the flag is copied through from `args` below).
         synthetic = {
             "edits": [{"path": rel_path, "hunks": hunks}],
             "root": cwd,
-            "allow_unread_range": True,
         }
-        for key in ("verify", "verify_timeout_sec", "strict_verify", "dry_run"):
+        for key in ("verify", "verify_timeout_sec", "strict_verify", "dry_run", "allow_unread_range"):
             if key in args:
                 synthetic[key] = args[key]
         return _dispatch_tool_call("apply_edits", synthetic)
@@ -6842,7 +7280,7 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                     "apply_edits",
                     "missing required 'edits' list",
                     fix="pass a non-empty `edits` array of {path, hunks:[{target, replacement}]} objects",
-                    example={"edits": [{"path": "src/app.py", "hunks": [{"target": "old", "replacement": "new"}]}]},
+                    example={"edits": [{"path": "src/app.py", "hunks": [{"target": "old", "replacement": ["new"]}]}]},
                 )
             # Single-file shorthand: a top-level `path` fills every edit that omits one.
             # ZCode validates tool input against this schema before dispatch, so rejecting
@@ -6879,7 +7317,7 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                             example={
                                 "root": suggested_root,
                                 "path": "src/app.py",
-                                "edits": [{"path": "src/app.py", "hunks": [{"target": "old", "replacement": "new"}]}],
+                                "edits": [{"path": "src/app.py", "hunks": [{"target": "old", "replacement": ["new"]}]}],
                             },
                         )
             best_effort = bool(args.get("best_effort", False))
@@ -6927,14 +7365,19 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                     "apply_edits",
                     abs_err,
                     fix="pass `root`/`cwd` pointing to one repository root with repo-relative paths inside it",
-                    example={"root": active_ws or "/abs/repo", "edits": [{"path": "src/app.py", "hunks": [{"target": "old", "replacement": "new"}]}]},
+                    example={"root": active_ws or "/abs/repo", "edits": [{"path": "src/app.py", "hunks": [{"target": "old", "replacement": ["new"]}]}]},
                 )
             if abs_base:
                 cwd = abs_base
             elif raw_cwd:
                 cwd = os.path.abspath(str(raw_cwd))
             else:
-                cwd, err = _resolve_project_root(args)
+                # The top-level `path` of this tool is the single-file shorthand
+                # (a FILE), never a project directory: _resolve_project_root would
+                # take its dirname and resolve `src/app.py` as `src/src/app.py`.
+                root_args = {k: v for k, v in args.items()
+                             if k not in ("path", "file", "filename", "target_file", "directory")}
+                cwd, err = _resolve_project_root(root_args)
                 if err or not cwd:
                     return _input_error(
                         "apply_edits",
@@ -6966,7 +7409,12 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                 for _hunk in (_edit.get("hunks") or []):
                     if not isinstance(_hunk, dict):
                         continue
-                    if isinstance(_hunk.get("replacement"), str):
+                    _repl = _hunk.get("replacement")
+                    _file = _hunk.get("replacement_file")
+                    _file_given = isinstance(_file, str) and bool(_file.strip())
+                    # An empty `replacement` next to a file is the schema's
+                    # placeholder, not a string-form edit.
+                    if isinstance(_repl, str) and not (_file_given and not _repl.strip()):
                         string_replacements += 1
                     for _key in ("target", "replacement"):
                         _value = _hunk.get(_key)
@@ -7686,20 +8134,27 @@ def _drop_slice_prelude(text: str) -> str:
     The skeleton header is kept (it names the symbol and version); only the
     dependency bodies/signatures between it and the target are removed, so folding
     a long result keeps the declaration the caller asked for.
+
+    Only the header region is scanned — the marker line and the comment lines
+    that follow it. The first version matched the phrase anywhere in the text,
+    so asking for `_drop_slice_prelude` itself (whose body contains that exact
+    string literal) removed its own first statement and twenty lines after it.
     """
     lines = text.split("\n")
     kept: List[str] = []
     i = 0
     while i < len(lines):
         line = lines[i]
-        if "1-hop external dependencies" in line.lower():
+        stripped = line.strip()
+        in_header = not stripped or stripped.startswith(("#", "//"))
+        if in_header and "1-hop external dependencies" in line.lower():
             i += 1
             while i < len(lines):
-                stripped = lines[i].strip()
-                if stripped == "":
+                nxt = lines[i].strip()
+                if nxt == "":
                     i += 1
                     break
-                if stripped.startswith(("#", "//", "-", "import ", "from ")):
+                if nxt.startswith(("#", "//", "-", "import ", "from ")):
                     i += 1
                     continue
                 break
@@ -7709,13 +8164,198 @@ def _drop_slice_prelude(text: str) -> str:
     return "\n".join(kept)
 
 
+def _symbol_norm(value: Any) -> str:
+    """`Class::method` and `Class.method` are the same target."""
+    return str(value or "").strip().replace("::", ".")
+
+
+def _symbol_declaration(graph: Any, rel_path: str, symbol: str) -> Optional[Any]:
+    """The declaration `symbol` names in this file, dotted names included.
+
+    The graph stores methods as `path::Class::method` with `name="method"`, so a
+    caller's `Class.method` never matched `sym.name` and the read fell through to
+    the text probe — which answered with the body of whichever function merely
+    mentioned the name first.
+    """
+    wanted = _symbol_norm(symbol)
+    bare = wanted.rsplit(".", 1)[-1]
+    exact: List[Any] = []
+    by_name: List[Any] = []
+    for key, sym in getattr(graph, "symbols", {}).items():
+        if getattr(sym, "file_path", None) != rel_path:
+            continue
+        qualified = _symbol_norm(key.split("::", 1)[-1])
+        if qualified == wanted:
+            exact.append(sym)
+        elif getattr(sym, "name", "") == bare or qualified.endswith("." + bare):
+            by_name.append(sym)
+    pool = exact or by_name
+    if not pool:
+        return None
+    # A class and its method can share a bare name: the longest span is the
+    # declaration the caller asked for (a class holds its methods).
+    return max(pool, key=lambda sym: sym.line_end - sym.line_start)
+
+
+_DECL_LINE_RE = (
+    re.compile(r"^\s*(?:async\s+)?def\s+{name}\s*\("),
+    re.compile(r"^\s*class\s+{name}\s*[\(:]"),
+    re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+{name}\s*\("),
+    re.compile(r"^\s*func\s+(?:\([^)]*\)\s*)?{name}\s*\("),
+    re.compile(r"^\s*(?:export\s+)?(?:const|let|var)\s+{name}\s*[:=]"),
+)
+
+
+def _declaration_matchers(name: str) -> List["re.Pattern[str]"]:
+    return [re.compile(pattern.pattern.replace("{name}", re.escape(name)), pattern.flags)
+            for pattern in _DECL_LINE_RE]
+
+
+def _enclosed_by_owner(lines: List[str], idx: int, indent: int,
+                       owner_lines: List[Tuple[int, int]]) -> bool:
+    """True when the line at `idx` sits inside the class `owner_lines` names.
+
+    Take the nearest preceding class of the same name whose indent is smaller
+    than the member's; if another class at the same or a smaller indent opens
+    after it, the member belongs to that one instead.
+    """
+    candidates = [(pos, ind) for pos, ind in owner_lines if pos < idx and ind < indent]
+    if not candidates:
+        return False
+    owner_idx = candidates[-1][0]
+    for probe in range(owner_idx + 1, idx):
+        line = lines[probe]
+        if not line.strip():
+            continue
+        probe_indent = len(line) - len(line.lstrip())
+        if probe_indent < indent and re.match(r"\s*(class|def)\s+\w+", line):
+            return False
+    return True
+
+
+def _rendered_block_end(lines: List[str], start: int, start_indent: int) -> int:
+    """Index (exclusive) of the last line belonging to the declaration at `start`.
+
+    A declaration ends before the next top-level statement. Indentation alone is
+    not enough: a body line (`    step_4()`) has the same indent as a nested
+    `def` inside it, and a literal that never closes a brace would run the block
+    to EOF.
+    """
+    for idx in range(start + 1, min(len(lines), start + 800)):
+        line = lines[idx]
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip())
+        if indent < start_indent or (indent == start_indent and _TOP_LEVEL_RE.match(line)):
+            return idx
+    return min(len(lines), start + 800)
+
+
+_TOP_LEVEL_RE = re.compile(
+    r"\s*(?:(?:async\s+)?def\s|class\s|@|#|(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s|"
+    r"func\s|(?:export\s+)?(?:const|let|var|type|interface|struct|enum)\s|"
+    r"(?:pub\s+)?(?:fn|impl|struct|enum|mod)\s|[A-Z_][A-Z0-9_]*\s*=|import\s|from\s|\}|\)|\])"
+)
+
+
+def _find_rendered_declaration(text: str, name: str,
+                               owner: Optional[str] = None) -> Optional[Tuple[int, int]]:
+    """Character span of `name`'s declaration in already-rendered text.
+
+    Rendered text is `ast.unparse` output or a brace skeleton, so the source
+    file's own lines are not reliably present: quotes are normalised, comments
+    vanish, signatures wrap. This matches the declaration by its shape instead,
+    which is what makes the fold keep the body it was asked for.
+    """
+    lines = text.split("\n")
+    matchers = _declaration_matchers(name)
+    offsets: List[int] = []
+    pos = 0
+    for line in lines:
+        offsets.append(pos)
+        pos += len(line) + 1
+    owner_line: Optional[int] = None
+    owner_re = re.compile(rf"^(\s*)class\s+{re.escape(owner)}\b") if owner else None
+    owner_lines: List[Tuple[int, int]] = []   # (line index, class indent)
+    if owner_re is not None:
+        for idx, line in enumerate(lines):
+            match = owner_re.match(line)
+            if match:
+                owner_lines.append((idx, len(match.group(1))))
+        owner_line = owner_lines[0][0] if owner_lines else None
+    best: Optional[Tuple[int, int]] = None
+    for idx, line in enumerate(lines):
+        if not any(matcher.match(line) for matcher in matchers):
+            continue
+        start_indent = len(line) - len(line.lstrip())
+        if owner and not _enclosed_by_owner(lines, idx, start_indent, owner_lines):
+            # A member only counts inside its own class. Without the class in
+            # the rendered text there is no anchor, and answering with the
+            # first `__init__` in the file is how a method read returned
+            # another class's body (2026-12-11 audit).
+            continue
+        end = _rendered_block_end(lines, idx, start_indent)
+        span = (offsets[idx], offsets[min(end, len(lines)) - 1] + len(lines[min(end, len(lines)) - 1]))
+        if best is None or (span[1] - span[0]) > (best[1] - best[0]):
+            best = span
+        if not owner:
+            return span
+    return best
+
+
+def _verbatim_symbol_block(path: str, symbol: str) -> Tuple[str, int, int]:
+    """The declaration's own source lines — the guarantee when a fold is needed.
+
+    Whatever a renderer did to the text, this is always the body the caller
+    asked for, so a fold can never answer with an unrelated head/tail.
+    """
+    try:
+        graph, rel_path = _graph_for_read(path)
+        target = _symbol_declaration(graph, rel_path, symbol)
+        if target is None:
+            return "", 0, 0
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            source = handle.read().splitlines()
+        first = max(1, int(getattr(target, "line_start", 1) or 1))
+        last = min(len(source), int(getattr(target, "line_end", first) or first))
+        if last < first:
+            return "", 0, 0
+        return "\n".join(source[first - 1:last]), first, last
+    except Exception:
+        return "", 0, 0
+
+
+def _declaration_missing_note(path: str, symbol: str, rendered: str) -> str:
+    """Label for a skeleton whose body the renderer did not keep, else "".
+
+    `Full body` was printed even when the declaration had been folded away, so
+    the caller had no way to tell an answer from a stub.
+    """
+    try:
+        graph, rel_path = _graph_for_read(path)
+        target = _symbol_declaration(graph, rel_path, symbol)
+        if target is None:
+            return "no such declaration in this file"
+        name = str(getattr(target, "name", "") or _symbol_norm(symbol).rsplit(".", 1)[-1])
+        owner = _symbol_norm(symbol).rsplit(".", 1)[0] if "." in _symbol_norm(symbol) else None
+        if _find_rendered_declaration(rendered, name, owner if owner != name else None):
+            return ""
+        first, last = int(getattr(target, "line_start", 0) or 0), int(getattr(target, "line_end", 0) or 0)
+        return (f"declaration folded by this renderer; read lines {first}-{last} "
+                f"with start_line/end_line for the body")
+    except Exception:
+        return ""
+
+
 def _focus_source_block(text: str, tool_args: Optional[Dict[str, Any]]) -> Optional[Tuple[int, int]]:
     """Character span of the requested symbol's body inside a rendered read result.
 
-    `smart_read_file(dep_mode="full")` renders the file in source order, so the
-    requested declaration can sit between a long prelude and the file tail. A
-    plain head/tail fold drops exactly the block the caller paid for; this finds
-    it by its source lines so the fold can keep it.
+    The rendered text is `ast.unparse` output (Python) or a brace skeleton, so
+    matching the source file's first/last line — what this used to do — failed
+    whenever a quote, comment or line wrap differed, and the head/tail fold then
+    dropped exactly the declaration the caller paid for. Resolution now goes
+    through the graph (dotted methods included) and locates the declaration by
+    its shape in the rendered text.
     """
     if not isinstance(tool_args, dict):
         return None
@@ -7724,35 +8364,17 @@ def _focus_source_block(text: str, tool_args: Optional[Dict[str, Any]]) -> Optio
     if not isinstance(path, str) or not isinstance(symbol, str) or not path or not symbol:
         return None
     try:
-        from tokensafe.graph_engine import GraphEngine
         graph, rel_path = _graph_for_read(path)
-        candidates = [
-            sym for sym in graph.symbols.values()
-            if getattr(sym, "file_path", None) == rel_path
-            and getattr(sym, "name", "") == symbol
-        ]
-        if not candidates:
+        target = _symbol_declaration(graph, rel_path, symbol)
+        if target is None:
             return None
-        target = max(candidates, key=lambda sym: sym.line_end - sym.line_start)
-        with open(path, "r", encoding="utf-8", errors="replace") as handle:
-            source = handle.read().splitlines()
-        block = source[max(0, target.line_start - 1): target.line_end]
-        first = next((line for line in block if line.strip()), None)
-        last = next((line for line in reversed(block) if line.strip()), None)
-        if not first or not last:
-            return None
-        start = text.find(first)
-        if start < 0:
-            start = text.find(first.strip())
-        if start < 0:
-            return None
-        end = text.find(last, start)
-        if end < 0:
-            return None
-        return start, end + len(last)
+        bare = str(getattr(target, "name", "") or _symbol_norm(symbol).rsplit(".", 1)[-1])
+        owner = _symbol_norm(symbol).rsplit(".", 1)[0] if "." in _symbol_norm(symbol) else None
+        if owner == bare:
+            owner = None
+        return _find_rendered_declaration(text, bare, owner)
     except Exception:
         return None
-
 
 _JSON_TOP_KEYS = (
     "target", "targetResolved", "targetKind", "symbol", "file", "exports",
@@ -7911,6 +8533,31 @@ def _fold_text_for_guard(
             _candidate = _note + footer
             if _wire_bytes(_candidate) <= limit_bytes:
                 return _candidate
+
+        else:
+            # The renderer's text could not be anchored (an unusual dialect, a
+            # stashed prelude, a symbol resolved through a text probe). Answer
+            # with the declaration's own source lines: a fold must never hand
+            # back a head/tail that omits the requested body, which is what the
+            # 2026-12-11 audit measured on 55 % of engine symbols.
+            _sym = str((tool_args or {}).get("symbol") or "").strip()
+            _path = str((tool_args or {}).get("path") or "").strip()
+            if _sym and _path:
+                verbatim, first_line, last_line = _verbatim_symbol_block(_path, _sym)
+                if verbatim:
+                    note = (f"\n... [skeleton folded; requested {_sym} (lines "
+                            f"{first_line}-{last_line}) returned verbatim — "
+                            f"the rest is in the stash below] ...\n")
+                    candidate = note.lstrip() + verbatim + footer
+                    if _wire_bytes(candidate) <= limit_bytes:
+                        return candidate
+                    # Still too large: keep the head of the declaration rather
+                    # than the head of the unrelated module prelude.
+                    room = budget - _wire_bytes(note) - _wire_bytes(footer)
+                    head = _fit_prefix(verbatim, max(1, room))
+                    candidate = note.lstrip() + head + footer
+                    if _wire_bytes(candidate) <= limit_bytes:
+                        return candidate
 
     # A raw line slice keeps its order: fill the budget from the top and cut
     # at the end. Head+tail once answered 51 ranged reads with a hole in the
@@ -9366,7 +10013,10 @@ def _initialize_result(params: dict) -> dict:
         pass
     req_version = str(params.get("protocolVersion") or "")
     supported_versions = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
-    negotiated_version = req_version if req_version in supported_versions else "2025-06-18"
+    # An unknown or missing version gets the NEWEST one we speak, not a fixed
+    # middle value: the spec asks the server to reply with the latest version it
+    # supports, and 2025-06-18 made a 2026-era client negotiate downwards.
+    negotiated_version = req_version if req_version in supported_versions else supported_versions[-1]
     result: Dict[str, Any] = {
         "protocolVersion": negotiated_version,
         "capabilities": {"tools": {}},

@@ -36,7 +36,7 @@ from ...completion.models import (
     ModelToolCallArgumentsDelta,
     ModelToolCallStartedDelta,
 )
-from ...completion.policy import CompletionRequestPolicy
+from ...completion.policy import DEFAULT_COMPLETION_REQUEST_POLICY, CompletionRequestPolicy
 from ...completion.profile.stream_guard import (
     STREAM_IDLE_SECONDS,
     StreamStalledError,
@@ -45,6 +45,7 @@ from ...completion.profile.stream_guard import (
 from ...completion.provider import CompletionProvider
 from ...completion.retry_notices import ModelCallRetry, ModelCallRetryReporter
 from ...completion.route_catalogue import CompactionRoute
+from ...completion.sleep import SleepEpoch, sleep_epoch_scope
 from ...completion.state import CompletionCatalogueSnapshot
 from ...completion.structured_output import (
     ResponseFormatMapper,
@@ -177,7 +178,7 @@ class _ActionCompletionOutput(RestartableCompletionDeltaPublisher, ModelCallRetr
         *,
         action: core_protocol.LLMCallActionVariant,
         publisher: ActionLiveOutputPublisher,
-        stall_retry_left: bool,
+        stall_retry_left: Callable[[], bool],
     ) -> None:
         self._action = action
         self._publisher = publisher
@@ -217,7 +218,7 @@ class _ActionCompletionOutput(RestartableCompletionDeltaPublisher, ModelCallRetr
         entry alone does not end the call where the publisher can restart: the retry
         completes it when it makes the call, and closes it when it does not.
         """
-        if not self._stall_retry_left or self._published_text:
+        if not self._stall_retry_left() or self._published_text:
             return True
         return self._published and not isinstance(
             self._publisher, RestartableActionLiveOutputPublisher
@@ -483,10 +484,39 @@ class DirectActionExecutor(ActionExecutor, PendingLLMActionExecutor, CompletionR
         on_finished: Callable[[CompletionUsage | None], Awaitable[None]] | None,
         observation_context: ObservationContext | None,
     ) -> CompletionExecutionResult:
+        policy = self._completion_policy or DEFAULT_COMPLETION_REQUEST_POLICY
+        # The call's retries at every layer, this one's stall retry included, restart together
+        # when the machine sleeps.
+        async with sleep_epoch_scope(
+            policy.max_time_with_sleep_seconds, policy.retry_seconds_after_sleep
+        ) as sleeps:
+            return await self._retry_stalled_completion(
+                pending, request, live_output, route, on_finished, observation_context, sleeps
+            )
+
+    async def _retry_stalled_completion(
+        self,
+        pending: PendingLLMAction,
+        request: CompletionRequestVariant,
+        live_output: ActionLiveOutputPublisher,
+        route: "_CompletionRoute",
+        on_finished: Callable[[CompletionUsage | None], Awaitable[None]] | None,
+        observation_context: ObservationContext | None,
+        sleeps: SleepEpoch,
+    ) -> CompletionExecutionResult:
         action = pending.action
         provider, provider_name, model = route.provider, route.provider_name, route.model
         session_id = self._session_id
         stall_retries = 0
+        seen_sleeps = sleeps.observe()
+
+        def stall_retry_left() -> bool:
+            # A sleep of the machine may have silenced the stream: it gives the retry back.
+            nonlocal seen_sleeps, stall_retries
+            if (now_sleeps := sleeps.observe()) != seen_sleeps:
+                seen_sleeps, stall_retries = now_sleeps, 0
+            return should_retry_stall(stall_retries)
+
         # Every provider call of this action gets its own attempt number, stream retries included.
         attempts = itertools.count(1)
         while True:
@@ -503,7 +533,7 @@ class DirectActionExecutor(ActionExecutor, PendingLLMActionExecutor, CompletionR
             output = _ActionCompletionOutput(
                 action=action,
                 publisher=live_output,
-                stall_retry_left=should_retry_stall(stall_retries),
+                stall_retry_left=stall_retry_left,
             )
             try:
                 outcome = await execute_observed_completion(

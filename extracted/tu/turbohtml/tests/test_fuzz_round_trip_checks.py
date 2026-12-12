@@ -317,8 +317,13 @@ def test_xml_check_accepts_dropped_invalid_names(markup: str) -> None:
     assert xml_check(markup) is None
 
 
-@pytest.mark.parametrize("markup", ["<z:b>", "<l a:c>", "<xmlns:m>"])
-def test_xml_check_skips_unbound_prefixes(markup: str) -> None:
+@pytest.mark.parametrize("markup", ["<z:b>", "<l a:c>", "<xmlns:m>", "<z:1>", "<p xmlns:z=u><z:b z:c=1>"])
+def test_xml_check_passes_prefixed_names(markup: str) -> None:
+    assert xml_check(markup) is None
+
+
+@pytest.mark.parametrize("markup", ["<svg><xlink:1>", "<p xml:-a=1>", "<p xmlns:z=u><z:1>"])
+def test_xml_check_skips_bound_prefix_before_no_local_name(markup: str) -> None:
     with pytest.raises(OutOfScopeError):
         xml_check(markup)
 
@@ -815,6 +820,21 @@ def test_markdown_oracle_flattens_spread_emphasis_as_one_run(source: str, markdo
     # emphasis split around the blocks of a list item or quote is still one element when a link or heading puts those
     # blocks on one line
     assert markdown_html_check(source, lambda _node: markdown) == expected
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        pytest.param("One", "One", None, id="reopened-destination"),
+        pytest.param("Three", "Different", "Markdown conversion changes meaning", id="changed-text"),
+        pytest.param("[One]({href})", "One", "Markdown conversion changes meaning", id="missing-authored-link"),
+    ],
+)
+def test_markdown_oracle_accounts_for_lost_reopened_links(old: str, new: str, expected: str | None) -> None:
+    href = f"/{'a' * 550}"
+    source = f'<p><a href="{href}">One</p><p>Two</p><p>Three</p>'
+
+    assert markdown_html_check(source, lambda node: node.to_markdown().replace(old.format(href=href), new)) == expected
 
 
 @pytest.mark.parametrize(

@@ -3583,12 +3583,22 @@ def select_fix_machine(
     wholly-cordoned fleet can hold a fix leg waiting, not a per-dispatch
     bypass.
     """
-    from coord.machine_pause import paused_set
+    from coord.machine_pause import cordons, describe_pause_state, paused_set
     from coord.network import fetch_status as _fetch_status
     from coord.network import probe_reachable
 
     fetch = status_fetcher or _fetch_status
     paused = paused_set(machines)
+    # #4414: `paused` merges explicit `coord pause` state, quiet hours and
+    # active release cordons into one set (see `paused_set()`'s own
+    # docstring) — fine for the ROUTING decision, but reporting every member
+    # as "paused via `coord pause`" misdirects an operator debugging a
+    # refusal straight at `coord unpause`, which does nothing for a cordon
+    # or a quiet-hours window. `describe_pause_state()` is the same
+    # daemon-aware lookup `coord status`, `coord release` and the `coord
+    # dispatch` CLI refusal already use to answer "why is this one actually
+    # blocked" — called here rather than re-deriving any of its branches.
+    active_cordons = cordons()
     failing_sets = [tuple(caps) for caps in failing_capability_sets if tuple(caps)]
 
     def _capable(m: Machine) -> bool:
@@ -3646,7 +3656,14 @@ def select_fix_machine(
 
     for m in candidates:
         if m.name in paused:
-            tried.append((m.name, "paused via `coord pause`"))
+            state = describe_pause_state(m, paused, cordons=active_cordons)
+            if state is not None and state.kind == "cordon":
+                reason = state.detail
+            elif state is not None and state.kind == "quiet":
+                reason = f"in quiet hours {state.detail}"
+            else:
+                reason = "paused via `coord pause`"
+            tried.append((m.name, reason))
             continue
         if not _capable(m):
             tried.append((m.name, f"cannot work on repo {repo_name!r}"))

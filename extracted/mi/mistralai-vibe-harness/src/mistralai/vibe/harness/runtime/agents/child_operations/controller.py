@@ -852,6 +852,12 @@ def _mutation_target(
     return None
 
 
+def _taken_by_an_ended_agent(name: str) -> str:
+    return (
+        f"Agent name {name!r} is taken by an agent whose Session ended; spawn under another name."
+    )
+
+
 def _existing_spawn_request(
     state: RuntimeSessionState, pending: PendingHostAction, name: str
 ) -> StartSessionRequest | None:
@@ -865,10 +871,7 @@ def _existing_spawn_request(
                 "spawn under another name."
             )
         elif received_a_result_from(state, existing.session_id):
-            taken = (
-                f"Agent name {name!r} is taken by an agent whose Session ended; "
-                "spawn under another name."
-            )
+            taken = _taken_by_an_ended_agent(name)
         else:
             taken = (
                 f"Agent name {name!r} is taken by an agent whose Session ended before it took "
@@ -877,6 +880,10 @@ def _existing_spawn_request(
         raise SessionControlPlaneError(
             "subagent_name_conflict",
             " ".join(filter(None, [taken, existing.session_end_error])),
+        )
+    if isinstance(existing, UnavailableChild):
+        raise SessionControlPlaneError(
+            "subagent_name_conflict", f"{_taken_by_an_ended_agent(name)} {existing.error}"
         )
     if existing is not None:
         raise SessionControlPlaneError(

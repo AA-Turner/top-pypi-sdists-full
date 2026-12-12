@@ -20,7 +20,7 @@ use crate::adapters::dispatch::main::dialect::sql_adapter::sql_adapter;
 use crate::adapters::dispatch::main::route::check_reach::check_reach;
 use crate::adapters::dispatch::main::route::choose_stage::choose_stage;
 use crate::adapters::dispatch::main::route::direct_blocked::direct_blocked;
-use crate::adapters::dispatch::main::route::hash_refused::hash_refused;
+use crate::adapters::dispatch::main::route::in_place_refused::in_place_refused;
 use crate::adapters::dispatch::main::route::route_warning::route_warning;
 use crate::adapters::dispatch::main::route::stage_misses::stage_misses;
 use crate::adapters::dispatch::main::route::unload_blocked::unload_blocked;
@@ -100,10 +100,9 @@ use crate::routing::main::plan_route::plan_route;
 use crate::routing::models::FileFormat;
 use crate::routing::models::FileSet;
 use crate::routing::models::ReaderOffer;
-use crate::routing::models::Route;
-use crate::routing::models::RouteOverrides;
 use crate::routing::models::Step;
 use crate::routing::models::Store;
+use crate::routing::models::{Route, RouteOverrides};
 use crate::row_batches::models::Unnest;
 use crate::schema_plan::constants::{CDC_PREFIX, CDC_UNCHANGED_COLUMN, MERGE_ROW_COLUMN};
 use crate::schema_plan::main::metadata_columns::metadata_columns;
@@ -1204,7 +1203,7 @@ pub(crate) async fn table_route(
 ) -> Result<Route, String> {
     let mut reader = reader_offer(spec, read, stage);
     let refused =
-        unload_refused(destination, &reader.unload_to).or_else(|| hash_refused(destination, spec));
+        unload_refused(destination, &reader.unload_to).or_else(|| in_place_refused(destination));
     reader.direct_blocked = reader.direct_blocked.or(refused);
     let in_place = reader.needs_loader.is_none() && reader.direct_blocked.is_none();
     if in_place {

@@ -36,10 +36,13 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any
 
 from skylos.core.test_paths import is_test_source_file
+from skylos.visitors.languages.typescript._helper_targets import runtime_invocation
 from skylos.visitors.languages.typescript.child_process_shell import ShellProcessCalls
+from skylos.visitors.languages.typescript.js_module_names import JsModuleNames
 from skylos.visitors.languages.typescript.request_regex import (
     LOOKUP_FACT,
     REGEX_KIND,
@@ -54,6 +57,7 @@ _MAX_LABEL = 80
 _MAX_TAINT_DEPTH = 40
 _MAX_SUMMARY_DEPTH = 3
 _MAX_LEAF_DEPTH = 3
+_TEMPLATE_SUBSTITUTION = "template_substitution"
 
 TEXT = "text"
 OBJECT = "object"
@@ -461,11 +465,63 @@ _QUERY_BUILDER_METHODS = frozenset(
     }
 )
 _SOURCE_HINT_RE = re.compile(
-    rb"\b(?:req|request|ctx|context)\b|@(?:Body|Query|Param|Params|Headers|Req|Request"
+    rb"\b(?:req|request|ctx|context|searchParams|hono|procedure|publicProcedure|protectedProcedure)\b|@sveltejs/kit|@trpc/server"
+    rb"|@(?:Body|Query|Param|Params|Headers|Req|Request"
     rb"|UploadedFiles?|HostParam|QueryParams?|BodyParam|HeaderParam|CookieParam)\b"
     rb"|\b(?:loader|action)\b"
     rb"|\}\s*:\s*(?:Request|FastifyRequest)\b"
 )
+_TRPC_HANDLER_METHODS = {"query", "mutation", "subscription"}
+_TRPC_HANDLER_HINT = re.compile(rb"\.\s*(?:query|mutation|subscription)\s*\(")
+_WS_HANDLER_HINT = re.compile(rb"\.\s*(?:on|once|addEventListener)\s*\(")
+_GQL_RESOLVER_HINT = re.compile(rb"\b(?:Query|Mutation|Subscription)['\"]?\s*:")
+_WS_SERVER_CONSTRUCTORS = frozenset(
+    {
+        ("ws", "Server"),
+        ("ws", "WebSocketServer"),
+        ("socket.io", "Server"),
+    }
+)
+_WS_CLIENT_CONSTRUCTORS = frozenset(
+    {
+        ("ws", "default"),
+        ("ws", "WebSocket"),
+        ("isomorphic-ws", "default"),
+        ("partysocket", "default"),
+        ("partysocket", "PartySocket"),
+        ("reconnecting-websocket", "default"),
+    }
+)
+_WS_CLIENT_FACTORIES = frozenset({("socket.io-client", "io"), ("socket.io-client", "default")})
+_WS_MESSAGE_METHODS = frozenset({"on", "once", "addEventListener"})
+_WS_CONNECTION_METHODS = frozenset({"on", "once"})
+_GQL_SERVER_CONSTRUCTORS = frozenset(
+    (module, "ApolloServer") for module in ("@apollo/server", "apollo-server", "apollo-server-express")
+)
+_GQL_SCHEMA_FACTORIES = frozenset(
+    {
+        ("graphql-yoga", "createSchema"),
+        ("graphql-tools", "makeExecutableSchema"),
+        ("@graphql-tools/schema", "makeExecutableSchema"),
+    }
+)
+_GQL_ROOT_KEYS = frozenset({"Query", "Mutation", "Subscription"})
+_WS_EVENT_FRAMEWORK = "websocket-event"
+_SOURCE_ONLY_FIELDS = {_WS_EVENT_FRAMEWORK: {"data"}, "trpc": {"input"}}
+_EXTRA_SOURCE_FIELDS = {
+    "svelte-event": {"url", "params", "cookies", "request"},
+    "fetch": _FETCH_FIELDS,
+}
+_TRPC_PROCEDURE = "procedure"
+_TRPC_INITIALIZER = "initializer"
+_TRPC_BUILDER_STEPS = {
+    _TRPC_INITIALIZER: {
+        "context": _TRPC_INITIALIZER,
+        "meta": _TRPC_INITIALIZER,
+        "create": "router",
+    },
+    _TRPC_PROCEDURE: dict.fromkeys(("input", "output", "use", "meta"), _TRPC_PROCEDURE),
+}
 _HOST_CHECK_RE = re.compile(r"\.(?:hostname|host|origin)\b")
 _HOST_COMPARE_RE = re.compile(
     r"\.(?:some|every|find|findIndex)\s*\(\s*(?:\(?[\w$,\s]*\)?\s*=>|function\b)"
@@ -793,10 +849,10 @@ def _strict_regex(pattern: str, flags: str) -> bool:
 
 
 class _FileContext:
-    def __init__(self, source: bytes, root, file_path: str):
+    def __init__(self, source: bytes, root, file_path: str | os.PathLike[str]):
         self.source = source
         self.root = root
-        self.file_path = file_path.replace("\\", "/")
+        self.file_path = os.fspath(file_path).replace("\\", "/")
         self.imports: dict[str, tuple[str, str]] = {}
         self.declarations: dict[str, int] = {}
         self.functions: dict[str, Any] = {}
@@ -818,6 +874,26 @@ class _FileContext:
         self.shell_process_calls = (
             ShellProcessCalls(source, root) if b"child_process" in source else None
         )
+
+    @cached_property
+    def module_names(self) -> JsModuleNames:
+        from .danger import _JsBindings
+
+        return JsModuleNames(self.source, _JsBindings(self.root, self.source))
+
+    @cached_property
+    def helper_sinks(self):
+        from .helper_sinks import HelperSinkAnalysis
+
+        return HelperSinkAnalysis(self.file_path)
+
+    @cached_property
+    def imports_template_engine(self) -> bool:
+        return any(module in _SSTI_MODULES for module, _ in self.imports.values())
+
+    @cached_property
+    def graphql_resolver_maps(self) -> set[int]:
+        return _graphql_registrations(self)
 
     def _declare(self, name: str) -> None:
         self.declarations[name] = self.declarations.get(name, 0) + 1
@@ -1602,12 +1678,575 @@ def _express_spec(ctx: _FileContext, func) -> _HandlerSpec | None:
     return spec
 
 
+_HONO_REQ_METHODS = {
+    "query": TEXT,
+    "queries": TEXT,
+    "param": TEXT,
+    "header": TEXT,
+    "json": OBJECT,
+    "text": TEXT,
+    "parseBody": OBJECT,
+    "formData": TEXT,
+    "valid": OBJECT,
+}
+_SVELTEKIT_ASTRO_FILE_RE = re.compile(
+    r"(?:^|/)(?:\+(?:page\.|layout\.)?server\.[cm]?[jt]s$|\+server\.[cm]?[jt]s$|pages/api/.*\.[cm]?[jt]s$)"
+)
+_SSTI_MODULES: dict[str, frozenset[str]] = {
+    "ejs": frozenset({"render", "compile"}),
+    "pug": frozenset({"render", "compile"}),
+    "jade": frozenset({"render", "compile"}),
+    "handlebars": frozenset({"compile", "precompile"}),
+    "nunjucks": frozenset({"renderString"}),
+    "eta": frozenset({"renderString"}),
+    "lodash": frozenset({"template"}),
+    "underscore": frozenset({"template"}),
+}
+
+
+def _hono_member(binding: tuple[str, str] | None, member: str) -> bool:
+    if binding is None:
+        return False
+    module, exported = binding
+    return exported == member and (module == "hono" or module.startswith("hono/"))
+
+
+def _hono_context_parameter(ctx: _FileContext, param) -> bool:
+    annotation = param.child_by_field_name("type")
+    if annotation is None or not annotation.named_children:
+        return False
+    node = annotation.named_children[-1]
+    if node.type == "generic_type":
+        node = node.child_by_field_name("name")
+    return (
+        node is not None
+        and node.type == "type_identifier"
+        and _hono_member(ctx.module_names.module_member(node), "Context")
+    )
+
+
+def _hono_builder_receiver(source: bytes, node):
+    if node.type != "call_expression":
+        return None
+    callee = _unwrap(node.child_by_field_name("function"))
+    if callee is None or callee.type != "member_expression":
+        return None
+    method = _text(source, callee.child_by_field_name("property"))
+    if method in _ROUTE_METHODS or method in {"basePath", "route"}:
+        return callee.child_by_field_name("object")
+    return None
+
+
+def _hono_route_receiver(ctx: _FileContext, node) -> bool:
+    for _ in range(8):
+        node = _unwrap(node)
+        if node is None:
+            break
+        if node.type == "new_expression":
+            constructor = node.child_by_field_name("constructor")
+            return _hono_member(ctx.module_names.invoked_member(constructor), "Hono")
+        if node.type == "identifier":
+            node = ctx.module_names.bound_value(node)
+        else:
+            node = _hono_builder_receiver(ctx.source, node)
+    return False
+
+
+def _hono_route_callback(ctx: _FileContext, func) -> bool:
+    if not _is_route_callback(ctx.source, func):
+        return False
+    callee = _unwrap(func.parent.parent.child_by_field_name("function"))
+    return (
+        callee is not None
+        and callee.type == "member_expression"
+        and _hono_route_receiver(ctx, callee.child_by_field_name("object"))
+    )
+
+
+def _hono_raw_interpolations(call, names: JsModuleNames):
+    template = next(
+        (node for node in call.named_children if node.type == "template_string"), None
+    )
+    if template is None:
+        return
+    for child in template.named_children:
+        if child.type != _TEMPLATE_SUBSTITUTION:
+            continue
+        for inner in child.named_children:
+            value = _unwrap(inner)
+            if value is None or value.type != "call_expression":
+                continue
+            if names.invoked_member(value.child_by_field_name("function")) == ("hono/html", "raw"):
+                yield value
+
+
+def _hono_spec(ctx: _FileContext, func) -> _HandlerSpec | None:
+    if b"hono" not in ctx.source:
+        return None
+    params = _param_nodes(func)
+    if not params:
+        return None
+    req_name, _ = _param_name_and_type(ctx.source, params[0])
+    if not req_name:
+        return None
+    if not (_hono_context_parameter(ctx, params[0]) or _hono_route_callback(ctx, func)):
+        return None
+    spec = _HandlerSpec(func=func, framework="hono")
+    spec.request_names[req_name] = "hono"
+    spec.response_names.add(req_name)
+    return spec
+
+
+def _sveltekit_astro_spec(ctx: _FileContext, func) -> _HandlerSpec | None:
+    name = _function_name(ctx.source, func)
+    if name not in _NEXT_ROUTE_METHODS or not _is_exported(func):
+        return None
+    imports_fw = any(
+        mod in {"@sveltejs/kit", "astro"} or mod.startswith(("astro/", "@sveltejs/kit/"))
+        for mod, _orig in ctx.imports.values()
+    )
+    if not imports_fw and not _SVELTEKIT_ASTRO_FILE_RE.search(ctx.file_path):
+        return None
+    params = _param_nodes(func)
+    if not params:
+        return None
+    pattern = _param_pattern(params[0])
+    if pattern is None:
+        return None
+    if pattern.type == "identifier":
+        event_name = _text(ctx.source, pattern)
+        spec = _HandlerSpec(func=func, framework="svelte-event")
+        spec.request_names[event_name] = "svelte-event"
+        return spec
+    if pattern.type != "object_pattern":
+        return None
+    spec = _HandlerSpec(func=func, framework="fetch")
+    for child in pattern.named_children:
+        if child.type == "shorthand_property_identifier_pattern":
+            field_name = local = _text(ctx.source, child)
+        elif child.type == "pair_pattern":
+            key = child.child_by_field_name("key")
+            value = child.child_by_field_name("value")
+            if key is None or value is None or value.type != "identifier":
+                continue
+            field_name, local = _text(ctx.source, key), _text(ctx.source, value)
+        else:
+            continue
+        if field_name == "request":
+            spec.request_names[local] = "fetch"
+        elif field_name in {"params", "url"}:
+            spec.seeded[local] = _Taint(_label(ctx.source, child, f"request {field_name}"), TEXT)
+        elif field_name == "cookies":
+            spec.request_names[local] = "koa"
+    return spec if (spec.request_names or spec.seeded) else None
+
+
+def _trpc_import_value(ctx: _FileContext, node):
+    from .helper_sinks import _exported_decl_node
+
+    names = ctx.module_names
+    binding = (
+        names.import_binding(node)
+        if node.type == "identifier"
+        else names.invoked_member(node)
+    )
+    if binding is None:
+        return None
+    module, exported = binding
+    path = ctx.helper_sinks.resolve(ctx.file_path, module)
+    imported = ctx.helper_sinks.context(path) if path is not None else None
+    if imported is None:
+        return None
+    value = _exported_decl_node(imported.root, imported.source, exported)
+    return imported, value
+
+
+def _trpc_member_kind(ctx: _FileContext, node, limit: int) -> str | None:
+    call = node.type == "call_expression"
+    member = _unwrap(node.child_by_field_name("function")) if call else node
+    if member is None or member.type != "member_expression":
+        return None
+    prop = member.child_by_field_name("property")
+    if prop is None:
+        return None
+    name = _text(ctx.source, prop)
+    kind = _trpc_value_kind(ctx, member.child_by_field_name("object"), limit - 1)
+    if call:
+        return _TRPC_BUILDER_STEPS.get(kind, {}).get(name)
+    return _TRPC_PROCEDURE if name == _TRPC_PROCEDURE and kind == "router" else None
+
+
+def _trpc_value_kind(ctx: _FileContext, node, limit: int = 16) -> str | None:
+    node = _unwrap(node)
+    if node is None or limit == 0:
+        return None
+    names = ctx.module_names
+    if names.invoked_member(node) == ("@trpc/server", "initTRPC"):
+        return _TRPC_INITIALIZER
+    value = names.bound_value(node) if node.type == "identifier" else None
+    if value is not None:
+        return _trpc_value_kind(ctx, value, limit - 1)
+    kind = _trpc_member_kind(ctx, node, limit)
+    if kind is not None:
+        return kind
+    imported = (
+        _trpc_import_value(ctx, node)
+        if node.type in {"identifier", "member_expression"}
+        else None
+    )
+    return _trpc_value_kind(*imported, limit=limit - 1) if imported is not None else None
+
+
+def _trpc_callback_receiver(ctx: _FileContext, func):
+    parent = func.parent
+    if (
+        parent is None
+        or parent.type != "arguments"
+        or parent.parent is None
+        or parent.parent.type != "call_expression"
+    ):
+        return None
+    callee = _unwrap(parent.parent.child_by_field_name("function"))
+    if callee is None or callee.type != "member_expression":
+        return None
+    prop = callee.child_by_field_name("property")
+    if prop is None or _text(ctx.source, prop) not in _TRPC_HANDLER_METHODS:
+        return None
+    return callee.child_by_field_name("object")
+
+
+def _trpc_input_binding(ctx: _FileContext, child) -> str | None:
+    if child.type == "shorthand_property_identifier_pattern":
+        return "input" if _text(ctx.source, child) == "input" else None
+    if child.type != "pair_pattern":
+        return None
+    key = child.child_by_field_name("key")
+    value = child.child_by_field_name("value")
+    if (
+        key is not None
+        and _text(ctx.source, key) == "input"
+        and value is not None
+        and value.type == "identifier"
+    ):
+        return _text(ctx.source, value)
+    return None
+
+
+def _trpc_spec(ctx: _FileContext, func) -> _HandlerSpec | None:
+    receiver = _trpc_callback_receiver(ctx, func)
+    if receiver is None or _trpc_value_kind(ctx, receiver) != _TRPC_PROCEDURE:
+        return None
+    params = _param_nodes(func)
+    pattern = _param_pattern(params[0]) if params else None
+    if pattern is None:
+        return None
+    spec = _HandlerSpec(func=func, framework="trpc")
+    if pattern.type == "identifier":
+        spec.request_names[_text(ctx.source, pattern)] = "trpc"
+        return spec
+    if pattern.type != "object_pattern":
+        return None
+    for child in pattern.named_children:
+        name = _trpc_input_binding(ctx, child)
+        if name is not None:
+            spec.seeded[name] = _Taint(_label(ctx.source, child, "tRPC input"), TEXT)
+    return spec if spec.seeded else None
+
+
+def _event_receiver(ctx: _FileContext, func, event: str, methods):
+    parent = func.parent
+    call = parent.parent if parent is not None else None
+    if call is None or call.type != "call_expression":
+        return None, None
+    callee = _unwrap(call.child_by_field_name("function"))
+    if callee is None or callee.type != "member_expression":
+        return None, None
+    method = _callee_last_name(ctx.source, callee)
+    if method not in methods:
+        return None, None
+    args = _call_args(call)
+    if len(args) < 2 or _string_value(ctx.source, args[0]) != event or args[1] != func:
+        return None, None
+    return _unwrap(callee.child_by_field_name("object")), method
+
+
+def _bound_initializer(ctx: _FileContext, node):
+    node = _unwrap(node)
+    for _ in range(4):
+        if node is None or node.type not in {
+            "identifier",
+            "shorthand_property_identifier",
+        }:
+            return node
+        node = _unwrap(ctx.module_names.bound_value(node))
+    return None
+
+
+def _ws_constructor(
+    ctx: _FileContext, value, imports, *, ambient: bool = False
+) -> bool:
+    if value is None or value.type != "new_expression":
+        return False
+    ctor = _unwrap(value.child_by_field_name("constructor"))
+    if runtime_invocation(ctx.module_names, ctor) in imports:
+        return True
+    return (
+        ambient
+        and ctor is not None
+        and ctor.type == "identifier"
+        and _text(ctx.source, ctor) == "WebSocket"
+        and ctx.module_names.is_global_at(ctor)
+    )
+
+
+def _ws_connection_socket(ctx: _FileContext, node) -> bool:
+    if node.type != "identifier":
+        return False
+    binding = ctx.module_names.binding(node)
+    if binding is None or binding[0] != "parameter":
+        return False
+    declared = binding[-1]
+    owner = declared.parent
+    if owner is None:
+        return False
+    params = _param_nodes(owner)
+    first = _param_pattern(params[0]) if params else None
+    if (
+        first is None
+        or first.type != "identifier"
+        or _text(ctx.source, first) != _text(ctx.source, node)
+    ):
+        return False
+    server, _ = _event_receiver(ctx, owner, "connection", _WS_CONNECTION_METHODS)
+    return _ws_constructor(
+        ctx, _bound_initializer(ctx, server), _WS_SERVER_CONSTRUCTORS
+    )
+
+
+def _ws_message_socket(ctx: _FileContext, node) -> bool:
+    value = _bound_initializer(ctx, node)
+    if _ws_constructor(ctx, value, _WS_CLIENT_CONSTRUCTORS, ambient=True):
+        return True
+    if value is not None and value.type == "call_expression":
+        factory = value.child_by_field_name("function")
+        return runtime_invocation(ctx.module_names, factory) in _WS_CLIENT_FACTORIES
+    return _ws_connection_socket(ctx, node)
+
+
+def _request_argument(ctx, func, index, *, framework, label, shape):
+    params = _param_nodes(func)
+    if index >= len(params):
+        return None
+    pattern = _param_pattern(params[index])
+    if pattern is None:
+        return None
+    names = _pattern_names(ctx.source, pattern)
+    seeded = {
+        name: _Taint(_label(ctx.source, params[index], label), shape) for name in names
+    }
+    return (
+        _HandlerSpec(func=func, framework=framework, seeded=seeded) if seeded else None
+    )
+
+
+def _ws_event_spec(ctx: _FileContext, func) -> _HandlerSpec | None:
+    params = _param_nodes(func)
+    pattern = _param_pattern(params[0]) if params else None
+    if pattern is None:
+        return None
+    if pattern.type == "identifier":
+        return _HandlerSpec(
+            func=func,
+            framework="websocket",
+            request_names={_text(ctx.source, pattern): _WS_EVENT_FRAMEWORK},
+        )
+    if pattern.type != "object_pattern":
+        return None
+    label = _label(ctx.source, params[0], "WebSocket message")
+    seeded = _ws_destructured_data(ctx.source, pattern, label)
+    return (
+        _HandlerSpec(func=func, framework="websocket", seeded=seeded)
+        if seeded
+        else None
+    )
+
+
+def _ws_destructured_data(source, pattern, label):
+    for entry in pattern.named_children:
+        if (
+            entry.type == "shorthand_property_identifier_pattern"
+            and _text(source, entry) == "data"
+        ):
+            return {"data": _Taint(label, TEXT)}
+        key = entry.child_by_field_name("key")
+        value = entry.child_by_field_name("value")
+        if (
+            key is not None
+            and value is not None
+            and _text(source, key).strip("'\\\"") == "data"
+        ):
+            return {name: _Taint(label, TEXT) for name in _pattern_names(source, value)}
+    return {}
+
+
+def _ws_spec(ctx: _FileContext, func) -> _HandlerSpec | None:
+    receiver, method = _event_receiver(ctx, func, "message", _WS_MESSAGE_METHODS)
+    if receiver is None or not _ws_message_socket(ctx, receiver):
+        return None
+    if method == "addEventListener":
+        return _ws_event_spec(ctx, func)
+    return _request_argument(
+        ctx, func, 0, framework="websocket", label="WebSocket message", shape=TEXT
+    )
+
+
+def _object_member_name(source, child):
+    key = child.child_by_field_name("key") or child.child_by_field_name("name")
+    if key is None and child.type == "shorthand_property_identifier":
+        key = child
+    if key is not None and key.type != "computed_property_name":
+        return _text(source, key).strip("'\"")
+    return None
+
+
+def _last_object_member(ctx: _FileContext, obj, name: str):
+    if obj is None or obj.type != "object":
+        return None
+    for child in reversed(obj.named_children):
+        if child.type == "comment":
+            continue
+        candidate = _object_member_name(ctx.source, child)
+        if candidate is None:
+            return None
+        if candidate == name:
+            return child.child_by_field_name("value") or child
+    return None
+
+
+def _graphql_registration(ctx: _FileContext, node):
+    if node.type == "new_expression":
+        callee = node.child_by_field_name("constructor")
+        apis = _GQL_SERVER_CONSTRUCTORS
+    elif node.type == "call_expression":
+        callee = node.child_by_field_name("function")
+        apis = _GQL_SCHEMA_FACTORIES
+    else:
+        return None
+    if runtime_invocation(ctx.module_names, callee) not in apis:
+        return None
+    args = _call_args(node)
+    options = _bound_initializer(ctx, args[0]) if args else None
+    return _bound_initializer(ctx, _last_object_member(ctx, options, "resolvers"))
+
+
+def _graphql_registrations(ctx: _FileContext) -> set[int]:
+    modules = {module for module, _ in _GQL_SERVER_CONSTRUCTORS | _GQL_SCHEMA_FACTORIES}
+    if not any(module in modules for module, _ in ctx.imports.values()):
+        return set()
+    return {
+        value.id
+        for node in ctx.module_names.bindings.nodes
+        if (value := _graphql_registration(ctx, node)) is not None
+        and value.type == "object"
+    }
+
+
+def _resolver_method_entry(func):
+    holder = func if func.type == "method_definition" else func.parent
+    return (
+        holder
+        if holder is not None and holder.type in {"pair", "method_definition"}
+        else None
+    )
+
+
+def _resolver_group(ctx: _FileContext, group):
+    entry = group.parent if group is not None and group.type == "object" else None
+    if entry is None or entry.type != "pair":
+        return None
+    key = _object_member_name(ctx.source, entry)
+    if (
+        key not in _GQL_ROOT_KEYS
+        or _last_object_member(ctx, entry.parent, key) != group
+    ):
+        return None
+    return entry.parent
+
+
+def _resolver_object(ctx: _FileContext, func):
+    holder = _resolver_method_entry(func)
+    if holder is None:
+        return None
+    group = holder.parent
+    method = _object_member_name(ctx.source, holder)
+    if method is None or _last_object_member(ctx, group, method) != func:
+        return None
+    return _resolver_group(ctx, group)
+
+
+def _graphql_spec(ctx: _FileContext, func) -> _HandlerSpec | None:
+    obj = _resolver_object(ctx, func)
+    if obj is None or obj.id not in ctx.graphql_resolver_maps:
+        return None
+    return _request_argument(
+        ctx, func, 1, framework="graphql", label="GraphQL args", shape=OBJECT
+    )
+
+
 def _handler_spec(ctx: _FileContext, func) -> _HandlerSpec | None:
-    for builder in (_nest_spec, _next_route_spec, _remix_spec, _express_spec):
+    for builder in (
+        _nest_spec,
+        _next_route_spec,
+        _sveltekit_astro_spec,
+        _remix_spec,
+        _trpc_spec,
+        _ws_spec,
+        _graphql_spec,
+        _hono_spec,
+        _express_spec,
+    ):
         spec = builder(ctx, func)
         if spec is not None:
             return spec
     return None
+
+
+def _koa_source_shape(path) -> str | None:
+    field = path[1]
+    if field == "request" and len(path) >= 3:
+        return _KOA_REQUEST_FIELDS.get(path[2])
+    if field in _KOA_CONTEXT_FIELDS:
+        return TEXT
+    if (
+        field == "req"
+        and len(path) >= 3
+        and path[2] in {"url", "headers", "rawHeaders", "cookies"}
+    ):
+        return TEXT
+    return None
+
+
+def _express_source_shape(framework: str, field: str) -> str | None:
+    if framework == _LONE_REQUEST and field not in _LONE_REQUEST_FIELDS:
+        return None
+    if framework in _STRING_QUERY_FRAMEWORKS and field in {
+        "query",
+        "cookies",
+        "signedCookies",
+    }:
+        return TEXT
+    return _EXPRESS_FIELDS.get(field)
+
+
+def _request_source_shape(framework: str, path) -> str | None:
+    if framework == "koa":
+        return _koa_source_shape(path)
+    field = path[1]
+    if framework in _SOURCE_ONLY_FIELDS:
+        return TEXT if field in _SOURCE_ONLY_FIELDS[framework] else None
+    if field in _EXTRA_SOURCE_FIELDS.get(framework, ()):
+        return TEXT
+    return _express_source_shape(framework, field)
 
 
 class _HandlerTaint:
@@ -1779,37 +2418,8 @@ class _HandlerTaint:
         framework = self.spec.request_names.get(path[0])
         if framework is None or self._shadowed(node, path[0]):
             return None
-        label = _label(self.source, node)
-        if framework == "koa":
-            if path[1] == "request" and len(path) >= 3:
-                shape = _KOA_REQUEST_FIELDS.get(path[2])
-                if shape is not None:
-                    return _Taint(label, shape)
-                return None
-            if path[1] in _KOA_CONTEXT_FIELDS:
-                return _Taint(label, TEXT)
-            if path[1] == "req" and len(path) >= 3 and path[2] in {
-                "url",
-                "headers",
-                "rawHeaders",
-                "cookies",
-            }:
-                return _Taint(label, TEXT)
-            return None
-        if framework == "fetch" and path[1] in _FETCH_FIELDS:
-            return _Taint(label, TEXT)
-        if framework == _LONE_REQUEST and path[1] not in _LONE_REQUEST_FIELDS:
-            return None
-        shape = _EXPRESS_FIELDS.get(path[1])
-        if shape is None:
-            return None
-        if framework in _STRING_QUERY_FRAMEWORKS and path[1] in {
-            "query",
-            "cookies",
-            "signedCookies",
-        }:
-            shape = TEXT
-        return _Taint(label, shape)
+        shape = _request_source_shape(framework, path)
+        return _Taint(_label(self.source, node), shape) if shape is not None else None
 
     def _call_source(self, node, callee, args) -> _Taint | None:
         if callee is None or callee.type != "member_expression":
@@ -1843,6 +2453,19 @@ class _HandlerTaint:
                 _LONE_REQUEST,
             }:
                 return _Taint(label, _FETCH_BODY_METHODS[method])
+            return None
+        if framework == "hono" and len(path) >= 2 and path[1] == "req":
+            shape = _HONO_REQ_METHODS.get(method)
+            if shape is not None:
+                if not args and method in {"query", "param", "header"}:
+                    return _Taint(label, OBJECT)
+                return _Taint(label, shape)
+            return None
+        if framework == "svelte-event" and len(path) >= 2:
+            if path[1] == "request" and method in _FETCH_BODY_METHODS:
+                return _Taint(label, _FETCH_BODY_METHODS[method])
+            if path[1] in {"cookies", "url"} and method in {"get", "getAll"}:
+                return _Taint(label, TEXT)
             return None
         if framework == "koa" and path[1] in {"cookies", "request"} and method == "get":
             return _Taint(label, TEXT)
@@ -1973,6 +2596,14 @@ class _HandlerTaint:
         framework = self.spec.request_names.get(path[0])
         return framework is not None and path[1] in {"url", "nextUrl", "href", "origin"}
 
+    def _hono_html_tag_taint(self, call_node, kind: str) -> _Taint | None:
+        """Hono's `html` tagged template auto-escapes interpolations unless wrapped in `raw()`."""
+        for value in _hono_raw_interpolations(call_node, self.ctx.module_names):
+            hit = self.taint(value, kind)
+            if hit is not None:
+                return hit
+        return None
+
     def _call_taint(self, node, kind: str) -> _Taint | None:
         callee = _unwrap(node.child_by_field_name("function"))
         args = _call_args(node)
@@ -1997,6 +2628,12 @@ class _HandlerTaint:
             if function is not None:
                 return self._summary_taint(function, args, kind)
             binding = self.ctx.named_import(name)
+            if binding is not None and binding[0] == "hono/html":
+                actual = self.ctx.module_names.module_member(callee)
+                if actual == ("hono/html", "html") and kind == "xss":
+                    return self._hono_html_tag_taint(node, kind)
+                if actual == ("hono/html", "raw") and args:
+                    return _as_text(self.taint(args[0], kind))
             if binding is not None and binding[0] in _PATH_MODULES:
                 return self._path_call(binding[1], args, kind)
             if binding is not None:
@@ -3213,11 +3850,19 @@ def _js_yaml_load_is_unsafe(file_path: str) -> bool:
 
 
 class _SinkChecker:
-    def __init__(self, ctx: _FileContext, taint: _HandlerTaint, file_path: str):
+    def __init__(
+        self,
+        ctx: _FileContext,
+        taint: _HandlerTaint,
+        file_path: str,
+        *,
+        helper_ancestry: tuple = (),
+    ):
         self.ctx = ctx
         self.source = ctx.source
         self.taint = taint
         self.file_path = file_path
+        self.helper_ancestry = helper_ancestry
         self.findings: list[dict[str, Any]] = []
         self.safe_lines: dict[str, set[int]] = {}
 
@@ -3266,6 +3911,33 @@ class _SinkChecker:
                 self._new(node)
             elif node.type == "assignment_expression":
                 self._assignment(node)
+
+    def _ssti_sink_label(self, callee) -> str | None:
+        imported = self.ctx.module_names.invoked_member(callee)
+        if imported is not None and imported[1] in _SSTI_MODULES.get(imported[0], ()):
+            return f"{imported[0]}.{imported[1]}()"
+        return None
+
+    def _ssti(self, node, callee, args) -> None:
+        if not args or not self.ctx.imports_template_engine:
+            return
+        sink_label = self._ssti_sink_label(callee)
+        if sink_label is None:
+            return
+        found = self._unguarded(args[0], "template", node)
+        if found is None:
+            return
+        self._report(
+            node,
+            "SKY-D349",
+            "CRITICAL",
+            f"Server-side template injection: request data reaches {sink_label} template source. Pass user input as template data, never as the template string.",
+            args[0],
+            found.label,
+            "template",
+            f"{sink_label} template",
+            "passing user input as template context values instead of template source",
+        )
 
     def _render(self, node, callee, args) -> None:
         """``res.render(view, locals)``: request data that names the view, or
@@ -3564,7 +4236,11 @@ class _SinkChecker:
         self._merge(node, callee, args)
         self._library(node, callee, args)
         self._render(node, callee, args)
+        self._ssti(node, callee, args)
         check_request_regex(self, node, callee, args, constructed=False)
+        from .helper_sinks import check_project_helper_sink
+
+        check_project_helper_sink(self, node, callee, args)
 
     def _command(self, node, first, method: str = "exec") -> None:
         found = self._unguarded(first, "cmd", node)
@@ -4262,7 +4938,8 @@ class _SinkChecker:
         if prop is None or obj is None:
             return
         method = _text(self.source, prop)
-        if method not in {"send", "write", "end"}:
+        is_hono_html = self.taint.spec.framework == "hono" and method == "html"
+        if method not in {"send", "write", "end"} and not is_hono_html:
             return
         root = _chain_root(self.source, obj)
         if root is None:
@@ -4276,7 +4953,7 @@ class _SinkChecker:
         found = self._unguarded(first, "xss", node)
         if found is None:
             return
-        html = _has_html_literal(self.source, first) or self._html_binding(first)
+        html = is_hono_html or _has_html_literal(self.source, first) or self._html_binding(first)
         if not html:
             express_send = (
                 method == "send"
@@ -4781,6 +5458,15 @@ def _scan(
     return findings, safe_lines
 
 
+def _has_request_source_hint(source: bytes) -> bool:
+    return bool(
+        _SOURCE_HINT_RE.search(source)
+        or (b"input" in source and _TRPC_HANDLER_HINT.search(source))
+        or (b"message" in source and _WS_HANDLER_HINT.search(source))
+        or _GQL_RESOLVER_HINT.search(source)
+    )
+
+
 def scan_request_taint(
     root_node, source: bytes, file_path: str, *, is_test_file: bool = False
 ) -> RequestTaintResult:
@@ -4790,7 +5476,7 @@ def scan_request_taint(
         findings.extend(_check_tls_env(source, root_node, file_path))
     if not is_test_file and _REJECT_UNAUTHORIZED.encode() in source:
         findings.extend(_check_reject_unauthorized(source, root_node, file_path))
-    if _SOURCE_HINT_RE.search(source):
+    if _has_request_source_hint(source):
         taint_findings, safe_lines = _scan(root_node, source, file_path)
         if is_test_file or is_test_source_file(file_path):
             taint_findings = without_test_findings(taint_findings)

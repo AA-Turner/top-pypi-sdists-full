@@ -199,10 +199,18 @@ def item_key(item: Finding) -> str:
 
 
 def span(tiers: Sequence[int]) -> str:
-    """The tiers a walk read, as the decision line names them: `1-3`, or `1`"""
+    """The tiers a walk read, ascending, as the decision line names them: each run of consecutive
+    tiers as `1-3`, a lone tier as `5`, a gap as `, ` (#2665): `1-3, 5, 7` when the walk skipped
+    tiers 4 and 6 by its list read (D-154)"""
     if not tiers:
         return "none"
-    return str(tiers[0]) if len(tiers) == 1 else f"{tiers[0]}-{tiers[-1]}"
+    runs: list[list[int]] = []
+    for tier in tiers:
+        if runs and tier == runs[-1][-1] + 1:
+            runs[-1].append(tier)
+        else:
+            runs.append([tier])
+    return ", ".join(str(run[0]) if len(run) == 1 else f"{run[0]}-{run[-1]}" for run in runs)
 
 
 def moment(value: object, what: str) -> dt.datetime:
@@ -278,13 +286,15 @@ class Swept:
     check read then (kept for the file's form; D-69 retired the UNANNOUNCED it once covered),
     and what its config-upgrade proposal did (spec 047), None when it ran none, and its
     permission notice (spec 060), None when it ran none; a file written before spec 047 has no
-    upgrades, one before spec 060 no permissions"""
+    upgrades, one before spec 060 no permissions. claims: the line of its delete of the lapsed
+    claims of closed items (S-102-18), None when it deleted none and none failed"""
 
     at: dt.datetime
     rows: tuple[Finding, ...]
     tag: str | None
     upgrades: Proposals | None = None
     permissions: Notice | None = None
+    claims: str | None = None
 
     @classmethod
     def load(cls, path: Path) -> Swept | None:
@@ -292,8 +302,8 @@ class Swept:
             return None
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict) or set(data) - {"upgrades", "permissions"} != {"at", "rows", "tag"}:
-                raise ValueError("expected exactly at, rows, and tag, and upgrades and permissions or not")
+            if not isinstance(data, dict) or set(data) - {"upgrades", "permissions", "claims"} != {"at", "rows", "tag"}:
+                raise ValueError("expected exactly at, rows, and tag, and upgrades, permissions, and claims or not")
             if data["tag"] is not None and not isinstance(data["tag"], str):
                 raise ValueError("tag must be a string or null")
             if not isinstance(data["rows"], list):
@@ -301,7 +311,10 @@ class Swept:
             rows = tuple(row_of(r) for r in data["rows"])
             upgrades = Proposals.of(data["upgrades"]) if "upgrades" in data else None
             permissions = Notice.of(data["permissions"]) if "permissions" in data else None
-            return cls(moment(data["at"], "at"), rows, data["tag"], upgrades, permissions)
+            claims = data.get("claims")
+            if claims is not None and (not isinstance(claims, str) or not claims):
+                raise ValueError("claims must be a line")
+            return cls(moment(data["at"], "at"), rows, data["tag"], upgrades, permissions, claims)
         except (KeyError, TypeError, ValueError) as exc:
             raise malformed(path, exc) from None
 
@@ -315,6 +328,8 @@ class Swept:
             data["upgrades"] = self.upgrades.record()
         if self.permissions is not None:
             data["permissions"] = self.permissions.record()
+        if self.claims is not None:
+            data["claims"] = self.claims
         write(path, data)
 
     def due(self, now: dt.datetime, hours: int, repo: str) -> bool:
@@ -898,7 +913,8 @@ class Changes:
     let the next held merge through since the cursor (spec 056, window_change). pulls: every
     open pull request the query read, by number, with its head and updatedAt (spec 061). stamps:
     each updated item's updatedAt as the query read it, by number (spec 117); empty from a
-    source that reads none, as rows a test hands"""
+    source that reads none, as rows a test hands. closed: the repo's issues closed, or touched
+    while closed, at or after the cursor (S-092-19); empty without a cursor"""
 
     signature: str
     updated: tuple[int, ...] = ()
@@ -910,6 +926,7 @@ class Changes:
     window: bool = False
     pulls: Mapping[int, Pull] = field(default_factory=dict)
     stamps: Mapping[int, dt.datetime] = field(default_factory=dict)
+    closed: tuple[int, ...] = ()
 
 
 GraphQL = Callable[[str, Mapping[str, str]], dict[str, Any]]  # (query, variables) -> its data
@@ -952,6 +969,9 @@ CONNECTIONS = {
         f"number title createdAt author {{ login }} {LABELS}"
         " closedByPullRequestsReferences(first: 20) { nodes { number } }",
     ),
+    # S-092-19: the issues closed, or touched while closed, since the cursor, so a blocker's close
+    # wakes an open issue whose kept tier 6 reading links it, though the open issue isn't updated
+    "closed": ("issues(states: CLOSED, first: {page}{after}, filterBy: {{since: $since}})", "number"),
 }
 
 
@@ -988,7 +1008,7 @@ VARIABLES = {"owner": "String!", "name": "String!", "since": "DateTime!", "label
 def query_variables(names: Sequence[str]) -> tuple[str, ...]:
     """The variables a query over these connections uses: GitHub refuses one declared and
     unused, so a later page with no updated issues or incidents declares neither"""
-    used = {"since"} if "updated" in names else set()
+    used = {"since"} if {"updated", "closed"} & set(names) else set()
     used |= {"label"} if "incidents" in names else set()
     return ("owner", "name", *(v for v in ("since", "label") if v in used))
 
@@ -1237,7 +1257,8 @@ def changes_of(
         for p in pulls
     }
     flight = flight_of(pulls, default)
-    return Changes(signature, numbers, asked, tag, known, flight=flight, pulls=opened, stamps=stamps)
+    closed = () if since is None else tuple(sorted({int(n["number"]) for n in nodes["closed"]}))
+    return Changes(signature, numbers, asked, tag, known, flight=flight, pulls=opened, stamps=stamps, closed=closed)
 
 
 def issue_query(numbers: Sequence[int]) -> str:

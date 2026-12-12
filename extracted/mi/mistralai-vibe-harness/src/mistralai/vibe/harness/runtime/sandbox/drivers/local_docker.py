@@ -60,7 +60,9 @@ _LOCAL_DOCKER_KILL_GRACE_SECONDS = 5
 # image's `timeout` differs: BusyBox's signals only the shell, so its children keep running. The
 # command gets its own process group, which the watchdog sends SIGTERM at the limit, then SIGKILL
 # `$2` seconds later. A command stopped this way exits 124 with a message on stderr, as on the local
-# host sandbox; one that exits 124 itself keeps it. POSIX sh only: the image's `sh` may be dash.
+# host sandbox; one that exits 124 itself keeps it. The watchdog is killed by PID as well as by
+# group: a command that ends at once can end before the watchdog has its own group, and missing it
+# would report a timeout after the full limit. POSIX sh only: the image's `sh` may be dash.
 _LOCAL_DOCKER_EXECUTE_SCRIPT = """\
 command -v setsid >/dev/null 2>&1 || {
   echo "The Local Docker sandbox image has no setsid command, which the sandbox needs to stop \
@@ -80,6 +82,7 @@ while :; do
   status=$?
   kill -0 "$command" 2>/dev/null || break
 done
+kill -s KILL "$watchdog" 2>/dev/null
 kill -s KILL -- "-$watchdog" 2>/dev/null
 wait "$watchdog" 2>/dev/null
 if [ -n "$timed_out" ]; then

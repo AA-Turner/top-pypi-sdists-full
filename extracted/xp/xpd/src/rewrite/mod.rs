@@ -22,7 +22,7 @@ use ast_grep_language::SupportLang;
 use serde::Deserialize;
 
 use bind::bind_call_arguments;
-use loop_expand::{accumulator_target, inline_loop};
+use loop_expand::{accumulator_target, inline_loop, rebase_multiline_indent};
 use scope::{LambdaPolicy, enclosing_statement_with, fresh_name, replace_ranges};
 
 use crate::names::FileIndex;
@@ -187,7 +187,15 @@ impl StructuralFix {
             Some(assign) => assign.field("right")?,
             None => returned.clone(),
         };
-        let collected = fresh_name(index, "collected");
+        let collected = expr
+            .field("body")
+            .filter(|body| body.kind() == "identifier" && body.text().len() > 1)
+            .map(|body| format!("{}s", body.text()))
+            .filter(|name| {
+                crate::codemod::files::is_valid_python_identifier(name)
+                    && index.occurrences(name).is_empty()
+            })
+            .unwrap_or_else(|| fresh_name(index, "collected"));
         let mut lines = Vec::new();
         let direct = expr.range() == value.range();
         let mut replacements = Vec::new();
@@ -207,10 +215,11 @@ impl StructuralFix {
         let text = match self {
             Self::BindArgument | Self::MultiLineArgument if !direct => {
                 let raw = expr.text();
-                let rhs = if expr.kind() == "generator_expression" && !raw.starts_with('(') {
-                    format!("({raw})")
+                let rebased = rebase_multiline_indent(&raw, source, expr.range().start, indent);
+                let rhs = if expr.kind() == "generator_expression" && !rebased.starts_with('(') {
+                    format!("({rebased})")
                 } else {
-                    raw.into_owned()
+                    rebased
                 };
                 lines.push(format!("{collected} = {rhs}"));
                 lines.push(replace_ranges(source, statement.range(), &replacements));

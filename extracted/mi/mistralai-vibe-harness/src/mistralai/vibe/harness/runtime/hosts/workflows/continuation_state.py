@@ -20,7 +20,7 @@ from typing import Any
 from pydantic import ConfigDict
 
 from ...capabilities import carried_catalog
-from ...model import RuntimeModel, validate_saved_state
+from ...model import RuntimeModel, validate_carried_state
 from ...sandbox import SandboxContinuation
 from ...session.state import RuntimeSessionState
 
@@ -65,7 +65,7 @@ def load(payload: Mapping[str, Any]) -> ContinuationState:
     # Every version from 1 on leaves the listed copies out, so a migrated body is restored too.
     if version >= 1 and "runtime" in body:
         body["runtime"] = carried_catalog.with_tool_copies(body["runtime"])
-    return validate_saved_state(ContinuationState, body)
+    return validate_carried_state(ContinuationState, body)
 
 
 def _version_and_body(payload: Mapping[str, Any]) -> tuple[int, Body]:

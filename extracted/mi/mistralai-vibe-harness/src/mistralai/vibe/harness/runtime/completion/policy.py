@@ -21,6 +21,10 @@ first item without its finished item, and a compaction reply with no part, are r
 start a bounded number of times (`CompletionRequestPolicy.stream_retries`), on
 every host.
 
+A sleep of the machine gives a call its retries back (see `sleep`), until the call is
+`max_time_with_sleep_seconds` old, asleep time included, and a call whose stream cannot be
+opened or keeps breaking goes on for `retry_seconds_after_sleep` awake seconds after such a sleep.
+
 The policy also bounds how long a stream may stay silent after its first output:
 `stream_idle_timeout_seconds` applies when the agent sets no limit, and an agent
 limit above `max_stream_idle_timeout_seconds` fails Session start
@@ -53,6 +57,7 @@ from .models import (
     CompletionUserMessage,
 )
 from .profile import REASONING_LOWEST, STREAM_IDLE_SECONDS
+from .sleep import MAX_TIME_WITH_SLEEP_SECONDS, RETRY_SECONDS_AFTER_SLEEP
 from .structured_output import response_format_output_type
 
 MAX_STREAM_IDLE_TIMEOUT_SECONDS = 86_400.0
@@ -100,7 +105,8 @@ class CompletionRequestPolicy(RuntimeModel):
     # Whole-call retries for a stream that breaks after the model started
     # answering, or ends after its first item without its finished item, or for a
     # compaction reply with no part. An agent reply with no text is not retried: it
-    # ends the Turn with no text. A stall is not one of them: the host retries a stall
+    # ends the Turn with no text, and neither is a reply the provider's content filter
+    # stopped: it fails the call. A stall is not one of them: the host retries a stall
     # itself (see `should_retry_stall`).
     stream_retries: Annotated[int, Field(ge=0)] = 2
     # Appended to the system prompt of an agent request that asks for a JSON response
@@ -123,6 +129,23 @@ class CompletionRequestPolicy(RuntimeModel):
     max_stream_idle_timeout_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False)] = Field(
         default=MAX_STREAM_IDLE_TIMEOUT_SECONDS,
         exclude_if=lambda value: value == MAX_STREAM_IDLE_TIMEOUT_SECONDS,
+    )
+
+    # How old a model call may get, asleep time included, before a sleep of the machine stops
+    # giving its retries back: a call survives a night with the lid closed, not a week. Left out
+    # of the wire at its default, as above.
+    # ``0`` gives no retries back. Read by the local Host only: a Workflow host ignores it.
+    max_time_with_sleep_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False)] = Field(
+        default=MAX_TIME_WITH_SLEEP_SECONDS,
+        exclude_if=lambda value: value == MAX_TIME_WITH_SLEEP_SECONDS,
+    )
+    # Awake seconds after a sleep that gave retries back, during which a call whose stream cannot
+    # be opened or keeps breaking goes on retrying after its attempts are spent, as a machine that
+    # wakes before its network is back needs. Left out of the wire at its default, as above, and
+    # read by the local Host only.
+    retry_seconds_after_sleep: Annotated[float, Field(ge=0, allow_inf_nan=False)] = Field(
+        default=RETRY_SECONDS_AFTER_SLEEP,
+        exclude_if=lambda value: value == RETRY_SECONDS_AFTER_SLEEP,
     )
 
     # Seconds the source images of one completion have to be read (retries and backoffs

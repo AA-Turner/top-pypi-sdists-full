@@ -1,5 +1,3 @@
-from typing import List
-
 from django.test import RequestFactory
 
 from app_utils.testdata_factories import (
@@ -21,7 +19,7 @@ from structures.tests.testdata.factories import (
 )
 
 
-def to_dict(lst: List[dict], key="id"):
+def to_dict(lst: list[dict], key="id"):
     return {obj[key]: obj for obj in lst}
 
 
@@ -30,6 +28,9 @@ class TestStructureListSerializer(NoSocketsTestCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.factory = RequestFactory()
+
+    @classmethod
+    def setUpTestData(cls):
         cls.user = UserMainDefaultFactory()
         cls.owner = OwnerFactory(user=cls.user)
         alliance = EveAllianceInfoFactory(
@@ -142,6 +143,9 @@ class TestPocoListSerializer(NoSocketsTestCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.factory = RequestFactory()
+
+    @classmethod
+    def setUpTestData(cls):
         alliance = EveAllianceInfoFactory(
             alliance_name="Wayne Enterprises", alliance_ticker="WYE"
         )

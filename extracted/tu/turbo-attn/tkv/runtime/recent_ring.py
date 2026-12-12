@@ -83,6 +83,10 @@ class RingPlan:
     #: rather than by sequence lane: the layout a page size that is not a
     #: multiple of the ring chunk needs.
     slot_keyed: bool = False
+    #: Retention policy: ``"fifo"`` (newest W positions) or ``"comb"``
+    #: (:class:`~tkv.kernels.loaders.importance_ring.ImportanceRing`, 16-chunk
+    #: importance-driven s8 tier at equal bytes).
+    policy: str = "fifo"
 
     @classmethod
     def for_engine(
@@ -111,13 +115,23 @@ class RingPlan:
                 f"TKV_RECENT_RING_W={w}: the ring keeps at least the newest position; "
                 "set TKV_RECENT_RING=0 instead."
             )
+        slot_keyed = page_size is not None and int(page_size) % CHUNK != 0
+        policy = str(getattr(flags, "recent_ring_policy", "fifo") or "fifo")
+        if slot_keyed and policy == "comb":
+            logger.warning(
+                "recent ring: TKV_RECENT_RING_POLICY=comb requires page_size %% %d == 0; "
+                "falling back to fifo slot-keyed ring",
+                CHUNK,
+            )
+            policy = "fifo"
         plan = cls(
             w=w,
             lanes=ring_lanes(max_seqs),
             drafts=max(0, int(drafts)),
             max_tokens=max(1, int(max_tokens)),
             shapes=dict(shapes),
-            slot_keyed=page_size is not None and int(page_size) % CHUNK != 0,
+            slot_keyed=slot_keyed,
+            policy=policy,
         )
         plan = plan.resolve_window(
             kv_budget_bytes, pinned=pinned is not None, sibling_bytes=sibling
@@ -221,6 +235,7 @@ class RingPlan:
     @property
     def nbytes(self) -> int:
         "Total bytes allocated by this plan."
+        from tkv.kernels.loaders.importance_ring import ImportanceRing
         from tkv.kernels.loaders.ring import MAP, S8Ring
         from tkv.kernels.loaders.ring_slots import SlotRing
 
@@ -231,17 +246,24 @@ class RingPlan:
             shared = (
                 (rows + MAP) * 4 + rows * 8 + 2 * self.lanes * 4 + S8Ring.lane_of_bytes(self.lanes)
             )
+            if self.policy == "comb":
+                shared += ImportanceRing.state_bytes(self.w, self.lanes, self.drafts)
         layers = sum(rows * S8Ring.bytes_per_row(h, d) for h, d in self.shapes.values())
         return shared + layers + self.max_tokens * 8
 
     def engine_ring(self, device: Any) -> Any:
         """A fresh engine-wide ring of this plan's layout and geometry."""
+        from tkv.kernels.loaders.importance_ring import ImportanceRing
         from tkv.kernels.loaders.ring import S8Ring
         from tkv.kernels.loaders.ring_slots import SlotRing
 
         if self.slot_keyed:
             return SlotRing.with_chunks(
                 w=self.w, chunks=self.chunks, device=device, drafts=self.drafts
+            )
+        if self.policy == "comb":
+            return ImportanceRing.with_lanes(
+                w=self.w, lanes=self.lanes, device=device, drafts=self.drafts
             )
         return S8Ring.with_lanes(w=self.w, lanes=self.lanes, device=device, drafts=self.drafts)
 

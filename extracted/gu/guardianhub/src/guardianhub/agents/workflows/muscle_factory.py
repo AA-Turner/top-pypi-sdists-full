@@ -15,6 +15,19 @@ class MuscleFactory:
     """
 
     @staticmethod
+    def interceptors() -> list:
+        """Tracing (opens the envelope), then the mission-step intent/result events (guardianhub.agents.step_events;
+        STEP_EVENTS=off disables them)."""
+        found = [TracingInterceptor()]
+        try:
+            from guardianhub.agents.step_events import StepEventsInterceptor
+            if StepEventsInterceptor is not None:
+                found.append(StepEventsInterceptor())
+        except Exception as e:                      # never stop a worker over the timeline
+            logger.warning(f"Step events not installed: {type(e).__name__}: {e}")
+        return found
+
+    @staticmethod
     def create_worker(temporal_client, agent_instance) -> Worker:
         """
         Assembles the worker using:
@@ -39,7 +52,7 @@ class MuscleFactory:
             workflows=workflows,
             activities=activities,
             workflow_runner=UnsandboxedWorkflowRunner(),
-            interceptors=[TracingInterceptor()]  # 👈 THIS OPENS THE ENVELOPE
+            interceptors=MuscleFactory.interceptors()
         )
         logger.info(f"Worker created successfully for {agent_instance.__class__.__name__}")
         return worker

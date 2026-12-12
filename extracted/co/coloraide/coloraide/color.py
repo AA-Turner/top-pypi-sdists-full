@@ -1154,7 +1154,7 @@ class Color(metaclass=ColorMeta):
         colors: Sequence[ColorInput | interpolate.stop | Callable[..., float]],
         *,
         steps: int = 2,
-        max_steps: int = 1000,
+        max_steps: int | None = 1000,
         max_delta_e: float = 0,
         delta_e: str | None = None,
         delta_e_args: dict[str, Any] | None = None,
@@ -1177,7 +1177,7 @@ class Color(metaclass=ColorMeta):
         space: str | None = None,
         out_space: str | None = None,
         steps: int | None = None,
-        max_steps: int = 1000,
+        max_steps: int | None = 1000,
         max_delta_e: float = 0,
         delta_e: str | None = None,
         delta_e_args: dict[str, Any] | None = None,
@@ -1530,7 +1530,7 @@ class Color(metaclass=ColorMeta):
 
             return alg.round_to(
                 v,
-                util.get_index(precision, 0) if is_plist else precision,  # type: ignore[arg-type]
+                util.get_index(precision, 0, self.PRECISION) if is_plist else precision,  # type: ignore[arg-type]
                 rounding
             )
 
@@ -1559,7 +1559,7 @@ class Color(metaclass=ColorMeta):
                 values.append(
                     alg.round_to(
                         v,
-                        util.get_index(precision, e) if is_plist else precision,  # type: ignore[arg-type]
+                        util.get_index(precision, e, self.PRECISION) if is_plist else precision,  # type: ignore[arg-type]
                         rounding
                     )
                 )

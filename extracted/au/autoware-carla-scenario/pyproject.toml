@@ -1,6 +1,6 @@
 [project]
 name = "autoware-carla-scenario"
-version = "31.7.63"
+version = "31.10.33"
 description = "CARLA scenario testing framework for Autoware"
 readme = "README.md"
 license = "Apache-2.0"
@@ -18,7 +18,8 @@ classifiers = [
     "Topic :: Scientific/Engineering",
 ]
 dependencies = [
-    "typesafe-carla==0.11.2; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "typesafe-carla==0.15.1; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "mini-carla==0.15.1; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     "pyxodr>=0.1.0",
     "lxml>=5.0",
     "opencv-python-headless>=4.8",
@@ -42,7 +43,7 @@ dependencies = [
     "packaging>=23.0",
     "tomli>=1.1.0; python_version < '3.11'",
     "pydantic>=2.0.0",
-    "carla-driver-interface>=2.6.0,<3",
+    "carla-driver-interface>=2.7.0,<3",
     "grpcio>=1.60",
     "protobuf>=4.25.0,<8",
     "orjson>=3.13.0",
@@ -79,7 +80,11 @@ rerun-lidar = [
     "autoware-carla-scenario-rerun>=0.3,<0.4",
     "rerun-sdk>=0.38.1,<0.39",
 ]
-t4 = ["autoware-carla-scenario-t4>=0.1,<0.2"]
+t4 = [
+    "autoware-carla-scenario-t4>=0.1,<0.2",
+    "mcap>=1.2,<2",
+    "mcap-ros2-support>=0.5,<0.8",
+]
 hils = ["hilspy>=0.16,<0.18"]
 hils-setup = [
     "autoware-carla-scenario[hils]",
@@ -90,7 +95,7 @@ hils-setup = [
 pack = ["carla-pack-registry>=0.5,<0.6"]
 agent = ["agent-skill-installer>=0.5.0,<0.6"]
 viewer = ["autoware-carla-scenario-rerun[viewer]>=0.3,<0.4"]
-mini-carla = ["mini-carla==0.11.2; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')"]
+mini-carla = ["mini-carla==0.15.1; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')"]
 
 [project.scripts]
 scenario = "autoware_carla_scenario.examples.run:main"

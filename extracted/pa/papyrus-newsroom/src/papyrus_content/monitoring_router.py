@@ -63,6 +63,8 @@ from .automation_gate import (
     expired,
     in_flight_count,
     limits_of,
+    MANUAL_PREFIX,
+    STAGE_ROW_PREFIX,
     manual_prefix,
     matching_automation,
     oldest_deferred,
@@ -79,7 +81,7 @@ from .email_submission_authorization import (
 )
 from .policy_location import policy_location
 from . import agent_wakes, request_meter, wake_keys
-from .auto_accept import accept_by_rule, run_auto_accept, validate_auto_accept
+from .auto_accept import SinceRow, accept_by_rule, run_auto_accept, validate_auto_accept
 from .research_assignments_worker import run_research_assignments, validate_research_assignments
 from .monitoring import SOURCE_TYPES, Monitor, SourceItem, _iso
 from .monitoring_cloud import ConditionFailed, DynamoStore, pk
@@ -129,6 +131,7 @@ RESEARCH_ASSIGNMENTS_LOCK_PREFIX = "LOCK#research-assignments#"   # the same for
 FAN_OUT_TASKS = {"monitor-stories": MONITOR_STORIES_LOCK_PREFIX, "auto-accept": AUTO_ACCEPT_LOCK_PREFIX, "research-assignments": RESEARCH_ASSIGNMENTS_LOCK_PREFIX}   # tasks that run once per publication, each in its own invocation
 LEASE_SECONDS = 660                    # longer than the 600 s Lambda timeout
 JOB_POINTER_PREFIX = "JOB#"            # pk=MONITOR#<id> sk=JOB#<jobId>: which route holds that Cyclotron job (a Decision Ready doorbell reads it)
+REDECIDE_PREFIX = "REDECIDE#"           # pk=MONITOR#<id> sk=REDECIDE#<pub>#<runId>#<bindingRevision>#<sourceId>#<rev>: a decision sent again under the current run (Router.redecide)
 ROUTE_CLAIM_PREFIX = "LOCK#route#"     # pk=MONITOR#<id> sk=LOCK#route#ROUTE#<sourceId>#<rev>: one writer at a time on one route, whatever pass it is
 ROUTE_CLAIM_SECONDS = LEASE_SECONDS    # a claim left by a crashed invocation expires on its own, like the router lock
 TASK_LEASE_SECONDS = {"research-assignments": 960}   # a task with its own, longer Lambda timeout (900 s) holds its lock longer
@@ -197,6 +200,13 @@ LAB_BACKOFF_SK = "STATE#labBackoff"
 LAB_REQUESTS_PER_SECOND = 4
 LAB_THROTTLE_WAIT, LAB_THROTTLE_RETRIES, LAB_THROTTLE_SLOWEST_INTERVAL = (1.0, 2.0), 3, 2.0
 LAB_BACKOFF_FIRST, LAB_BACKOFF_MAX, LAB_RETRY_AFTER_MAX = 60, 1800, 3600
+#: A 409 whose detail ends "retry the same request id" (Cyclotron's "catalog changed": its catalog write lost to another writer's, so
+#: nothing was queued) asks for the very same POST again. The client repeats it at once, after the lab's Retry-After (else
+#: LAB_SAME_REQUEST_WAIT seconds, at most LAB_SAME_REQUEST_WAIT_MAX) jittered to half or all of it so monitors that collided spread
+#: out, up to LAB_SAME_REQUEST_RETRIES times: at most about 30 seconds an item, well inside the MIN_REMAINING_SECONDS the router keeps
+#: before each item. Still refused after that, the item backs off to a later pass as any 409 does (PPY-e8c737).
+SAME_REQUEST_DETAIL = "retry the same request id"
+LAB_SAME_REQUEST_RETRIES, LAB_SAME_REQUEST_WAIT, LAB_SAME_REQUEST_WAIT_MAX = 4, 5, 10
 #: The Decision Ready doorbell is how a finished decision reaches the router, and it is immediate. The scheduled collect is only the safety
 #: net for a job whose bell never came, so it asks about a job only once the job is OVERDUE: posted longer ago than a healthy decision takes.
 #: A healthy decision answers inside the router's own wait for it (`cyclotron.pollSeconds`, 150 s in router-config/hn.json) and rings the bell
@@ -742,7 +752,7 @@ def default_http(method: str, url: str, headers: dict, body: bytes | None, timeo
     except ValueError:
         payload = {"unparsed": True}
     payload = payload if isinstance(payload, dict) else {"unparsed": True}
-    if retry_after and status in LAB_OVERLOAD_STATUSES:
+    if retry_after and (status in LAB_OVERLOAD_STATUSES or status == 409):
         payload = {**payload, "_retryAfter": retry_after}   # the transport has no headers channel: carry the one we honour
     return status, payload
 
@@ -824,6 +834,7 @@ class CyclotronClient:
         self.refusals: list[dict] = []   # every non-2xx the lab answered, for the run receipt's errors list
         self.rate_limited: dict | None = None   # the first 429/503 this run: {"status", "retryAfter"}; the monitor backs off
         self.answered = 0                        # calls the lab answered below 400 this run
+        self.same_request_retries = 0            # POSTs repeated because the lab asked for the same request id again (409)
 
     def _pace(self):
         """Waits for this call's slot: one call per `interval`, however the calls are spread over POST/GET/feedback."""
@@ -886,11 +897,31 @@ class CyclotronClient:
             return ItemRetryLater(body_excerpt(status, payload))   # a definite refusal the contract does not call permanent
         return ItemUncertain(code)
 
+    @staticmethod
+    def asks_same_request(status: int, payload: dict) -> bool:
+        """The lab refused before queueing anything and asks for the same request again (Cyclotron's 409 "catalog changed")."""
+        detail = payload.get("detail")
+        return status == 409 and isinstance(detail, str) and detail.rstrip(". ").endswith(SAME_REQUEST_DETAIL)
+
+    def _post(self, path: str, body: dict):
+        """One POST, repeated only when the lab answered that nothing was queued and the same request id should be sent again.
+        The body (and so its requestId) is the same each time, so a repeat can never queue a second job."""
+        for attempt in range(LAB_SAME_REQUEST_RETRIES + 1):
+            status, payload = self._call("POST", path, body)
+            if not self.asks_same_request(status, payload) or attempt == LAB_SAME_REQUEST_RETRIES:
+                return status, payload
+            self.same_request_retries += 1
+            print(json.dumps({"cyclotron": "same_request_retry", "attempt": attempt + 1, "detail": str(payload.get("detail"))[:120]}))
+            wait = min(parse_retry_after(payload.get("_retryAfter")) or LAB_SAME_REQUEST_WAIT, LAB_SAME_REQUEST_WAIT_MAX)
+            self.sleep(wait * self.jitter(0.5, 1.0))
+        return status, payload
+
     def post(self, publication_id: str, body: dict) -> tuple[str | None, dict | None]:
         """Returns (jobId, None) for an accepted job, or (None, completed response) for a synchronous result.
-        A POST is never repeated: a transport failure or ambiguous answer raises ItemUncertain."""
+        A POST is repeated only when the lab says nothing was queued and asks for the same request id (`_post`); a transport
+        failure or other ambiguous answer raises ItemUncertain and is never repeated."""
         try:
-            status, payload = self._call("POST", f"/machine/bindings/{quote(publication_id)}/operations", body)
+            status, payload = self._post(f"/machine/bindings/{quote(publication_id)}/operations", body)
         except (OSError, TimeoutError) as error:
             raise ItemUncertain(f"no answer: {type(error).__name__}") from error
         if status in (200, 201, 202) and isinstance(payload.get("jobId"), str) and payload["jobId"]:
@@ -906,9 +937,10 @@ class CyclotronClient:
 
     def post_combined(self, body: dict) -> tuple[str | None, dict | None]:
         """POST /machine/decisions. (jobId, None) for an accepted job, (None, response) for a synchronous result.
-        404 raises CombinedUnavailable. Never repeated: an ambiguous answer raises ItemUncertain."""
+        404 raises CombinedUnavailable. Repeated only when the lab asks for the same request id (`_post`); an ambiguous answer
+        raises ItemUncertain."""
         try:
-            status, payload = self._call("POST", "/machine/decisions", body)
+            status, payload = self._post("/machine/decisions", body)
         except (OSError, TimeoutError) as error:
             raise ItemUncertain(f"no answer: {type(error).__name__}") from error
         if status in (200, 201, 202) and isinstance(payload.get("jobId"), str) and payload["jobId"]:
@@ -1511,6 +1543,7 @@ class Router:
         self.active_publications = None
         self.nowait = False        # live Cyclotron sweeps post and check once; the collect window does the waiting
         self.post_allowed = True   # the collector sets this False: it never sends a new POST
+        self.pointers = True       # redecide() sets this False: its jobs get no Decision Ready pointer
         self.settle_only = config.get("decisions") == "hold"   # a held monitor: its jobs are settled and nothing is ever posted, so a job the lab ended cannot be re-posted
         self.holding = config.get("decisions") == "hold" or (config.get("holdDecisions") is True and not hold_override)   # CONFIG#router holdDecisions: no decide POST; enrichment, polling and feedback still run. hold_override (event holdOverride=false) lifts it for this invocation only
         self.max_decisions, self.posted, self.capped = max_decisions, [], False   # canary: at most max_decisions new decide POSTs this run (combined or per publication); `posted` is what was sent
@@ -1661,6 +1694,8 @@ class Router:
     def point_at(self, job_id: str, disc: dict):
         """After the route records the job: the pointer a Decision Ready doorbell finds the route by, and the safety-net collect finds an overdue
         job by (due DECISION_OVERDUE_SECONDS after it was posted). Written second, so a job is never lost to it."""
+        if not self.pointers:
+            return   # a redecision's job is settled by the call that posted it; no bell or safety-net collect may hand it to the story's own route
         self._pointers[job_id] = job_pointer(self.monitor_id, job_id, disc, self.now, self.now + DECISION_OVERDUE_SECONDS)
         self.store.put_any(self.monitor_id, self._pointers[job_id])
 
@@ -2140,6 +2175,69 @@ class Router:
             set_routing(self.store, self.monitor_id, disc, "decided", PARTITION_DECIDED)
 
     # live ---------------------------------------------------------------------------------------------
+
+    def redecide(self, publication_id: str, source_ids: list[str]) -> dict:
+        """Operator task: send `decide` for named stories to ONE publication's binding under the CURRENT run and binding revision, for stories whose
+        decision for that publication was made under an earlier run (so the current run holds no decision for the story and cannot learn from the
+        editors' votes on it). It goes through the same decide code and the same request id as any decide, so a repeat is the same request.
+        It changes nothing the story already has: the route (its jobs, decision, delivery and curation) is left as it is, and the answer is kept in
+        its own `REDECIDE#` row. When the story's Reference was delivered to the publication, the delivery row is marked so the feedback pass sends the
+        editor's vote again against the new decision (a new request id; a vote never marked keeps the id it has always had)."""
+        result = {"publicationId": publication_id, "decided": 0, "alreadyHeld": 0, "notFound": [], "failed": {}, "stoppedBy": None, "posted": 0}
+        publication = self.publications.get(publication_id)
+        if self.config["mode"] != "live" or self.cyclotron is None or publication is None:
+            return {**result, "status": "error", "reason": "a live Cyclotron monitor with that publication is required"}
+        if self.holding or not self.post_allowed:
+            return {**result, "status": "error", "reason": "this monitor holds decisions"}
+        run = self.config["cyclotron"]
+        self.pointers = False
+        delivered = {row["sourceId"]: row for row in self.store.query_prefix(self.monitor_id, f"DELIV#{publication_id}#")}
+        for source_id in dict.fromkeys(source_ids):
+            if self.time_left() < MIN_REMAINING_SECONDS:
+                result["stoppedBy"] = "time_budget"
+                break
+            routes = sorted(self.store.query_prefix(self.monitor_id, f"ROUTE#{source_id}#"), key=lambda row: row["sk"])
+            route = routes[-1] if routes else None
+            disc = route and self.store.get_any(self.monitor_id, f"DISC#{source_id}#{route['sk'].rsplit('#', 1)[1]}")
+            if not disc or not route.get("decision"):
+                result["notFound"].append(source_id)
+                continue
+            held = (route.get("jobs") or {}).get(publication_id) or {}
+            if held.get("checked") and held.get("runId") == run["runId"] and str(held.get("bindingRevision")) == str(run["bindingRevision"]):
+                result["alreadyHeld"] += 1   # the story's own decision was made under this run and binding already
+                continue
+            sk = f"{REDECIDE_PREFIX}{publication_id}#{run['runId']}#{run['bindingRevision']}#{source_id}#{route['sk'].rsplit('#', 1)[1]}"
+            shadow = self.store.get_any(self.monitor_id, sk)
+            if shadow is None:
+                shadow = {"pk": pk(self.monitor_id), "sk": sk, "publicationId": publication_id, "sourceId": source_id}
+            self._persisted[sk] = row_digest(shadow)
+            with self.route_claim(disc) as held_claim:
+                if not held_claim:
+                    result["failed"][source_id] = "route is being worked on"
+                    continue
+                try:
+                    self.decide_binding(publication, disc, shadow, item_id_for(self.monitor_id, source_id))
+                except StopSweep as stop:
+                    result["stoppedBy"] = stop.code
+                    break
+                except NotPosting:
+                    result["stoppedBy"] = "not_posting"
+                    break
+                except Exception as error:  # noqa: BLE001 - one story's refusal must not stop the others
+                    result["failed"][source_id] = short(error)
+                    continue
+            checked = shadow["jobs"][publication_id]["checked"]
+            shadow["jobs"][publication_id]["via"] = shadow["jobs"][publication_id].get("via", VIA_PUBLICATION)
+            shadow["decisionId"], shadow["decidedAt"] = checked["decisionId"], _iso(self.now)
+            self.save(shadow, force=True)
+            row = delivered.get(source_id)
+            if row is not None and row.get("redecidedRunId") != run["runId"]:
+                self.store.put_any(self.monitor_id, {**row, "redecidedRunId": run["runId"], "redecidedAt": _iso(self.now)})
+            result["decided"] += 1
+        result["posted"] = len(self.posted)
+        result["status"] = "complete" if not result["stoppedBy"] and not result["failed"] else "partial"
+        print(json.dumps({"redecide": result["status"], "monitorId": self.monitor_id, **result}))
+        return result
 
     def decide(self, disc: dict, route: dict) -> None:
         """One `decide` per binding. Jobs are recorded before and after sending; POST is never repeated.
@@ -2636,25 +2734,27 @@ class Router:
     def settle_expired(self):
         """Asks the runner to close each run whose row is still in flight after its timeout, the grace and the queue's settling delivery
         (automation_gate.expired): its outcome was never recorded and no wake of it is left. The runner records it `failed` with the outcome
-        `unknown` and writes the row, which frees the slot and starts the next deferred item (procedure_runner.start_next_deferred). Asked once per
-        row (`settleRequestedAt`), and again only after another full window; a failure here never fails the sweep."""
-        for publication in self.publications.values():
-            for trigger in publication.get("procedureTriggers") or []:
-                try:
-                    rows = self.store.query_prefix(self.monitor_id, trigger_prefix(publication["publicationId"], trigger["procedureKey"]))
-                    for row in rows:
-                        if not isinstance(row.get("request"), dict) or not expired(row, now=self.now):
-                            continue
-                        asked = row.get("settleRequestedAt")
-                        if asked and not expired({**row, "startedAt": asked}, now=self.now):
-                            continue
-                        if self.start_procedure is None:
-                            raise RuntimeError("no procedure runner is configured for this router")
-                        self.start_procedure(settle_request(row))
-                        self.store.update_fields(self.monitor_id, row["sk"], {"settleRequestedAt": _iso(self.now)})
-                        self.counts["procedureSettleRequested"] += 1
-                except Exception:
-                    continue
+        `unknown` and writes the row, which frees the slot and starts the next deferred item (procedure_runner.start_next_deferred). Whoever
+        started the run, its row is read: a monitor's trigger row, a run started by hand (`MANUAL#`) and a Stage Bot's claim (`STAGE#`) all carry the
+        request that started them (PPY-e9f21f). Asked once per row (`settleRequestedAt`), and again only after another full window; a failure
+        here never fails the sweep."""
+        prefixes = [trigger_prefix(publication["publicationId"], trigger["procedureKey"])
+                    for publication in self.publications.values() for trigger in publication.get("procedureTriggers") or []]
+        for prefix in (*prefixes, MANUAL_PREFIX, STAGE_ROW_PREFIX):
+            try:
+                for row in self.store.query_prefix(self.monitor_id, prefix):
+                    if not isinstance(row.get("request"), dict) or not expired(row, now=self.now):
+                        continue
+                    asked = row.get("settleRequestedAt")
+                    if asked and not expired({**row, "startedAt": asked}, now=self.now):
+                        continue
+                    if self.start_procedure is None:
+                        raise RuntimeError("no procedure runner is configured for this router")
+                    self.start_procedure(settle_request(row))
+                    self.store.update_fields(self.monitor_id, row["sk"], {"settleRequestedAt": _iso(self.now)})
+                    self.counts["procedureSettleRequested"] += 1
+            except Exception:
+                continue
 
     def retry_deferred(self):
         """Starts the items an earlier run deferred at an automation's concurrency limit, oldest first, while there is
@@ -2683,7 +2783,7 @@ class Router:
                             self.store.put_any(self.monitor_id, {**row, "status": "startFailed", "error": ("no wake key can be built from this row "
                                                                                                     f"(referenceId={row.get('referenceId')!r}, automationId={row.get('automationId')!r}, procedureKey={row.get('procedureKey')!r}): {error}")[:500]})
                             continue
-                        request = retry_request(row, gate)
+                        request = retry_request(row, gate, publication)
                         row = {k: v for k, v in row.items() if k != "reason"}
                         try:
                             self.store.put_any(self.monitor_id, {**row, "status": "starting", "request": request, "retriedAt": _iso(self.now)})
@@ -3070,7 +3170,7 @@ class Router:
             else:
                 try:
                     result = run_auto_accept(self.client(publication), publication, policy, now=datetime.fromtimestamp(self.now, timezone.utc),
-                                             out_of_time=lambda: self.time_left() < MIN_REMAINING_SECONDS)
+                                             out_of_time=lambda: self.time_left() < MIN_REMAINING_SECONDS, since_row=SinceRow(self.store, self.monitor_id))
                 except Exception as error:  # noqa: BLE001 - never fails the run
                     result = {"publicationId": publication["publicationId"], "status": "failed", "reason": short(error)}
             results[publication["publicationId"]] = result
@@ -3308,7 +3408,8 @@ class Router:
         updated_at = str(reference.get("curationStatusUpdatedAt") or reference.get("updatedAt") or "")
         explanation = str(reference.get("curationStatusReason") or "").strip()
         label = publication["positiveLabel"] if status == "accepted" else publication["negativeLabel"]
-        identity = [row["referenceId"], status, updated_at] + ([explanation] if explanation else [])
+        identity = [row["referenceId"], status, updated_at] + ([explanation] if explanation else []) \
+            + ([f"redecided:{row['redecidedRunId']}"] if row.get("redecidedRunId") else [])   # a decision sent again under a newer run: the vote goes again, against it
         body = {"contractVersion": CONTRACT_VERSION, "operation": "feedback",
                 "requestId": sha256("\n".join(identity).encode()).hexdigest(),
                 "payload": {"bindingRevision": self.config["cyclotron"]["bindingRevision"], "itemId": row["itemId"],
@@ -3583,7 +3684,13 @@ def run_router(store, monitor_id: str = "hn", *, now: float | None = None, owner
         rung = router.deliver_job(job_id)
         router.settle_lab_backoff()
         return {"monitorId": monitor_id, "runId": run_id, "counts": router.counts, **rung}
-    if publication_id is not None:
+    if task == "redecide":
+        ids = source_ids
+        if publication_id not in {p["publicationId"] for p in config["publications"]} or not isinstance(ids, list) or not 1 <= len(ids) <= 100 \
+                or any(not isinstance(i, str) or not SOURCE_ID.match(i) for i in ids):
+            return {"monitorId": monitor_id, "runId": run_id, "status": "error", "reason": "redecide needs a publicationId of this monitor and 1 to 100 sourceIds"}
+        lock_sk = f"LOCK#redecide#{publication_id}"
+    elif publication_id is not None:
         # One publication of a per-publication task (the daily monitor-stories, the hourly auto-accept): validated against the monitor's config, and
         # locked per publication so the runs of one monitor's publications (each up to the Lambda's 10 minutes) neither wait for each other nor hold up
         # the monitor's route pass.
@@ -3597,6 +3704,14 @@ def run_router(store, monitor_id: str = "hn", *, now: float | None = None, owner
     try:
         if task == "reopen-stale-finals":
             return {"monitorId": monitor_id, "runId": run_id, "status": "complete", "reopened": reopen_stale_finals(store, monitor_id, now)}
+        if task == "redecide":
+            if cyclotron is None and config["mode"] == "live" and config.get("cyclotron") is not None:
+                cyclotron = (cyclotron_factory or (lambda c: CyclotronClient(c, sign=sigv4_signer(c, assume_invoker(c)))))(config)
+            router = Router(store, config, monitor_id=monitor_id, now=now, run_id=run_id, cyclotron=cyclotron, appsync=appsync, deliver=deliver,
+                            context_receipt=context_receipt, time_left=time_left, enricher=enricher, max_decisions=max_decisions, hold_override=hold_override)
+            done = router.redecide(publication_id, source_ids)
+            router.settle_lab_backoff()
+            return {"monitorId": monitor_id, "runId": run_id, **done}
         if task == "backfill-job-pointers":
             return {"monitorId": monitor_id, "runId": run_id, "status": "complete", **backfill_job_pointers(store, monitor_id, now)}
         if cyclotron is None and config["mode"] == "live" and config.get("cyclotron") is not None:

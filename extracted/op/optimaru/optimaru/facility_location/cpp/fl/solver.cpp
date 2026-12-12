@@ -14,6 +14,13 @@
 #include "optimaru/search/operators.hpp"
 #include "optimaru/utils/random.hpp"
 
+// A build's own moves (docs/extending.md, "A build's own moves"): its header
+// registers a MoveExtension for this use case's solution type, which every engine
+// below adds before it solves. This repository has none.
+#if __has_include("fl/ext/moves.hpp")
+#include "fl/ext/moves.hpp"
+#endif
+
 namespace fl {
 
 namespace {
@@ -41,8 +48,8 @@ constexpr double kLaterStageShare = 0.1;
 //
 // Cost is O(consumers + facilities) per move (two censuses plus a short walk
 // down each moved consumer's distance-ordered facility list), roughly 10x a
-// built-in change move; the adaptive roulette wheel decides how often it is
-// worth that. Selection between it and the built-in mix is by move outcome.
+// built-in change move; Config::custom_move_probability sets how often it is
+// drawn.
 class CloseFacilityMove final : public optimaru::MoveOperator<FacilityLocationProblem> {
 public:
     // `preference` holds, per consumer, the `keep` nearest facilities in
@@ -397,8 +404,9 @@ std::shared_ptr<std::vector<int>> buildFacilityPreference(const FacilityLocation
     return preference;
 }
 
-// The use case's own moves (in Python: config.custom_moves), one entry of the
-// step's move table beside the built-in strategies (optimaru::Solver::choose_move). To add a move:
+// The use case's own moves (in Python: config.custom_moves), each an entry of the
+// step's move table beside the small moves and the built-in strategies
+// (core/optimaru/search/move_table.hpp). To add a move:
 // write it in search/moves/ and register it here, behind a switch of the Config.
 void registerMoves(optimaru::Solver<FacilityLocationProblem>& engine, const Solver::Config& config,
                    const FacilityLocationProblem& problem,

@@ -220,8 +220,8 @@ def describe_failures(letters: list) -> list[dict]:
         if not isinstance(op, dict):
             continue
         upload = op.get("upload") if isinstance(op.get("upload"), dict) else {}
-        # The automatic retry and `probe outbox discard <id>` read failed/ only; a refused multipart
-        # upload kept no bytes (`settle`).
+        # The automatic retry and `probe outbox retry` read failed/ only; a refused multipart upload kept no
+        # bytes (`settle`). `probe outbox discard` reads both folders.
         is_multipart = path is not None and Path(path).parent.parent.name == "multipart"
         at = None if is_multipart else _get_scheduled_at(op, version, now)
         is_past_life = at is not None and _is_capped(op, at, now)
@@ -237,7 +237,10 @@ def describe_failures(letters: list) -> list[dict]:
             "error": str(op.get("last_error") or "").strip().split("\n", 1)[0][:_ERROR_CHARS],
             "resent": resent,
         }
-        if get_name_refusal(get_artifact_name(op)) is not None and path is not None and (
+        if is_multipart and op.get(WAITS_FOR_RUN_KEY) and op.get(CREATE_DISCARDED_KEY):
+            # That run never lands, so nothing sends it: neither a rename nor a resend helps.
+            row["next"] = f"its run's create was discarded, so it is never sent: `probe outbox discard {op.get('op_id')}` drops it"
+        elif get_name_refusal(get_artifact_name(op)) is not None and path is not None and (
                 Path(path).parent.parent.name == DELIVERY_NAMESPACE):
             # A delivery receipt's write is replayed exactly as it was asked for, so `rename` leaves it.
             row["next"] = (f"its name is refused on every resend: add the file again with a relative --name, then "
@@ -249,8 +252,11 @@ def describe_failures(letters: list) -> list[dict]:
                            "gives it a relative name and sends it again"
                            + (" (read again from its file; if that is gone, add the file again)" if is_multipart
                               else ""))
+        elif is_multipart and resent == "never" and get_artifact_name(op) is None:
+            row["next"] = f"`probe outbox discard {op.get('op_id')}` drops it"  # a hosted dataset's blob: no file of theirs
         elif op.get(SHAPE_REFUSAL_KEY) and is_multipart:
-            row["next"] = f"Probe refused its {op[SHAPE_REFUSAL_KEY]}: fix it and add the file again"
+            row["next"] = (f"Probe refused its {op[SHAPE_REFUSAL_KEY]}: fix it and add the file again, then "
+                           f"`probe outbox discard {op.get('op_id')}` drops this one")
         elif op.get(SHAPE_REFUSAL_KEY):
             row["next"] = (f"Probe refused its {op[SHAPE_REFUSAL_KEY]} and refuses it the same way on every resend: "
                            f"`probe outbox retry {op.get('op_id')}` sends it once more, "
@@ -258,6 +264,9 @@ def describe_failures(letters: list) -> list[dict]:
         elif is_past_life:
             row["next"] = (f"`probe outbox retry {op.get('op_id')}` sends it again and restarts its 7 days, "
                            f"`probe outbox discard {op.get('op_id')}` drops it")
+        elif is_multipart and resent == "never":
+            # No retry reads its folder: added again it is a new upload; this letter only waits to be dropped.
+            row["next"] = f"add the file again to send it, then `probe outbox discard {op.get('op_id')}` drops this one"
         rows.append(row)
     return rows
 

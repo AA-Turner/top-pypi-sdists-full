@@ -6,6 +6,10 @@ cross this boundary: no prompt, argument schema, argument, result, provider opti
 metadata value, knowledge text or conversation-derived knowledge. The registration also
 carries the Release's managed settings schema: the settings its parts declared, with the
 code's values as defaults (``docs/managed-settings.md``).
+
+A model's note is sent only when its current revision's activation receipt is a person's
+review approval, or a person's keep of a proposed correction published that revision
+with the text the keep approved (``_reviewed_model_revisions``).
 """
 
 from __future__ import annotations
@@ -15,12 +19,12 @@ import json
 import logging
 import os
 import re
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, TypeVar
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, get_args
 from urllib.parse import quote, urlsplit
 
 import httpx
@@ -29,6 +33,10 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 from cayu._version import __version__
 from cayu.cloud_reporting import _store_identity
 from cayu.events import EventType
+from cayu.knowledge.activation_contracts import (
+    KnowledgeActivationDisposition,
+    KnowledgeActivationSource,
+)
 from cayu.knowledge.records import KnowledgeActorType, KnowledgeStatus, KnowledgeVisibility
 from cayu.knowledge.search import KnowledgeListQuery, encode_knowledge_list_cursor
 from cayu.knowledge.usage import knowledge_usage_contribution
@@ -58,6 +66,11 @@ from cayu.vaults.redaction import SecretRedactor
 
 if TYPE_CHECKING:
     from cayu.applications import CayuApp
+    from cayu.knowledge.activation_contracts import KnowledgeActivationReceipt
+    from cayu.knowledge.base import KnowledgeStore
+    from cayu.knowledge.records import KnowledgeEntry
+    from cayu.knowledge.scopes import KnowledgeAccessScope
+    from cayu.knowledge.search import KnowledgeListItem
 
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
 
@@ -112,13 +125,18 @@ class CloudTool(_Model):
     approval: _Approval
 
 
+#: The kinds of actor Cloud names an entry's author by; never who the author is.
+CloudKnowledgeCreator = Literal["app", "user", "model", "system"]
+_CLOUD_CREATORS: frozenset[str] = frozenset(get_args(CloudKnowledgeCreator))
+
+
 class CloudKnowledgeEntry(_Model):
     id: str
     title: str | None = None
     kind: str
-    # Only active entries an application registered are ever reported.
+    # Only active entries are ever reported, whichever kind of actor created them.
     status: Literal["active"] = "active"
-    created_by: Literal["app"] = "app"
+    created_by: CloudKnowledgeCreator
     updated_at: datetime
 
 
@@ -221,11 +239,110 @@ class _Registered:
     knowledge: frozenset[tuple[str, str]] = frozenset()
 
 
+async def _reviewed_model_revisions(
+    store: KnowledgeStore,
+    items: Sequence[KnowledgeListItem],
+    scope: KnowledgeAccessScope | None,
+) -> frozenset[tuple[str, int]]:
+    """The page's model-written revisions a person's review approved, in one store read,
+    and one more for each revision without a receipt of its own.
+
+    Its activation receipt says so: a review approval that activated that exact revision.
+    A revision with no receipt of its own counts only when a person's keep of a proposed
+    correction published it (``_kept_correction_reviewed``). A store that keeps no
+    receipts proves none.
+    """
+    models = [
+        item.entry for item in items if item.entry.created_by_type is KnowledgeActorType.MODEL
+    ]
+    if not models:
+        return frozenset()
+    try:
+        receipts = await store.load_entry_activation_receipts(
+            [(entry.id, entry.revision) for entry in models], access_scope=scope
+        )
+    except NotImplementedError:
+        return frozenset()
+    reviewed: set[tuple[str, int]] = set()
+    for entry in models:
+        revision = (entry.id, entry.revision)
+        receipt = receipts.get(revision)
+        if (
+            _review_approved(receipt)
+            if receipt is not None
+            else await _kept_correction_reviewed(store, entry, scope)
+        ):
+            reviewed.add(revision)
+    return frozenset(reviewed)
+
+
+def _review_approved(receipt: KnowledgeActivationReceipt) -> bool:
+    return (
+        receipt.authority.request.source is KnowledgeActivationSource.REVIEW_APPROVAL
+        and receipt.authority.decision.disposition is KnowledgeActivationDisposition.ACTIVATE
+    )
+
+
+async def _kept_correction_reviewed(
+    store: KnowledgeStore, entry: KnowledgeEntry, scope: KnowledgeAccessScope | None
+) -> bool:
+    """Whether a person's keep of a proposed correction published ``entry``'s revision.
+
+    The keep publishes the proposal's text as the next revision of the entry it corrects
+    and records the keep's operation there (``KnowledgeReviewWorkflow.approve``); the
+    review approval's receipt is the proposal's, by that operation. It counts only when
+    that receipt is a review approval of a correction of the revision just before this
+    one, by the person the revision names as its editor, with this revision's title, kind
+    and text, so no text a person didn't approve is ever taken for approved. The proposal
+    is archived once applied, so its receipt is read as a reviewer reads it.
+    """
+
+    from cayu.knowledge._flag_settlement import KNOWLEDGE_EDIT_METADATA_KEY
+    from cayu.knowledge.corrections import knowledge_correction_target
+    from cayu.knowledge.scopes import knowledge_review_scope
+
+    edit = entry.metadata.get(KNOWLEDGE_EDIT_METADATA_KEY)
+    kept = edit.get("correction") if isinstance(edit, dict) else None
+    # A later revision carries the record over, naming the revision before the keep.
+    if (
+        not isinstance(edit, dict)
+        or not isinstance(kept, dict)
+        or edit.get("previous_revision") != entry.revision - 1
+        or type(kept.get("operation_id")) is not str
+    ):
+        return False
+    try:
+        receipt = await store.load_activation_receipt(
+            kept["operation_id"],
+            access_scope=None if scope is None else knowledge_review_scope(scope),
+        )
+    except (NotImplementedError, PermissionError, ValueError):
+        return False
+    if receipt is None or not _review_approved(receipt) or receipt.entry_id != kept.get("entry_id"):
+        return False
+    proposal = receipt.authority.request.candidate_entry
+    target = knowledge_correction_target(proposal)
+    return (
+        target is not None
+        and (target[0].entry_id, target[0].revision) == (entry.id, entry.revision - 1)
+        and receipt.authority.decision.policy_identity == edit.get("edited_by")
+        and (proposal.title, proposal.kind, proposal.text) == (entry.title, entry.kind, entry.text)
+    )
+
+
 async def _registered_knowledge(
     app: CayuApp,
     sanitize: Callable[[str | None], str | None],
 ) -> tuple[CloudKnowledge, dict[str, str]]:
     stores = [(app.knowledge_store, app.knowledge_access_scope)]
+    # The stores the app built with ApplicationStores.knowledge_store_for, each read
+    # under the scope it is bound to.
+    application_stores = app.application_stores
+    if application_stores is not None:
+        stores.extend(
+            (store, store.bound_access_scope())
+            for store in application_stores.scoped_knowledge_stores
+        )
     stores.extend(
         (
             registration.environment.knowledge_store,
@@ -241,9 +358,15 @@ async def _registered_knowledge(
     # Each reported entry id's namespace.
     namespaces: dict[str, str] = {}
     now = datetime.now(UTC)
+    listed: list[tuple[object, object]] = []
     for store, scope in stores:
-        if store is None:
+        # A store listed twice under the same scope (the app's own store built by
+        # knowledge_store_for, say) is read once; under another scope it is read again.
+        if store is None or any(
+            store is seen and scope == seen_scope for seen, seen_scope in listed
+        ):
             continue
+        listed.append((store, scope))
         available = True
         cursor = None
         while not truncated:
@@ -258,13 +381,21 @@ async def _registered_knowledge(
                 ),
                 access_scope=scope,
             )
+            reviewed = await _reviewed_model_revisions(store, result.entries, scope)
             for item in result.entries:
                 entry = item.entry
                 scanned += 1
-                # Only what application code registered: never a model-written memory,
-                # a person's entry, or knowledge Cayu derived from conversations.
+                # Active shared entries, whichever kind of actor created them: never a
+                # pending proposal, or knowledge Cayu derived from conversations. Cloud
+                # keys entries by id alone, so an id already reported is not sent again.
                 if (
-                    entry.created_by_type is not KnowledgeActorType.APP
+                    entry.created_by_type.value not in _CLOUD_CREATORS
+                    # A model's note only once a person's review approved this revision:
+                    # under automatic governance a note is active with no one approving it.
+                    or (
+                        entry.created_by_type is KnowledgeActorType.MODEL
+                        and (entry.id, entry.revision) not in reviewed
+                    )
                     or entry.status is not KnowledgeStatus.ACTIVE
                     or entry.visibility not in _SHARED_VISIBILITIES
                     or (entry.expires_at is not None and _aware(entry.expires_at) <= now)
@@ -287,6 +418,7 @@ async def _registered_knowledge(
                         id=entry.id,
                         title=entry.title,
                         kind=kind,
+                        created_by=entry.created_by_type.value,
                         updated_at=_aware(entry.updated_at),
                     )
                 )
@@ -543,9 +675,12 @@ async def cloud_registration(
 ) -> CloudRegistration:
     """Project public declarations; never export a whole app or knowledge record.
 
-    Knowledge is limited to active, unexpired, shared entries that application code
-    created. Model-written memories, people's entries, per-user, per-session and per-task
-    entries, and entries Cayu's curator or maintenance pipeline derived are never listed.
+    Knowledge is limited to active, unexpired, shared entries, from the app's knowledge
+    store, the stores it built with ``ApplicationStores.knowledge_store_for`` and its
+    registered environments' stores; each is sent with the kind of actor that created it.
+    A model-written entry is listed only when a person's review approved its current
+    revision, never when automatic governance activated it. Pending proposals, per-user, per-session and per-task entries, and entries Cayu's
+    curator or maintenance pipeline derived are never listed.
     Environment factories are not materialized for discovery.
     """
     registration, _ = await _build_registration(

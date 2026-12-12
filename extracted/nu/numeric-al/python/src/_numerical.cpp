@@ -293,7 +293,7 @@ SCIFORGE_MODULE(_numerical, "numerical.error", m)
     m.raw("_fast_compare", module_fast_compare, METH_VARARGS,
           "_fast_compare(op, x, y) -> Tensor or NotImplemented\n_compare of a Tensor and a Tensor of its dtype or a weak Python number.");
     m.raw("_gather_index", module_gather_index, METH_VARARGS,
-          "_gather_index(t, index, flat=False) -> Tensor or NotImplemented\nt[index] (of t flattened with flat) for a bool mask or an integer array, gathered in C.");
+          "_gather_index(t, index, flat=False, axis=0) -> Tensor or NotImplemented\nt[index] (of t flattened with flat; t[:, …, index] past axis whole axes) for a bool mask or an integer array, gathered in C.");
     m.raw("_concatenate_fast", module_concatenate_fast, METH_VARARGS,
           "_concatenate_fast(parts, axis) -> Tensor or NotImplemented\nconcatenate of Tensors and NumPy arrays read where they lie, of one dtype.");
     m.raw("_borrowed_compare", module_borrowed_compare, METH_VARARGS,
@@ -336,7 +336,7 @@ SCIFORGE_MODULE(_numerical, "numerical.error", m)
           "does not underflow or overflow where determinant(a) does.");
     m.raw("_borrowed_linalg", module_borrowed_linalg, METH_VARARGS,
           "_borrowed_linalg(name, a, b=None) -> the answer or NotImplemented\ncholesky, solve, determinant, slogdet, "
-          "inverse or expm of a NumPy array read where it lies.");
+          "inverse, expm, qr, qr_r or qr_pivoted of a NumPy array read where it lies.");
     m.raw("_borrowed_solve_triangular", module_borrowed_solve_triangular, METH_VARARGS,
           "_borrowed_solve_triangular(a, b, lower, trans, unit) -> Tensor or NotImplemented\nsolve_triangular of a "
           "NumPy array read where it lies.");

@@ -502,6 +502,9 @@ class OpenAICompletionProvider(DescribedCompletionProvider):
             if token is not None:
                 _ACTIVE_POOLED_CLIENT.reset(token)
         chunk_count = 0
+        saw_finish_reason = False
+        active_error: BaseException | None = None
+        close_record = utils.record_response_close_error(response)
 
         try:
             async for data in utils.iter_stream_data(response):
@@ -546,12 +549,22 @@ class OpenAICompletionProvider(DescribedCompletionProvider):
                         chunks = self._chunks_from_choice(choice)
 
                 if chunks:
+                    if any(chunk.finish_reason is not None for chunk in chunks):
+                        saw_finish_reason = True
                     if usage is not None:
                         chunks[-1] = chunks[-1].model_copy(update={"usage": usage})
                     chunk_count += len(chunks)
                     yield ProviderEvent(*chunks)
                 elif usage is not None:
                     yield ProviderEvent(ProviderCompletionChunk(usage=usage))
+        except BaseException as error:
+            active_error = error
+            raise
         finally:
-            await response.aclose()
+            await utils.close_response_after_stream(
+                response,
+                recorded=close_record,
+                completed=saw_finish_reason and active_error is None,
+                active_error=active_error,
+            )
             logger.debug("openai_stream_end", total_chunks=chunk_count)

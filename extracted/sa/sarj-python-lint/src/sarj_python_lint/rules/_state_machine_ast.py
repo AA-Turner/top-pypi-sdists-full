@@ -20,9 +20,34 @@ class SelfWrite(NamedTuple):
 
 
 def is_skipped_stateful_class(cls: ast.ClassDef) -> bool:
-    if any(_is_dataclass_decorator(decorator) for decorator in cls.decorator_list):
+    if any(base_name(base) in _SKIPPED_BASES for base in cls.bases):
         return True
-    return any(_base_name(base) in _SKIPPED_BASES for base in cls.bases)
+    return any(_is_frozen_dataclass_decorator(decorator) for decorator in cls.decorator_list)
+
+
+def is_dataclass(cls: ast.ClassDef) -> bool:
+    return any(_is_dataclass_decorator(decorator) for decorator in cls.decorator_list)
+
+
+def dataclass_field_defaults(cls: ast.ClassDef) -> Iterator[SelfWrite]:
+    if not is_dataclass(cls):
+        return
+    for statement in cls.body:
+        if (
+            isinstance(statement, ast.AnnAssign)
+            and isinstance(statement.target, ast.Name)
+            and statement.value is not None
+        ):
+            yield SelfWrite(statement.target.id, statement.value)
+
+
+def _is_frozen_dataclass_decorator(decorator: ast.expr) -> bool:
+    if not isinstance(decorator, ast.Call) or not _is_dataclass_decorator(decorator):
+        return False
+    return any(
+        kw.arg == "frozen" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+        for kw in decorator.keywords
+    )
 
 
 def _is_dataclass_decorator(decorator: ast.expr) -> bool:
@@ -37,24 +62,32 @@ def _is_dataclass_decorator(decorator: ast.expr) -> bool:
             return False
 
 
-def _base_name(base: ast.expr) -> str:
+def base_name(base: ast.expr) -> str:
     match base:
         case ast.Name(id=name) | ast.Attribute(attr=name):
             return name
         case ast.Subscript(value=inner):
-            return _base_name(inner)
+            return base_name(inner)
         case _:
             return ""
 
 
 def self_is_not_none(node: ast.expr, slots: frozenset[str]) -> str | None:
+    return _self_none_compare(node, slots, op=ast.IsNot)
+
+
+def self_is_none(node: ast.expr, slots: frozenset[str]) -> str | None:
+    return _self_none_compare(node, slots, op=ast.Is)
+
+
+def _self_none_compare(node: ast.expr, slots: frozenset[str], *, op: type[ast.Is | ast.IsNot]) -> str | None:
     match node:
         case ast.Compare(
             left=ast.Attribute(value=ast.Name(id="self"), attr=attr)
             | ast.NamedExpr(value=ast.Attribute(value=ast.Name(id="self"), attr=attr)),
-            ops=[ast.IsNot()],
+            ops=[cmp_op],
             comparators=[ast.Constant(value=None)],
-        ) if attr in slots:
+        ) if isinstance(cmp_op, op) and attr in slots:
             return attr
         case _:
             return None
@@ -64,15 +97,28 @@ def self_writes(statement: ast.stmt) -> Iterator[SelfWrite]:
     match statement:
         case ast.Assign(targets=targets, value=value):
             for target in targets:
-                match target:
-                    case ast.Attribute(value=ast.Name(id="self"), attr=attr):
-                        yield SelfWrite(attr, value)
-                    case _:
-                        pass
+                yield from _target_self_writes(target, value)
         case ast.AnnAssign(target=ast.Attribute(value=ast.Name(id="self"), attr=attr), value=value) if (
             value is not None
         ):
             yield SelfWrite(attr, value)
+        case _:
+            pass
+
+
+def _target_self_writes(target: ast.expr, value: ast.expr) -> Iterator[SelfWrite]:
+    match target:
+        case ast.Attribute(value=ast.Name(id="self"), attr=attr):
+            yield SelfWrite(attr, value)
+        case ast.Tuple(elts=target_elts) | ast.List(elts=target_elts):
+            match value:
+                case ast.Tuple(elts=value_elts) | ast.List(elts=value_elts) if len(target_elts) == len(
+                    value_elts
+                ) and not any(isinstance(elt, ast.Starred) for elt in (*target_elts, *value_elts)):
+                    for inner_target, inner_value in zip(target_elts, value_elts, strict=True):
+                        yield from _target_self_writes(inner_target, inner_value)
+                case _:
+                    pass
         case _:
             pass
 

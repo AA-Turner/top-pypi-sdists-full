@@ -198,6 +198,9 @@ class ExperimentSummaryFacts(TypedDict):
 
     baseline: ExperimentSummaryBaseline
     comparedTraces: int
+    replayedTraces: int | None
+    sharedTraces: int | None
+    baselineVerdictTraces: int | None
     experimentPassRate: ExperimentSummaryPassRate
     inconsistentTraces: int
     passRate: ExperimentSummaryChange
@@ -212,9 +215,14 @@ class ExperimentSummaryFacts(TypedDict):
 
 
 class ExperimentSummary(TypedDict):
+    """``change`` lists what was changed, up to three sentences, one per behavior change, empty when nothing said. ``results`` lists up to four items saying what the measured numbers do not, most important first: the pass rate move when there is one, then what was found in the traces that regressed, were fixed, or still fail; it is empty on summaries written before it existed. ``body`` is at most two sentences that read on their own: what happened overall and what to look at next. ``comparisonNote`` says why pass rates could not be compared and what would make them comparable, or is ``None`` when they were compared."""
+
     version: int
     headline: str
+    change: list[str]
+    results: list[str]
     body: str
+    comparisonNote: str | None
     fingerprint: str
     generatedAt: str
     facts: ExperimentSummaryFacts

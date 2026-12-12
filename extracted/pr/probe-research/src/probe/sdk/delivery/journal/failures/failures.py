@@ -376,9 +376,11 @@ class FailuresMixin:
         is never merged. Returns whether the file was written: a caller that must not go on past an
         unsaved record checks it (`auto_retries._count_given_up`); the rest let it be best effort."""
         try:
+            # A big file's letter waits in `multipart/failed/` (`settle`): its record stays as long.
             present = {
-                name for name in os.listdir(self.failed_dir) if name.endswith(".json")
-            } if self.failed_dir.exists() else set()
+                name for folder in (self.failed_dir, self.multipart_failed_dir) if folder.exists()
+                for name in os.listdir(folder) if name.endswith(".json")
+            }
         except OSError:
             present = None
         merged: list[dict | None] = []
@@ -393,7 +395,7 @@ class FailuresMixin:
         kept = [record for record in merged if record is not None]
         if present is not None:
             # A record names its op, not its file: keep those whose op id still names a file in
-            # failed/ (the name ends in "-<op_id>.json").
+            # either folder (the name ends in "-<op_id>.json").
             ids = {name.rsplit("-", 1)[-1][: -len(".json")] for name in present}
             kept = [r for r in kept if str(r.get("op_id")) in ids]
         # The cap keeps the newest reported records but never an `UNREPORTED` one: dropped before the

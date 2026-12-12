@@ -932,10 +932,10 @@ def _crossing_above_remainder(
     after it. `rule_out` is the bundle's `crossing_above_rule` answer, and
     `pair_entries` and `pair_correction` its `remainder_pair_entries` and
     `remainder_pair_correction`, handed in by the routing (its seam,
-    `test_g980c_5`); `f` serves only `sub_field_galerkin`. Every pair is
-    corrected whatever the restriction, and only the entries on
-    `basis_rows` (None: all) are written, so a restricted fill's rows are
-    the full fill's."""
+    `test_g980c_5`); `f` serves only `sub_field_galerkin`. A restricted
+    fill corrects only the pairs observed on its rows (momwire#2318) and
+    writes only the entries on `basis_rows` (None: all), so its rows are
+    the full fill's bit for bit."""
     pts, tang, W, pairs, _reads = rule_out
 
     def proj(o, to, s, ts):
@@ -947,6 +947,16 @@ def _crossing_above_remainder(
     sub_field_galerkin(
         Z, f, supp_seg, polys, proj, obs_a_idx, a_idx, o, ot, oW, pts, tang, W
     )
+    if pairs is not None and basis_rows is not None:
+        # momwire#2318: a restricted fill evaluates only the pairs whose
+        # OBSERVER segment it fills. A pair writes the rows of the bases
+        # resting on its observer segment, and `basis_rows` are whole
+        # supports inside the observer set (`_crossing_basis_rows`), so a
+        # pair observed elsewhere writes no kept row. The kept pairs keep
+        # their order, so each kept entry sums the same products in the same
+        # sequence -- the `restrict=` contract of the solver's correction.
+        on = np.isin(pairs[0], obs_a_idx)
+        pairs = tuple(p[on] for p in pairs)
     if pairs is None or not pairs[0].size:
         return
     n_basis = supp_seg.shape[0]
@@ -1251,6 +1261,11 @@ class BuriedFills(NamedTuple):
     # pairs whose remainder needs more than the base order, keyed to grazing
     # height (momwire#1672), local to the below segments; None lists none.
     below_remainder_pairs: Callable | None = None
+    # `(x, y, d_b, *, r1_cap, floor) -> (r1_max, th_min)`: the extents the
+    # serve plan reads (bspline's `_pair_extents_below`), so the plan can
+    # decide a grazing pass on a subset first (`grazing_certain`,
+    # momwire#2318); None runs every pass in full.
+    pair_extents: Callable | None = None
     # `(geom, seg_idx) -> (points, tangents, W)` at the below/below
     # remainder's own order (momwire#1752 S1); None reads `nodes`' (the
     # cross block's) for it, as before.
@@ -1259,7 +1274,7 @@ class BuriedFills(NamedTuple):
     # opt-in feature `transmitted_anchors`); False is the exact grid.
     transmitted_anchors: bool = False
     # momwire#1860 B1 (the opt-in feature `crossing_above_rule`): `(geom,
-    # a_idx) -> (points, tangents, W, pairs, reads)`, the solver's own
+    # a_idx, obs_idx) -> (points, tangents, W, pairs, reads)`, the solver's own
     # above-ground remainder rule over the above segments -- its base-order
     # nodes and moment weights, the segment pairs it raises (global indices,
     # as `remainder_pair_correction` takes them, or None), and every point
@@ -1267,7 +1282,8 @@ class BuriedFills(NamedTuple):
     # CROSSING deck's above/above remainder is filled at that rule instead of
     # at the cross block's `n_qp_buried_field`, unless that would fill more
     # grid than the shipped route (`crossing_above_grid`); None is the
-    # shipped fill.
+    # shipped fill. `obs_idx` (momwire#2318) is a restricted fill's above
+    # observers, whose pairs alone are listed; None lists every pair.
     crossing_above_rule: Callable | None = None
     # With `crossing_above_rule`: `(supp_seg, polys, n_seg, I, J) -> E` and
     # `(side, geom, supp_seg, polys, grid, pairs, entries=E)`, the raised
@@ -1322,6 +1338,49 @@ class BuriedPlan(NamedTuple):
     W_bb: object = None
 
 
+# `grazing_certain` (momwire#2318): the shallowest nodes of a plan's below
+# cloud it walks, and the relative margin its verdict keeps from the floor and
+# the cap.
+_GRAZING_PROBE_NODES = 1024
+_GRAZING_PROBE_MARGIN = 1e-6
+
+
+def grazing_certain(points, ground_z, k_m, pair_extents):
+    """Whether `serve_plan` over the below cloud `points` certainly refuses
+    at the below/below grazing floor (momwire#2318), decided on the cloud's
+    `_GRAZING_PROBE_NODES` shallowest nodes.
+
+    The subset's pairs are pairs of the cloud, each computed by the same
+    arithmetic, so the cloud's shallowest angle is at most the subset's. A
+    verdict of True needs the subset under the floor, and every subset pair
+    inside the R1 cap, each by `_GRAZING_PROBE_MARGIN` relative: then the
+    full walk refuses whichever of its routes it takes -- the accelerated
+    all-pairs walk, or (a cloud reaching past the cap) the capped numpy
+    walk, whose per-pair rounding can differ from the accelerated one's in
+    the last bits, which the margin covers. False promises nothing: the
+    caller runs the full plan, as it always did. Shallow nodes are where the
+    floor is reached (a depth sum near zero across a plane-wide spacing),
+    which is why the raised nodes beside a crossing node refuse here.
+    """
+    pts = np.asarray(points, dtype=np.float64)
+    d = ground_z - pts[:, 2]
+    if d.size > _GRAZING_PROBE_NODES:
+        take = np.argpartition(d, _GRAZING_PROBE_NODES)[:_GRAZING_PROBE_NODES]
+        take.sort()
+        pts, d = pts[take], d[take]
+    floor = math.radians(_sommerfeld_below._SOMM_BELOW_TH_MIN_DEG)
+    cap = plan_r1_cap(_sommerfeld_below.below_r1_cap(k_m))
+    r1_max, th_min = pair_extents(
+        np.ascontiguousarray(pts[:, 0]),
+        np.ascontiguousarray(pts[:, 1]),
+        d,
+        r1_cap=cap,
+        floor=floor,
+    )
+    keep = 1.0 - _GRAZING_PROBE_MARGIN
+    return bool(r1_max <= cap * keep and th_min < floor * keep)
+
+
 def plan_buried(
     geom,
     *,
@@ -1334,6 +1393,7 @@ def plan_buried(
     below_pairs_fn=None,
     ground_z=None,
     remainder_nodes=None,
+    pair_extents=None,
 ):
     """Everything the buried fill decides before it fills a grid, in the
     order it decides it: the solver's out-of-scope configurations, the
@@ -1347,6 +1407,11 @@ def plan_buried(
     A second copy of this sequence would be a verdict that can part from
     the fill's; `below_reach_refusal` over polyline vertices is the
     conservative approximation it replaces for callers that have a solver.
+
+    `pair_extents` is the extents `serve_plan_fn` reads (bspline's
+    `_pair_extents_below`), handed in so the grazing passes can be decided
+    on a subset first (`grazing_certain`); None decides every pass by the
+    full call.
     """
     below = below_segments(geom)
     b_idx = np.nonzero(below)[0]
@@ -1438,11 +1503,23 @@ def plan_buried(
     # Only when nothing is left to halve does a CROSSING deck take the floor
     # clamp (momwire#2209 G1, `grazing_clamp_rule`): every deck served before
     # it is served by the same sequence and keeps its bytes.
+    #
+    # A refusal the plan would raise is decided first on the cloud's
+    # shallowest nodes where it can be (`grazing_certain`, momwire#2318): the
+    # first lists put thousands of raised nodes in the cloud, and each
+    # refused pass walked every pair of it only to be thrown away. Only a
+    # certain refusal is skipped, so every pass that is not refused is the
+    # full call it always was, and the plan is the same bytes.
     clamp = False
     while True:
         pb = plan_b
         if bb_pairs is not None:
             pb = np.vstack([plan_b, _raised_nodes(geom, b_idx, bb_pairs)])
+            if pair_extents is not None and grazing_certain(
+                pb, ground_z, k_m, pair_extents
+            ):
+                bb_pairs = _halved(bb_pairs, q_base)
+                continue
         try:
             kw = {"clamp_grazing": True} if clamp else {}
             plan = serve_plan_fn(
@@ -1919,6 +1996,7 @@ def compute_Z_operator_buried(
         below_pairs_fn=f.below_remainder_pairs,
         ground_z=ground_z,
         remainder_nodes=f.remainder_nodes,
+        pair_extents=f.pair_extents,
     )
     gz = ground_z
     # momwire#1132: the row-compact target, resolved before any fill so a
@@ -2075,7 +2153,10 @@ def compute_Z_operator_buried(
         and crossing_j
         and f.crossing_above_rule is not None
     ):
-        b1_rule = f.crossing_above_rule(geom, a_idx)
+        # momwire#2318: a restricted fill's rule lists only its observed pairs
+        b1_rule = f.crossing_above_rule(
+            geom, a_idx, None if rows is None else obs_a_idx
+        )
         grid_b1 = crossing_above_grid(
             somm_grid_fn, eps_t, plan["r1_above"], obs_a, b1_rule[4], gz, cancel_flag
         )
@@ -2213,21 +2294,26 @@ def compute_Z_operator_buried(
         # the fill with no constraint row and no merged dof.
         f.checkpoint()
         ctx = f.crossing_context(geom, supp_seg, polys)
-        # `crossing_cheb`: the square Z only (a restricted fill serves below)
-        served = (
-            rows is None
-            and f.crossing_cheb is not None
-            and f.crossing_cheb(ctx, a_idx, b_idx, Z)
+        cross_rows = (
+            None if rows is None else _crossing_basis_rows(supp_seg, polys, rows)
         )
+        # Where those rows live in Z: themselves on the square target, their
+        # compact rows on the row-compact one (momwire#1132).
+        z_rows = cross_rows if row_of is None else row_of[cross_rows]
+        served = False
+        if f.crossing_cheb is not None:
+            if cross_rows is None:
+                served = f.crossing_cheb(ctx, a_idx, b_idx, Z)
+            else:
+                # `crossing_cheb` on a restricted fill (momwire#2320): the kept
+                # rows are the square table serve's, and only the kernel pairs
+                # they read are contracted.
+                z_row_of = np.full(supp_seg.shape[0], -1, dtype=np.int64)
+                z_row_of[cross_rows] = z_rows
+                served = f.crossing_cheb(ctx, a_idx, b_idx, Z, z_rows=z_row_of)
         if not served:
             ax_a = _crossing_fill.axis_data(ctx, a_idx)
             ax_b = _crossing_fill.axis_data(ctx, b_idx)
-            cross_rows = (
-                None if rows is None else _crossing_basis_rows(supp_seg, polys, rows)
-            )
-            # Where those rows live in Z: themselves on the square target, their
-            # compact rows on the row-compact one (momwire#1132).
-            z_rows = cross_rows if row_of is None else row_of[cross_rows]
             if ctx.a_below is not None:
                 # A TWO-RADIUS node (antennaknobs plan U5): the two cross blocks
                 # are no longer transposes — above rows test lines at the above

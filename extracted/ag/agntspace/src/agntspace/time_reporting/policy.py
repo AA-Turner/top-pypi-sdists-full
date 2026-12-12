@@ -50,6 +50,7 @@ _TIMER_FLOOR = {  # arch:deterministic — migration floor for a pre-rounds poli
     "timer_break_minutes": 5,
     "timer_align_clock": False,
     "timer_presets": [{"id": "pomodoro", "focus": 25, "break": 5}],
+    "timer_stop_step_minutes": 30,
 }
 # Structural bounds on one round, not a preference: a round longer than four
 # hours is a planned end, not a round.
@@ -394,11 +395,18 @@ def _timer_rounds(raw: dict) -> dict:
             "break_minutes": p_rest,
             "fits_clock": round_fits_clock(p_focus, p_rest),
         })
+    step = raw["timer_stop_step_minutes"] if "timer_stop_step_minutes" in raw else _TIMER_FLOOR["timer_stop_step_minutes"]
+    if isinstance(step, bool) or not isinstance(step, int) or step < 0 or (step and CLOCK_PERIOD_MINUTES % step):
+        raise TimeError(
+            "time_policy_invalid",
+            "timer_stop_step_minutes must be 0 or a whole number of minutes that divides 60.",
+        )
     return {
         "timer_focus_minutes": focus_n,
         "timer_break_minutes": rest_n,
         "timer_align_clock": align,
         "timer_presets": presets,
+        "timer_stop_step_minutes": step,
     }
 
 

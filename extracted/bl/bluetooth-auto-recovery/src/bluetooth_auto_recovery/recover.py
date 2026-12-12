@@ -4,33 +4,37 @@ from __future__ import annotations
 
 import array
 import asyncio
-import errno
-import logging
-import socket
-import struct
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from enum import Enum, auto
+import errno
 from functools import cached_property
+import logging
+from pathlib import Path
+import socket
+import struct
 
 try:
     from fcntl import ioctl
 
-    import pyric.utils.rfkill as rfkill
-except ImportError:
-    ioctl = None  # type: ignore
+    from pyric.utils import rfkill
+except ImportError:  # pragma: no cover - platform without pyric/fcntl
+    ioctl = None  # type: ignore[assignment]
     rfkill = None
 
-from collections.abc import AsyncIterator
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
-import pyric.net.wireless.rfkill_h as rfkh
 from bluetooth_adapters import get_adapters_from_hci
 from btsocket import btmgmt_protocol, btmgmt_socket
 from btsocket.btmgmt_socket import AF_BLUETOOTH, BTPROTO_HCI
+import pyric.net.wireless.rfkill_h as rfkh
 from usb_devices import BluetoothDevice, NotAUSBDeviceError
 
+from .models import AdapterRecoveryResult
 from .util import asyncio_timeout
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -79,7 +83,7 @@ class RFKillInfo:
 def rfkill_unblock(adapter: MGMTBluetoothCtl, rfkill_idx: int) -> bool:
     """Try to remove an rfkill soft block."""
     try:
-        with open(rfkill.dpath, "wb") as fout:
+        with Path(rfkill.dpath).open("wb") as fout:
             fout.write(
                 rfkh.rfkill_event(
                     rfkill_idx, rfkh.RFKILL_TYPE_ALL, rfkh.RFKILL_OP_CHANGE, 0, 0
@@ -98,48 +102,29 @@ def rfkill_unblock(adapter: MGMTBluetoothCtl, rfkill_idx: int) -> bool:
 
 def rfkill_list_bluetooth(adapter: MGMTBluetoothCtl) -> RFKillInfo:
     """Execute the rfkill list bluetooth command."""
+    undetermined = RFKillInfo(None, None, None)
     try:
         rfkill_dict = rfkill.rfkill_list()
-    except FileNotFoundError as ex:
+    except (FileNotFoundError, IndexError, PermissionError, UnicodeDecodeError) as ex:
         _LOGGER.debug(
-            "rfkill at /dev/rfkill is not accessible, cannot check bluetooth adapter %s: %s",
+            "RF kill switch check skipped for %s (%s): %s",
             adapter.name,
+            type(ex).__name__,
             ex,
         )
-        return RFKillInfo(None, None, None)
-    except IndexError as ex:
-        _LOGGER.debug(
-            "rfkill at /dev/rfkill returned unexpected results, cannot check bluetooth adapter %s: %s",
-            adapter.name,
-            ex,
-        )
-        return RFKillInfo(None, None, None)
-    except PermissionError as ex:
-        _LOGGER.debug(
-            "Access to rfkill at /dev/rfkill is not permitted, cannot check bluetooth adapter %s: %s",
-            adapter.name,
-            ex,
-        )
-        return RFKillInfo(None, None, None)
-    except UnicodeDecodeError as ex:
-        _LOGGER.debug(
-            "RF kill switch check failed - data for %s is not UTF-8 encoded: %s",
-            adapter.name,
-            ex,
-        )
-        return RFKillInfo(None, None, None)
+        return undetermined
     except Exception:  # pylint: disable=broad-except
-        _LOGGER.exception("RF kill switch check failed")
-        return RFKillInfo(None, None, None)
-    try:
-        rfkill_hci_state = rfkill_dict[adapter.hci_name]
-    except KeyError:
+        _LOGGER.exception("RF kill switch check failed for %s", adapter.name)
+        return undetermined
+
+    rfkill_hci_state = rfkill_dict.get(adapter.hci_name)
+    if rfkill_hci_state is None:
         _LOGGER.debug(
             "RF kill switch check failed - no data for %s. Available data: %s",
             adapter.name,
             rfkill_dict,
         )
-        return RFKillInfo(None, None, None)
+        return undetermined
 
     return RFKillInfo(
         rfkill_hci_state["soft"], rfkill_hci_state["hard"], rfkill_hci_state["idx"]
@@ -167,7 +152,7 @@ class BluetoothMGMTProtocol(asyncio.Protocol):
         """Handle connection made."""
         if not self.connection_mode_future.done():
             self.connection_mode_future.set_result(None)
-        self.transport = cast(asyncio.Transport, transport)
+        self.transport = cast("asyncio.Transport", transport)
 
     def data_received(self, data: bytes) -> None:
         """Handle data received."""
@@ -189,7 +174,8 @@ class BluetoothMGMTProtocol(asyncio.Protocol):
         pkt_objs = btmgmt_protocol.command(*args)
         self.future = self.loop.create_future()
         if self.transport is None:
-            raise btmgmt_socket.BluetoothSocketError("Connection was closed")
+            msg = "Connection was closed"
+            raise btmgmt_socket.BluetoothSocketError(msg)
         # Write directly to the socket to work around kernel ABI inconsistency
         # where sendto() may return 0 on certain systems (e.g., Odroid M1 with kernel 6.12.43-haos)
         # even though data was successfully sent. Using transport.write() can cause
@@ -219,7 +205,7 @@ class BluetoothMGMTProtocol(asyncio.Protocol):
 
 
 class MGMTBluetoothCtl:
-    """Class to control interfaces using the BlueZ management API"""
+    """Class to control interfaces using the BlueZ management API."""
 
     def __init__(self, hci_name: str, mac: str, timeout: float) -> None:
         """Initialize the control class."""
@@ -243,6 +229,45 @@ class MGMTBluetoothCtl:
         """Return the name of the adapter."""
         return f"{self.hci_name} [{self.mac}] ({self.idx})"
 
+    @property
+    def _require_protocol(self) -> BluetoothMGMTProtocol:
+        """Return the protocol, raising if the adapter has not been set up.
+
+        Methods that talk to the kernel via MGMT can only run after ``setup()``
+        has populated ``self.protocol``. Returning the narrowed type from a
+        single accessor avoids the ``assert self.protocol is not None`` pattern
+        at every call site — asserts are stripped under ``python -O`` and a
+        ``NoneType has no attribute 'send'`` is a worse error than a typed one.
+        """
+        if self.protocol is None:
+            msg = f"{type(self).__name__}.setup() has not been called"
+            raise RuntimeError(msg)
+        return self.protocol
+
+    @property
+    def require_idx(self) -> int:
+        """Return the controller index, raising if not yet discovered.
+
+        ``self.idx`` is populated by ``_find_controller``. Helpers that need
+        the index after setup use this accessor to avoid the strip-``-O``-
+        unsafe ``assert adapter.idx is not None`` pattern.
+        """
+        if self.idx is None:
+            msg = f"{type(self).__name__} controller index not discovered"
+            raise RuntimeError(msg)
+        return self.idx
+
+    @property
+    def require_hci_name(self) -> str:
+        """Return the hci device name, raising if not yet discovered.
+
+        Mirror of :pyattr:`require_idx` for ``self.hci_name``.
+        """
+        if self.hci_name is None:
+            msg = f"{type(self).__name__} hci_name not discovered"
+            raise RuntimeError(msg)
+        return self.hci_name
+
     async def close(self) -> None:
         """Close the management interface."""
         if self.protocol and self.protocol.transport:
@@ -260,7 +285,7 @@ class MGMTBluetoothCtl:
             async with asyncio_timeout(5):
                 # _create_connection_transport accessed directly to avoid SOCK_STREAM check
                 # see https://bugs.python.org/issue38285
-                _, protocol = await loop._create_connection_transport(  # type: ignore[attr-defined]
+                _, protocol = await loop._create_connection_transport(  # type: ignore[attr-defined]  # noqa: SLF001
                     sock,
                     lambda: BluetoothMGMTProtocol(
                         self.timeout, connection_made_future, sock
@@ -272,57 +297,82 @@ class MGMTBluetoothCtl:
         except asyncio.TimeoutError:
             btmgmt_socket.close(sock)
             raise
-        assert isinstance(protocol, BluetoothMGMTProtocol)  # nosec
+        if not isinstance(protocol, BluetoothMGMTProtocol):
+            msg = (
+                "Unexpected protocol type from connection transport: "
+                f"{type(protocol).__name__}"
+            )
+            raise TypeError(msg)
         self.protocol = protocol
         await self._find_controller()
 
     async def _find_controller(self) -> None:
         """Find the controller."""
-        assert self.protocol is not None  # nosec
+        if await self._match_from_hci_adapters():
+            return
+        if not await self._match_from_controller_index_list():
+            return
+        self._fallback_by_expected_hci_name()
+
+    async def _match_from_hci_adapters(self) -> bool:
+        """Try to identify the controller via the hci device list.
+
+        Returns True when a match has been recorded on ``self``.
+        """
         loop = asyncio.get_running_loop()
-        # Try to get the adapter index from the hci device first
-        # since it can see downed adapters.
-        if adapters_from_hci := await loop.run_in_executor(None, get_adapters_from_hci):
-            _LOGGER.debug("Found adapters from hci: %s", adapters_from_hci)
-            for adapter in adapters_from_hci.values():
-                if adapter["bdaddr"] == self._expected_bdaddr:
-                    self.idx = adapter["dev_id"]
-                    self.hci_name = adapter["name"]
-                    self.mac = adapter["bdaddr"]
-                    _LOGGER.debug(
-                        "Found adapter %s by mac in hci device as %s",
-                        self.mac,
-                        self.idx,
-                    )
-                    return
+        adapters_from_hci = await loop.run_in_executor(None, get_adapters_from_hci)
+        if not adapters_from_hci:
+            return False
+        _LOGGER.debug("Found adapters from hci: %s", adapters_from_hci)
+        for adapter in adapters_from_hci.values():
+            if adapter["bdaddr"] == self._expected_bdaddr:
+                self.idx = adapter["dev_id"]
+                self.hci_name = adapter["name"]
+                self.mac = adapter["bdaddr"]
+                _LOGGER.debug(
+                    "Found adapter %s by mac in hci device as %s",
+                    self.mac,
+                    self.idx,
+                )
+                return True
 
-            for adapter in adapters_from_hci.values():
-                if adapter["name"] == self._expected_hci_name:
-                    self.idx = adapter["dev_id"]
-                    self.hci_name = adapter["name"]
-                    self.mac = adapter["bdaddr"]
-                    _LOGGER.debug(
-                        "Found adapter %s by name as hci device %s as %s",
-                        self.mac,
-                        self._expected_hci_name,
-                        self.idx,
-                    )
-                    return
+        for adapter in adapters_from_hci.values():
+            if adapter["name"] == self._expected_hci_name:
+                self.idx = adapter["dev_id"]
+                self.hci_name = adapter["name"]
+                self.mac = adapter["bdaddr"]
+                _LOGGER.debug(
+                    "Found adapter %s by name as hci device %s as %s",
+                    self.mac,
+                    self._expected_hci_name,
+                    self.idx,
+                )
+                return True
+        return False
 
-        idxdata = await self.protocol.send("ReadControllerIndexList", None)
+    async def _match_from_controller_index_list(self) -> bool:
+        """Populate ``presented_list`` from the MGMT controller index list.
+
+        Returns False when the index list could not be read or is empty
+        (caller should stop). Returns True otherwise — a successful match
+        is recorded on ``self``; absence of a match leaves the caller free
+        to attempt the hci-name fallback.
+        """
+        protocol = self._require_protocol
+        idxdata = await protocol.send("ReadControllerIndexList", None)
         if idxdata.event_frame.status.value != 0x00:  # 0x00 - Success
             _LOGGER.error(
                 "Unable to get hci controllers index list! Event frame status: %s",
                 idxdata.event_frame.status,
             )
-            return
+            return False
         if idxdata.cmd_response_frame.num_controllers == 0:
             _LOGGER.warning("There are no BT controllers present in the system!")
-            return
+            return False
         hci_idx_list = getattr(idxdata.cmd_response_frame, "controller_index[i]")
         _LOGGER.debug("hci_idx_list: %s", hci_idx_list)
         for idx in hci_idx_list:
-            hci_info = await self.protocol.send("ReadControllerInformation", idx)
+            hci_info = await protocol.send("ReadControllerInformation", idx)
             _LOGGER.debug("controller idx %s: %s", idx, hci_info)
             response = hci_info.cmd_response_frame
             mac: str = response.address.upper()
@@ -334,7 +384,13 @@ class MGMTBluetoothCtl:
                 self.idx = idx
                 self.hci_name = f"hci{idx}"
                 self.mac = mac
-                return
+                break
+        return True
+
+    def _fallback_by_expected_hci_name(self) -> None:
+        """Match by expected hci name when no bdaddr match was found."""
+        if self.idx is not None:
+            return
         expected_hci = hci_name_to_number(self._expected_hci_name)
         if maybe_mac := self.presented_list.get(expected_hci):
             _LOGGER.warning(
@@ -350,9 +406,9 @@ class MGMTBluetoothCtl:
 
     async def get_powered(self) -> bool | None:
         """Powered state of the interface."""
-        assert self.protocol is not None  # nosec
+        protocol = self._require_protocol
         if self.idx is not None:
-            response = await self.protocol.send("ReadControllerInformation", self.idx)
+            response = await protocol.send("ReadControllerInformation", self.idx)
             return response.cmd_response_frame.current_settings.get(
                 btmgmt_protocol.SupportedSettings.Powered
             )
@@ -360,19 +416,16 @@ class MGMTBluetoothCtl:
 
     async def set_powered(self, new_state: bool) -> bool:
         """Set the powered state of the interface."""
-        assert self.protocol is not None  # nosec
-        response = await self.protocol.send(
+        response = await self._require_protocol.send(
             "SetPowered", self.idx, int(new_state is True)
         )
-        if response.event_frame.status.value == 0x00:  # 0x00 - Success
-            return True
-        return False
+        return response.event_frame.status.value == 0x00  # 0x00 - Success
 
     async def wait_for_power_state(
         self, new_state: bool, timeout: float
     ) -> bool | None:
         """Wait for the adapter to be powered on or off."""
-        assert self.protocol is not None  # nosec
+        _ = self._require_protocol
         current_state: bool | None = not new_state
         try:
             async with asyncio_timeout(timeout):
@@ -499,6 +552,13 @@ async def _check_or_unblock_rfkill(adapter: MGMTBluetoothCtl) -> bool:
 
 async def recover_adapter(hci: int, mac: str, gone_silent: bool = False) -> bool:
     """Reset the bluetooth adapter."""
+    return (await recover_adapter_with_result(hci, mac, gone_silent)).recovered
+
+
+async def recover_adapter_with_result(
+    hci: int, mac: str, gone_silent: bool = False
+) -> AdapterRecoveryResult:
+    """Reset the bluetooth adapter and report the name it ended up under."""
     mac = mac.upper()
     hci_name = f"hci{hci}"
     _LOGGER.debug(
@@ -517,7 +577,7 @@ async def recover_adapter(hci: int, mac: str, gone_silent: bool = False) -> bool
             _LOGGER.warning(
                 "Could not find adapter with mac address %s or %s", mac, hci_name
             )
-            return False
+            return AdapterRecoveryResult(False, None)
 
         if adapter.hci_name != hci_name:
             hci_name = adapter.hci_name
@@ -545,7 +605,7 @@ async def recover_adapter(hci: int, mac: str, gone_silent: bool = False) -> bool
                 DBUS_REGISTER_TIME,
             )
             await asyncio.sleep(DBUS_REGISTER_TIME)
-            return True
+            return AdapterRecoveryResult(True, hci_name)
 
         # The adapter has gone silent (or the power cycle failed), so escalate to
         # a USB reset. This may also move the adapter to a new hci number.
@@ -556,16 +616,16 @@ async def recover_adapter(hci: int, mac: str, gone_silent: bool = False) -> bool
             # only be recovered by the power cycle, so fall back to its result
             # rather than reporting a spurious failure.
             if not power_cycle_ok:
-                return False
+                return AdapterRecoveryResult(False, hci_name)
             _LOGGER.debug(
                 "Adapter %s is not a USB device; relying on the successful "
                 "power cycle for recovery",
                 adapter.name,
             )
             await asyncio.sleep(DBUS_REGISTER_TIME)
-            return True
+            return AdapterRecoveryResult(True, hci_name)
         if usb_reset is USBResetOutcome.FAILED:
-            return False
+            return AdapterRecoveryResult(False, hci_name)
 
         # Give Dbus some time to catch up in case
         # the adapter is going to move to a new hci number.
@@ -576,10 +636,25 @@ async def recover_adapter(hci: int, mac: str, gone_silent: bool = False) -> bool
         await asyncio.sleep(DBUS_REGISTER_TIME)
 
     # We just did a USB reset which causes the adapter to disconnect and
-    # re-enumerate (and possibly move to a different hci number). On slower
-    # systems the re-enumeration plus BlueZ re-registration can take longer
-    # than the single DBUS_REGISTER_TIME wait above, so poll for the adapter
-    # to reappear instead of reporting failure after a single lookup.
+    # re-enumerate (and possibly move to a different hci number), so wait for
+    # it to reappear.
+    return await _await_adapter_after_usb_reset(hci_name, mac)
+
+
+async def _await_adapter_after_usb_reset(
+    hci_name: str, mac: str
+) -> AdapterRecoveryResult:
+    """Wait for an adapter to reappear after a USB reset.
+
+    A USB reset disconnects the adapter and triggers a re-enumeration that may
+    also move it to a new hci number. On slower systems (Pi/Home Assistant) the
+    re-enumeration plus BlueZ re-registration can take longer than a single
+    DBUS_REGISTER_TIME wait, so poll for the adapter to reappear instead of
+    reporting failure after a single lookup.
+
+    Recovered once the adapter is back (and rfkill, if newly blocked, was
+    cleared); not recovered if it never reappears or stays rfkill-blocked.
+    """
     for attempt in range(1, POST_RESET_LOOKUP_ATTEMPTS + 1):
         async with _get_adapter(hci_name, mac) as adapter:
             if adapter and adapter.idx is not None and adapter.hci_name is not None:
@@ -596,9 +671,9 @@ async def recover_adapter(hci: int, mac: str, gone_silent: bool = False) -> bool
                         "rfkill has blocked %s, and could not be unblocked",
                         adapter.name,
                     )
-                    return False
+                    return AdapterRecoveryResult(False, hci_name)
 
-                return True
+                return AdapterRecoveryResult(True, hci_name)
 
         if attempt < POST_RESET_LOOKUP_ATTEMPTS:
             _LOGGER.debug(
@@ -617,7 +692,7 @@ async def recover_adapter(hci: int, mac: str, gone_silent: bool = False) -> bool
         mac,
         hci_name,
     )
-    return False
+    return AdapterRecoveryResult(False, hci_name)
 
 
 @asynccontextmanager
@@ -663,7 +738,7 @@ async def _get_adapter(
         if adapter:
             try:
                 await adapter.close()
-            except Exception as ex:  # pylint: disable=broad-except
+            except Exception as ex:  # noqa: BLE001
                 _LOGGER.warning("Closing Bluetooth adapter %s failed: %s", name, ex)
 
 
@@ -706,8 +781,7 @@ async def _usb_reset_adapter(adapter: MGMTBluetoothCtl) -> USBResetOutcome:
     adapter is a USB device) and, if so, whether it succeeded. A non-USB
     adapter (e.g. a built-in UART controller) yields a not-applicable outcome.
     """
-    assert adapter.hci_name is not None  # nosec
-    hci = hci_name_to_number(adapter.hci_name)
+    hci = hci_name_to_number(adapter.require_hci_name)
     _LOGGER.debug("Executing USB reset for Bluetooth adapter hci%i", hci)
     dev = BluetoothDevice(hci)
     try:
@@ -732,10 +806,8 @@ async def _usb_reset_adapter(adapter: MGMTBluetoothCtl) -> USBResetOutcome:
             ex,
         )
         return USBResetOutcome.FAILED
-    except Exception as ex:  # pylint: disable=broad-except
-        _LOGGER.exception(
-            "Unexpected error while attempting USB reset of hci%s: %s", hci, ex
-        )
+    except Exception:
+        _LOGGER.exception("Unexpected error while attempting USB reset of hci%s", hci)
         return USBResetOutcome.FAILED
 
 
@@ -758,10 +830,10 @@ async def _bounce_adapter_interface(
 ) -> None:
     """Bounce the adapter ex. hciconfig down/up."""
     loop = asyncio.get_running_loop()
-    assert adapter.idx is not None, "Adapter must have an idx"  # nosec
-    sock = await loop.run_in_executor(None, raw_open, adapter.idx)
+    idx = adapter.require_idx
+    sock = await loop.run_in_executor(None, raw_open, idx)
     try:
-        _LOGGER.debug("Bouncing Bluetooth adapter hci%i", adapter.idx)
+        _LOGGER.debug("Bouncing Bluetooth adapter hci%i", idx)
         if down:
             await _set_adapter_up_down(adapter, sock, loop, HCIDEVDOWN, "down")
             await asyncio.sleep(0.5)
@@ -773,12 +845,26 @@ async def _bounce_adapter_interface(
         await loop.run_in_executor(None, raw_close, sock)
 
 
-async def _execute_reset(adapter: MGMTBluetoothCtl) -> bool:
-    """Execute the reset."""
-    timed_out_getting_powered: bool = False
-    power_state_before_reset: bool | None = None
+@dataclass(frozen=True, slots=True)
+class PreResetPowerState:
+    """Power state read before a reset.
+
+    ``timed_out`` is True only when the read timed out, which signals the
+    caller to skip the power-off step: a timeout likely means the interface is
+    frozen and will not respond to power commands, so the reset should proceed
+    straight to bouncing the interface.
+    """
+
+    power_state: bool | None
+    timed_out: bool
+
+
+async def _read_power_state_for_reset(
+    adapter: MGMTBluetoothCtl,
+) -> PreResetPowerState:
+    """Read the adapter power state before a reset."""
     try:
-        power_state_before_reset = await adapter.get_powered()
+        return PreResetPowerState(await adapter.get_powered(), timed_out=False)
     except AttributeError as ex:
         _LOGGER.warning(
             "Could not determine the power state of the Bluetooth adapter %s: %s",
@@ -791,18 +877,50 @@ async def _execute_reset(adapter: MGMTBluetoothCtl) -> bool:
             adapter.name,
             adapter.timeout,
         )
-        timed_out_getting_powered = True
+        return PreResetPowerState(None, timed_out=True)
     except Exception:  # pylint: disable=broad-except
         # _LOGGER.exception already records the traceback, so no extra %s is needed.
         _LOGGER.exception(
             "Could not determine the power state of the Bluetooth adapter %s",
             adapter.name,
         )
+    return PreResetPowerState(None, timed_out=False)
+
+
+async def _bring_adapter_up(adapter: MGMTBluetoothCtl) -> bool:
+    """Bring the adapter interface up after a successful power-on.
+
+    Returns True if the interface ends up up (including when it is already up),
+    False if it could not be brought up.
+    """
+    try:
+        await _bounce_adapter_interface(adapter, down=False, up=True)
+    except OSError as ex:
+        if ex.errno == errno.EALREADY:
+            _LOGGER.debug("Adapter %s is already up", adapter.name)
+            return True
+        _LOGGER.warning(
+            "Could not bring up the Bluetooth adapter %s: %s", adapter.name, ex
+        )
+        return False
+    except Exception as ex:  # noqa: BLE001
+        _LOGGER.warning(
+            "Could not bring up the Bluetooth adapter %s: %s", adapter.name, ex
+        )
+        return False
+
+    return True
+
+
+async def _execute_reset(adapter: MGMTBluetoothCtl) -> bool:
+    """Execute the reset."""
+    pre_reset = await _read_power_state_for_reset(adapter)
+    power_state_before_reset = pre_reset.power_state
 
     # Do not attempt to power off if it timed out getting the power state
     # as it likely means the adapter interface is frozen and will not respond to
     # power off commands so we need to proceed to bounce the interface
-    if not timed_out_getting_powered:
+    if not pre_reset.timed_out:
         try:
             await _execute_power_off(adapter, power_state_before_reset)
         except asyncio.TimeoutError:
@@ -819,7 +937,7 @@ async def _execute_reset(adapter: MGMTBluetoothCtl) -> bool:
 
     try:
         await _bounce_adapter_interface(adapter, down=True, up=True)
-    except Exception as ex:  # pylint: disable=broad-except
+    except Exception as ex:  # noqa: BLE001
         _LOGGER.warning(
             "Could not cycle the Bluetooth adapter %s: %s", adapter.name, ex
         )
@@ -842,23 +960,7 @@ async def _execute_reset(adapter: MGMTBluetoothCtl) -> bool:
     if not power_on_ok:
         return False
 
-    try:
-        await _bounce_adapter_interface(adapter, down=False, up=True)
-    except OSError as ex:
-        if ex.errno == errno.EALREADY:
-            _LOGGER.debug("Adapter %s is already up", adapter.name)
-            return True
-        _LOGGER.warning(
-            "Could not bring up the Bluetooth adapter %s: %s", adapter.name, ex
-        )
-        return False
-    except Exception as ex:  # pylint: disable=broad-except
-        _LOGGER.warning(
-            "Could not bring up the Bluetooth adapter %s: %s", adapter.name, ex
-        )
-        return False
-
-    return True
+    return await _bring_adapter_up(adapter)
 
 
 async def _execute_power_on(

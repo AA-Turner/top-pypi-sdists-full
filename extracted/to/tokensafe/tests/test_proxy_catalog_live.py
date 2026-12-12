@@ -183,6 +183,9 @@ class TestCatalogFoldOverHttp(unittest.TestCase):
         self.assertTrue(_Upstream.captures, "upstream received nothing")
         sent = _Upstream.captures[-1]
         self.assertTrue(sent.get("stream"))
+        # An unknown OpenAI-compatible upstream is asked too: without the usage
+        # chunk the cache telemetry is blind exactly where it matters. A server
+        # that rejects the field is handled with TOKENSAFE_STREAM_USAGE_GENERIC=0.
         self.assertEqual((sent.get("stream_options") or {}).get("include_usage"), True)
 
     def test_uncached_large_prompt_arms_the_cold_cache_fold(self):

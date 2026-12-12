@@ -21,6 +21,7 @@ from tokensafe.win_paths import quote_hook_command
 import signal
 import subprocess
 import time
+from urllib.parse import urlparse
 from typing import Dict, List, Any, Optional, Tuple
 
 RESET = "\033[0m"
@@ -58,19 +59,20 @@ def _app_data_dir(*parts: str) -> str:
         base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
     return os.path.join(base, *parts)
 
-UNIFIED_TOKENSAFE_RULE = """## TOKENSAFE GRAPH-FIRST OPTIMIZATION PROTOCOL
-Use the `tokensafe` MCP tools over raw file reads and high-output shell commands. `tokensafe:` is shorthand, not a callable name: call the host's actual MCP tool name.
+UNIFIED_TOKENSAFE_RULE = """
+## TOKENSAFE GRAPH-FIRST OPTIMIZATION PROTOCOL
+A host re-sends its tool surface on every request, so each tool below exists to make one kind of work cheaper than its raw form. Use it for that work, and skip it when the task already names the target.
 
-1. **Search (`scoped_search`)**: never run `grep`/`egrep`/`ripgrep`/`git grep`/`find` over a source tree (`src/`, `views/`, `components/`); a search of exactly one named existing file is allowed. Use `tokensafe:scoped_search(query, path='.', scope='code')` (`mode='auto'|'text'|'regex'|'glob'|'fuzzy'|'git'`) or `queries=[...]` for up to 20 concurrent queries. Pass `root`/`cwd` when the target repo differs from the session root; a 0-match or `partial` scan means the root is wrong or too wide, not that the code is absent.
-2. **Read (`smart_read_file`)**: `(path, symbol)` returns the declaration, its slice and line range instead of the file; `dep_mode='signature'` folds inert code, `force_full=true` after a pointer hit or a compaction. After a compaction the next prompt carries a small restore card (goal, decisions, dropped pointers): resume from it and re-read anything it names with `force_full=true` instead of replaying the transcript. `targets=[{path, symbol}]` bundles 2-8 symbols, `package_name`+`symbol` slices third-party `.d.ts`, `endpoint='POST /api/x'` resolves route to handler body + line range. Never re-read an unchanged file: reuse the skeleton or pointer hit.
-3. **Map (`repo_map`)**: for an unfamiliar repository or a broad refactor call `view='graph'` first (God Nodes, <250 tokens); `view='api'` for exported types and `view='tree'` instead of `ls -la`. Skip the map when the task already names the failing endpoint, symbol or file.
-4. **Edit (`apply_edits` / `edit_file`)**: surgical hunks, never reprint a whole file. Take `start_line`/`end_line` from the slice header (`// --- Lx-Ly`); a hunk may omit `target` and replace exactly those lines, but a range this session never received is refused (read it or pass `allow_unread_range=true`). A repeated `target` is rejected with its occurrence lines: retry scoped to them. For delete/move/rename use `delete_range`/`move_range`/`rename_symbol`: they carry no source text, so no JSON escaping. Dense code (quotes/tabs/backslashes) is safest as ONE hunk per call; after a `could not be parsed as JSON` failure retry a line range with no target. `verify` defaults to the project-declared test command and returns the verdict in the same call, so do not re-run the suite; `verify='off'` for a slow one. A hunk may also take its text from `replacement_file` (a path, cap 256 KB), which needs no JSON escaping at all. If a native Edit answers "file has not been read yet", call the host's own Read once and retry: that registry does not see MCP reads. Never `sed -i`, `perl -i` or `2>/dev/null`.
+1. **Search (`scoped_search`)**: for a keyword, symbol or config lookup use `query` + `scope` (or `queries=[...]`, up to 20 at once); the guard blocks a raw `grep`/`rg`/`find` over a source tree because an unbounded match list costs more than the hits, while a search of one named existing file is fine. Pass `root`/`cwd` when the target repo is not the session root: a 0-match or `partial` scan means the wrong root or too wide a scope, not absent code.
+2. **Read (`smart_read_file`)**: ask for the unit you need and get the declaration with its line range instead of the file — `(path, symbol)`, `targets=[{path, symbol}]` for 2-8 at once, `package_name`+`symbol` for third-party `.d.ts`, `endpoint='POST /api/x'` for a route's handler. `dep_mode='signature'` keeps dependencies inert, `force_full=true` after a pointer hit or a compaction (the restore card names what to re-read). Never re-read an unchanged file: reuse the skeleton or the pointer.
+3. **Map (`repo_map`)**: `view='graph'` answers how a repo is shaped (God Nodes, <250 tokens), `view='api'` lists exported types, `view='tree'` replaces `ls -la`. Skip it when the task already names the failing endpoint, symbol or file.
+4. **Edit (`apply_edits` / `edit_file`)**: send the smallest hunk that states the change. `start_line`/`end_line` from the slice header (`// --- Lx-Ly`) replace exactly those lines with no old text, and a range this session never received is refused (read it, or pass `allow_unread_range=true`); a repeated `target` is rejected with its occurrence lines, so retry scoped to them. `delete_range`/`move_range`/`rename_symbol` carry no source text, which makes them the safe shape for structural changes and for quote-dense code: one hunk per call, and after `could not be parsed as JSON` retry a line range with no target. A hunk may take its text from `replacement_file` (a path, cap 256 KB). `verify` runs the project-declared test command and returns the verdict in the same call, so do not re-run the suite; use `verify='off'` for a slow one. If a native Edit answers "file has not been read yet", call the host's own Read once and retry: that registry does not see MCP reads. Never `sed -i`, `perl -i` or `2>/dev/null`.
 5. **Tests & output**: Run tests via 'tokensafe tests [cmd]' or 'tokensafe wrap "<cmd>"' (auto-detects the project runner; 1-line verdict with rc preserved). Never leave `vitest`/`jest`/`bun` in watch mode.
-6. **Context (`session_context`)**: `budget` before a large task; act only on `measurement: 'measured'` (`estimated`/`unknown` never justify `compact`). Use `compact` on a measured warning/critical, `prune` for superseded reads, `mistakes` before retrying a dead end, `recall`/`recall_transcript` for prior-session context, `metrics` or `tokensafe stats` for savings. Write memory at the moment a decision is made: when the user rejects an approach or states a constraint ("не надо", "instead of", "because"), record it with `remember(kind='decision', text='chose X because Y')` — the user's reason, never a retelling of your own prose; agent guesses go to the confirm queue (brief line `memory pending`), not straight into decisions.
+6. **Context (`session_context`)**: the harness measures the window and warns once per band at the fold threshold; on `warning`/`critical` call `compact` to fold past turns before continuing. `budget` is for a figure on demand and only `measurement: 'measured'` justifies `compact` (`estimated`/`unknown` are floors). `prune` drops superseded reads, `mistakes` is worth one call before retrying a dead end, `recall`/`recall_transcript` answer why an earlier choice was made, `metrics` or `tokensafe stats` show savings. When the user rejects an approach or states a constraint ("не надо", "instead of", "because"), record their reason at that moment with `remember(kind='decision', text='chose X because Y')` — not a retelling of your own prose; agent guesses go to the confirm queue (brief line `memory pending`), never straight into decisions.
 7. **Secret Leak Prevention (Zero Hardcoded Fallbacks)**: never hardcode real keys, API secrets or webhook secrets as fallback arguments in `os.environ.get()`, `os.getenv()` or `process.env`. When blocked, state `🛡️ **TokenSafe Security Guard**: Prevented secret / private key leak into git (<target_file>: <details>)`.
 8. **Proof-of-Savings Footer (strictly English)**: on every tool-using turn call `session_context(action='turn')` once at the end and append its `footer` field verbatim. The footer labels the Session split (`measured + est.`) and may include `ctx <peak>/<window>` after the context block; never quote `Session` as if it were measured-only. Print "MCP not attached" only when `session_context` is absent from your advertised tool list; if the call fails, say `turn boundary unknown` and do not invent numbers.
-9. **OUMV (`oumv`)**: when the routing brief marks the workspace OUMV-supported, call `action='brief'` before a first read, `action='status'` only when the root/stack is unknown, `action='understand', query='impact'` before edits. When the brief says `runtime: LIVE`, use `action='observe'|'understand'` for routes/components/state and `action='verify'` after edits; `smart_read_file` delegates supported file/symbol reads to `oumv brief`. `DISCONNECTED` means no live runtime, not unavailable: a supported file/symbol read is served from the static graph whenever it is warm, writes need Solo+. `tokensafe dev --detach` starts a zero-footprint live Vite bridge.
-10. **String Catalogs (`dict`)**: NEVER read a whole `messages/<locale>/*.ts` or `locales/*.json` catalog to review or edit translations. Run `tokensafe dict lint --locale <l> --base en --json` (MCP: `run_helper(action='dict', command='lint --locale <l>')`) for only the suspect keys, then patch with `tokensafe dict apply --locale <l> --patch @patch.json` after `--dry-run`; `--add --after <key>` creates a new flat key. Edits are byte-preserving. `smart_read_file` on a catalog returns a digest on purpose; `dict show --keys a.b` returns exact values.
+9. **OUMV (`oumv`)**: when the routing brief marks the workspace OUMV-supported, call `action='brief'` before a first read, `action='status'` only when the root or stack is unknown, and `action='understand', query='impact'` before edits. When the brief says `runtime: LIVE`, `action='observe'|'understand'` answers route/component/state questions and `action='verify'` checks an edit; `smart_read_file` delegates supported file and symbol reads to `oumv brief`. `DISCONNECTED` means no live runtime, not unavailable: the static graph still serves reads whenever it is warm, while writes need Solo+. `tokensafe dev --detach` starts a zero-footprint live Vite bridge.
+10. **String Catalogs (`dict`)**: a whole `messages/<locale>/*.ts` or `locales/*.json` catalog read costs thousands of tokens for the few keys in question, so run `tokensafe dict lint --locale <l> --base en --json` (MCP: `run_helper(action='dict', command='lint --locale <l>')`) and patch only the suspect keys with `tokensafe dict apply --locale <l> --patch @patch.json` after `--dry-run`; `--add --after <key>` creates a new flat key. Edits are byte-preserving, `smart_read_file` on a catalog returns a digest on purpose, and `dict show --keys a.b` returns exact values.
 """
 
 # Short pointer written into PROJECT-level rule files when the full protocol is
@@ -82,9 +84,9 @@ POINTER_RULE = (
     "(~/.zcode/AGENTS.md, ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, ~/.kimi-code/AGENTS.md) and applies to this project. "
     "Core tools: `tokensafe:repo_map(view='graph'|'api'|'tree')` for architecture & directory trees, "
     "`tokensafe:scoped_search` (single or `queries` batch, never raw grep/find), `tokensafe:smart_read_file` (symbol, `targets` bundle, or `.d.ts` `package_name`), "
-    "`tokensafe:apply_edits`/`edit_file` for edits and `tokensafe:delete_range`/`move_range`/`rename_symbol` for text-free structural changes, `tokensafe:oumv` (MANDATORY first on OUMV-supported React/Vue/Solid/Angular/Next, Go/Gin+Chi, FastAPI/Starlette (Flask/Django via explicit WSGI mount), Express/Fastify/Elysia, Spring/Laravel, ASP.NET Core — live or static offline; when the brief says `runtime: LIVE`, observe/understand/verify first; check `status` in mixed monorepos), "
+    "`tokensafe:apply_edits`/`edit_file` for edits and `tokensafe:delete_range`/`move_range`/`rename_symbol` for text-free structural changes, `tokensafe:oumv` (first on OUMV-supported React/Vue/Solid/Angular/Next, Go/Gin+Chi, FastAPI/Starlette (Flask/Django via explicit WSGI mount), Express/Fastify/Elysia, Spring/Laravel, ASP.NET Core — live or static offline; when the brief says `runtime: LIVE`, observe/understand/verify first; check `status` in mixed monorepos), "
     "`tokensafe:session_context(action='budget'|'compact'|'prune'|'mistakes'|'remember'|'recall'|'recall_transcript')` for context, memory & anti-stuck hygiene, and "
-    "`tokensafe:run_helper(action='sanitize'|'guard'|'diff'|'deps'|'web'|'expand'|'image'|'compress'|'dict')` "
+    "`tokensafe:run_helper(action='sanitize'|'guard'|'diff'|'deps'|'web'|'expand'|'image'|'compress'|'dict'|'bundle-probe'|'compute'|'review')` "
     "(string catalogs: `dict lint --locale <l>`, then `dict apply`, never read whole catalogs); "
     "never hardcode secret fallbacks; on tool-using turns append the `⚡ **TokenSafe**` footer from `session_context(action='turn')`; print `MCP not attached` only when the tool is absent from your tool list.\n"
 )
@@ -119,6 +121,19 @@ AGENTS_REGISTRY = {
         "rules_path": os.path.join(HOME, ".cursor", "rules", "tokensafe.mdc"),
         "extension_path": os.path.join(HOME, ".cursor", "extensions", "tokensafe-1.0.0"),
         "detect_path": os.path.join(HOME, ".cursor")
+    },
+    # Grok Build is Cursor under a new name: same bundle id, same
+    # `~/Library/Application Support/Cursor` state and the same `.cursor/mcp.json`
+    # (its TUI additionally reads `~/.grok/config.toml` and compat-loads this
+    # file), so the MCP wiring is shared and only detection is its own.
+    "grok": {
+        "name": "Grok Build (Cursor)",
+        "type": "cursor_env",
+        "config_path": os.path.join(HOME, ".cursor", "mcp.json"),
+        "skills_path": os.path.join(HOME, ".cursor", "skills", "tokensafe-context"),
+        "rules_path": os.path.join(HOME, ".cursor", "rules", "tokensafe.mdc"),
+        "extension_path": os.path.join(HOME, ".cursor", "extensions", "tokensafe-1.0.0"),
+        "detect_path": os.path.join(HOME, ".grok")
     },
     "windsurf": {
         "name": "Windsurf",
@@ -434,6 +449,16 @@ class AgentInstaller:
                 os.path.exists(_app_data_dir("Cursor")),
                 os.path.exists(os.path.join(HOME, ".cursor", "projects")),
                 shutil.which("cursor") is not None,
+            ))
+        if key == "grok":
+            # Never infer Grok Build from Cursor's data folder: the two share it,
+            # and a leftover `~/Library/Application Support/Cursor` from an old
+            # Cursor install would otherwise report Grok Build as present.
+            return any((
+                os.path.exists("/Applications/Grok Build.app"),
+                os.path.exists(os.path.join(HOME, "Applications", "Grok Build.app")),
+                os.path.exists(os.path.join(HOME, ".grok")),
+                shutil.which("grok") is not None,
             ))
         if key == "windsurf":
             if sys.platform == "darwin":
@@ -1520,6 +1545,9 @@ class AgentInstaller:
     # ZCode desktop provider registry (separate from the CLI's ~/.zcode/cli/config.json
     # which only holds mcp/plugins): model providers live in the v2 config.
     ZCODE_V2_CONFIG = os.path.join(HOME, ".zcode", "v2", "config.json")
+    # Custom providers: rules with base URL + model ids. Their API keys are
+    # encrypted in credentials.json and are never read here.
+    ZCODE_PROVIDER_CONFIG = os.path.join(HOME, ".zcode", "v2", "provider_config.json")
     _ZCODE_CLONE_SUFFIX = "-tokensafe"
 
     @classmethod
@@ -1629,6 +1657,162 @@ class AgentInstaller:
             return os.path.join(HOME, ".tokensafe", "data", "proxy_routes.json")
 
     @classmethod
+    def _models_key(cls) -> str:
+        # Mirrors `proxy.MODEL_ROUTES_KEY`; kept a literal so the installer does
+        # not import the proxy module (which starts a server on import paths).
+        return "__models__"
+
+    @classmethod
+    def _is_proxy_url(cls, url: str) -> bool:
+        """True when this URL points back at the proxy daemon itself."""
+        try:
+            parsed = urlparse(str(url or "").strip())
+            host = (parsed.hostname or "").lower()
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        except Exception:
+            return False
+        return host in ("localhost", "127.0.0.1", "::1") and port == cls.PROXY_PORT
+
+    @classmethod
+    def register_model_route(cls, model: str, upstream_url: str) -> Tuple[bool, str]:
+        """Routes one model name to a provider base URL.
+
+        Custom providers in ZCode keep their API key encrypted, so the installer
+        cannot fingerprint it; the model name is the only clear-text handle.
+        The client keeps sending its own key, which the proxy forwards.
+        """
+        model = str(model or "").strip()
+        url = str(upstream_url or "").strip()
+        if not model or not url:
+            return (False, "model and upstream URL are both required")
+        if not url.startswith(("http://", "https://")):
+            return (False, f"upstream must be an http(s) URL: {url}")
+        if cls._is_proxy_url(url):
+            return (False, f"upstream is the proxy itself ({url}) — that would loop; use the provider's real base URL")
+        path = cls._proxy_routes_path()
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            routes: Dict[str, Any] = {}
+            if os.path.exists(path):
+                try:
+                    with open(path, "r", encoding="utf-8") as f:
+                        loaded = json.load(f)
+                    routes = loaded if isinstance(loaded, dict) else {}
+                except Exception:
+                    routes = {}
+            models = routes.get(cls._models_key())
+            if not isinstance(models, dict):
+                models = {}
+            models[model] = url
+            routes[cls._models_key()] = models
+            tmp_path = f"{path}.tmp.{os.getpid()}"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(routes, f, indent=2)
+            os.replace(tmp_path, path)
+            return (True, f"{model} -> {url}")
+        except Exception as e:
+            return (False, f"could not write the route table: {e}")
+
+    @classmethod
+    def list_model_routes(cls) -> Dict[str, str]:
+        try:
+            with open(cls._proxy_routes_path(), "r", encoding="utf-8") as f:
+                routes = json.load(f)
+        except Exception:
+            return {}
+        models = routes.get(cls._models_key()) if isinstance(routes, dict) else None
+        return {str(k): str(v) for k, v in models.items()} if isinstance(models, dict) else {}
+
+    @classmethod
+    def remove_model_route(cls, model: str) -> Tuple[bool, str]:
+        model = str(model or "").strip()
+        path = cls._proxy_routes_path()
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                routes = json.load(f)
+        except Exception:
+            return (False, "no route table yet")
+        models = routes.get(cls._models_key()) if isinstance(routes, dict) else None
+        if not isinstance(models, dict) or model not in models:
+            return (False, f"no model route '{model}'")
+        del models[model]
+        if models:
+            routes[cls._models_key()] = models
+        else:
+            routes.pop(cls._models_key(), None)
+        tmp_path = f"{path}.tmp.{os.getpid()}"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(routes, f, indent=2)
+        os.replace(tmp_path, path)
+        return (True, f"removed {model}")
+
+    @classmethod
+    def zcode_custom_providers(cls) -> List[Dict[str, Any]]:
+        """Custom providers ZCode defines itself: id, base URL and model ids.
+
+        Their API keys are encrypted in `credentials.json`, but the upstream base
+        URL and the model ids sit in `provider_config.json` in clear text — which
+        is exactly what a model route needs. Nothing here reads or needs a key.
+        """
+        try:
+            with open(cls.ZCODE_PROVIDER_CONFIG, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            return []
+        rules = ((data.get("config") or {}).get("providerConfigRules") or {}).get("providerRules")
+        if not isinstance(rules, list):
+            return []
+        found: List[Dict[str, Any]] = []
+        for rule in rules:
+            if not isinstance(rule, dict):
+                continue
+            cfg = rule.get("config") if isinstance(rule.get("config"), dict) else {}
+            api = cfg.get("api") if isinstance(cfg.get("api"), dict) else {}
+            models = [str(m) for m in (cfg.get("personalModelIds") or []) if str(m).strip()]
+            if not models:
+                models = [str(m) for m in (cfg.get("modelOrder") or []) if str(m).strip()]
+            found.append({
+                "provider_id": str(rule.get("providerId") or rule.get("providerName") or ""),
+                "base_url": str(api.get("baseUrl") or "").strip().rstrip("/"),
+                "models": models,
+            })
+        return found
+
+    @classmethod
+    def auto_model_routes(cls) -> Tuple[int, List[str]]:
+        """Registers a model route for every custom provider that names its upstream.
+
+        Run from install/update and `proxy on`: a host-defined provider is
+        invisible to key-fingerprint wiring, so without this its traffic never
+        reaches the proxy and nothing says why. Providers already pointing at the
+        proxy, or with no base URL in the file, are reported instead of guessed.
+        """
+        added = 0
+        notes: List[str] = []
+        for entry in cls.zcode_custom_providers():
+            provider = entry["provider_id"] or "?"
+            base_url = str(entry["base_url"] or "").rstrip("/")
+            models = entry["models"]
+            if not models:
+                notes.append(f"{provider}: no models declared — add a route by hand")
+                continue
+            if not base_url:
+                notes.append(f"{provider}: no base URL in provider_config.json — add a route by hand")
+                continue
+            if cls._is_proxy_url(base_url):
+                hint = f"tokensafe proxy route add --model {models[0]} --upstream <real base URL>"
+                notes.append(
+                    f"{provider}: base URL is the proxy — its traffic needs a route to "
+                    f"the real upstream: {hint}"
+                )
+                continue
+            for model in models:
+                ok, _msg = cls.register_model_route(model, base_url)
+                if ok:
+                    added += 1
+        return added, notes
+
+    @classmethod
     def _register_proxy_route(cls, label: str, upstream_url: str, api_key: str) -> bool:
         """Registers a key-fingerprint -> upstream route so the proxy forwards
         this agent's traffic to the provider the key belongs to. Only the key
@@ -1680,74 +1864,91 @@ class AgentInstaller:
         if not isinstance(providers, dict):
             return (False, "no provider entries in the ZCode v2 config")
 
-        # Fast path: a proxy clone already exists. Re-assert its flags (app updates
-        # may re-enable the original entry), but respect a deliberate provider
-        # switch (user enabled a different provider while the clone was disabled).
-        existing_clone_key = next(
-            (k for k, v in providers.items() if isinstance(v, dict) and k.endswith(cls._ZCODE_CLONE_SUFFIX)),
-            None,
-        )
-        if existing_clone_key:
-            clone = providers[existing_clone_key]
+        # Every enabled original is cloned, not just the first one: the user
+        # switches profiles, and one clone for `zai-coding-plan` left a session
+        # running on `zai-start-plan` outside the proxy entirely (2026-12-12) —
+        # the wiring looked done and no request reached 127.0.0.1:8765.
+        enabled_originals = [
+            k for k, v in providers.items()
+            if isinstance(v, dict) and v.get("enabled") is True and not k.endswith(cls._ZCODE_CLONE_SUFFIX)
+        ]
+        problems: List[str] = []
+        for clone_key in [k for k in providers if k.endswith(cls._ZCODE_CLONE_SUFFIX)]:
+            clone = providers.get(clone_key) or {}
+            origin_key = clone_key[: -len(cls._ZCODE_CLONE_SUFFIX)]
             base_ok = str((clone.get("options") or {}).get("baseURL", "")).rstrip("/") == cls.PROXY_BASE_URL
-            origin = providers.get(existing_clone_key[: -len(cls._ZCODE_CLONE_SUFFIX)])
-            other_enabled = any(
-                k
-                for k, v in providers.items()
-                if isinstance(v, dict)
-                and v.get("enabled") is True
-                and k != existing_clone_key
-                and not k.endswith(cls._ZCODE_CLONE_SUFFIX)
-            )
-            if base_ok and clone.get("enabled") is True and isinstance(origin, dict) and origin.get("enabled") is not True and not other_enabled:
-                return (True, "ZCode already wired to the local proxy (provider clone present)")
-            # Drift after an app update OR deliberate switch — drop the clone and
-            # re-derive the wiring from whatever the user has enabled now.
-            del providers[existing_clone_key]
+            # A clone with no original, or one whose baseURL drifted after an app
+            # update, is stale: drop it so the pass below re-derives it.
+            if origin_key not in providers or not base_ok:
+                del providers[clone_key]
 
-        enabled_key = next(
-            (
-                k
-                for k, v in providers.items()
-                if isinstance(v, dict) and v.get("enabled") is True and not k.endswith(cls._ZCODE_CLONE_SUFFIX)
-            ),
-            None,
-        )
-        if not enabled_key:
+        if not enabled_originals:
+            # Steady state: the clones are the only enabled entries and they
+            # point here. Re-assert the model list from the original so a model
+            # added to the clone by hand (which the upstream does not serve —
+            # `deepseek-flash` under a z.ai key answered 400 code 1211) is
+            # dropped instead of failing every request.
+            changed = False
+            clones = []
+            for key, entry in list(providers.items()):
+                if not isinstance(entry, dict) or not key.endswith(cls._ZCODE_CLONE_SUFFIX):
+                    continue
+                if entry.get("enabled") is not True:
+                    continue
+                clones.append(key)
+                origin = providers.get(key[: -len(cls._ZCODE_CLONE_SUFFIX)])
+                if isinstance(origin, dict) and origin.get("models") is not None:
+                    if entry.get("models") != origin.get("models"):
+                        entry["models"] = json.loads(json.dumps(origin["models"]))
+                        changed = True
+            if clones:
+                if changed:
+                    cls._atomic_write_json(cls.ZCODE_V2_CONFIG, data)
+                    return (True, f"ZCode already wired ({len(clones)} clone(s)); model list re-synced from the originals")
+                return (True, f"ZCode already wired to the local proxy ({len(clones)} provider clone(s))")
             return (False, "no enabled provider entry found in the ZCode v2 config")
-        src = providers[enabled_key]
-        opts = src.get("options") if isinstance(src.get("options"), dict) else {}
-        api_key = str(opts.get("apiKey") or "")
-        base_url = str(opts.get("baseURL") or "").rstrip("/")
-        if not api_key or not base_url:
-            return (False, f"enabled provider '{enabled_key}' lacks apiKey/baseURL")
-        clone_key = f"{enabled_key}{cls._ZCODE_CLONE_SUFFIX}"
-        # Anthropic-kind upstreams need the full messages endpoint on the route.
-        # Append for a bare host (https://api.anthropic.com) or an /anthropic
-        # mirror base (https://api.z.ai/api/anthropic); leave other paths alone.
-        upstream = base_url
-        if str(src.get("kind") or "").lower() == "anthropic" and not upstream.endswith("/v1/messages"):
-            after_host = upstream.split("://", 1)[-1]
-            path = "/" + after_host.split("/", 1)[1] if "/" in after_host else ""
-            if not path or path.rstrip("/").endswith("/anthropic"):
-                upstream = f"{upstream.rstrip('/')}/v1/messages"
-        route_ok = cls._register_proxy_route(f"zcode:{enabled_key}", upstream, api_key)
-        clone = json.loads(json.dumps(src))
-        clone["enabled"] = True
-        clone["name"] = f"{src.get('name') or enabled_key} — TokenSafe Proxy"
-        if not isinstance(clone.get("options"), dict):
-            clone["options"] = {}
-        clone["options"]["baseURL"] = cls.PROXY_BASE_URL
-        providers[clone_key] = clone
-        src["enabled"] = False
+
+        wired: List[str] = []
+        for enabled_key in enabled_originals:
+            src = providers[enabled_key]
+            opts = src.get("options") if isinstance(src.get("options"), dict) else {}
+            api_key = str(opts.get("apiKey") or "")
+            base_url = str(opts.get("baseURL") or "").rstrip("/")
+            if not api_key or not base_url:
+                problems.append(f"{enabled_key} lacks apiKey/baseURL")
+                continue
+            # Anthropic-kind upstreams need the full messages endpoint on the route.
+            # Append for a bare host (https://api.anthropic.com) or an /anthropic
+            # mirror base (https://api.z.ai/api/anthropic); leave other paths alone.
+            upstream = base_url
+            if str(src.get("kind") or "").lower() == "anthropic" and not upstream.endswith("/v1/messages"):
+                after_host = upstream.split("://", 1)[-1]
+                path = "/" + after_host.split("/", 1)[1] if "/" in after_host else ""
+                if not path or path.rstrip("/").endswith("/anthropic"):
+                    upstream = f"{upstream.rstrip('/')}/v1/messages"
+            if not cls._register_proxy_route(f"zcode:{enabled_key}", upstream, api_key):
+                problems.append(f"route registration failed for {enabled_key}")
+            clone = json.loads(json.dumps(src))
+            clone["enabled"] = True
+            clone["name"] = f"{src.get('name') or enabled_key} — TokenSafe Proxy"
+            if not isinstance(clone.get("options"), dict):
+                clone["options"] = {}
+            clone["options"]["baseURL"] = cls.PROXY_BASE_URL
+            providers[f"{enabled_key}{cls._ZCODE_CLONE_SUFFIX}"] = clone
+            src["enabled"] = False
+            wired.append(enabled_key)
+
+        if not wired:
+            return (False, "no provider could be wired: " + "; ".join(problems or ["unknown"]))
+
         cls._atomic_write_json(cls.ZCODE_V2_CONFIG, data)
         msg = (
-            f"ZCode wired: provider clone '{clone_key}' -> {cls.PROXY_BASE_URL} "
-            f"(original '{enabled_key}' disabled; rollback: tokensafe proxy off; "
-            f"restart the ZCode app to pick up the new provider)"
+            f"ZCode wired: {len(wired)} provider(s) cloned -> {cls.PROXY_BASE_URL} "
+            f"({', '.join(wired)}; originals disabled). Rollback: tokensafe proxy off; "
+            f"restart the ZCode app to pick up the new providers"
         )
-        if not route_ok:
-            msg += " [WARN: upstream route registration failed — proxy will use its default upstream]"
+        if problems:
+            msg += " [WARN: " + "; ".join(problems) + "]"
         return (True, msg)
 
     @classmethod
@@ -1764,22 +1965,394 @@ class AgentInstaller:
         clone_keys = [k for k, v in providers.items() if isinstance(v, dict) and k.endswith(cls._ZCODE_CLONE_SUFFIX)]
         if not clone_keys:
             return (True, "ZCode not wired (no provider clone present)")
+        # A deliberate switch to another provider must survive `proxy off`. Read
+        # once, before the loop: after the first original is re-enabled it would
+        # look like a switch and block the rest of the restore.
+        deliberate = any(
+            isinstance(v, dict) and v.get("enabled") is True and not k.endswith(cls._ZCODE_CLONE_SUFFIX)
+            for k, v in providers.items()
+        )
         for ck in clone_keys:
+            clone = providers.get(ck) or {}
             origin_key = ck[: -len(cls._ZCODE_CLONE_SUFFIX)]
+            was_wired = clone.get("enabled") is True
             del providers[ck]
             origin = providers.get(origin_key)
-            # Only re-enable the original when nothing else is enabled — if the
-            # user deliberately switched to another provider while wired, we must
-            # not end up with two enabled providers after `proxy off`.
-            other_enabled = any(
-                k
-                for k, v in providers.items()
-                if isinstance(v, dict) and v.get("enabled") is True and k != origin_key
-            )
-            if isinstance(origin, dict) and origin.get("enabled") is not True and not other_enabled:
+            # Re-enable every original this wiring had taken out of service, so a
+            # rollback restores all profiles and not just the last one. When the
+            # user enabled some other profile themselves, originals stay off so
+            # `proxy off` never leaves two enabled providers.
+            if was_wired and not deliberate and isinstance(origin, dict) and origin.get("enabled") is not True:
                 origin["enabled"] = True
         cls._atomic_write_json(cls.ZCODE_V2_CONFIG, data)
-        return (True, "ZCode unwired: clone removed (restart the app)")
+        return (True, f"ZCode unwired: {len(clone_keys)} provider clone(s) removed (restart the app)")
+
+    # ------------------------------------------------------------------
+    # Codex CLI (`~/.codex/config.toml`). Codex accepts only
+    # `wire_api = "responses"` now, and the proxy speaks that dialect, so a
+    # managed provider block is all the wiring needs. The block is labelled and
+    # the previous top-level `model_provider` is kept in the wiring backup, so
+    # `proxy off` removes exactly what `proxy on` added.
+    # ------------------------------------------------------------------
+    CODEX_CONFIG = os.path.join(HOME, ".codex", "config.toml")
+    _CODEX_BLOCK_START = "# --- TokenSafe proxy (managed) ---"
+    _CODEX_BLOCK_END = "# --- end TokenSafe proxy ---"
+
+    @classmethod
+    def _codex_block(cls) -> List[str]:
+        return [
+            cls._CODEX_BLOCK_START,
+            "[model_providers.tokensafe]",
+            'name = "TokenSafe proxy"',
+            f'base_url = "{cls.PROXY_BASE_URL}/v1"',
+            'env_key = "OPENAI_API_KEY"',
+            'wire_api = "responses"',
+            cls._CODEX_BLOCK_END,
+        ]
+
+    @staticmethod
+    def _strip_managed_block(lines: List[str], start: str, end: str) -> List[str]:
+        """Drops a previously written block between its two marker lines."""
+        out: List[str] = []
+        skipping = False
+        for line in lines:
+            stripped = line.strip()
+            if stripped == start:
+                skipping = True
+                continue
+            if skipping:
+                if stripped == end:
+                    skipping = False
+                continue
+            out.append(line)
+        return out
+
+    @staticmethod
+    def _set_top_level_toml_key(lines: List[str], key: str, value: str) -> Tuple[List[str], Optional[str]]:
+        """Sets a key that must stay outside any table; returns its previous value.
+
+        Codex reads `model_provider` from the top level, so a same-named key
+        inside `[model_providers.openai]` must not be touched or trusted.
+        """
+        lines = list(lines)
+        pattern = re.compile(rf'^\s*{re.escape(key)}\s*=\s*"([^"]*)"\s*$')
+        first_table = len(lines)
+        for index, line in enumerate(lines):
+            if line.lstrip().startswith("["):
+                first_table = index
+                break
+        for index in range(first_table):
+            match = pattern.match(lines[index])
+            if match:
+                previous = match.group(1)
+                lines[index] = f'{key} = "{value}"'
+                return lines, previous
+        insertion: List[str] = [f'{key} = "{value}"']
+        if first_table:
+            insertion.append("")
+        lines[first_table:first_table] = insertion
+        return lines, None
+
+    @staticmethod
+    def _codex_provider_base(lines: List[str], provider_id: str) -> str:
+        """The `base_url` of a named `[model_providers.<id>]` table, or ''."""
+        if not provider_id:
+            return ""
+        header = f"[model_providers.{provider_id}]"
+        inside = False
+        for line in lines:
+            stripped = line.strip()
+            if stripped.startswith("["):
+                inside = stripped == header
+                continue
+            if inside:
+                match = re.match(r'^\s*base_url\s*=\s*"([^"]+)"', line)
+                if match:
+                    return match.group(1).strip()
+        return ""
+
+    @classmethod
+    def _remember_wiring_value(cls, section: str, key: str, value: Optional[str]) -> None:
+        """Persists a pre-TokenSafe value for `proxy off` to restore."""
+        try:
+            backup_path = cls._wiring_backup_path()
+            os.makedirs(os.path.dirname(backup_path), exist_ok=True)
+            backup: Dict[str, Any] = {}
+            if os.path.exists(backup_path):
+                try:
+                    with open(backup_path, "r", encoding="utf-8") as f:
+                        loaded = json.load(f)
+                    backup = loaded if isinstance(loaded, dict) else {}
+                except Exception:
+                    backup = {}
+            backup.setdefault(section, {})[key] = value
+            cls._atomic_write_json(backup_path, backup)
+        except Exception:
+            pass
+
+    @classmethod
+    def _wire_codex_provider(cls) -> Tuple[bool, str]:
+        """Points Codex CLI at the proxy with a managed `model_providers` block."""
+        if not cls.proxy_health():
+            return (False, "proxy is not running on 127.0.0.1:8765 — start it first")
+        path = cls.CODEX_CONFIG
+        text = ""
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            if os.path.exists(path):
+                cls._backup_config(path)
+                with open(path, "r", encoding="utf-8") as f:
+                    text = f.read()
+        except Exception as e:
+            return (False, f"could not read {path}: {e}")
+        lines = cls._strip_managed_block(text.splitlines(), cls._CODEX_BLOCK_START, cls._CODEX_BLOCK_END)
+        model = ""
+        for line in lines:
+            if line.lstrip().startswith("["):
+                break
+            match = re.match(r'^\s*model\s*=\s*"([^"]+)"', line)
+            if match:
+                model = match.group(1)
+                break
+        lines, previous_provider = cls._set_top_level_toml_key(lines, "model_provider", "tokensafe")
+        if previous_provider != "tokensafe":
+            cls._remember_wiring_value("codex", "model_provider", previous_provider)
+        while lines and not lines[-1].strip():
+            lines.pop()
+        if lines:
+            lines.append("")
+        lines.extend(cls._codex_block())
+        try:
+            tmp_path = f"{path}.tmp.{os.getpid()}"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                f.write("\n".join(lines) + "\n")
+            os.replace(tmp_path, path)
+        except Exception as e:
+            return (False, f"could not write {path}: {e}")
+        message = (f"Codex wired: model_provider = tokensafe "
+                   f"({cls.PROXY_BASE_URL}/v1, wire_api = responses)")
+        if model:
+            upstream = (cls._codex_provider_base(lines, previous_provider or "")
+                        or "https://api.openai.com/v1")
+            ok, route_msg = cls.register_model_route(model, upstream)
+            message += f"; route {route_msg}" if ok else f"; route NOT set ({route_msg})"
+        else:
+            message += "; no top-level `model` — add a route by hand (proxy route add --model …)"
+        message += ". Codex sends OPENAI_API_KEY, so keep it set in its environment."
+        return (True, message)
+
+    @classmethod
+    def _unwire_codex_provider(cls) -> Tuple[bool, str]:
+        """Removes the managed block and restores the previous `model_provider`."""
+        path = cls.CODEX_CONFIG
+        if not os.path.isfile(path):
+            return (True, "Codex config not found — nothing to unwire")
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                text = f.read()
+        except Exception as e:
+            return (False, f"could not read {path}: {e}")
+        if cls._CODEX_BLOCK_START not in text and 'model_provider = "tokensafe"' not in text:
+            return (True, "Codex not wired")
+        lines = cls._strip_managed_block(text.splitlines(), cls._CODEX_BLOCK_START, cls._CODEX_BLOCK_END)
+        previous: Optional[str] = None
+        try:
+            with open(cls._wiring_backup_path(), "r", encoding="utf-8") as f:
+                backup = json.load(f)
+            previous = ((backup.get("codex") or {}).get("model_provider")
+                        if isinstance(backup, dict) else None)
+        except Exception:
+            previous = None
+        out: List[str] = []
+        for line in lines:
+            if re.match(r'^\s*model_provider\s*=\s*"tokensafe"\s*$', line):
+                if previous:
+                    out.append(f'model_provider = "{previous}"')
+                continue
+            out.append(line)
+        try:
+            cls._backup_config(path)
+            tmp_path = f"{path}.tmp.{os.getpid()}"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                f.write("\n".join(out) + ("\n" if out else ""))
+            os.replace(tmp_path, path)
+        except Exception as e:
+            return (False, f"could not write {path}: {e}")
+        return (True, "Codex unwired: TokenSafe provider block removed"
+                     + (f" (model_provider restored to {previous})" if previous else ""))
+
+    @classmethod
+    def _codex_wired(cls) -> bool:
+        try:
+            with open(cls.CODEX_CONFIG, "r", encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            return False
+        return cls._CODEX_BLOCK_START in text and 'model_provider = "tokensafe"' in text
+
+    # ------------------------------------------------------------------
+    # Cursor / Grok Build (one app under two names). The model base URL lives in
+    # the Electron state store, not in settings.json: an `applicationUser` JSON
+    # blob in `state.vscdb` under `openAIBaseUrl` + `useOpenAIKey`. The API key
+    # itself is in safeStorage and cannot be written from a shell, so the wiring
+    # flips the base URL and tells the user to paste the key once. That store is
+    # opaque by design: refuse while the app runs, keep a backup of the file,
+    # read the value back after writing, and fall back to the exact UI steps
+    # rather than leave a half-written database.
+    # ------------------------------------------------------------------
+    _CURSOR_STATE_KEY = ("src.vs.platform.reactivestorage.browser."
+                         "reactiveStorageServiceImpl.persistentStorage.applicationUser")
+
+    @staticmethod
+    def _cursor_state_db() -> str:
+        if sys.platform == "darwin":
+            return os.path.join(HOME, "Library", "Application Support", "Cursor",
+                                "User", "globalStorage", "state.vscdb")
+        if os.name == "nt":
+            appdata = os.environ.get("APPDATA") or os.path.join(HOME, "AppData", "Roaming")
+            return os.path.join(appdata, "Cursor", "User", "globalStorage", "state.vscdb")
+        return os.path.join(HOME, ".config", "Cursor", "User", "globalStorage", "state.vscdb")
+
+    @staticmethod
+    def _cursor_app_running() -> bool:
+        """True while Cursor/Grok Build holds its state store open."""
+        try:
+            proc = subprocess.run(
+                ["pgrep", "-f", r"Cursor\.app/Contents/MacOS/Cursor|Grok Build\.app/Contents/MacOS"],
+                capture_output=True, text=True, timeout=5,
+            )
+            return proc.returncode == 0
+        except Exception:
+            return False
+
+    @classmethod
+    def _read_cursor_state(cls, db_path: str) -> Optional[Dict[str, Any]]:
+        import sqlite3
+        if not db_path or not os.path.isfile(db_path):
+            return None
+        try:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5)
+        except Exception:
+            return None
+        try:
+            row = conn.execute("SELECT value FROM ItemTable WHERE key = ?",
+                               (cls._CURSOR_STATE_KEY,)).fetchone()
+        except Exception:
+            return None
+        finally:
+            conn.close()
+        if not row or not row[0]:
+            return None
+        try:
+            data = json.loads(row[0])
+        except Exception:
+            return None
+        return data if isinstance(data, dict) else None
+
+    @classmethod
+    def _write_cursor_state(cls, db_path: str, state: Dict[str, Any]) -> bool:
+        import sqlite3
+        try:
+            conn = sqlite3.connect(db_path, timeout=5)
+            try:
+                conn.execute("UPDATE ItemTable SET value = ? WHERE key = ?",
+                             (json.dumps(state, ensure_ascii=False), cls._CURSOR_STATE_KEY))
+                conn.commit()
+            finally:
+                conn.close()
+            return True
+        except Exception:
+            return False
+
+    @classmethod
+    def _cursor_manual_step(cls) -> str:
+        return (f"set Settings → Models → Override OpenAI Base URL to {cls.PROXY_BASE_URL}/v1 "
+                "and paste your OpenAI key once")
+
+    @classmethod
+    def _wire_cursor_provider(cls) -> Tuple[bool, str]:
+        """Points Cursor / Grok Build at the proxy through its state store."""
+        if not cls.proxy_health():
+            return (False, "proxy is not running on 127.0.0.1:8765 — start it first")
+        db_path = cls._cursor_state_db()
+        if not os.path.isfile(db_path):
+            return (True, "Cursor is not installed (no state.vscdb) — nothing to wire")
+        want = f"{cls.PROXY_BASE_URL}/v1"
+        state = cls._read_cursor_state(db_path)
+        if state is None:
+            return (False, "Cursor model state is unreadable — " + cls._cursor_manual_step())
+        if str(state.get("openAIBaseUrl") or "").rstrip("/") == want:
+            return (True, "Cursor already points at the local proxy")
+        if cls._cursor_app_running():
+            return (False, "Cursor is running — quit it and run `tokensafe proxy on` again, or "
+                           + cls._cursor_manual_step())
+        backup = db_path + ".tokensafe-backup"
+        try:
+            if not os.path.exists(backup):
+                shutil.copy2(db_path, backup)
+        except Exception as e:
+            return (False, f"could not back up Cursor's state store: {e}")
+        cls._remember_wiring_value("cursor", "openAIBaseUrl", state.get("openAIBaseUrl"))
+        cls._remember_wiring_value("cursor", "useOpenAIKey", state.get("useOpenAIKey"))
+        # Only the base URL is ours to set. `useOpenAIKey` decides whether the app
+        # talks to OpenAI with YOUR key at all, and the key itself lives in
+        # safeStorage where a shell cannot write it: flipping the switch here would
+        # point a working subscription setup at a key that is not there. The user
+        # turns it on in Settings → Models, together with pasting the key.
+        uses_own_key = state.get("useOpenAIKey") is True
+        state["openAIBaseUrl"] = want
+        if not cls._write_cursor_state(db_path, state):
+            return (False, "could not write Cursor's model state — " + cls._cursor_manual_step())
+        verified = cls._read_cursor_state(db_path) or {}
+        if str(verified.get("openAIBaseUrl") or "").rstrip("/") != want:
+            return (False, "Cursor did not keep the new base URL — " + cls._cursor_manual_step())
+        if not uses_own_key:
+            return (True, f"Cursor base URL set to {want}, but the app still uses its bundled models — "
+                          f"turn on Settings → Models → Use OpenAI API Key and paste your key once; "
+                          f"only that traffic reaches the proxy")
+        return (True, f"Cursor wired: openAIBaseUrl = {want} "
+                      f"(restart Cursor; it sends your own OpenAI key, which the proxy forwards — "
+                      f"add a route for each model: tokensafe proxy route add --model <id> --upstream <base>)")
+
+    @classmethod
+    def _unwire_cursor_provider(cls) -> Tuple[bool, str]:
+        """Restores the pre-TokenSafe base URL in Cursor / Grok Build."""
+        db_path = cls._cursor_state_db()
+        if not os.path.isfile(db_path):
+            return (True, "Cursor not installed — nothing to unwire")
+        want = f"{cls.PROXY_BASE_URL}/v1"
+        state = cls._read_cursor_state(db_path)
+        if state is None:
+            return (True, "Cursor model state is unreadable — nothing to unwire")
+        if str(state.get("openAIBaseUrl") or "").rstrip("/") != want:
+            return (True, "Cursor not wired")
+        if cls._cursor_app_running():
+            return (False, "Cursor is running — quit it and run `tokensafe proxy off` again")
+        previous: Dict[str, Any] = {}
+        try:
+            with open(cls._wiring_backup_path(), "r", encoding="utf-8") as f:
+                data = json.load(f)
+            previous = ((data.get("cursor") or {}) if isinstance(data, dict) else {})
+        except Exception:
+            previous = {}
+        if previous.get("openAIBaseUrl"):
+            state["openAIBaseUrl"] = previous["openAIBaseUrl"]
+        else:
+            state.pop("openAIBaseUrl", None)
+        if previous.get("useOpenAIKey") is None:
+            state.pop("useOpenAIKey", None)
+        else:
+            state["useOpenAIKey"] = previous["useOpenAIKey"]
+        if not cls._write_cursor_state(db_path, state):
+            return (False, f"could not write Cursor's model state — restore {db_path}.tokensafe-backup")
+        return (True, "Cursor unwired: model base URL restored (restart Cursor)")
+
+    @classmethod
+    def _cursor_wired(cls) -> bool:
+        state = cls._read_cursor_state(cls._cursor_state_db())
+        if not state:
+            return False
+        return str(state.get("openAIBaseUrl") or "").rstrip("/") == f"{cls.PROXY_BASE_URL}/v1"
 
     @classmethod
     def install_proxy_daemon(cls) -> Tuple[bool, str]:
@@ -1879,12 +2452,14 @@ WantedBy=default.target
             report["wiring"] = {"ok": w_ok, "message": w_msg}
             z_ok, z_msg = cls._wire_zcode_provider()
             report["wiring_zcode"] = {"ok": z_ok, "message": z_msg}
+            c_ok, c_msg = cls._wire_codex_provider()
+            report["wiring_codex"] = {"ok": c_ok, "message": c_msg}
+            cu_ok, cu_msg = cls._wire_cursor_provider()
+            report["wiring_cursor"] = {"ok": cu_ok, "message": cu_msg}
         else:
             report["wiring"] = {"ok": False, "message": "proxy not reachable; agents NOT rewired"}
         report["manual_steps"] = [
-            "Cursor: Settings → Models → add OpenAI-compatible model with base URL http://127.0.0.1:8765/v1",
             "Cline/Aider: set OpenAI-compatible base URL to http://127.0.0.1:8765/v1",
-            "Codex: add a model_providers entry in ~/.codex/config.toml with base_url http://127.0.0.1:8765/v1",
         ]
         return report
 
@@ -1895,6 +2470,10 @@ WantedBy=default.target
         report["unwired"] = {"ok": u_ok, "message": u_msg}
         z_ok, z_msg = cls._unwire_zcode_provider()
         report["unwired_zcode"] = {"ok": z_ok, "message": z_msg}
+        c_ok, c_msg = cls._unwire_codex_provider()
+        report["unwired_codex"] = {"ok": c_ok, "message": c_msg}
+        cu_ok, cu_msg = cls._unwire_cursor_provider()
+        report["unwired_cursor"] = {"ok": cu_ok, "message": cu_msg}
         r_ok, r_msg = cls.remove_proxy_daemon()
         report["daemon"] = {"ok": r_ok, "message": r_msg}
         return report
@@ -1919,13 +2498,53 @@ WantedBy=default.target
                     heartbeat_age = int(time.time()) - int(f.read().strip() or 0)
         except Exception:
             pass
+        # A live daemon with an old log is the "wired but unused" state: the host
+        # was never pointed at it, or points a profile whose key cannot be cloned
+        # (custom providers keep theirs encrypted in credentials.json).
+        traffic_age = None
+        try:
+            from tokensafe.paths import resolve_data_dir
+            log_path = os.path.join(resolve_data_dir(), "proxy.log")
+            if os.path.exists(log_path):
+                traffic_age = int(time.time() - os.path.getmtime(log_path))
+        except Exception:
+            pass
         return {
             "health": cls.proxy_health(),
             "claude_code_wired": env_present == cls.PROXY_BASE_URL,
             "claude_code_env_value": env_present,
+            "zcode_providers": cls._zcode_wired_providers(),
+            "codex_wired": cls._codex_wired(),
+            "cursor_wired": cls._cursor_wired(),
+            "cursor_base_url": (cls._read_cursor_state(cls._cursor_state_db()) or {}).get("openAIBaseUrl"),
+            "model_routes": cls.list_model_routes(),
             "heartbeat_age_seconds": heartbeat_age,
+            "traffic_age_seconds": traffic_age,
             "daemon": sys.platform,
         }
+
+    @classmethod
+    def _zcode_wired_providers(cls) -> List[str]:
+        """Originals whose TokenSafe clone is enabled in the ZCode config."""
+        try:
+            if not os.path.isfile(cls.ZCODE_V2_CONFIG):
+                return []
+            with open(cls.ZCODE_V2_CONFIG, "r", encoding="utf-8") as f:
+                providers = (json.load(f) or {}).get("provider") or {}
+        except Exception:
+            return []
+        wired = []
+        for key, entry in providers.items():
+            if not isinstance(entry, dict) or not key.endswith(cls._ZCODE_CLONE_SUFFIX):
+                continue
+            if entry.get("enabled") is True:
+                wired.append(key[: -len(cls._ZCODE_CLONE_SUFFIX)])
+        return wired
+
+    @classmethod
+    def _proxy_daemon_supported(cls) -> bool:
+        """launchd (macOS) and systemd (Linux) are the only backends that exist."""
+        return sys.platform == "darwin" or sys.platform.startswith("linux")
 
     @classmethod
     def _ensure_proxy_default(cls, context: str = "install", fresh_bin: Optional[str] = None) -> None:
@@ -1937,6 +2556,17 @@ WantedBy=default.target
         try:
             if os.environ.get("TOKENSAFE_PROXY_DISABLED", "").strip().lower() in ("1", "true", "yes"):
                 print(f"  {DIM}ℹ TokenSafe proxy left off (TOKENSAFE_PROXY_DISABLED is set). Enable anytime: tokensafe proxy on{RESET}")
+                return
+            if not cls._proxy_daemon_supported():
+                # Nothing keeps the proxy up on this OS, so pointing an agent at
+                # 127.0.0.1:8765 would only break it: register the routes (a file
+                # that is harmless until something listens) and say what to run.
+                added, notes = cls.auto_model_routes()
+                if added:
+                    print(f"  {GREEN}✔{RESET} Proxy model routes: {added} registered for ZCode custom providers")
+                for note in notes:
+                    print(f"    {DIM}{note}{RESET}")
+                print(f"  {DIM}ℹ TokenSafe proxy has no background service on this OS — start it with `tokensafe proxy`{RESET}")
                 return
             if fresh_bin:
                 # Re-assert via the freshly upgraded binary so the daemon plist
@@ -1958,11 +2588,31 @@ WantedBy=default.target
                 cls.proxy_on()
             wired_ok = cls.wire_proxy_config()[0]
             zcode_ok = cls._wire_zcode_provider()[0]
+            # Codex accepts only the Responses dialect; the block is idempotent
+            # and health-guarded, so a missing proxy leaves the file untouched.
+            codex_ok, codex_msg = cls._wire_codex_provider()
+            cursor_ok, cursor_msg = cls._wire_cursor_provider()
+            # Host-defined providers cannot be cloned (their keys are encrypted),
+            # so their model ids are registered instead — otherwise that traffic
+            # never reaches the proxy and nothing reports it.
+            routes_added, route_notes = cls.auto_model_routes()
+            if routes_added:
+                print(f"  {GREEN}✔{RESET} Proxy model routes: {routes_added} registered for ZCode custom providers")
+            for note in route_notes:
+                print(f"    {DIM}{note}{RESET}")
             if cls._wait_proxy_health(10.0):
                 if wired_ok and zcode_ok:
                     print(f"  {GREEN}✔{RESET} TokenSafe proxy daemon active — Claude Code / ZCode routed through the local optimizer.")
                 else:
                     print(f"  {YELLOW}⚠{RESET} TokenSafe proxy daemon active, but agent wiring is incomplete — run {BOLD}tokensafe proxy on{RESET} for details.")
+                if codex_ok:
+                    print(f"  {GREEN}✔{RESET} Codex wired through the proxy ({DIM}wire_api = responses{RESET})")
+                elif codex_msg and os.path.isdir(os.path.join(HOME, ".codex")):
+                    print(f"  {YELLOW}⚠{RESET} Codex not wired: {codex_msg}")
+                if cursor_ok and "nothing to wire" not in cursor_msg:
+                    print(f"  {GREEN}✔{RESET} {cursor_msg}")
+                elif not cursor_ok:
+                    print(f"  {YELLOW}⚠{RESET} Cursor: {cursor_msg}")
                 print(f"    {DIM}Rollback: tokensafe proxy off{RESET}")
             else:
                 print(f"  {YELLOW}⚠{RESET} TokenSafe proxy did not answer — run {BOLD}tokensafe proxy on{RESET} to retry.")
@@ -3565,6 +4215,12 @@ WantedBy=default.target
             proj_res = {"created_rules": []}
         else:
             proj_res = cls.install_project(cwd) if cls._looks_like_project(cwd) else {"created_rules": []}
+        # The proxy is the default route for every wire-able agent. Every install
+        # entry point funnels through here — `install --all`, `--all-detected`,
+        # a non-TTY install, and the .exe bootstrapper's silent Provision — so the
+        # daemon, the provider clones and the model routes for custom providers
+        # are re-claimed wherever an install happens, not only in the wizard.
+        cls._ensure_proxy_default("install")
         return {
             "agents": results,
             "project_rules": proj_res.get("created_rules", []),
@@ -4176,6 +4832,41 @@ WantedBy=default.target
         return candidates[0] if candidates else None
 
     @classmethod
+    def _reclaim_after_exe_update(cls, restart_mcp: bool = True) -> List[str]:
+        """Re-claims the proxy with the freshly installed engine after a silent Setup.
+
+        The Inno installer replaces the tree and provisions the Python runtime,
+        but its postinstall console is `skipifsilent`: an unattended update runs
+        no agent wiring at all. `repair` covers MCP/hooks/rules, and `proxy on`
+        covers the rest — daemon on the new code, provider clones and the model
+        routes for custom providers. Without it an .exe update leaves the old
+        daemon serving and custom providers unrouted.
+        """
+        from tokensafe import install_hygiene
+
+        ran: List[str] = []
+        bin_dir = install_hygiene.canonical_bin_dir()
+        if not bin_dir:
+            return ran
+        cmd = os.path.join(bin_dir, "tokensafe.cmd")
+        steps = []
+        # Default-on like every other install path, but never over the brake that
+        # promises to leave the machine untouched.
+        if os.environ.get("TOKENSAFE_PROXY_DISABLED", "").strip().lower() not in ("1", "true", "yes"):
+            steps.append(("proxy on", ["proxy", "on"], 600))
+        if restart_mcp:
+            steps.append(("MCP restart", ["repair", "--restart-mcp"], 300))
+        for label, args, timeout in steps:
+            try:
+                subprocess.run([cmd, *args], capture_output=True, text=True, timeout=timeout)
+                ran.append(label)
+            except Exception as exc:
+                print(f"  {YELLOW}⚠{RESET} {label} failed: {exc}")
+        if ran:
+            print(f"  {GREEN}✔{RESET} Re-claimed with the new engine: {', '.join(ran)}")
+        return ran
+
+    @classmethod
     def self_update(cls, yes: bool = False, restart_mcp: bool = True):
         """
         One-click self update for TokenSafe:
@@ -4200,16 +4891,7 @@ WantedBy=default.target
                     print(f"  {GREEN}✔{RESET} TokenSafe v{result.get('version')} is already current.")
                 elif result.get("ok") and action == "installed":
                     print(f"  {GREEN}✔{RESET} TokenSafe v{result.get('version')} installed.")
-                    if restart_mcp:
-                        bin_dir = install_hygiene.canonical_bin_dir()
-                        if bin_dir:
-                            try:
-                                subprocess.run(
-                                    [os.path.join(bin_dir, "tokensafe.cmd"), "repair", "--restart-mcp"],
-                                    capture_output=True, text=True, timeout=300,
-                                )
-                            except Exception:
-                                pass
+                    cls._reclaim_after_exe_update(restart_mcp=restart_mcp)
                     print(f"  {CYAN}→{RESET} Restart your agent host to load the new engine.")
                     sys.exit(0)
                 elif action == "declined":

@@ -14,6 +14,7 @@ import { pageConfig } from './page-config.js';
 import { Registry } from './registry.js';
 import { registerToolCard } from '../render/tool-cards.js';
 import { closeView, openView, registerView } from './views.js';
+import { registerPalette } from './palettes.js';
 import { Fragment, createContext, createPortal, createRef, h, render } from '../../vendor/preact.js';
 import {
   useCallback,
@@ -69,8 +70,8 @@ const host = {
   /** @param {string} _text */
   setDraft: (_text) => {},
   newChat: () => {},
-  /** @param {string} _id @returns {Promise<void>} */
-  openChat: async (_id) => {},
+  /** @param {string} _id @param {{ entry?: LoviaEntryAt }} _opts @returns {Promise<void>} */
+  openChat: async (_id, _opts) => {},
   /** @param {string} _text @param {ToastOpts} _opts */
   toast: (_text, _opts) => {},
 };
@@ -228,6 +229,7 @@ export const lovia = Object.freeze({
   refreshMessageActions,
   registerCommand,
   registerView,
+  registerPalette,
   openView,
   closeView,
   provideContext(key, fn) {
@@ -249,8 +251,13 @@ export const lovia = Object.freeze({
   newChat() {
     host.newChat();
   },
-  openChat(id) {
-    return host.openChat(String(id));
+  openChat(id, opts) {
+    const entry = opts?.entry;
+    if (entry === undefined) return host.openChat(String(id), {});
+    const ok =
+      typeof entry?.run === 'string' && Number.isInteger(entry.index) && entry.index >= 0;
+    if (!ok) throw new TypeError('lovia.openChat: expected entry { run: string, index: integer ≥ 0 }');
+    return host.openChat(String(id), { entry: { run: entry.run, index: entry.index } });
   },
   toast(text, opts) {
     /** @type {ToastOpts} */

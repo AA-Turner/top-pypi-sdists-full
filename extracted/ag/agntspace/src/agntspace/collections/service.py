@@ -40,6 +40,7 @@ import logging
 import os
 import re
 import shutil
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -54,6 +55,7 @@ from agntspace.collections.schemas import (
     normalize_property_def,
     validate_item_values,
 )
+from agntspace.vault.path_limits import file_state, name_room, new_file_error, trim_slug
 from agntspace.vault.paths import VaultPaths
 from agntspace.vault.writer import VaultWriter
 
@@ -69,6 +71,15 @@ _TRUST_REASON = "collections_edit"
 _CANONICAL_SLUG_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 _ITEM_LIST_HARD_CAP = 500  # arch:deterministic — runaway guard on a single page fetch
+
+# An item's slug is its file name. 120 characters keep the file inside every
+# path limit for a vault in an ordinary folder, and are the same on every
+# computer, so one title gives one slug wherever the import runs. Where the
+# folder's own path leaves less room, the slug is cut further, down to a
+# floor below which a name would stop saying what the item is.
+_ITEM_SLUG_MAX = 120  # arch:deterministic — file-name budget, a filesystem limit
+_ITEM_SLUG_MIN = 16  # arch:deterministic — shortest slug that still names the item
+_ITEM_SLUG_SUFFIX_ROOM = 6  # arch:deterministic — room for the "-N" added when a title repeats
 
 
 def _now_iso() -> str:
@@ -649,9 +660,19 @@ class CollectionsService:
     # ── item CRUD ──────────────────────────────────────────────────
 
     def _derive_item_slug(self, collection_slug: str, title: str) -> str:
-        """Item slug from title; numeric suffix on collision (titles repeat)."""
-        base = derive_slug(title) or "item"
+        """Item slug from title; numeric suffix on collision (titles repeat).
+
+        The slug is the file name, so it is cut to a length a file name can
+        have: ``_ITEM_SLUG_MAX`` everywhere, and less where this folder's own
+        path leaves less room. Uncut, a long title made a file no computer
+        could create (over 255 bytes), or one Windows could not open (a path
+        over 259 characters). Only a NEW item is affected: an existing item
+        keeps the slug it was created with, which is its identity.
+        """
         items_dir = self._collection_dir(collection_slug) / "items"
+        room = name_room(items_dir, ".md") - _ITEM_SLUG_SUFFIX_ROOM
+        limit = max(_ITEM_SLUG_MIN, min(_ITEM_SLUG_MAX, room))
+        base = trim_slug(derive_slug(title) or "item", limit)
         candidate = base
         n = 2
         while (items_dir / f"{candidate}.md").exists():
@@ -697,6 +718,129 @@ class CollectionsService:
         # create_item and update_item flow through.
         self._index_upsert_failsoft(collection_slug, item)
 
+    def _prepare_new_item(
+        self,
+        collection_slug: str,
+        schema: dict[str, Any],
+        *,
+        title: str,
+        values: dict[str, Any] | None,
+        body: str,
+    ) -> dict[str, Any]:
+        """The item ``create_item`` is about to write, checked, not written.
+
+        Every check a create makes before it writes lives here, so the
+        write and ``item_write_preview`` cannot decide differently.
+        """
+        clean_title = str(title or "").strip()
+        if not clean_title:
+            raise ValueError("item title must be non-empty")
+        coerced = validate_item_values(schema["properties"], values)
+        self._validate_relation_values(schema, coerced)
+        now = _now_iso()
+        return {
+            "slug": self._derive_item_slug(collection_slug, clean_title),
+            "title": clean_title,
+            "created_at": now,
+            "updated_at": now,
+            "values": coerced,
+            "body": str(body or ""),
+        }
+
+    def _apply_item_changes(
+        self,
+        schema: dict[str, Any],
+        item: dict[str, Any],
+        *,
+        title: str | None,
+        values: dict[str, Any] | None,
+        body: str | None,
+    ) -> bool:
+        """Put a new title / values / body onto ``item`` in memory and say
+        whether anything moved. Nothing is written here.
+
+        A value equal to the stored one is not a change. Shared by
+        ``update_item_reporting`` and ``item_write_preview``.
+        """
+        changed = False
+        if title is not None:
+            clean = str(title).strip()
+            if not clean:
+                raise ValueError("item title must be non-empty")
+            if clean != item["title"]:
+                item["title"] = clean
+                changed = True
+        if values is not None:
+            coerced = validate_item_values(schema["properties"], values)
+            self._validate_relation_values(schema, coerced)
+            missing = object()
+            moved = {
+                k: v for k, v in coerced.items()
+                if item["values"].get(k, missing) != v
+            }
+            if moved:
+                item["values"].update(moved)
+                changed = True
+        if body is not None and body != item["body"]:
+            item["body"] = body
+            changed = True
+        return changed
+
+    def item_write_preview(
+        self,
+        collection_slug: str,
+        *,
+        properties: list[dict[str, Any]] | None = None,
+    ) -> Callable[..., str]:
+        """A function that says what writing one item would do. It writes nothing.
+
+        ``judge(item_slug, title=..., values=..., body=...)`` answers
+        ``"create"`` (``item_slug`` is ``None``), ``"update"`` or
+        ``"unchanged"`` through the same checks ``create_item`` and
+        ``update_item_reporting`` make, and raises what they would raise:
+        an item that is not there, a file this computer cannot open, a
+        value the schema refuses.
+
+        ``properties`` is the schema to judge against when the caller is
+        about to change it, or the collection does not exist yet: an
+        import previews against the schema its run would write. ``None``
+        reads the collection's own. The schema is read once, here, so a
+        schema that cannot be used fails this call and not every row.
+        """
+        collection_slug = _validate_slug(collection_slug, kind="collection")
+        if properties is None:
+            schema = self._read_schema(collection_slug)
+        else:
+            schema = {
+                "slug": collection_slug,
+                "name": collection_slug,
+                "properties": normalize_properties(properties),
+            }
+        items_dir = self._collection_dir(collection_slug) / "items"
+
+        def judge(
+            item_slug: str | None,
+            *,
+            title: str | None = None,
+            values: dict[str, Any] | None = None,
+            body: str | None = None,
+        ) -> str:
+            if not item_slug:
+                item = self._prepare_new_item(
+                    collection_slug, schema, title=title or "", values=values,
+                    body=body or "")
+                blocked = new_file_error(items_dir / f"{item['slug']}.md")
+                if blocked is not None:
+                    raise blocked
+                return "create"
+            item = self._read_item(
+                collection_slug, _validate_slug(item_slug, kind="item"))
+            moved = self._apply_item_changes(
+                schema, item, title=title, values=values, body=body)
+            return "update" if moved else "unchanged"
+
+        return judge
+
     def create_item(
         self,
         collection_slug: str,
@@ -707,24 +851,12 @@ class CollectionsService:
     ) -> dict[str, Any]:
         collection_slug = _validate_slug(collection_slug, kind="collection")
         schema = self._read_schema(collection_slug)  # KeyError → 404 if missing
-        clean_title = str(title or "").strip()
-        if not clean_title:
-            raise ValueError("item title must be non-empty")
-        coerced = validate_item_values(schema["properties"], values)
-        self._validate_relation_values(schema, coerced)
-        now = _now_iso()
-        item = {
-            "slug": self._derive_item_slug(collection_slug, clean_title),
-            "title": clean_title,
-            "created_at": now,
-            "updated_at": now,
-            "values": coerced,
-            "body": str(body or ""),
-        }
+        item = self._prepare_new_item(
+            collection_slug, schema, title=title, values=values, body=body)
         self._write_item(collection_slug, item)
         self._emit(
             "collection_item_created",
-            f"Added '{clean_title}' to collection '{schema['name']}'",
+            f"Added '{item['title']}' to collection '{schema['name']}'",
             details={"collection": collection_slug, "item": item["slug"]},
         )
         # After the write, so computed keys never land in frontmatter.
@@ -806,6 +938,19 @@ class CollectionsService:
         self._enrich_computed(collection_slug, schema, [item])
         return item
 
+    def item_file_state(self, collection_slug: str, item_slug: str) -> dict[str, Any]:
+        """Whether an item's file can be read on this computer, and if not, why.
+
+        ``_read_item`` answers "unknown item" both for an item that was
+        removed and for one whose file is on the disk at a path this
+        computer cannot open. A caller that has to explain the failure asks
+        here: ``{"state": "ok" | "missing" | "path_too_long", ...}`` with the
+        measured length and the limit (``vault.path_limits.file_state``).
+        """
+        collection_slug = _validate_slug(collection_slug, kind="collection")
+        item_slug = _validate_slug(item_slug, kind="item")
+        return file_state(self._collection_dir(collection_slug) / "items" / f"{item_slug}.md")
+
     def update_item(
         self,
         collection_slug: str,
@@ -818,27 +963,32 @@ class CollectionsService:
         """Partial update. ``values`` merges per-key (only provided keys are
         validated + overwritten); ``title`` / ``body`` replace when provided.
         """
+        return self.update_item_reporting(
+            collection_slug, item_slug, title=title, values=values, body=body)[0]
+
+    def update_item_reporting(
+        self,
+        collection_slug: str,
+        item_slug: str,
+        *,
+        title: str | None = None,
+        values: dict[str, Any] | None = None,
+        body: str | None = None,
+    ) -> tuple[dict[str, Any], bool]:
+        """``update_item``, plus whether anything was actually written.
+
+        A value equal to the one already stored is not a change: the file
+        is left alone, ``updated_at`` does not move and no event is
+        emitted. A re-synced import calls this for every row, and most rows
+        have not moved — rewriting them all re-indexed thousands of
+        unchanged files and reported each as an update.
+        """
         collection_slug = _validate_slug(collection_slug, kind="collection")
         item_slug = _validate_slug(item_slug, kind="item")
         schema = self._read_schema(collection_slug)
         item = self._read_item(collection_slug, item_slug)
-        changed = False
-        if title is not None:
-            clean = str(title).strip()
-            if not clean:
-                raise ValueError("item title must be non-empty")
-            if clean != item["title"]:
-                item["title"] = clean
-                changed = True
-        if values is not None:
-            coerced = validate_item_values(schema["properties"], values)
-            self._validate_relation_values(schema, coerced)
-            if coerced:
-                item["values"].update(coerced)
-                changed = True
-        if body is not None and body != item["body"]:
-            item["body"] = body
-            changed = True
+        changed = self._apply_item_changes(
+            schema, item, title=title, values=values, body=body)
         if changed:
             item["updated_at"] = _now_iso()
             self._write_item(collection_slug, item)
@@ -849,7 +999,7 @@ class CollectionsService:
             )
         # After the write, so computed keys never land in frontmatter.
         self._enrich_computed(collection_slug, schema, [item])
-        return item
+        return item, changed
 
     def delete_item(self, collection_slug: str, item_slug: str) -> dict[str, Any]:
         """Idempotent item deletion (phantom-cleanup shape)."""

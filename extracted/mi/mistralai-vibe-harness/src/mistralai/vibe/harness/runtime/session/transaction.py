@@ -967,7 +967,7 @@ class SessionTransaction:
                 "capabilities": without_unknown_fields(
                     materialization.core_capabilities.model_copy(deep=True)
                 ),
-                "plugins": [*written.plugins, *materialization.core_plugins],
+                "plugins": materialization.core_plugins,
                 "skill_catalog_fingerprint": materialization.skill_catalog_fingerprint,
             }
         )

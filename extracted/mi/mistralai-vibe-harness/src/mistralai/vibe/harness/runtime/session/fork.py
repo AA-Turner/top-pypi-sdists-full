@@ -15,7 +15,8 @@ error reporting.
 Core labels each Turn group of its conversation with the Turn's ID, and the export carries the
 label on each message, so the cut needs no position: it keeps every message up to the last one
 labelled with the Turn, and drops what follows, such as a running Turn, the results Core writes
-to close its calls, and context waiting for the next Turn. A Turn no label carries is explained
+to close its calls, and context waiting for the next Turn, except instructions notes, which
+follow the cut (`_with_later_notes`). A Turn no label carries is explained
 by the public history:
 
 - An ended Turn after the latest compaction committed no message, so the cut stops at the label
@@ -40,13 +41,14 @@ by the public history:
   refused with `not_in_model_context`, and a fork that names no Turn while a Turn runs after
   ended ones is busy.
 
-Before any Turn has ended, a fork that names no Turn copies nothing.
+Before any Turn has ended, a fork that names no Turn copies only the source's live
+instructions.
 """
 
 import itertools
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal, Protocol, Self, assert_never
 
 from pydantic import ConfigDict, Field, JsonValue, model_validator
@@ -129,14 +131,9 @@ def plan_fork(
     `conversation` is Core's export of every Turn, `history` and `turns` the source's public
     record, and `instruction_keys` the keyed instructions Core holds. Raises `ForkRefusedError`
     when the source cannot be forked there, and `ForkTurnActiveError` when it can be once its
-    running Turn ends. Without an ended Turn, a fork that names no Turn copies nothing.
+    running Turn ends. Without an ended Turn, a fork that names no Turn copies nothing but the
+    source's live instructions (`_with_later_notes`).
     """
-    if instruction_keys:
-        raise ForkRefusedError(
-            "keyed_instructions",
-            "A Session with keyed instructions cannot be forked: the copy would keep their notes "
-            "but not their keys, so updating or deleting them in the fork would not withdraw them",
-        )
     positions = {turn.id: position for position, turn in enumerate(turns)}
     running = {turn.id for turn in turns if turn.termination is None}
     if after_turn_id is not None:
@@ -152,7 +149,7 @@ def plan_fork(
     else:
         ended = [turn.id for turn in turns if turn.id not in running]
         if not ended:
-            return _empty_fork()
+            return _with_later_notes(_empty_fork(), conversation, turns, instruction_keys)
         target = ended[-1]
     labels = [message.turn_id for message in conversation.messages if message.turn_id is not None]
     if not labels:
@@ -181,10 +178,49 @@ def plan_fork(
             "The Session's conversation was compacted before its first Turn in a way its history "
             "cannot be matched with, so it can be forked only after a Turn that recorded history",
         )
-    return ForkCut(
-        conversation=_cut_conversation(conversation, cut_label),
-        history=_cut_history(history, kept_turns, turns, lead),
-        turns=tuple(_copied_turn(turn) for turn in kept_turns),
+    return _with_later_notes(
+        ForkCut(
+            conversation=_cut_conversation(conversation, cut_label),
+            history=_cut_history(history, kept_turns, turns, lead),
+            turns=tuple(_copied_turn(turn) for turn in kept_turns),
+        ),
+        conversation,
+        turns,
+        instruction_keys,
+    )
+
+
+def _with_later_notes(
+    cut: ForkCut,
+    conversation: core_protocol.ConversationSeed,
+    turns: Sequence[TurnState],
+    instruction_keys: Sequence[str],
+) -> ForkCut:
+    """`cut` with the instructions notes `conversation` holds after it, so the fork starts with
+    the source's live instructions under their keys, as the source's next Turn reads them. The
+    cut is a prefix of `conversation`; the notes after it lose their Turn labels and wait for
+    the fork's first Turn.
+
+    A change made while a Turn runs waits for that Turn's next model call and is not in the
+    export yet: when the keys the notes leave live are not `instruction_keys`, the fork waits
+    for the running Turn to end (`ForkTurnActiveError`).
+    """
+    later = [
+        message.model_copy(update={"turn_index": None, "turn_id": None})
+        for message in conversation.messages[len(cut.conversation.messages) :]
+        if message.instructions is not None
+    ]
+    running = next((turn.id for turn in turns if turn.termination is None), None)
+    if running is not None and _live_keys(conversation) != set(instruction_keys):
+        raise ForkTurnActiveError(
+            running,
+            "An instructions change waits for the running Turn: fork once that Turn ends",
+        )
+    if not later:
+        return cut
+    return replace(
+        cut,
+        conversation=core_protocol.ConversationSeed(messages=[*cut.conversation.messages, *later]),
     )
 
 
@@ -389,6 +425,15 @@ def _cut_conversation(
             index + 1 for index, message in enumerate(messages) if message.turn_id == cut_label
         )
     return core_protocol.ConversationSeed(messages=list(messages[:end]))
+
+
+def _live_keys(conversation: core_protocol.ConversationSeed) -> set[str]:
+    """The keys whose newest note in `conversation` sets text."""
+    newest: dict[str, bool] = {}
+    for message in conversation.messages:
+        if message.instructions is not None:
+            newest[message.instructions.key] = message.instructions.kind != "delete"
+    return {key for key, live in newest.items() if live}
 
 
 def _cut_history(
@@ -681,8 +726,9 @@ class ForkStart:
     """The new Session a fork starts: `session_id`, from `params`, seeded with `seed`.
 
     `params` runs the fork's configuration with the source's Session inputs; the fork keeps
-    neither the source's keyed instructions nor its parent. A host starts it from the source's
-    definition, as the application assembled it, under that configuration.
+    neither the source's start keyed instructions nor its parent: its live ones come in
+    `seed`. A host starts it from the source's definition, as the application assembled it,
+    under that configuration.
     `retries_unsaved` is set for a fork its key reserved before, whose earlier start may have
     stopped before it saved what a read of it needs.
     """

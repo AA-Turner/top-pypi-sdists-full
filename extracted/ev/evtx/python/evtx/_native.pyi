@@ -2,7 +2,9 @@
 # ruff: noqa: E501, F401, F403, F405
 
 import builtins
+import os
 import typing
+from typing import TypeAlias
 __all__ = [
     "ChunkHeader",
     "Event",
@@ -15,8 +17,11 @@ __all__ = [
     "Template",
     "TemplateItem",
     "WevtCache",
+    "rebuild",
+    "rebuild_to_memory",
 ]
 
+_Path: TypeAlias = str | bytes | os.PathLike[str] | os.PathLike[bytes]
 @typing.final
 class ChunkHeader:
     r"""
@@ -28,10 +33,10 @@ class ChunkHeader:
         The chunk's number in the file.
         """
     @property
-    def offset(self) -> builtins.int:
+    def offset(self) -> typing.Optional[builtins.int]:
         r"""
-        Where the chunk starts in the file. With `carve=True`, where it was found in the
-        source.
+        Byte offset in the file or carve source. `None` for a chunk assembled
+        from isolated records with no single source offset.
         """
     @property
     def first_event_record_number(self) -> builtins.int: ...
@@ -297,7 +302,7 @@ class Provider:
 @typing.final
 class PyEvtxParser:
     r"""
-    PyEvtxParser(path_or_file_like, number_of_threads=None, ansi_codec=None, validate_checksums=None, separate_json_attributes=None, indent=None, wevt_cache=None, skip_errors=False, recover_records=False, mta=None, carve=False, messages=None)
+    PyEvtxParser(path_or_file_like, number_of_threads=None, ansi_codec=None, validate_checksums=None, separate_json_attributes=None, indent=None, wevt_cache=None, skip_errors=False, recover_records=False, mta=None, carve=False, messages=None, *, scan=None)
     --
     
     Returns an instance of the parser.
@@ -345,14 +350,18 @@ class PyEvtxParser:
     
         `carve` (bool, optional): read `path_or_file_like` as raw data, such as a disk image,
             unallocated space, a memory dump or a log whose file header is gone, rather than as
-            a log. Every 64 KiB chunk found in it is parsed as a chunk of a log made of them, in
-            the order found, with exact copies left out. The scan reads all of the source, with
-            the GIL released, and Ctrl-C stops it. `carved_chunk_offsets` says where each chunk
-            was found. Finding no chunk is not an error: there are then no records. A part of a
-            path that can't be read, such as a bad sector, is passed over and counted in
-            `carved_unreadable_bytes`; a file-like object that raises ends the carving with its
+            a log. The scan finds chunks, including fragments and NTFS-compressed chunks,
+            isolated records and template manifests. It omits exact copies of chunks and
+            uses `wevt_cache` for missing templates of isolated records too. It reads the
+            source with the GIL released, and Ctrl-C stops it. `carved_chunk_offsets` lists
+            physical chunk offsets. `carve_report()` describes everything the scan found.
+            The scan counts unreadable parts of a path, such as bad sectors, in
+            `carved_unreadable_bytes`. If a file-like object raises, carving ends with its
             exception. With `mta`, a carved record can get another event's message, as the
             `.MTA` file finds a message by the record's position and ID. Off by default.
+        `scan` (str, keyword only) limits the search with `carve=True`. `None` scans for
+            everything. `"records"` skips manifests in the source. `"chunks"` skips isolated
+            records too, which also prevents most joins of uncompressed fragments.
     
         `messages` (MessageCatalog, str, bytes or `os.PathLike`, optional): event messages from
             provider binaries copied off a Windows system, as a `MessageCatalog` or the path of
@@ -374,10 +383,10 @@ class PyEvtxParser:
     @property
     def carved_chunk_offsets(self) -> typing.Optional[builtins.tuple[builtins.int, ...]]:
         r"""
-        With `carve=True`, where in the source each carved chunk was found, by chunk number:
-        the chunk that an error names as chunk n starts at `carved_chunk_offsets[n]` in the
-        source, which is also the `offset` that `chunks()` gives it. An empty tuple when no chunk
-        was found, and `None` without `carve`.
+        For physical chunk `n`, as numbered in errors, `carved_chunk_offsets[n]`
+        is its byte offset in the source. Chunks assembled from isolated records
+        have higher chunk numbers and no entry here. An empty tuple means
+        no physical chunks were found. Without `carve` this is `None`.
         """
     @property
     def carved_unreadable_bytes(self) -> typing.Optional[builtins.int]:
@@ -386,15 +395,27 @@ class PyEvtxParser:
         searched for chunks: `0` for a source that reads without errors. Each 4 KiB page with a
         byte that can't be read counts. `None` without `carve`.
         """
-    def __new__(cls, path_or_file_like: typing.Any, number_of_threads: typing.Optional[builtins.int] = None, ansi_codec: typing.Optional[builtins.str] = None, validate_checksums: typing.Optional[builtins.bool] = None, separate_json_attributes: typing.Optional[builtins.bool] = None, indent: typing.Optional[builtins.bool] = None, wevt_cache: typing.Optional[typing.Any] = None, skip_errors: builtins.bool = False, recover_records: builtins.bool = False, mta: typing.Optional[typing.Any] = None, carve: builtins.bool = False, messages: typing.Optional[typing.Any] = None) -> PyEvtxParser: ...
+    def __new__(cls, path_or_file_like: typing.Any, number_of_threads: typing.Optional[builtins.int] = None, ansi_codec: typing.Optional[builtins.str] = None, validate_checksums: typing.Optional[builtins.bool] = None, separate_json_attributes: typing.Optional[builtins.bool] = None, indent: typing.Optional[builtins.bool] = None, wevt_cache: typing.Optional[typing.Any] = None, skip_errors: builtins.bool = False, recover_records: builtins.bool = False, mta: typing.Optional[typing.Any] = None, carve: builtins.bool = False, messages: typing.Optional[typing.Any] = None, *, scan: typing.Optional[typing.Literal['chunks', 'records']] = None) -> PyEvtxParser: ...
+    def carve_report(self) -> typing.Optional[builtins.dict[builtins.str, typing.Any]]:
+        r"""
+        A fresh dict describing the scan, or `None` without `carve=True`.
+        `chunk_origins` lists each chunk's source offset, half-open byte ranges
+        (`extents`) and NTFS compression details. For a chunk assembled from isolated
+        records the offset is `None`. `lone_records` lists those records, their source
+        offsets, chunk numbers and template sources. `template_manifests` lists the
+        manifests found in the source. `unreadable_bytes` counts bytes skipped.
+        Read `lone_record_losses` after exhausting the iterator for final counts.
+        Calling this while the source is being read can raise `RuntimeError`.
+        """
     def chunks(self) -> builtins.list[ChunkHeader]:
         r"""
         chunks(self, /)
         --
         
-        Returns the header of each chunk, without parsing its records: its number and offset in
-        the file, its record numbers and IDs, its flags, and whether its header's and records'
-        CRC32s match. Use it before `records()` or `records_json()`, which use up the parser.
+        Returns headers without parsing records. Each gives the chunk number, source
+        offset, record numbers and IDs, flags and checksum results. The offset is `None`
+        for a chunk assembled from isolated records. Call this before `records()` or
+        `records_json()`, which use up the parser.
         
         The chunks come in the order the records iterators read them, from the one that holds
         the oldest records, so a log that has wrapped around starts in the middle of the file.
@@ -555,4 +576,26 @@ class WevtCache:
         instance, or of its only one. `template_instance_index` picks an instance by its place
         in the record instead, counted from 0 in the order the record holds them.
         """
+
+def rebuild(*, output: _Path, from_log: _Path | typing.Iterable[_Path] | None = None, from_raw: _Path | typing.Iterable[_Path] | None = None, overwrite: builtins.bool = False, recover_records: builtins.bool = False, validate_checksums: builtins.bool = False, number_of_threads: typing.Optional[builtins.int] = None, ansi_codec: typing.Optional[builtins.str] = None, wevt_cache: WevtCache | _Path | None = None) -> dict[str, typing.Any]:
+    r"""
+    Rebuild EVTX logs in `output` and return `rebuild-report.json` as a dict.
+    Give `from_log` EVTX paths, `from_raw` raw sources to scan, or both. Each
+    accepts a single path or an iterable. With `from_raw`, a `wevt_cache` can
+    supply templates for lone records. Check `report["incomplete"]` for losses.
+    Existing files raise FileExistsError unless `overwrite=True`. Input and
+    cache paths stay protected. A fatal I/O error raises OSError with the
+    report so far in its `report` attribute.
+    """
+
+def rebuild_to_memory(*, from_log: _Path | typing.BinaryIO | typing.Iterable[_Path | typing.BinaryIO] | None = None, from_raw: _Path | typing.BinaryIO | typing.Iterable[_Path | typing.BinaryIO] | None = None, recover_records: builtins.bool = False, validate_checksums: builtins.bool = False, number_of_threads: typing.Optional[builtins.int] = None, ansi_codec: typing.Optional[builtins.str] = None, wevt_cache: WevtCache | _Path | None = None) -> tuple[dict[str, typing.Any], dict[str, bytes]]:
+    r"""
+    Return `(report, files)`, where `files` maps each rebuilt EVTX file name to its bytes.
+    Accepts the same inputs and parsing options as `rebuild`, plus seekable binary
+    streams such as io.BytesIO in either input. Streams stay open and may be read
+    more than once. Their labels are `from_log[0]`, `from_raw[0]`, etc.
+    Check `report["incomplete"]` for skipped inputs and lost data. A fatal error
+    rereading a path raises OSError with `report` and `files` for completed logs.
+    Exceptions raised by a Python stream propagate to the caller.
+    """
 

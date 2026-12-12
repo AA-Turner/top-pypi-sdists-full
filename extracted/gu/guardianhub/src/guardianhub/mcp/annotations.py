@@ -43,11 +43,16 @@ def ashtadhyayi_tool(
     subsequent_root: Optional[str] = None,
     default_args: Optional[Dict[str, Any]] = None,
     check: Optional[list] = None,
+    result_model: Optional[Any] = None,
+    ui_node: Optional[str] = None,
 ):
     """Attach Pāṇinian grammar metadata to an MCP tool (apply BELOW @mcp_server.tool).
 
     check: step-check rules (guardianhub.agents.checks) the tool's result must satisfy; published in
     the annotated-tools registry so peers and the planner can see what the tool promises.
+    result_model: the pydantic model of the tool's typed result; its jsonSchema is published in the registry.
+    ui_node: the SDUI node that lays the result out by default (guardianhub.agents.result_views; a tenant admin
+    may override it). Both are optional: a tool without them streams as before.
     """
     if check:
         from guardianhub.agents.checks import validate_rules
@@ -68,7 +73,12 @@ def ashtadhyayi_tool(
             "subsequent_root": subsequent_root,
             "default_args": default_args or {},
             "check": list(check or []),
+            "ui_node": ui_node,
+            "result_model": result_model,
         }
+        # The step events (guardianhub.agents.step_events) read a step's annotation by its tool name
+        from guardianhub.agents import step_events
+        step_events.register(func.__name__, wrapper._ashtadhyayi_meta)
         return wrapper
 
     return decorator
@@ -148,6 +158,11 @@ def build_action_registry(
             "governance_tier": meta.get("governance_tier"),
             "check": meta.get("check") or [],
         }
+        if meta.get("ui_node"):
+            entry["ui_node"] = meta["ui_node"]
+        if meta.get("result_model") is not None:
+            from guardianhub.agents.result_views import schema_of
+            entry["result_schema"] = schema_of(meta["result_model"])
         clean = root.replace("ṣ", "s").replace("ā", "a").replace("ṭ", "t")
         put(f"{root}@{domain}", entry, False, domain)
         put(root, entry, True, domain)

@@ -62,6 +62,8 @@ const offKpis: () => void = lovia.registerRenderer('kpis', kpis);
 offKpis();
 const chart = lovia.getRenderer('chart');
 if (chart) lovia.registerRenderer('trend', { render: (el, p, ctx) => chart.render(el, p, ctx) });
+// A view draws with one itself, without a context.
+lovia.registerView('trend', { render: (el) => chart?.render(el, { series: [] }) });
 // The frozen copy getRenderer hands back still registers as a renderer.
 const wrapped: LoviaRenderer | undefined = chart;
 if (wrapped) lovia.registerRenderer('chart', wrapped);
@@ -106,6 +108,11 @@ const rate: LoviaMessageAction = {
   run: async (msg) => void msg.sessionId,
 };
 lovia.registerMessageAction('rate-up', rate);
+lovia.registerMessageAction('open-here', {
+  label: 'Open here',
+  when: (msg) => msg.entry !== null,
+  run: (msg) => (msg.sessionId && msg.entry ? lovia.openChat(msg.sessionId, { entry: msg.entry }) : undefined),
+});
 lovia.refreshMessageActions();
 // @ts-expect-error — a typo of `label`
 lovia.registerMessageAction('x', { lable: 'X', run() {} });
@@ -173,6 +180,10 @@ lovia.send('hi');
 lovia.setDraft('draft');
 lovia.newChat();
 void lovia.openChat('s1');
+const entry: LoviaEntryAt = { run: 'r1', index: 3 };
+void lovia.openChat('s1', { entry });
+// @ts-expect-error — an entry names its run and its place there
+void lovia.openChat('s1', { entry: 'r1:3' });
 lovia.toast('Saved', { type: 'info', timeout: 0, action: { label: 'Undo', run: () => {} } });
 void lovia.fetch('/acme', { method: 'POST' }).then((res: Response) => res.ok);
 const url: string = lovia.url('/acme/logo.png');

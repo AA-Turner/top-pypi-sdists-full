@@ -196,9 +196,26 @@ class TestBuildClientKwargs:
         kwargs = session._build_client_kwargs()
         assert isinstance(kwargs.get("dns_options"), DnsOptions)
 
-    def test_dns_options_absent_without_resolve(self):
+    def test_no_pins_without_resolve(self, monkeypatch):
+        # Every client names the OS resolver (TestResolverChoice); a session
+        # without resolve= must add no pins to it.
+        import wreq
+
+        pinned = []
+        real = wreq.DnsOptions
+
+        class Recording:
+            def __init__(self, **kwargs):
+                self._real = real(**kwargs)
+
+            def add_resolve(self, host, addrs):
+                pinned.append(host)
+                return self._real.add_resolve(host, addrs)
+
+        monkeypatch.setattr(wreq, "DnsOptions", Recording)
         session, _ = make_sync_session([])
-        assert "dns_options" not in session._build_client_kwargs()
+        session._build_client_kwargs()
+        assert pinned == []
 
     def test_survives_fingerprint_rotation(self):
         # _build_client_kwargs runs on every _rebuild_client(), so the pin is
@@ -249,6 +266,71 @@ class TestBuildClientKwargsLoopback:
         )
         resp = await s.get(f"http://PINNED.INVALID:{port}/")
         assert resp.status_code == 200
+
+    @pytest.mark.parametrize("var", ["HTTP_PROXY", "ALL_PROXY"])
+    def test_environment_proxy_does_not_carry_a_pinned_request(
+        self, loopback, monkeypatch, var
+    ):
+        # wreq uses environment proxies when given none, and a proxy resolves
+        # the target itself. Pointed at a closed port, it would fail the
+        # request; the pinned socket must go straight to the loopback server.
+        port, host_records = loopback
+        closed = socket.socket()
+        closed.bind(("127.0.0.1", 0))
+        dead = closed.getsockname()[1]
+        closed.close()
+        monkeypatch.setenv(var, f"http://127.0.0.1:{dead}")
+        s = SyncSession(resolve={"pinned.invalid": ["127.0.0.1"]}, max_retries=0)
+        resp = s.get(f"http://pinned.invalid:{port}/")
+        assert resp.status_code == 200
+        assert host_records == [f"pinned.invalid:{port}"]
+
+    def test_opera_mini_profile_pins_to_loopback(self, loopback, monkeypatch):
+        # Opera Mini goes out over urllib, which ignored resolve= and used
+        # real DNS. An environment proxy must not carry it either.
+        from wafer import Profile
+
+        port, host_records = loopback
+        monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+        s = SyncSession(
+            profile=Profile.OPERA_MINI, resolve={"pinned.invalid": ["127.0.0.1"]}
+        )
+        resp = s.get(f"http://pinned.invalid:{port}/")
+        assert resp.status_code == 200
+        assert host_records == [f"pinned.invalid:{port}"]
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "http://evil.example\\@pinned.invalid/",  # urlparse: pinned.invalid
+            "http:pinned.invalid/",
+            "http:///pinned.invalid/",
+            "http://pinned%2einvalid/",
+        ],
+    )
+    def test_a_url_two_parsers_read_differently_is_refused(self, url):
+        s = SyncSession(resolve={"pinned.invalid": ["127.0.0.1"]})
+        with pytest.raises(ValueError):
+            s.get(url)
+
+    @pytest.mark.parametrize(
+        "host", ["faß.invalid", "FAẞ.invalid", "σς.invalid", "a\u200db.invalid"]
+    )
+    def test_a_host_two_idna_standards_spell_differently_is_refused(self, host):
+        # IDNA 2003 reads faß as fass, UTS 46 (wreq, Chrome) as xn--fa-hia: a
+        # caller's SSRF check that pinned the first would see the request
+        # resolved for the second, past its pin. Refused before anything is
+        # sent, like a URL two parsers read differently.
+        s = SyncSession(resolve={"fass.invalid": ["127.0.0.1"]}, max_retries=0)
+        with pytest.raises(ValueError, match="IDNA"):
+            s.get(f"http://{host}/")
+
+    def test_per_request_proxy_on_a_pinned_session_raises(self):
+        from wreq import Proxy
+
+        s = SyncSession(resolve={"pinned.invalid": ["127.0.0.1"]})
+        with pytest.raises(ValueError, match="resolve="):
+            s.get("http://pinned.invalid/", proxy=Proxy.all("http://127.0.0.1:9"))
 
     def test_sync_wreq_path_pins_trailing_dot_host(self, loopback):
         port, _ = loopback
@@ -426,3 +508,40 @@ class TestResolveLive:
                 {"Accept": "*/*", "User-Agent": "curl/8"},
                 timeout=8,
             )
+
+
+class TestResolverChoice:
+    """wafer names the OS resolver outright, so wreq 0.13.0 (which used its
+    own resolver for any client given options) resolves as 0.13.1 does; only
+    a local-DNS SOCKS route takes wreq's resolver, IPv4 first."""
+
+    @staticmethod
+    def _dns_options_passed(monkeypatch, **session_kwargs):
+        import wreq
+
+        seen = []
+        real = wreq.DnsOptions
+
+        def recording(**kwargs):
+            seen.append(kwargs)
+            return real(**kwargs)
+
+        monkeypatch.setattr(wreq, "DnsOptions", recording)
+        for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+            monkeypatch.delenv(name, raising=False)
+            monkeypatch.delenv(name.lower(), raising=False)
+        SyncSession(**session_kwargs)
+        return seen
+
+    @pytest.mark.parametrize(
+        "session_kwargs",
+        [{}, {"resolve": {"pinned.invalid": ["127.0.0.1"]}}],
+        ids=["plain", "pinned"],
+    )
+    def test_every_client_uses_the_os_resolver(self, monkeypatch, session_kwargs):
+        seen = self._dns_options_passed(monkeypatch, **session_kwargs)
+        assert seen and all(k.get("system_dns") is True for k in seen)
+
+    def test_a_local_dns_socks_route_uses_wreqs_resolver(self, monkeypatch):
+        seen = self._dns_options_passed(monkeypatch, proxy="socks5://127.0.0.1:1080")
+        assert seen and all(k.get("system_dns") is False for k in seen)

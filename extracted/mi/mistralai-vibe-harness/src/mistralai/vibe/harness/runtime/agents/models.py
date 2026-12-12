@@ -474,17 +474,20 @@ def prepare_child_spawn(
 def _without_turn_ids(
     conversation: core_protocol.ConversationSeed,
 ) -> core_protocol.ConversationSeed:
-    """Copy a child's seed without the parent's Turn IDs.
+    """Copy a child's seed without the parent's Turn IDs and instructions keys.
 
     The start request reaches a control plane and a child worker that may be older than this
-    Runtime, and a model built before Turn IDs refuses the field. The child needs no labels:
-    nothing forks it at its parent's Turns, and its own Turns label what they add.
+    Runtime, and a model built before Turn IDs or instructions keys refuses the field. The child
+    needs no labels: nothing forks it at its parent's Turns, and its own Turns label what they
+    add. A child's Session holds no instructions keys either: it reads the parent's notes as
+    text.
     """
 
     return conversation.model_copy(
         update={
             "messages": [
-                message.model_copy(update={"turn_id": None}) for message in conversation.messages
+                message.model_copy(update={"turn_id": None, "instructions": None})
+                for message in conversation.messages
             ]
         }
     )

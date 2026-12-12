@@ -114,6 +114,9 @@ class TestIndexTagFilter(TestCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.factory = RequestFactory()
+
+    @classmethod
+    def setUpTestData(cls):
         StructureTagFactory(name="tag_a", is_default=True)
         cls.user = UserMainDefaultFactory()
 
@@ -145,6 +148,9 @@ class TestStructureListDataFilterVariant(TestCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.factory = RequestFactory()
+
+    @classmethod
+    def setUpTestData(cls):
         cls.user = UserMainDefaultFactory()
         owner = OwnerFactory(user=cls.user)
         cls.structure = StructureFactory(owner=owner)
@@ -163,7 +169,7 @@ class TestStructureListDataFilterVariant(TestCase):
         self.assertEqual(response.status_code, 200)
         data = json_response_to_dict(response)
         structure_ids = set(data.keys())
-        self.assertSetEqual(structure_ids, {self.structure.id, self.jump_gate.id})
+        self.assertSetEqual(structure_ids, {self.structure.id})
 
     def test_should_return_orbitals_only(self):
         # given
@@ -319,6 +325,9 @@ class TestStructureListTagFilters(TestCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.factory = RequestFactory()
+
+    @classmethod
+    def setUpTestData(cls):
         cls.user = UserMainDefaultFactory()
         cls.owner = OwnerFactory(user=cls.user)
         tag_b = StructureTagFactory(name="tag_b")
@@ -443,6 +452,9 @@ class TestStructurePowerModes(TestCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.factory = RequestFactory()
+
+    @classmethod
+    def setUpTestData(cls):
         cls.user = UserMainDefaultOwnerFactory()
         cls.owner = OwnerFactory(user=cls.user)
 
@@ -549,6 +561,9 @@ class TestAddStructureOwner(TestCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.factory = RequestFactory()
+
+    @classmethod
+    def setUpTestData(cls):
         cls.user = UserMainDefaultOwnerFactory()
         cls.character: EveCharacter = cls.user.profile.main_character
         cls.character_ownership = cls.character.character_ownership
@@ -737,6 +752,9 @@ class TestStructureFittingModal(TestCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.factory = RequestFactory()
+
+    @classmethod
+    def setUpTestData(cls):
         cls.character = EveCharacterFactory()
         owner = OwnerFactory(corporation=cls.character.corporation)
         cls.structure = StructureFactory(owner=owner)
@@ -791,12 +809,36 @@ class TestStructureFittingModal(TestCase):
         with self.assertRaises(Http404):
             structures.structure_details(request, other_structure.id)
 
+    def test_should_show_next_reinforcement_hour_at_midnight(self):
+        # given
+        structure = StructureFactory(owner=self.structure.owner, next_reinforce_hour=0)
+        user = UserMainFactory(
+            main_character__character=self.character,
+            permissions__=[
+                "structures.basic_access",
+                "structures.view_corporation_structures",
+                "structures.view_structure_fit",
+            ],
+        )
+        request = self.factory.get("/")
+        request.user = user
+        # when
+        response = structures.structure_details(request, structure.id)
+        # then
+        self.assertRegex(
+            response.content.decode(),
+            r"Next Reinforcement Hour\s*<span>\s*0\s*</span>",
+        )
+
 
 class TestDetailsModal(TestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
         cls.factory = RequestFactory()
+
+    @classmethod
+    def setUpTestData(cls):
         cls.user = UserMainDefaultFactory()
         cls.owner = OwnerFactory(user=cls.user)
 

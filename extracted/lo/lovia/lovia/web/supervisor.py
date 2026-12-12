@@ -55,12 +55,14 @@ from ..transcript import (
 from ..workspace import workspace_of
 from ..workspace.types import CommandResult, ProcessOutput, ProcessStart
 from .attachments import attachments_for_run
+from .api.agents import model_name
 from .api.serialization import (
     Run,
     Runs,
     drop_system_entries,
     segment_timing,
     segments_runs,
+    user_turn_places,
     user_turn_refs,
     view_messages,
 )
@@ -70,6 +72,7 @@ from .schemas import MessageOut
 from .sse import (
     ApprovalAsked,
     ApprovalResolved,
+    EntryAtData,
     FinishedStatus,
     LiveStatus,
     RunFinishedData,
@@ -83,6 +86,7 @@ from .sse import (
     MCPUnavailable,
     SnapshotData,
     Suspended,
+    TurnEntriesData,
     UserTurnRefs,
     approval_data,
     event_to_sse,
@@ -93,7 +97,7 @@ from .sse import (
 from ..types import JsonObject
 from ..workspace.remote import RemoteWorkspace
 from ..workspace.workspace import LocalWorkspace, WorkspaceSessionBinding
-from .run_deps import RUN_CLIENT, RUN_PROJECT, RUN_SERVER
+from .run_deps import RUN_CLIENT, RUN_IN_TASK, RUN_PROJECT, RUN_SERVER
 from .store import ApprovalOutcome, ApprovalRow, RunRow, grant_context
 from .subagents import as_fork, is_fork_run
 from .waiting import (
@@ -1105,7 +1109,8 @@ class RunController:
         self._publish_frame(frame)
 
     def _publish_refs(self, entries: list[TranscriptEntry]) -> None:
-        """Name the finished leg's user turns (its segment is keyed by run_id).
+        """Name the finished leg's user turns (its segment is keyed by run_id)
+        and place them and their replies in it.
 
         Numbered from the run's own canonical ``entries``. The client stamps
         the frame onto its bubbles by position, so it is sent only when those
@@ -1117,8 +1122,16 @@ class RunController:
             for e in self.completed_mirror
             if isinstance(e, InputEntry) and e.role == "user"
         )
-        if len(refs) == shown:
-            frame = UserTurnRefs([r for r in refs if r])
+        run = self.run_id
+        if run and len(refs) == shown:
+            places = [
+                TurnEntriesData(
+                    question=EntryAtData(run=run, index=q),
+                    answer=None if a is None else EntryAtData(run=run, index=a),
+                )
+                for q, a in user_turn_places(entries)
+            ]
+            frame = UserTurnRefs([r for r in refs if r], places)
             # Replayed with the leg's RunCompleted to a reconnect before this
             # leg is cleared away: its snapshot leaves these turns unnamed.
             self.in_flight_buffer.append(frame)
@@ -1165,6 +1178,7 @@ class RunController:
         RUN_CLIENT.set(self.client or None)
         RUN_SERVER.set(deps)
         RUN_PROJECT.set(deps.project_of(self.binding))
+        RUN_IN_TASK.set(self.is_task)
         next_input: str | list[Message] = self._first_input
         ckpt = self._first_ckpt
         seed = self._seed_entries
@@ -1191,6 +1205,7 @@ class RunController:
                     started_at=self.started_at,
                     finished_at=None,
                     usage=None,
+                    model=model_name(self.agent),
                 )
             )
             # What waited with the run while it was stopped (on a card, or

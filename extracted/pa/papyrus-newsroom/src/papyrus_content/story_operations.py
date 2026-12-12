@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Callable
 
+from .console_links import story_newsroom_path
+
 STALE_VERSION = "stale_version"
 SLUG_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 LIFECYCLE_STAGES = {"published": "stories publish", "spiked": "stories spike", "retired": "stories retire"}
@@ -39,7 +41,7 @@ def _operation(name: str, required: tuple[str, ...], optional: tuple[str, ...] =
 
 _REVISION = ("expectedCurrentVersionId", "expectedRevision")
 OPERATIONS: dict[str, StoryOperation] = {operation.name: operation for operation in (
-    StoryOperation("create", True, {"required": ("title",), "optional": ("type", "section", "stage", "summary", "reference")}),
+    StoryOperation("create", True, {"required": ("title",), "optional": ("type", "section", "stage", "summary", "reference", "variation")}),
     _operation("update", _REVISION, ("title", "subtitle", "blurb", "slug", "section", "type", "reason")),
     _operation("move_stage", (*_REVISION, "stage"), ("reason",)),
     _operation("spike", (*_REVISION, "reason")),
@@ -50,12 +52,15 @@ OPERATIONS: dict[str, StoryOperation] = {operation.name: operation for operation
     _operation("suppress_history", ("correctionId",), ("assetSha256",)),
     _operation("localize", ("language",)),
     _operation("list_localizations", (), writes=False),
+    _operation("preview", (), ("version",), writes=False),
     _operation("link_reference", ("reference", "role"), ("note", "citationKey")),
     _operation("unlink_reference", ("reference",)),
     _operation("link_concept", ("concept",), ("note",)),
     _operation("unlink_concept", ("concept",)),
     _operation("link_story", ("to",), ("note",)),
     _operation("unlink_story", ("to",)),
+    _operation("citation_worklist", (), ("version",), writes=False),
+    _operation("record_citation_check", ("answers",), ("version",)),
 )}
 
 
@@ -84,6 +89,7 @@ class Services:
     media_bucket: str | None = None
     s3: Any = None
     rerender: Callable[[Any, list[str]], Any] | None = None
+    preview: Callable[[Any, dict], dict] | None = None   # draws one saved version row as its article, writing nothing (projection/draft_preview.py)
     tenant_id: str | None = None
     clock: Callable[[], str] | None = None
 
@@ -329,10 +335,20 @@ def _create(client: Any, arguments: dict, caller: Caller, services: Services) ->
     from .story_types import require_story_type
 
     item_type = require_story_type(arguments["type"], "type") if arguments.get("type") else None
+    wanted = [arguments["reference"]] if arguments.get("reference") else []
+    if wanted:
+        from .story_reporting import current_reference
+        from .story_source_dedupe import StoryAlreadyBasedOnSource, ensure_source_unclaimed
+
+        rows = [current_reference(client, reference) for reference in wanted]
+        try:
+            ensure_source_unclaimed(client, [str(row.get("lineageId") or row["id"]) for row in rows if row], variation=arguments.get("variation") or None)
+        except StoryAlreadyBasedOnSource as error:   # before anything is created
+            raise Refused("source-has-story", str(error)) from error
     item = create_story(client, title=arguments["title"], section_key=arguments.get("section"), stage=arguments.get("stage") or "idea",
                         summary=arguments.get("summary"), actor=caller.actor, item_type=item_type, now=_now(services))
     lineage = item["lineageId"]
-    answer: dict[str, Any] = {"lineageId": lineage, "versionId": item["id"], "revision": _revision_after(client, item["id"])}
+    answer: dict[str, Any] = {"lineageId": lineage, "versionId": item["id"], "revision": _revision_after(client, item["id"]), "newsroomPath": story_newsroom_path(item)}
     if arguments.get("reference"):
         try:
             link = link_reference_to_story(client, lineage, arguments["reference"], role="based_on", actor=caller.actor, story=item)
@@ -426,7 +442,8 @@ def _update(client: Any, arguments: dict, caller: Caller, services: Services) ->
                                 change_reason=arguments.get("reason") or "metadata updated", item_type=item_type, overrides=overrides,
                                 expected_current_id=row["id"], atomic_persist=persist, now=_now(services))
     published = _is_published(client, lineage)
-    answer = {"changed": True, "lineageId": lineage, "versionId": record["id"], "versionNumber": record["versionNumber"], "revision": _revision_after(client, record["id"])}
+    answer = {"changed": True, "lineageId": lineage, "versionId": record["id"], "versionNumber": record["versionNumber"], "revision": _revision_after(client, record["id"]),
+              "newsroomPath": story_newsroom_path(record)}
     if published and ("slug" in overrides and overrides["slug"] != row.get("slug") or section != row.get("section") or item_type):
         from .story_types import stories_addressed_by_id
 
@@ -490,6 +507,10 @@ def _retire(client: Any, arguments: dict, caller: Caller, services: Services) ->
     if arguments.get("dryRun"):
         return {"lineageId": lineage, "applied": False, "scheduled": plan.scheduled,
                 "changes": [{"label": label, "text": text} for label, text in plan.changes]}
+    if plan.live_id:
+        from .publish_gate import ensure_unpublish_approval
+
+        ensure_unpublish_approval(client, client.get_record("Item", plan.live_id) or {"id": plan.live_id}, actor=caller.actor)   # before anything is written
     if plan.scheduled:
         services.schedule(client).clear_through(plan.lineage_id, None)
     apply_retire(client, plan, actor=caller.actor, now=_now(services))
@@ -502,20 +523,13 @@ def _retire(client: Any, arguments: dict, caller: Caller, services: Services) ->
 
 
 def _publish(client: Any, arguments: dict, caller: Caller, services: Services) -> dict:
-    from .publish_gate import APPROVAL_REQUIRED
-    from .publishing import PublishError
-
     lineage = arguments["lineageId"]
     row = require_current(client, lineage, arguments["expectedCurrentVersionId"])
     approver = caller.person if caller.lane == "newsroom-session" else None   # only a person at the Newsroom approves; a CLI or agent session never approves itself
-    try:
-        publish_arguments = {"id": row["id"], "async": True}
-        publish_arguments.update({key: arguments[key] for key in ("publicCorrection", "publicEvidenceUrl", "publicEvidenceLabel") if key in arguments})
-        result = services.publish(publish_arguments, caller.actor, approver)
-    except PublishError as error:
-        if error.code == APPROVAL_REQUIRED:
-            raise Refused("approval-required", f"A person must approve this version: papyrus stories request-publish {lineage} --version-id {row['id']}") from error
-        raise
+    publish_arguments = {"id": row["id"], "async": True}
+    publish_arguments.update({key: arguments[key] for key in ("publicCorrection", "publicEvidenceUrl", "publicEvidenceLabel") if key in arguments})
+    # A refusal of the gate (approval-required, approval-rejected) is the gate's own words with the review request it filed (publish_gate.py), as is.
+    result = services.publish(publish_arguments, caller.actor, approver)
     return {key: value for key, value in result.items() if key != "ok"} | {"lineageId": lineage, "versionId": row["id"]}
 
 
@@ -592,6 +606,34 @@ def _list_localizations(client: Any, arguments: dict, caller: Caller, services: 
                      "upToDate": bool(request and live and stale is None and request.get("state") in desired_state.DONE_STATES
                                       and int(request.get("sourceVersionNumber") or 0) == int(live.get("versionNumber") or 0))})
     return {"lineageId": lineage, "published": live is not None, "languages": rows}
+
+
+def _preview(client: Any, arguments: dict, caller: Caller, services: Services) -> dict:
+    """One saved version of a Story drawn as its article by the site's projector: the Story's working version, or ``version``. Reads and draws; nothing is written."""
+    from .projection.draft_preview import PreviewUnavailable
+    from .story_reporting import working_rows
+
+    lineage = arguments["lineageId"]
+    owned = [row for row in _versions(client, lineage) if (row.get("tenantId") or None) == (getattr(client, "tenant_id", None) or None)]
+    if not owned:
+        raise Refused("not-found", f"Story {lineage!r} was not found.")
+    wanted = arguments.get("version")
+    if wanted is None:
+        row = (working_rows(owned) or owned)[0]
+    else:
+        if not wanted.isdigit():
+            raise Refused("invalid-input", "Invalid argument: version is a whole number.")
+        found = [candidate for candidate in owned if int(candidate.get("versionNumber") or 0) == int(wanted)]
+        if not found:
+            raise Refused("not-found", f"Version {wanted} of Story {lineage!r} was not found.")
+        row = found[0]
+    if services.preview is None:
+        raise Refused("unavailable", "This site does not draw previews.")
+    try:
+        drawn = services.preview(client, row)
+    except PreviewUnavailable as error:
+        raise Refused("unavailable", str(error)) from None
+    return {"lineageId": lineage, "versionNumber": int(row.get("versionNumber") or 0), "versionId": row["id"], **drawn}
 
 
 def _link_reference(client: Any, arguments: dict, caller: Caller, services: Services) -> dict:
@@ -768,10 +810,61 @@ def _delete(client: Any, arguments: dict, caller: Caller, services: Services) ->
 from .spime_suppression import suppress_history
 
 
+def _citation_version(client: Any, lineage: str, version: Any) -> dict:
+    from .story_reporting import current_story_version
+
+    rows = _versions(client, lineage)
+    if version is None:
+        return current_story_version(client, lineage)
+    found = next((row for row in rows if int(row.get("versionNumber") or 0) == int(version)), None)
+    if found is None:
+        raise Refused("not-found", f"Story {lineage!r} has no version {version}.")
+    return found
+
+
+def _citation_worklist(client: Any, arguments: dict, caller: Caller, services: Services) -> dict:
+    """The citation check's worklist for a version as data: each cited source and passage with its answers empty, and the digest that ties answers to this text."""
+    from .story_citation_check import story_version_facts, worklist
+
+    lineage = arguments["lineageId"]
+    row = _citation_version(client, lineage, arguments.get("version"))
+    _, entries, body, number = story_version_facts(row)
+    return worklist(lineage=lineage, version_id=row["id"], version_number=number, body=body, entries=entries)
+
+
+def _record_citation_check(client: Any, arguments: dict, caller: Caller, services: Services) -> dict:
+    """Check the answers against the version's text and its sources, and record the check on the version and close the fact-check step only when every one holds.
+    The answers are the filled-in worklist, as JSON (or YAML) text in ``answers``. Code proves each quoted line is in the source as read."""
+    import yaml
+
+    from .story_checklist import ACTOR_AGENT, ACTOR_PERSON
+    from .story_citation_check import CitationCheckError, check_and_record
+
+    lineage = arguments["lineageId"]
+    try:
+        answers = yaml.safe_load(arguments["answers"]) if isinstance(arguments["answers"], str) else arguments["answers"]
+    except yaml.YAMLError as error:
+        raise Refused("invalid-input", f"The answers are not valid JSON or YAML: {error}") from error
+    if not isinstance(answers, dict):
+        raise Refused("invalid-input", "The answers must be the worklist with its answers filled in (an object).")
+    row = _citation_version(client, lineage, arguments.get("version"))
+    actor = {"kind": ACTOR_PERSON if caller.person else ACTOR_AGENT, "label": caller.actor}
+    try:
+        outcome, step = check_and_record(client, lineage, row, answers, actor=actor, checked_at=_now(services))
+    except CitationCheckError as error:
+        raise Refused("invalid-input", str(error)) from error
+    number = int(row.get("versionNumber") or 1)
+    if not outcome.passed:
+        lines = "\n".join("\t".join(["finding", finding["scope"], finding["check"], finding["message"]]) for finding in outcome.findings)
+        raise Refused("citation-check-not-passed", f"The citation check of version {number} did not pass: {len(outcome.findings)} findings, nothing recorded. "
+                      f"Fix or cut each claim named, or answer what is missing, and record again.\n{lines}", {"findings": outcome.findings})
+    return {"lineageId": lineage, "versionNumber": number, "passed": True, "findings": [], "step": step}
+
+
 _RUNNERS: dict[str, Callable[[Any, dict, Caller, Services], dict]] = {
     "suppress_history": suppress_history,
     "create": _create, "update": _update, "move_stage": _move_stage, "spike": _spike, "retire": _retire, "delete": _delete, "publish": _publish,
-    "unpublish": _unpublish, "localize": _localize, "list_localizations": _list_localizations, "link_reference": _link_reference,
+    "unpublish": _unpublish, "localize": _localize, "list_localizations": _list_localizations, "preview": _preview, "link_reference": _link_reference,
     "unlink_reference": _unlink_reference, "link_concept": _link_concept, "unlink_concept": _unlink_concept, "link_story": _link_story,
-    "unlink_story": _unlink_story,
+    "unlink_story": _unlink_story, "citation_worklist": _citation_worklist, "record_citation_check": _record_citation_check,
 }

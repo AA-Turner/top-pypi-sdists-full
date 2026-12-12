@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field
 
 from agntspace.imports.adapters import SUPPORTED_SOURCES, RawDataset, load_source
 from agntspace.imports.engine import ImportEngine
+from agntspace.imports.failures import explain_failures
 from agntspace.imports.introspect import introspect
 from agntspace.imports.profile import Profile
 
@@ -158,6 +159,16 @@ def _profile_for(ds: RawDataset, body: ImportRequest) -> Profile:
     return Profile.from_dict(body.profile)
 
 
+def _explained(request: Request, summary: dict[str, Any]) -> dict[str, Any]:
+    """An import answer with every failed row explained (Rule 26).
+
+    The engine records WHICH rows failed and a reason code. The cause in
+    plain words and the options come from the shared failure catalog, so
+    the page and the command line read the same explanation.
+    """
+    return explain_failures(summary, getattr(request.app.state, "remediation_catalog", None))
+
+
 class AutoRequest(BaseModel):
     source: SourceSpec | None = None
     dataset: dict[str, Any] | None = None
@@ -176,7 +187,7 @@ async def do_auto(request: Request, body: AutoRequest) -> dict[str, Any]:
     try:
         if body.dry_run:
             return engine.auto_plan(ds)
-        return await engine.auto_apply(ds)
+        return _explained(request, await engine.auto_apply(ds))
     except Exception as exc:  # noqa: BLE001
         log.exception("auto import failed")
         raise HTTPException(status_code=500,
@@ -188,7 +199,26 @@ async def do_plan(request: Request, body: ImportRequest) -> dict[str, Any]:
     ds = _resolve_dataset(body.source, body.dataset)
     profile = _profile_for(ds, body)
     try:
-        return _engine(request).plan(ds, profile, scopes=body.scopes)
+        engine = _engine(request)
+        plan = engine.plan(ds, profile, scopes=body.scopes)
+        # The collection half is MEASURED the same way as the ledger half
+        # below: created / updated / unchanged / failed from the apply's
+        # own loop, and the rows it would skip by name. `new` / `update`
+        # beside it are id-map counts and stay for older clients.
+        coll = plan.get("collection") or {}
+        if plan.get("valid") and coll.get("enabled") and coll.get("total"):
+            measured = await engine.preview_collection(ds, profile)
+            if measured is not None:
+                coll["preview"] = measured
+        # The ledger half of the preview is MEASURED: the apply's own loop
+        # with every write withheld. "N transactions" alone cannot tell a
+        # person whether a re-run adds rows, replaces rows they have since
+        # categorised, or only completes blank fields — and that is the
+        # question a preview exists to answer.
+        fin = plan.get("finance") or {}
+        if plan.get("valid") and fin.get("enabled") and fin.get("total"):
+            fin["preview"] = await engine.preview_finance(ds, profile)
+        return _explained(request, plan)
     except Exception as exc:  # noqa: BLE001
         log.exception("import plan failed")
         raise HTTPException(status_code=500,
@@ -200,7 +230,7 @@ async def do_apply(request: Request, body: ImportRequest) -> dict[str, Any]:
     ds = _resolve_dataset(body.source, body.dataset)
     profile = _profile_for(ds, body)
     try:
-        return await _engine(request).apply(ds, profile, scopes=body.scopes)
+        return _explained(request, await _engine(request).apply(ds, profile, scopes=body.scopes))
     except Exception as exc:  # noqa: BLE001
         log.exception("import apply failed")
         raise HTTPException(status_code=500,

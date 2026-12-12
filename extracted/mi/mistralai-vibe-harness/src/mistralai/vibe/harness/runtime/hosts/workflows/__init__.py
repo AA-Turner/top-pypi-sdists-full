@@ -1,7 +1,8 @@
 """Mistral Workflows persistence, scheduling, activities, sandbox, and replay.
 
-Importing this package also sets the Runtime's replay probe, so log calls made while
-Workflow code replays its history are dropped in this process.
+Importing this package also sets the Runtime's replay and Workflow code probes, so log calls
+made while Workflow code replays its history are dropped in this process, and log calls made in
+Workflow code name their error without formatting a traceback.
 """
 
 try:
@@ -25,7 +26,9 @@ except ModuleNotFoundError as error:
         name=missing,
     ) from error
 
-from ...logging import set_replay_probe
+import temporalio.workflow
+
+from ...logging import _set_workflow_code_probe, set_replay_probe
 from ...session.continuation import SessionContinuation
 from .action_executor import WorkflowActionExecutor
 from .active_turn import (
@@ -131,9 +134,17 @@ from .session_v1_events import (
     SessionV1HarnessEventPublisher,
 )
 
+
+def _workflow_code_runs() -> bool:
+    # Reads `in_workflow` at each call, as the replay probe does, so a test that fakes it is seen.
+    return temporalio.workflow.in_workflow()
+
+
 # The one link between the Runtime's loggers and Temporal: once this host is imported, a log call
-# made while Workflow code replays its history is dropped. Other hosts keep the default probe.
+# made while Workflow code replays its history is dropped, and one made in Workflow code names its
+# error without formatting a traceback. Other hosts keep the default probes.
 set_replay_probe(workflow_is_replaying)
+_set_workflow_code_probe(_workflow_code_runs)
 
 __all__ = [
     "CATALOGUE_ACTIVITY_NAME",

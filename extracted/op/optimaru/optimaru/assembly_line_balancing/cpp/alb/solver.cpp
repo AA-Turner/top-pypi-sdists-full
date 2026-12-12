@@ -17,6 +17,13 @@
 #include "optimaru/search/operators.hpp"
 #include "optimaru/utils/random.hpp"
 
+// A build's own moves (docs/extending.md, "A build's own moves"): its header
+// registers a MoveExtension for this use case's solution type, which every engine
+// below adds before it solves. This repository has none.
+#if __has_include("alb/ext/moves.hpp")
+#include "alb/ext/moves.hpp"
+#endif
+
 namespace alb {
 
 namespace {
@@ -63,7 +70,7 @@ Window windowOf(const AssemblyLineBalancingProblem& problem, int task) {
 // judges the complete trade — one score evaluation for the whole batch.
 //
 // Cost is O(tasks + stations) per move (a census plus a short outward scan per
-// moved task); the adaptive roulette wheel decides how often it is worth it.
+// moved task); Config::custom_move_probability sets how often it is drawn.
 class CloseStationMove final : public optimaru::MoveOperator<AssemblyLineBalancingProblem> {
 public:
     explicit CloseStationMove(std::shared_ptr<const std::vector<int>> rank)
@@ -185,8 +192,9 @@ std::shared_ptr<const std::vector<int>> construct(AssemblyLineBalancingProblem& 
     return rank;
 }
 
-// The use case's own moves (in Python: config.custom_moves), one entry of the
-// step's move table beside the built-in strategies (optimaru::Solver::choose_move). To add a move:
+// The use case's own moves (in Python: config.custom_moves), each an entry of the
+// step's move table beside the small moves and the built-in strategies
+// (core/optimaru/search/move_table.hpp). To add a move:
 // write it in search/moves/ and register it here, behind a switch of the Config.
 void registerMoves(optimaru::Solver<AssemblyLineBalancingProblem>& engine,
                    const Solver::Config& config, const AssemblyLineBalancingProblem& problem,

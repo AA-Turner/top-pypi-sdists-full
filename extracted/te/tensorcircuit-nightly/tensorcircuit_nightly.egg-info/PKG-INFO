@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tensorcircuit-nightly
-Version: 1.11.0.dev20261211
+Version: 1.11.0.dev20261212
 Summary: High performance unified quantum computing framework for the NISQ era
 Author-email: TensorCircuit-NG Authors <znfesnpbh@gmail.com>
 License-Expression: Apache-2.0
@@ -342,7 +342,7 @@ If this project helps in your research, please cite the two versions of software
 
 - [TensorCircuit: a Quantum Software Framework for the NISQ Era](https://quantum-journal.org/papers/q-2023-02-02-912/) (published in Quantum).
 
-- [TensorCircuit-NG: A Universal, Composable, and Scalable Platform for Quantum Computing and Quantum Simulation](https://arxiv.org/abs/2602.14167).
+- [TensorCircuit-NG: A Universal, Composable, and Scalable Platform for Quantum Computing and Quantum Simulation](https://iopscience.iop.org/article/10.1088/2058-9565/aec6d4) (published in Quantum Science and Technology).
 
 These two works also serve as a good introduction to the software.
 
@@ -419,6 +419,7 @@ TensorCircuit-NG is open source, released under the Apache License, Version 2.0.
       <td align="center" valign="top" width="16.66%"><a href="https://github.com/DeanTMaxim"><img src="https://avatars.githubusercontent.com/u/22721535?v=4&size=100" width="100px" height="100px" alt="DeanT.Maxim"/><br /><sub><b>DeanT.Maxim</b></sub></a><br /><a href="#example-DeanTMaxim" title="Examples">💡</a> <a href="https://github.com/tensorcircuit/tensorcircuit-ng/commits?author=DeanTMaxim" title="Code">💻</a> <a href="https://github.com/tensorcircuit/tensorcircuit-ng/commits?author=DeanTMaxim" title="Documentation">📖</a> <a href="https://github.com/tensorcircuit/tensorcircuit-ng/commits?author=DeanTMaxim" title="Tests">⚠️</a></td>
       <td align="center" valign="top" width="16.66%"><a href="https://github.com/ninjaduck7"><img src="https://avatars.githubusercontent.com/u/186756149?v=4&size=100" width="100px" height="100px" alt="Yufei Zhang"/><br /><sub><b>Yufei Zhang</b></sub></a><br /><a href="#example-ninjaduck7" title="Examples">💡</a></td>
       <td align="center" valign="top" width="16.66%"><a href="https://github.com/KainanP"><img src="https://avatars.githubusercontent.com/u/75652099?v=4&size=100" width="100px" height="100px" alt="KainanP"/><br /><sub><b>KainanP</b></sub></a><br /><a href="https://github.com/tensorcircuit/tensorcircuit-ng/commits?author=KainanP" title="Code">💻</a> <a href="https://github.com/tensorcircuit/tensorcircuit-ng/commits?author=KainanP" title="Tests">⚠️</a></td>
+      <td align="center" valign="top" width="16.66%"><a href="https://github.com/3edc2wsx1qaz"><img src="https://avatars.githubusercontent.com/u/54616950?v=4&size=100" width="100px" height="100px" alt="3edc2wsx1qaz"/><br /><sub><b>3edc2wsx1qaz</b></sub></a><br /><a href="https://github.com/tensorcircuit/tensorcircuit-ng/commits?author=3edc2wsx1qaz" title="Code">💻</a> <a href="https://github.com/tensorcircuit/tensorcircuit-ng/commits?author=3edc2wsx1qaz" title="Tests">⚠️</a> <a href="https://github.com/tensorcircuit/tensorcircuit-ng/commits?author=3edc2wsx1qaz" title="Documentation">📖</a></td>
     </tr>
   </tbody>
 </table>

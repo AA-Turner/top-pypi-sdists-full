@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import re
+import threading
 import time
 from collections.abc import Sequence
 from contextlib import asynccontextmanager
@@ -30,6 +32,10 @@ log = logging.getLogger(__name__)
 # index_vault. Two seconds covers every common file system; the cost is one
 # extra hash on the next pass for files written in the last two seconds.
 _RACY_WINDOW_NS = 2_000_000_000  # arch:deterministic — file-system clock granularity, not strategy
+
+
+class IndexPassStopped(Exception):
+    """The boot index pass was told to stop (shutdown) before it finished."""
 
 
 class _ResultMeta:
@@ -301,57 +307,14 @@ class VaultSearch:
         finally:
             await conn.close()
 
-    async def index_vault(self) -> int:
-        """Scan vault and index all markdown files. Returns count of indexed files.
-
-        2026-05-13: two-tier skip-when-unchanged. The build-trace instrumentation
-        revealed this method was the actual ~62s/boot bottleneck on a 1700-article
-        vault — every file read + hashed + DB-queried even when nothing changed.
-
-        Tier 1 (fast path): ``os.stat`` returns mtime in nanoseconds. If the stored
-        mtime_ns matches, the file body is byte-identical to the last index pass and
-        we can skip read + hash entirely.
-
-        Tier 2 (slow path): mtime mismatch. Read body + compute hash. If hash matches
-        the stored content_hash, the user touched the file without changing it — we
-        only need to update mtime_ns. Otherwise full upsert into the store.
-
-        Skip-state comes SOLELY from ``fts_index`` in vault_search.db (the
-        retire dropped the parallel ``vault_index`` snapshot). A path stale or
-        missing there is reprocessed and repaired into ``fts_docs`` +
-        ``fts_index``, so an EMPTY store is fully repopulated by this pass
-        alone, and a failed store write self-heals on the next pass (its
-        ``fts_index`` row stays stale). Requires an attached store — without
-        one there is nowhere to index TO, and the pass reports that rather than
-        silently returning a plausible number.
+    def _plan_index_pass(
+        self, existing: dict[str, tuple[str, int]], stop: threading.Event | None = None,
+    ) -> tuple[list[tuple], list[tuple[int, str]], int, int, int]:
+        """The synchronous half of :meth:`index_vault`: walk the vault, skip
+        unchanged files, read and hash the rest, and return the store writes
+        to apply. Runs in a worker thread. Raises :class:`IndexPassStopped`
+        when ``stop`` is set, so shutdown never waits for a full walk.
         """
-        if not self._store_available():
-            log.warning(
-                "index_vault: no vault_search.db attached — nothing indexed. "
-                "Search is served exclusively from that store since the "
-                "legacy-substrate retire.",
-            )
-            return 0
-
-        # Tier 0: snapshot the store's skip-state once into memory. Saves ~1700
-        # round-trips when nothing has changed (the common boot path). A failed
-        # read degrades to "everything stale" (a full repair pass) rather than
-        # silently skipping maintenance.
-        existing: dict[str, tuple[str, int]] = {}
-        try:
-            async with self._store_conn(readonly=True) as conn:
-                cursor = await conn.execute(
-                    "SELECT path, content_hash, COALESCE(mtime_ns, 0) FROM fts_index"
-                )
-                for row in await cursor.fetchall():
-                    existing[row[0]] = (row[1] or "", int(row[2] or 0))
-        except Exception:
-            log.warning(
-                "fts_index: failed to snapshot index state — treating every "
-                "path as stale (full repair pass)", exc_info=True,
-            )
-            existing = {}
-
         # 2026-05-14 perf — list_files_with_stat (os.scandir) replaces
         # the legacy list_files + per-file Path.stat() pattern. The
         # DirEntry already carries mtime/size from the scandir walk,
@@ -382,6 +345,8 @@ class VaultSearch:
             return 0 if mtime_ns >= racy_after_ns else mtime_ns
 
         for file_path, current_mtime_ns, _size in files_with_stat:
+            if stop is not None and stop.is_set():
+                raise IndexPassStopped
             if self._vault.paths:
                 relative = self._vault.paths.to_logical(file_path)
             else:
@@ -438,6 +403,71 @@ class VaultSearch:
                 "content_hash": content_hash, "mtime_ns": _trusted_mtime_ns(current_mtime_ns),
             }))
             indexed += 1
+
+        return fts_ops, mtime_refresh_batch, indexed, mtime_skipped, hash_matched_mtime_updated
+
+    async def index_vault(self, stop: threading.Event | None = None) -> int:
+        """Scan vault and index all markdown files. Returns count of indexed files.
+
+        2026-05-13: two-tier skip-when-unchanged. The build-trace instrumentation
+        revealed this method was the actual ~62s/boot bottleneck on a 1700-article
+        vault — every file read + hashed + DB-queried even when nothing changed.
+
+        Tier 1 (fast path): ``os.stat`` returns mtime in nanoseconds. If the stored
+        mtime_ns matches, the file body is byte-identical to the last index pass and
+        we can skip read + hash entirely.
+
+        Tier 2 (slow path): mtime mismatch. Read body + compute hash. If hash matches
+        the stored content_hash, the user touched the file without changing it — we
+        only need to update mtime_ns. Otherwise full upsert into the store.
+
+        Skip-state comes SOLELY from ``fts_index`` in vault_search.db (the
+        retire dropped the parallel ``vault_index`` snapshot). A path stale or
+        missing there is reprocessed and repaired into ``fts_docs`` +
+        ``fts_index``, so an EMPTY store is fully repopulated by this pass
+        alone, and a failed store write self-heals on the next pass (its
+        ``fts_index`` row stays stale). Requires an attached store — without
+        one there is nowhere to index TO, and the pass reports that rather than
+        silently returning a plausible number.
+        """
+        if not self._store_available():
+            log.warning(
+                "index_vault: no vault_search.db attached — nothing indexed. "
+                "Search is served exclusively from that store since the "
+                "legacy-substrate retire.",
+            )
+            return 0
+
+        # Tier 0: snapshot the store's skip-state once into memory. Saves ~1700
+        # round-trips when nothing has changed (the common boot path). A failed
+        # read degrades to "everything stale" (a full repair pass) rather than
+        # silently skipping maintenance.
+        existing: dict[str, tuple[str, int]] = {}
+        try:
+            async with self._store_conn(readonly=True) as conn:
+                cursor = await conn.execute(
+                    "SELECT path, content_hash, COALESCE(mtime_ns, 0) FROM fts_index"
+                )
+                for row in await cursor.fetchall():
+                    existing[row[0]] = (row[1] or "", int(row[2] or 0))
+        except Exception:
+            log.warning(
+                "fts_index: failed to snapshot index state — treating every "
+                "path as stale (full repair pass)", exc_info=True,
+            )
+            existing = {}
+
+        # The scan reads, parses and hashes every changed file. It runs in a
+        # worker thread: on the event loop it froze the server for 5-10 s at
+        # a time, and the web boot awaited it for 23 minutes (2026-12-12).
+        try:
+            (fts_ops, mtime_refresh_batch, indexed, mtime_skipped,
+             hash_matched_mtime_updated) = await asyncio.to_thread(
+                self._plan_index_pass, existing, stop,
+            )
+        except IndexPassStopped:
+            log.info("Vault index pass stopped before writing (shutdown)")
+            return 0
 
         if not await self._write_fts(fts_ops, mtime_refresh=mtime_refresh_batch):
             # Rule 20: the batch is transactional, so a failure means NOTHING

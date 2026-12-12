@@ -1,5 +1,5 @@
 import datetime as dt
-from typing import Generic, List, Optional, TypeVar
+from typing import Generic, TypeVar
 
 import factory
 import factory.fuzzy
@@ -386,22 +386,31 @@ class OwnerFactory(factory.django.DjangoModelFactory, metaclass=BaseMetaFactory[
 
     @factory.post_generation
     def characters(
-        obj, create: bool, extracted: Optional[List[EveCharacter]], **kwargs
+        obj, create: bool, extracted: list[EveCharacter] | bool | None, **kwargs
     ):
-        # Set characters=False to skip creating characters.
-        if not create or extracted is False:
+        """Create no owner character by default, because it is expensive.
+
+        Set to True for a random character, or pass a list of characters.
+        Passing only characters__* arguments also creates a random character.
+        """
+        if not create:
             return
 
-        if extracted:
-            for eve_character in extracted:
-                character_ownership = eve_character.character_ownership
-                OwnerCharacterFactory(
-                    owner=obj, character_ownership=character_ownership, **kwargs
-                )
+        if extracted is None and kwargs:
+            extracted = True
+
+        if not extracted:
             return
 
-        # generate new random owner character from this corporation
-        OwnerCharacterFactory(owner=obj, **kwargs)
+        if extracted is True:
+            OwnerCharacterFactory(owner=obj, **kwargs)
+            return
+
+        for eve_character in extracted:
+            character_ownership = eve_character.character_ownership
+            OwnerCharacterFactory(
+                owner=obj, character_ownership=character_ownership, **kwargs
+            )
 
     @factory.post_generation
     def webhooks(self, create, extracted, **kwargs):
@@ -568,10 +577,7 @@ class CustomsOfficeFactory(StructureFactory):
     has_core = None
     has_fitting = None
     state = Structure.State.NA
-
-    @factory.lazy_attribute
-    def name(self):
-        return f"Customs Office ({self.eve_planet.name})"
+    name = factory.LazyAttribute(lambda o: o.eve_planet.eve_type.name)
 
     @factory.post_generation
     def poco_details(self, create, extracted, **kwargs):
@@ -761,8 +767,7 @@ class NotificationMoonMiningExtractionStartedFactory(NotificationFactory):
             "solarSystemID": structure.eve_solar_system.id,
             "startedBy": started_by.id,
             "startedByLink": (
-                f'<a href="showinfo:1383\\/\\/{started_by.id}">'
-                f"{started_by.name}<\\/a>"
+                f'<a href="showinfo:1383\\/\\/{started_by.id}">{started_by.name}<\\/a>'
             ),
             "structureID": structure.id,
             "structureLink": (

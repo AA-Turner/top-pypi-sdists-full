@@ -42,6 +42,11 @@ CHILD_SESSION_PUBLIC_ACCESS = (
     "and interrupt one exact running turn; to redirect a subagent, message or steer its parent"
 )
 
+CHILD_SESSION_OWN_PROCEDURES: Final = frozenset(
+    {"app_server/session/instructions/upsert", "app_server/session/instructions/delete"}
+)
+"""What a subagent's own hooks may call on its session, which a client may not."""
+
 CHILD_SESSION_COMMAND_REFUSED = "child_session_command_refused"
 """The wire code of a served refusal of a client command on a subagent's session.
 
@@ -371,8 +376,10 @@ died answers ``turn_not_ended``. ``before_compaction`` (in this process only): t
 before the source's latest compaction, which merged every earlier Turn into one; the Turn the
 compaction ran during, or, if it ran between Turns, the last ended Turn, can still be named.
 ``not_in_model_context`` (in this process only): the source cannot place the Turn in its model
-context for a reason no other code names. ``keyed_instructions`` (in this process only): the
-source has keyed instructions, which a fork cannot carry with their keys.
+context for a reason no other code names. ``keyed_instructions``: raised only by
+``mistralai-vibe-harness`` 0.1.40 and earlier (``mistralai-agents`` 1.3.0rc1 and earlier), whose
+fork in this process refused a source with keyed instructions. A fork in this process keeps the
+source's live keyed instructions, under their keys.
 ``source_build_unsupported`` (Agents API only): the source's agent was deployed with a
 ``mistralai-agents`` version too old to open a fork, or without a ``uv.lock`` that pins it; only
 Sessions started after the agent is redeployed or restarted on a newer version, with a
@@ -564,6 +571,7 @@ class SessionTransport(Protocol):
 
 __all__ = [
     "BackgroundProcessErrorCode",
+    "CHILD_SESSION_OWN_PROCEDURES",
     "CHILD_SESSION_PUBLIC_ACCESS",
     "ChildSessionProcedureRefusedError",
     "SessionBackgroundProcessError",

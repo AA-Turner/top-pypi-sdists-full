@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: python-lcms2
-Version: 0.7.0
+Version: 0.7.1
 Summary: Color management for NumPy: LittleCMS2 bindings, color spaces, ICC profile authoring and colormaps
 Author-email: Josue N Rivera <josuevaldez1.com@gmail.com>
 License-Expression: MIT
@@ -42,6 +42,7 @@ Requires-Dist: typer>=0.12; extra == "test"
 Provides-Extra: docs
 Requires-Dist: sphinx>=7.0; extra == "docs"
 Requires-Dist: furo>=2024.1.29; extra == "docs"
+Requires-Dist: sphinx-design>=0.6; extra == "docs"
 Provides-Extra: dev
 Requires-Dist: python-lcms2[docs,plot,test]; extra == "dev"
 Requires-Dist: pytest-cov; extra == "dev"

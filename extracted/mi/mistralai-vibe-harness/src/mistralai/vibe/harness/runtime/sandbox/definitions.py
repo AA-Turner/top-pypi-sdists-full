@@ -275,10 +275,11 @@ class SandboxUnnamedSignalExit(Protocol):
     reports_unnamed_signals: Literal[True]
 
 
-type SandboxReplacementReason = Literal["lease_expired", "lost", "idle_release"]
+type SandboxReplacementReason = Literal["lease_expired", "lost", "idle_release", "unhealthy"]
 """``lease_expired``: the Session replaced a sandbox whose lease ran out before new work.
 ``lost``: a sandbox operation confirmed the provider lost it. ``idle_release``: the Session
-freed its sandbox after its sandbox idle time."""
+freed its sandbox after its sandbox idle time. ``unhealthy``: the Session replaced a sandbox that
+could no longer start processes."""
 
 
 type SandboxCheckpointTrigger = Literal["change", "idle"]

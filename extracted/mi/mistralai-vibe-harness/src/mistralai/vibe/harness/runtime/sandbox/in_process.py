@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 import tenacity
 
+from .activity_errors import is_non_retryable
 from .port import SandboxFileNotFoundError
 
 
@@ -25,7 +26,8 @@ async def call_in_process[R](
 ) -> R:
     """Run ``call``, and retry it as ``retry`` says unless ``at_most_once``.
 
-    A missing file is not retried: another attempt cannot make it appear.
+    A missing file is not retried: another attempt cannot make it appear. Neither is a failure its
+    raiser marked non-retryable, such as a skill a retry cannot fix.
     """
 
     retrying = tenacity.AsyncRetrying(
@@ -43,7 +45,11 @@ async def call_in_process[R](
 
 
 def _is_retryable(error: BaseException) -> bool:
-    return isinstance(error, Exception) and not isinstance(error, SandboxFileNotFoundError)
+    return (
+        isinstance(error, Exception)
+        and not isinstance(error, SandboxFileNotFoundError)
+        and not is_non_retryable(error)
+    )
 
 
 __all__ = ["InProcessRetry", "call_in_process"]

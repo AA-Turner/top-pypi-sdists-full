@@ -13,6 +13,7 @@ from probe.sdk.delivery.outbox.progress.progress import (
     ProgressRecord,
     RunProgress,
     current_pid,
+    get_live_cause,
     load_progress,
     save_progress,
     worker_version,
@@ -219,9 +220,7 @@ class ProgressTracker:
             if not run.pending:
                 run.failing_since = None
                 self._failing_paths.pop(ref, None)
-            if (run.last_error_kind == DeliveryErrorKind.STALLED and not run.held) or (
-                run.last_error_kind == DeliveryErrorKind.REFUSED and not run.failed
-            ):
+            if run.last_error_kind and get_live_cause(run.last_error_kind, held=run.held, refused=run.failed) is None:
                 run.last_error_kind = run.last_error = None
             run.unreachable_since = self.unreachable_since if run.pending else None
         self._forget_idle(now)

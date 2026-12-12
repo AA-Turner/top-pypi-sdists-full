@@ -425,7 +425,7 @@ def test_lane_and_access_are_consistent_and_every_verb_in_step_a_is_editorial():
         assert verb.lane in (EDITORIAL, OPERATOR_WRITE, SYSTEM_READ)   # knowledge concepts merge is an operator write; a system read is for the site's admin group
         assert verb.lane != SYSTEM_READ or (verb.noun == "system" and verb.access == "read")
         assert verb.access == ("read" if verb.command.writes == "reads" else "write")
-    assert {verb.words for verb in GRAMMAR if verb.lane == OPERATOR_WRITE and not verb.cli_function} == {"knowledge concepts merge", "stories save-revision-from-files"}
+    assert {verb.words for verb in GRAMMAR if verb.lane == OPERATOR_WRITE and not verb.cli_function} == {"knowledge concepts merge"}
     writes = {verb.words for verb in GRAMMAR if verb.access == "write" and not verb.cli_function}
     assert writes >= {
         "stories save-revision", "references approve", "references reject", "references set-rating", "stories set-rating", "reviews answer", "stories request-publish",
@@ -591,7 +591,7 @@ def test_every_built_image_and_guideline_operation_has_one_verb_and_unbuilt_ones
     VERB_OF = {"image_capabilities": "images capabilities show", "image_prompt_preview": "images prompt preview", "image_generate": "images generate",
                "image_round_get": "images candidates list", "image_candidate_get": "images candidates show", "image_select": "images candidates select", "image_apply": "images apply", "image_unapply": "images unapply",
                "image_discard": "images candidates discard", "image_upload_create": "images uploads create", "image_candidate_add": "images candidates create",
-               "image_figure_add": "images candidates create", "image_profile_resolve": "images style resolve", "image_profile_init": "images style create",
+               "image_figure_add": "images candidates create", "image_story_save": "stories save-revision-from-files", "image_profile_resolve": "images style resolve", "image_profile_init": "images style create",
                "image_profile_example_add": "images examples create", "image_profile_example_remove": "images examples delete",
                "image_profile_get": "guidelines show", "image_profile_diff": "guidelines versions diff", "image_profile_save": "guidelines save-revision",
                "image_profile_history": "guidelines versions list", "guidelines_get": "guidelines show", "guidelines_resolve": "guidelines resolve",
@@ -625,7 +625,7 @@ def test_system_read_verbs_are_reads_and_operator_verbs_are_cli_only():
     assert all(verb.access == "read" and verb.command.writes == "reads" for verb in reads)
     operators = [verb for verb in GRAMMAR if verb.cli_function.startswith("system_cli:")]
     assert len(operators) == 27 and all(verb.lane == OPERATOR_WRITE and not verb.route and verb.noun == "system" for verb in operators)
-    assert {verb.words for verb in GRAMMAR if verb.noun == "system" and verb.lane == OPERATOR_WRITE} - {verb.words for verb in operators} == {"system search-document rebuild", "system config start-spime-history", "system config set-spime-mode", *ANALYSIS_WRITES}
+    assert {verb.words for verb in GRAMMAR if verb.noun == "system" and verb.lane == OPERATOR_WRITE} - {verb.words for verb in operators} == {"system search-document rebuild", "system config start-spime-history", "system config set-spime-mode", "system authority digest", "system release verify", *ANALYSIS_WRITES}
 
 
 # --- the remaining editorial groups (PPY-e509d3) -----------------------------------------------------------------------------------------------------
@@ -633,7 +633,7 @@ def test_system_read_verbs_are_reads_and_operator_verbs_are_cli_only():
 
 # --- the stories group (PPY-617c64, PPY-802c06) ------------------------------------------------------------------------------------------------------
 
-OLD_STORY_ROUTES = {"stories:search", "stories:show", "stories:versions-list", "stories:evidence-list", "stories:procedure-show", "stories:save-revision", "stories:set-rating", "stories:request-publish"}
+OLD_STORY_ROUTES = {"stories:search", "stories:show", "stories:versions-list", "stories:evidence-list", "stories:procedure-show", "stories:preview-show", "stories:save-revision", "stories:set-rating", "stories:request-publish"}
 
 
 def test_new_story_commands_are_signed_in_writes_or_operation_rows():
@@ -669,8 +669,8 @@ def test_operator_write_stories_verbs_are_cli_only():
 
     staff = StaffReads(client=object())
     operator_only = [verb for verb in GRAMMAR if verb.noun == "stories" and verb.lane == OPERATOR_WRITE]
-    assert [verb.words for verb in operator_only] == ["stories save-revision-from-files", "stories backfill-checklists", "stories write-outline", "stories write-draft", "stories fire-triggers",
-                                                      "stories assign-research", "stories repair-versions", "stories repair-image-paths", "stories backfill-reference-links"]
+    assert [verb.words for verb in operator_only] == ["stories backfill-checklists", "stories write-outline", "stories write-draft", "stories fire-triggers",
+                                                      "stories assign-research", "stories repair-versions", "stories repair-image-paths", "stories backfill-reference-links", "stories link-references"]
     assert not any(_runnable(verb, staff) for verb in operator_only)
     wrapped = [verb for verb in GRAMMAR if verb.noun == "stories" and verb.lane != OPERATOR_WRITE and verb.cli_function]
     assert not any(_runnable(verb, staff) for verb in wrapped)   # command-line wrappers (raise-rating-review) never run on the hosted tools
@@ -709,7 +709,9 @@ def test_the_argv_the_card_sends_parse_in_the_grammar():
             ["references", "reject", "r1", "--version-id=v1", "--revision=t", "--note=No"],
             ["references", "set-rating", "r1", "--version-id=v1", "--revision=t", "--stars=4"],
             ["stories", "set-rating", "s1", "--version-id=v1", "--revision=[\"t\",null]", "--stars=4"],
-            ["today"], ["stories", "list", "--status=draft", "--limit=20"]]
+            ["today"], ["stories", "list", "--status=draft", "--limit=20"], ["stories", "preview", "show", "s1"],
+            ["images", "uploads", "create", "--story=s1", "--filename=a.png", "--media-type=image/png", "--bytes=10", "--sha256=ab", "--image-type=cover-illustration"],
+            ["images", "candidates", "create", "--story=s1", "--image-type=cover-illustration", "--upload=u1", "--credit=-starts with a dash", "--licence=CC BY 4.0", "--source-url=https://example.org/a"]]
     for argv in sent:
         parsed = parse_command(argv)
         assert isinstance(parsed, Run), argv
@@ -804,7 +806,12 @@ FIELD_VERB = re.compile(r"^(set|clear)-[a-z]+(-[a-z]+)*$")
 
 #: A verb outside the closed set is a real domain action no list, show or create says. Add one only with its reason here.
 DOMAIN_VERBS = {
+    "worklist": "the fact-check step's answer sheet: the sources and passages a version cites, to be answered; a read that is not a list or a show of a record",
+    "record": "check the answers of the fact-check step against the text and the sources and record the result only when every one holds: neither create nor update",
+    "members": "lists the sampled References that belong to one topic: a membership read, not a list of topics or of one kind of record",
+    "model": "Fits (or, with --dry-run, previews) a topic analysis: neither a list nor a show nor a create, and it is the plan of record's own verb (PPY-2bb2a9).",
     "adopt": "make a candidate Concept an accepted one: neither create nor approve",
+    "request": "ask a person for a file the agent could not fetch: it reads and writes nothing",
     "apply": "put a chosen picture on a Story: it changes the Story, not the picture",
     "complete": "close a checklist step with a state and a reason: an update that also moves the procedure",
     "confirm": "a person turns an agent's suggestion into the decision",
@@ -824,6 +831,7 @@ DOMAIN_VERBS = {
     "resume": "restart what pause stopped",
     "retire": "take a Story out of service with a reason and a redirect",
     "retry": "try a failed Delivery again",
+    "save-revision-from-files": "save-revision with the body and its pictures read from files on this machine, so the command line alone offers it",
     "select": "record the pick among candidates",
     "spike": "set an idea aside with a reason",
     "suggest": "propose, never decide: links, a rating, a time, a rewrite",
@@ -861,7 +869,7 @@ def test_every_domain_verb_is_used_and_has_a_reason():
 
 def test_the_same_action_has_the_same_verb_in_every_group():
     saves = sorted(verb.words for verb in _editorial_or_system_read_verbs() if verb.verb.startswith("save-") or verb.verb in {"save", "draft"})
-    assert all(words.split()[-1] == "save-revision" for words in saves), saves
+    assert all(words.split()[-1] == "save-revision" or words == "stories save-revision-from-files" for words in saves), saves
 
 
 def test_the_papyrus_tool_description_and_the_server_instructions_name_skills_list_next_to_guide_list():

@@ -16,13 +16,13 @@ use sqlbuild_analysis::python_selection::main::resolve_python_sql_run_selection:
 use sqlbuild_analysis::python_selection::models::SqlSelectionGraph;
 use sqlbuild_core::text::main::python_str_repr::python_str_repr;
 use sqlbuild_orchestration::runs::models::{
-    CommandPlan, PinnedJob, PlannerResource, PublicationCache, PublishedJobs, SelectionProblem,
-    SelectionVocabulary,
+    CommandPlan, PinnedJob, PlannerResource, PublishedJobs, SelectionProblem, SelectionVocabulary,
 };
 use sqlbuild_orchestration::runs::types::PastRuns;
 use sqlbuild_orchestration::runs::types::{
     CommandPlanner, JobGroupBuild, PreparedPublication, Preparer,
 };
+use sqlbuild_orchestration::snapshots::models::PublicationCache;
 
 use crate::adhoc::_helpers::evaluation::{evaluate, vocabulary};
 use crate::adhoc::_helpers::group_members::grouped_build;
@@ -90,8 +90,12 @@ impl PreparedPublication for IndexedPublication {
         self.vocabulary.get_or_init(|| vocabulary(self)).clone()
     }
 
-    fn grouped_build(&self, command: &[String]) -> Result<Option<JobGroupBuild>, String> {
-        grouped_build(self, command)
+    fn grouped_build(
+        &self,
+        command: &[String],
+        past: &PastRuns,
+    ) -> Result<Option<JobGroupBuild>, String> {
+        with_past_runs(past, || grouped_build(self, command))
     }
 }
 

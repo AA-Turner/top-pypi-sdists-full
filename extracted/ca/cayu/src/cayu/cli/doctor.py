@@ -16,6 +16,16 @@ from multiprocessing.process import BaseProcess
 
 from cayu._validation import require_clean_nonblank, require_unicode_scalar_text
 from cayu.cli._doctor_arguments import add_doctor_parser as add_doctor_parser
+from cayu.cli._doctor_processes import (
+    _SELF_DEADLINE_EXIT_CODE as _SELF_DEADLINE_EXIT_CODE,
+)
+from cayu.cli._doctor_processes import (
+    _await_worker_ready,
+    _bounded_process_entry,
+    _doctor_staging_reconciliation_entry,
+    _silence_worker_side_channels,
+)
+from cayu.cli._doctor_publisher import _doctor_publisher_entry
 from cayu.cli.check import build_project_check_report
 from cayu.cli.diagnostics import read_authorization
 from cayu.cli.project import (
@@ -44,12 +54,10 @@ from cayu.support_bundles import (
     SupportBundleReport,
     SupportCollectorResult,
     builtin_support_collectors,
-    cleanup_support_bundle_staging,
     collect_support_bundle,
     encode_support_bundle,
     minimal_support_bundle_report,
     support_bundle_staging_name,
-    write_support_bundle_atomic,
 )
 
 _EXIT_BY_OUTCOME = {
@@ -66,7 +74,6 @@ _PROCESS_TEARDOWN_RESERVE_SECONDS = (
     + _PROCESS_KILL_SECONDS
     + 1.0
 )
-_SELF_DEADLINE_EXIT_CODE = 124
 
 
 def run_doctor(args: argparse.Namespace) -> int:
@@ -127,6 +134,7 @@ def _run_doctor_before_deadline(args: argparse.Namespace) -> int:
             reason_code=request_error,
         )
     else:
+        worker_startup: list[float] = []
         worker_budget = min(
             DEFAULT_SUPPORT_BUNDLE_LIMITS.worker_timeout_seconds,
             max(
@@ -148,8 +156,14 @@ def _run_doctor_before_deadline(args: argparse.Namespace) -> int:
                 sessions,
                 worker_timeout_seconds=worker_budget,
                 request_costs=request_costs,
+                on_startup=worker_startup.append,
             )
         )
+        # The command deadline bounds the checks, publication and teardown. The
+        # worker's interpreter start and import have their own bound, the
+        # worker budget, so the command can last that much longer.
+        # Capped at that bound: a wake that came late must not add more.
+        command_deadline += min(sum(worker_startup), max(worker_budget, 0.0))
 
     try:
         archive = encode_support_bundle(report)
@@ -209,25 +223,6 @@ def _sigterm_cleanup_boundary():
         yield
     finally:
         signal.signal(sigterm, previous)
-
-
-def _bounded_process_entry(
-    lifetime_seconds: float,
-    entry: Callable[..., None],
-    *args: object,
-) -> None:
-    """Give an owned child a deadline that survives loss of its parent."""
-
-    def expire() -> None:
-        os._exit(_SELF_DEADLINE_EXIT_CODE)
-
-    watchdog = threading.Timer(lifetime_seconds, expire)
-    watchdog.daemon = True
-    watchdog.start()
-    # Leave the daemon watchdog armed after the entry returns. Project code can
-    # start a non-daemon thread that holds the child in interpreter shutdown;
-    # the process lifetime, not only the target call, is the bounded resource.
-    entry(*args)
 
 
 def _bounded_process_join_timeout(
@@ -349,14 +344,6 @@ def _run_bounded_publisher(
     return published
 
 
-def _doctor_publisher_entry(path: str, payload: bytes, temporary_name: str) -> None:
-    _silence_worker_side_channels()
-    try:
-        write_support_bundle_atomic(path, payload, _temporary_name=temporary_name)
-    except BaseException:
-        raise SystemExit(1) from None
-
-
 def _run_bounded_staging_reconciliation(
     path: str | os.PathLike[str],
     temporary_name: str,
@@ -406,14 +393,6 @@ def _run_bounded_staging_reconciliation(
     return not deadline_elapsed and settled and exitcode == 0
 
 
-def _doctor_staging_reconciliation_entry(path: str, temporary_name: str) -> None:
-    _silence_worker_side_channels()
-    try:
-        cleanup_support_bundle_staging(path, temporary_name)
-    except BaseException:
-        raise SystemExit(1) from None
-
-
 def _validate_session_selectors(sessions: tuple[str, ...]) -> str | None:
     if len(sessions) > DEFAULT_SUPPORT_BUNDLE_LIMITS.max_sessions:
         return "too_many_session_selectors"
@@ -437,13 +416,24 @@ def _run_bounded_worker(
     *,
     worker_timeout_seconds: float = (DEFAULT_SUPPORT_BUNDLE_LIMITS.worker_timeout_seconds),
     request_costs: RequestCostSource | None = None,
+    on_startup: Callable[[float], None] | None = None,
     _worker_entry: (
         Callable[[Connection, str | None, tuple[str, ...], RequestCostSource | None], None] | None
     ) = None,
 ) -> SupportBundleReport:
-    worker_deadline = time.monotonic() + worker_timeout_seconds
+    """Run the checks in an owned worker for `worker_timeout_seconds`.
+
+    The budget starts when the child reports that it has imported its entry.
+    Interpreter start and that import are bounded separately by the same
+    budget, so the worker runs at most twice `worker_timeout_seconds` before
+    teardown. `on_startup` receives how long the startup took.
+    """
+
+    startup_started = time.monotonic()
+    startup_deadline = startup_started + worker_timeout_seconds
     context = multiprocessing.get_context("spawn")
     parent_connection, child_connection = context.Pipe(duplex=False)
+    ready_connection, child_ready_connection = context.Pipe(duplex=False)
     process = context.Process(
         target=_bounded_process_entry,
         args=(
@@ -454,6 +444,7 @@ def _run_bounded_worker(
             sessions,
             request_costs,
         ),
+        kwargs={"ready": child_ready_connection},
         name="cayu-doctor",
     )
     received: list[bytes | None] = []
@@ -473,6 +464,7 @@ def _run_bounded_worker(
                     reason_code="worker_start_failed",
                 )
             child_connection.close()
+            child_ready_connection.close()
 
             def receive() -> None:
                 try:
@@ -489,18 +481,25 @@ def _run_bounded_worker(
                 daemon=True,
             )
             receiver.start()
-            receiver.join(timeout=max(0.0, worker_deadline - time.monotonic()))
-            deadline_elapsed = receiver.is_alive() or time.monotonic() >= worker_deadline
-            if not deadline_elapsed:
-                process.join(timeout=max(0.0, worker_deadline - time.monotonic()))
-                deadline_elapsed = process.is_alive() or time.monotonic() >= worker_deadline
+            ready_at = _await_worker_ready(ready_connection, startup_deadline)
+            if on_startup is not None:
+                on_startup((time.monotonic() if ready_at is None else ready_at) - startup_started)
+            if ready_at is not None:
+                worker_deadline = ready_at + worker_timeout_seconds
+                receiver.join(timeout=max(0.0, worker_deadline - time.monotonic()))
+                deadline_elapsed = receiver.is_alive() or time.monotonic() >= worker_deadline
+                if not deadline_elapsed:
+                    process.join(timeout=max(0.0, worker_deadline - time.monotonic()))
+                    deadline_elapsed = process.is_alive() or time.monotonic() >= worker_deadline
         finally:
             child_connection.close()
+            child_ready_connection.close()
             process_started = process_started or _process_was_started(process)
             if process_started:
                 process_settled = _terminate_owned_process(process)
                 process_exitcode = process.exitcode
             parent_connection.close()
+            ready_connection.close()
             if receiver is not None and receiver.is_alive():
                 receiver.join(timeout=1.0)
             if process_started and process_settled:
@@ -559,18 +558,6 @@ def _doctor_worker_entry(
             pass
     finally:
         connection.close()
-
-
-def _silence_worker_side_channels() -> None:
-    descriptor = os.open(os.devnull, os.O_WRONLY)
-    try:
-        os.dup2(descriptor, 1)
-        os.dup2(descriptor, 2)
-    finally:
-        if descriptor not in {1, 2}:
-            os.close(descriptor)
-    sys.stdout = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
-    sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
 
 
 def _collect_project_report(

@@ -1,4 +1,4 @@
-from typing import NamedTuple, Optional
+from typing import NamedTuple
 
 from eveuniverse.models import EveType
 
@@ -14,8 +14,7 @@ from structures.tests.testdata.factories import (
 
 class TestStarbases(NoSocketsTestCase):
     @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
+    def setUpTestData(cls):
         cls.type_citadel = CitadelTypeFactory()
         cls.type_poco = CustomsOfficeTypeFactory()
         cls.type_starbase = StarbaseTypeFactory()
@@ -28,7 +27,7 @@ class TestStarbases(NoSocketsTestCase):
     def test_starbase_fuel_consumption_per_hour(self):
         class Case(NamedTuple):
             eve_type: EveType
-            want: Optional[int]
+            want: int | None
 
         cases = [
             Case(
@@ -53,7 +52,7 @@ class TestStarbases(NoSocketsTestCase):
     def test_starbase_size(self):
         class Case(NamedTuple):
             eve_type: EveType
-            want: Optional[starbases.StarbaseSize]
+            want: starbases.StarbaseSize | None
 
         cases = [
             Case(
@@ -77,10 +76,6 @@ class TestStarbases(NoSocketsTestCase):
 
 
 class TestStarbasesFuelDuration(NoSocketsTestCase):
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-
     def test_can_calculate_for_large_tower(self):
         # given
         large_tower_type = StarbaseTypeFactory(name="Caldari Control Tower")

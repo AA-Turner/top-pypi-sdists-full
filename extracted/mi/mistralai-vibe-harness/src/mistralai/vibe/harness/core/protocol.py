@@ -889,12 +889,46 @@ Message = Annotated[
 HarnessConfig.model_rebuild()
 
 
+class InstructionsUpsertNote(ProtocolModel):
+    """The note carries the live text for `key`, which held none."""
+
+    kind: Literal["upsert"] = "upsert"
+    key: InstructionsKey
+
+
+class InstructionsOverwriteNote(ProtocolModel):
+    """The note carries the live text for `key` and says it replaces the text the key held.
+    `carried` is the text of the plain note for the same content, which a compaction keeps."""
+
+    kind: Literal["overwrite"] = "overwrite"
+    key: InstructionsKey
+    carried: str
+
+
+class InstructionsDeleteNote(ProtocolModel):
+    """The note says the instructions for `key` no longer apply."""
+
+    kind: Literal["delete"] = "delete"
+    key: InstructionsKey
+
+
+InstructionsNote = Annotated[
+    InstructionsUpsertNote | InstructionsOverwriteNote | InstructionsDeleteNote,
+    Field(discriminator="kind"),
+]
+
+
 class ConversationMessage(ProtocolModel):
     message: Message
     turn_index: Annotated[int, Field(ge=0)] | None = None
     # Left out while unset, so a seed without labels stays readable by a build without them.
     turn_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     source: Literal["history", "injection"]
+    # What an instructions note does to its key, so the importing Session holds the same keys.
+    # Left out while unset, so a seed without notes stays readable by a build without it.
+    instructions: InstructionsNote | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class ConversationSeed(ProtocolModel):

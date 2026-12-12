@@ -37,10 +37,11 @@ from cayu.storage._eval_view_summary_schema import EVAL_VIEW_SUMMARIES_REVISION
 from cayu.storage._event_chain_schema import EVENT_CHAIN_REVISION
 from cayu.storage._knowledge_lookup_schema import KNOWLEDGE_LOOKUP_TOTALS_REVISION
 from cayu.storage._knowledge_validity_schema import (
+    KNOWLEDGE_CHECK_RENEWALS_REVISION,
     KNOWLEDGE_CONFIRMER_REVISION,
     KNOWLEDGE_VALIDITY_REVISION,
 )
-from cayu.storage._notice_schema import NOTICE_REVISION
+from cayu.storage._notice_schema import NOTICE_REVISION, NOTICE_TEXT_AUDIENCE_REVISION
 from cayu.storage._redundant_index_schema import REDUNDANT_INDEX_REVISION
 from cayu.storage._schema_errors import SchemaError
 from cayu.storage._session_list_index_schema import (
@@ -806,6 +807,27 @@ REVISIONS: tuple[Revision, ...] = (
         kind=RevisionKind.ADDITIVE,
         compatible_from=TASK_SERIES_REVISION,
     ),
+    # cayu_knowledge_check_renewals keeps, by revision, when each registered check last
+    # found it still correct on its own, apart from confirmations. A table of its own,
+    # because older binaries check the knowledge tables' exact shape; they never read it,
+    # so they keep working, and a check they run counts from the confirmation alone. The
+    # floor stays at revision 161's. Knowledge stores require it.
+    Revision(
+        revision=KNOWLEDGE_CHECK_RENEWALS_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
+    # cayu_notices.text_audience says who a notice's text may be shown to, bound to a
+    # digest of that text. Nullable, and NULL for every notice raised before it. Older
+    # binaries name their columns, never read it and keep working; a notice they raise
+    # again with other text leaves an audience bound to the old text, which then reads
+    # as "can't tell" (notice_text_audience). The floor stays at revision 161's. Notice
+    # stores require it.
+    Revision(
+        revision=NOTICE_TEXT_AUDIENCE_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
 )
 
 #: The previous minor release line and the newest revision it shipped. A revision
@@ -815,8 +837,8 @@ REVISIONS: tuple[Revision, ...] = (
 #: change that raises the floor sooner moves them itself, and the next release is
 #: then a minor), and ``scripts/verify_release_state.py`` checks the line against
 #: the release version.
-ROLLBACK_RELEASE = "0.25"
-ROLLBACK_REVISION = 165
+ROLLBACK_RELEASE = "0.26"
+ROLLBACK_REVISION = 167
 
 #: The revision an empty database is initialized to.
 BASELINE_REVISION = REVISIONS[0].revision

@@ -230,6 +230,9 @@ quality:
     # `cargo clippy --examples` with the test relaxations, never above `clippy`.
     # Ships `warn` per the ratchet, and goes blocking once the fleet is clean.
     clippy_examples: warn
+    # Every tracked Cargo.lock resolves under `cargo metadata --locked`. Ships
+    # `warn` per the ratchet, and goes blocking once the fleet is clean.
+    cargo_lock: warn
     # Public-API break detector for library crates, on the release path only
     # (issue #186). `warn` first per the ratchet; promote at zero violations.
     # `warn` covers a break only: a run that reaches no verdict fails in CI
@@ -299,10 +302,11 @@ test:
     - "target/tmp/shared-services-*.log"
 
   # Rust, Linux only. Every 30s of the test command, log memory, swap, the
-  # share of the interval every task spent stalled on memory (PSI "full") and
-  # the 5 largest processes. Past abort_stall_percent for abort_after_samples
-  # heartbeats running, stop the command and fail the stage, so the step ends
-  # with its log instead of GitHub losing a starved runner. 0 never stops.
+  # share of the interval every task spent stalled on memory (PSI "full"), the
+  # pages faulted back in and the 5 largest processes. Past abort_stall_percent
+  # for abort_after_samples heartbeats running, with swapped pages faulting back
+  # in, stop the command and fail the stage, so the step ends with its log
+  # instead of GitHub losing a starved runner. 0 never stops.
   memory_watch:
     enabled: false
     abort_stall_percent: 50
@@ -310,6 +314,9 @@ test:
     # A stall counts only while under this share of the memory limit is
     # available. 100 counts the stall alone.
     abort_below_available_percent: 20
+    # A stall counts only while at least this many MiB of swapped pages came
+    # back over the heartbeat.
+    abort_min_anon_refault_mib: 1
 
   full:
     # Whether a release must have run the full tier.

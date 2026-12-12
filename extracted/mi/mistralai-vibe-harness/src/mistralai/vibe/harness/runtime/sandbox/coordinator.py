@@ -59,7 +59,6 @@ class SandboxCoordinator:
         self._sandbox = sandbox
         self._session_id = session_id
         self._on_replacement = on_replacement
-        self._loss_reason: SandboxReplacementReason = "lost"
         self._activity_generation = 0
         # Carried by the caller across Continue-As-New, for a sandbox released before it and not yet
         # announced.
@@ -115,15 +114,10 @@ class SandboxCoordinator:
             return
         # The resource reports the loss to the lifecycle; a closed one, as during Continue-As-New,
         # keeps its generation.
-        self._loss_reason = "lease_expired"
-        try:
-            self._sandbox.mark_lost(generation)
-        finally:
-            self._loss_reason = "lost"
+        self._sandbox.mark_lost(generation, reason="lease_expired")
 
-    def _sandbox_lost(self) -> None:
+    def _sandbox_lost(self, reason: SandboxReplacementReason) -> None:
         # The resource has already told the lifecycle, which picks the notice itself.
-        reason = self._loss_reason
         if self._lifecycle is None and self._releasing:
             # Set when the resource forgets the sandbox, before the delete waits: a command admitted
             # during the delete, or after a failed one, still carries it. A loss inside a Turn tells
@@ -195,12 +189,10 @@ class SandboxCoordinator:
             # The lifecycle paused it, or keeps it: the next sandbox operation uses it again.
             return True
         self._releasing = True
-        self._loss_reason = "idle_release"
         try:
             return await self._sandbox.release()
         finally:
             self._releasing = False
-            self._loss_reason = "lost"
 
     @property
     def new_sandbox_notice_pending(self) -> bool:

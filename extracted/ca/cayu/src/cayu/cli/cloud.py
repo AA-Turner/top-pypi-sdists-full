@@ -39,6 +39,7 @@ from cayu.cli._cloud_ai_connections import WRITES as AI_CONNECTION_WRITES
 from cayu.cli._cloud_ai_connections import add_ai_connections_parser, ai_connections_command
 from cayu.cli._cloud_api import (
     CANDIDATE_REFUSAL_CODES,
+    CLOUD_READ_HOLD_LIMIT_SECONDS,
     CloudApiClient,
     CloudApiError,
     CloudLogin,
@@ -318,7 +319,7 @@ _CHANGING_COMMANDS: dict[tuple[str, ...], str] = {
         )
         for action in TOOL_GUARD_WRITES
     },
-    # Ending a grant removes one Agent's fork controller.
+    # Making, ending or rotating a grant changes one Agent's fork controller.
     **{("reach", action): "agent" for action in REACH_WRITES},
     # An optional --application names the Agent a Gateway change acts on.
     ("gateway", "keys", "create"): "agent",
@@ -1199,11 +1200,22 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
         _cloud_preflight=None,
         _cloud_render=None,
         _cloud_render_failure=None,
+        timeout_seconds_given=False,
     )
     parser.add_argument("--api-key-file", type=Path, help="Defaults to context.")
     parser.add_argument("--context", type=Path, help="Private Cayu Cloud context JSON.")
     parser.add_argument("--evidence-dir", type=Path)
-    parser.add_argument("--timeout-seconds", type=_positive_finite_seconds, default=30.0)
+    parser.add_argument(
+        "--timeout-seconds",
+        type=_positive_finite_seconds,
+        default=30.0,
+        action=_TimeoutSecondsGiven,
+        help=(
+            "How long each request waits for Cayu Cloud's answer (default 30). Without it, a "
+            f"read of Compass or Compound waits {CLOUD_READ_HOLD_LIMIT_SECONDS:g}, how long "
+            "Cloud may hold it while the product wakes; given, it bounds every request."
+        ),
+    )
     parser.add_argument(
         "--organization", dest="intended_organization", metavar="ORG_ID", help=_ORGANIZATION_HELP
     )
@@ -2807,9 +2819,9 @@ def _execute(arguments: argparse.Namespace) -> dict[str, Any]:
             f"`--organization` names where a command acts in Cayu Cloud; `cayu cloud "
             f"{arguments.command}` doesn't. "
             + (
-                "A platform administrator's `organizations create|rename|add-member` acts the "
-                "same from any Organization; `rename` and `add-member` name the one they "
-                "change as ORG_ID."
+                "A platform administrator's `organizations create|rename` acts the "
+                "same from any Organization; `rename` names the one it "
+                "changes as ORG_ID."
                 if getattr(arguments, "organization_command", None) in ORGANIZATION_CHANGES
                 else "Sign in to an Organization with `cayu cloud login --organization ORG_ID` "
                 "or switch with `cayu cloud organizations use ORG_ID`."
@@ -3184,15 +3196,20 @@ def _client_command(
     if arguments.command == "features":
         return features_command(arguments, client=client)
     if arguments.command == "reach":
+        application_id = caller_id = None
+        if getattr(arguments, "caller", None) is not None:
+            # `grant` names two Agents, resolved from one read of the Organization's Agents.
+            application_id, caller_id = _application_ids(
+                client, [arguments.application, arguments.caller]
+            )
+        elif getattr(arguments, "application", None) is not None:
+            application_id = _application_id(client, arguments.application)
         return reach_command(
             arguments,
             client=client,
             recovery_arguments=_cloud_recovery_arguments(arguments),
-            application_id=(
-                _application_id(client, arguments.application)
-                if getattr(arguments, "application", None) is not None
-                else None
-            ),
+            application_id=application_id,
+            caller_id=caller_id,
         )
     if arguments.command == "gateway":
         return gateway_command(
@@ -3288,6 +3305,7 @@ def _client_command(
             is_transient=_transient_api_error,
             transient_limit=_SERVICE_POLL_TRANSIENT_LIMIT,
             validate_wait=_validate_wait,
+            recovery_arguments=_cloud_recovery_arguments(arguments),
         )
     if arguments.command == "console":
         return console_command(
@@ -7975,6 +7993,10 @@ def _publication_session_acknowledgements(value: object) -> list[str]:
 
 
 def _transient_api_error(exc: CloudApiError) -> bool:
+    # `agent_starting`: a read of Compass or Compound that got no answer while Cloud held it to
+    # wake the product (`CloudApiClient.request`), which the next poll may find up.
+    if exc.category == "agent_starting":
+        return True
     return exc.category == "api_unavailable" or exc.status_code in _TRANSIENT_HTTP_STATUSES
 
 
@@ -8466,6 +8488,7 @@ def _cloud_client(
             api_url=str(api_url).rstrip("/"),
             api_key=environment_key,
             timeout_seconds=arguments.timeout_seconds,
+            wake_read_timeout_seconds=_wake_read_timeout(arguments),
         )
     if context_is_selected and key_file_value is None:
         context_api_url = _context_api_url(context)
@@ -8505,6 +8528,7 @@ def _cloud_client(
             api_url=str(api_url),
             api_key_file=key_file_path,
             timeout_seconds=arguments.timeout_seconds,
+            wake_read_timeout_seconds=_wake_read_timeout(arguments),
         )
 
     auth_store = CloudAuthStore()
@@ -8577,6 +8601,7 @@ def _cli_session_client(
         api_url=api_url,
         api_key=session.access_token,
         timeout_seconds=arguments.timeout_seconds,
+        wake_read_timeout_seconds=_wake_read_timeout(arguments),
         ended_credential=ended,
     )
 
@@ -8643,6 +8668,7 @@ def _login_client(
         api_url=api_url,
         api_key=credentials.access_token,
         timeout_seconds=arguments.timeout_seconds,
+        wake_read_timeout_seconds=_wake_read_timeout(arguments),
         api_key_provider=current_access_token,
         # A long deploy wait can outlive a token Cloud rejects before the local
         # clock says it expires; refresh it once instead of failing the wait.
@@ -8933,6 +8959,29 @@ def _preflight_rollback_wait(arguments: argparse.Namespace) -> None:
 def _preflight_switch_wait(arguments: argparse.Namespace) -> None:
     if arguments.wait or getattr(arguments, "wait_for", None) is not None:
         _validate_wait(arguments.poll_seconds, arguments.wait_seconds)
+
+
+class _TimeoutSecondsGiven(argparse.Action):
+    """`--timeout-seconds`, noting that the person chose it (`_wake_read_timeout`)."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        setattr(namespace, self.dest, values)
+        namespace.timeout_seconds_given = True
+
+
+def _wake_read_timeout(arguments: argparse.Namespace) -> float | None:
+    """How long a read Cloud may hold while it wakes Compass or Compound waits: Cloud's limit
+    for that hold, or None when the person chose `--timeout-seconds`, which then bounds it."""
+
+    if getattr(arguments, "timeout_seconds_given", False):
+        return None
+    return CLOUD_READ_HOLD_LIMIT_SECONDS
 
 
 def _positive_finite_seconds(value: str) -> float:

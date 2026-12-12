@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: autoware-carla-scenario
-Version: 31.7.63
+Version: 31.10.33
 Summary: CARLA scenario testing framework for Autoware
 Author: Masaya Kataoka
 Author-email: Masaya Kataoka <ms.kataoka@gmail.com>
@@ -15,7 +15,8 @@ Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Operating System :: POSIX :: Linux
 Classifier: Topic :: Scientific/Engineering
-Requires-Dist: typesafe-carla==0.11.2 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'
+Requires-Dist: typesafe-carla==0.15.1 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'
+Requires-Dist: mini-carla==0.15.1 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'
 Requires-Dist: pyxodr>=0.1.0
 Requires-Dist: lxml>=5.0
 Requires-Dist: opencv-python-headless>=4.8
@@ -39,7 +40,7 @@ Requires-Dist: z3-solver>=4.13,<4.15.5
 Requires-Dist: packaging>=23.0
 Requires-Dist: tomli>=1.1.0 ; python_full_version < '3.11'
 Requires-Dist: pydantic>=2.0.0
-Requires-Dist: carla-driver-interface>=2.6.0,<3
+Requires-Dist: carla-driver-interface>=2.7.0,<3
 Requires-Dist: grpcio>=1.60
 Requires-Dist: protobuf>=4.25.0,<8
 Requires-Dist: orjson>=3.13.0
@@ -52,7 +53,7 @@ Requires-Dist: hilspy>=0.17,<0.18 ; extra == 'hils-setup'
 Requires-Dist: ansible-runner>=2.4 ; extra == 'hils-setup'
 Requires-Dist: ansible-core>=2.15 ; extra == 'hils-setup'
 Requires-Dist: roadgen>=0.45.0 ; extra == 'map'
-Requires-Dist: mini-carla==0.11.2 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux' and extra == 'mini-carla'
+Requires-Dist: mini-carla==0.15.1 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux' and extra == 'mini-carla'
 Requires-Dist: carla-pack-registry>=0.5,<0.6 ; extra == 'pack'
 Requires-Dist: autoware-carla-scenario-rerun>=0.3,<0.4 ; extra == 'rerun'
 Requires-Dist: rerun-sdk>=0.38.1,<0.39 ; extra == 'rerun'
@@ -65,6 +66,8 @@ Requires-Dist: sumolib>=1.23 ; extra == 'sumo'
 Requires-Dist: traci>=1.23 ; extra == 'sumo'
 Requires-Dist: roadgen>=0.45.0 ; extra == 'sumo'
 Requires-Dist: autoware-carla-scenario-t4>=0.1,<0.2 ; extra == 't4'
+Requires-Dist: mcap>=1.2,<2 ; extra == 't4'
+Requires-Dist: mcap-ros2-support>=0.5,<0.8 ; extra == 't4'
 Requires-Dist: autoware-carla-scenario-rerun[viewer]>=0.3,<0.4 ; extra == 'viewer'
 Requires-Python: >=3.10, <3.15
 Project-URL: Homepage, https://github.com/autowarefoundation/autoware_carla_scenario

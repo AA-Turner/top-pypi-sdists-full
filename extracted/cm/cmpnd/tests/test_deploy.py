@@ -2,11 +2,12 @@
 
 import types
 from contextlib import contextmanager
-from typing import Any
+from typing import Annotated, Any
 from unittest import mock
 
 import httpx
 import pytest
+from pydantic import Field
 
 from tests._fake_clock import FakeClock
 
@@ -643,6 +644,18 @@ def _deploy_authored(script: _Script):
 
 
 class TestAuthoredSourceNegotiation:
+    def test_predict_with_durable_output_imports_before_upload(self):
+        class Report(dspy.Signature):
+            title: str = dspy.InputField()
+            page: Annotated[str, cmpnd.Durable, Field(json_schema_extra={"contentMediaType": "text/html"})] = (
+                dspy.OutputField()
+            )
+
+        script = _Script()
+        with _platform(script):
+            _deploy_module(dspy.Predict(Report))
+        assert script.count("PUT") == 1
+
     def test_declares_authored_source_and_uploads_only_after_serve_confirms_it(self):
         script = _Script(post=[httpx.Response(201, json=_CREATE_BODY)])
 

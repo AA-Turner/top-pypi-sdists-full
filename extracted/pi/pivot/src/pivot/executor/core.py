@@ -12,15 +12,19 @@ import importlib
 import io
 import logging
 import multiprocessing as mp
+import multiprocessing.context
 import multiprocessing.reduction
 import multiprocessing.resource_tracker
+import multiprocessing.util
 import operator
 import os
 import pathlib
 import pickle
 import signal
 import sys
+import tempfile
 import threading
+import time
 import types as _stdlib_types
 import typing
 import weakref
@@ -40,7 +44,13 @@ from typing import (
 
 import cloudpickle
 import loky
+import loky.backend.context
+import loky.backend.fork_exec
+import loky.backend.popen_loky_posix
+import loky.backend.process
+import loky.backend.reduction
 import loky.backend.resource_tracker
+import loky.backend.spawn
 import loky.process_executor
 import loky.reusable_executor
 from cloudpickle import cloudpickle as cloudpickle_module
@@ -66,6 +76,7 @@ from pivot.types import OnError, OutputMessage, StageResult, StageStatus
 if TYPE_CHECKING:
     import concurrent.futures
     from collections.abc import Container, Generator, Iterable, Mapping, Sequence
+    from multiprocessing.process import BaseProcess
 
     from _typeshed import SupportsWrite
 
@@ -135,6 +146,9 @@ def _current_reusable_executor() -> tuple[
     loky.ProcessPoolExecutor | None, Mapping[str, object] | None
 ]:
     """Return loky's current reusable executor and the arguments that created it."""
+    # loky's private singleton: ``_executor`` and ``_executor_kwargs`` on 3.5.6 and 3.6,
+    # ``_executor_storage`` on 3.7. Check it in a new loky release before widening
+    # ``loky>=3.5.6,<3.8``.
     if hasattr(loky.reusable_executor, "_executor"):
         return (
             loky.reusable_executor._executor,  # pyright: ignore[reportPrivateUsage]
@@ -165,6 +179,8 @@ def is_executor_usable(
     predicate: an executor whose initializer, timeout or another creation argument differs is
     replaced and must be created at the requested width.
     """
+    # loky internals: ``_flags`` (``shutdown``, ``broken``) and ``queue_size``. Check them in a
+    # new loky release before widening ``loky>=3.5.6,<3.8``.
     return (
         executor is not None
         and not executor._flags.shutdown
@@ -271,31 +287,165 @@ def _module_holding(obj: object, path: str) -> str | None:
 def _reduce_bound_method(
     method: _stdlib_types.MethodType,
 ) -> tuple[typing.Callable[..., object], tuple[object, object]]:
-    """Pickle a bound method as loky does, by its name on the object it is bound to, only when the
-    worker can find it by that name before anything sent by value is rebuilt; otherwise as
-    cloudpickle does, as the function and the object.
+    """Pickle by name only when the worker can reconstruct this binding before receiver state.
 
-    loky's pickler replaces cloudpickle's reducer for bound methods with ``getattr(obj, name)``.
-    The worker rebuilds each class cloudpickle sends by value (``_sent_by_value``) empty and sets
-    its attributes only after its whole dictionary unpickles, and a base sent by value whose
-    dictionary reaches its subclass (an ``__init_subclass__`` registry is one way) gets the
-    attributes that reach the subclass only after the worker rebuilds it (``Pickler``). So a
-    method bound to such a class keeps loky's form only when the first class of its MRO that
-    defines the name is sent by reference, which the worker imports whole, and that class gives
-    this method by the name: a validator a pydantic model's own dictionary binds under a name
-    ``BaseModel`` also defines (``validate``) is not ``BaseModel.validate``. Every other bound
-    method keeps loky's form: pickle finds a Cython function, such as the one behind
-    ``pd.Timestamp.now``, only through its class.
+    loky replaces cloudpickle's bound-method reducer with ``getattr(owner, name)``. An instance
+    receiver, whichever way its class is sent, must have no dictionary storage, or native
+    dictionary storage with exact-string keys and no entry under the name. For a referenced
+    receiver class, ``_referenced_method_binding`` proves the same function and receiver through
+    Python/Cython native binding or an exact classmethod. Among candidate binding descriptors,
+    only a Cython callable type's own native ``__get__`` can run; native descriptors also read
+    metadata and storage. No receiver hook, custom descriptor or class-namespace key equality runs.
+    The shared dictionary check and referenced binding proof require exact-string method names,
+    callable type names and namespace keys before comparison.
+    A native dictionary read that raises ``AttributeError`` or returns a non-dict leaves storage
+    opaque and requires ``MethodType``.
+
+    A class sent by value loads empty, and gets its attributes only after its whole dictionary
+    unpickles. A base sent by value whose dictionary reaches a subclass gets the attributes that
+    reach the subclass only after the worker rebuilds it (``Pickler``). So for a class sent by
+    value, the first class of its MRO that defines the name must be sent by reference, and
+    ``super`` must give this method: a pydantic validator held in its own schema is not available
+    yet, even if ``BaseModel`` defines the same name.
+
+    An unproved binding goes as cloudpickle's function and receiver. Proven Cython instance
+    methods and classmethods keep loky's form, since pickle finds their functions only through
+    the class. A Cython function behind a descriptor other than classmethod, or under a custom
+    getter, can instead fail serialization in the sender. A raw Cython function bound to its own
+    class also uses MethodType when native lookup leaves it unbound. The raw function behind
+    ``NaT.floor`` then fails serialization.
     """
     owner = method.__self__
     owner_class: type = owner if _of_type(owner, type) else type(owner)
     name = method.__name__
-    if _sent_by_value(owner_class):
+    by_value = _sent_by_value(owner_class)
+    if type(name) is not str:
+        return _stdlib_types.MethodType, (method.__func__, owner)
+    class_mro_checked = False
+    if owner is not owner_class and _CLASS_DICTOFFSET(owner_class) != 0:
+        # Check class-MRO keys before instance_descriptors queries "__dict__" and "__slots__".
+        for cls in _CLASS_MRO(owner_class):
+            if any(type(key) is not str for key in _CLASS_DICT(cls)):
+                return _stdlib_types.MethodType, (method.__func__, owner)
+        class_mro_checked = True
+        descriptor = fingerprint.instance_descriptors(owner_class).dict_descriptor
+        if descriptor is None:
+            return _stdlib_types.MethodType, (method.__func__, owner)
+        try:
+            state: object = descriptor.__get__(owner, owner_class)
+        except AttributeError:
+            return _stdlib_types.MethodType, (method.__func__, owner)
+        if not issubclass(type(state), dict):
+            return _stdlib_types.MethodType, (method.__func__, owner)
+        # Even native membership can run a colliding key's equality. Exclude such keys first,
+        # and bypass any dictionary subclass's own iteration and membership methods.
+        if any(type(key) is not str for key in _DICT_KEYS(state)) or _DICT_CONTAINS(state, name):
+            return _stdlib_types.MethodType, (method.__func__, owner)
+    if by_value:
         definer = next((cls for cls in owner_class.__mro__ if name in vars(cls)), None)
         bases = cast("object", super(owner_class, owner))
         if definer is None or _sent_by_value(definer) or getattr(bases, name, None) != method:
             return _stdlib_types.MethodType, (method.__func__, owner)
+    elif not _referenced_method_binding(
+        method, owner_class, name, class_mro_checked=class_mro_checked
+    ):
+        return _stdlib_types.MethodType, (method.__func__, owner)
     return getattr, (owner, name)
+
+
+def _referenced_method_binding(
+    method: _stdlib_types.MethodType,
+    owner_class: type,
+    name: str,
+    *,
+    class_mro_checked: bool,
+) -> bool:
+    """Whether Python/Cython native binding or an exact classmethod proves this binding."""
+    owner = method.__self__
+    owner_type = type(owner)
+    is_class = owner is owner_class
+    function = method.__func__
+    native_getter = type.__getattribute__ if is_class else object.__getattribute__
+    getter: object = _ABSENT
+    type_entry: object = _ABSENT
+    for cls in _CLASS_MRO(owner_type):
+        namespace = _CLASS_DICT(cls)
+        if not class_mro_checked and any(type(key) is not str for key in namespace):
+            return False
+        if getter is _ABSENT:
+            getter = namespace.get("__getattribute__", _ABSENT)
+            if getter is not _ABSENT and getter is not native_getter:
+                return False
+        if type_entry is _ABSENT:
+            type_entry = namespace.get(name, _ABSENT)
+        if getter is not _ABSENT and type_entry is not _ABSENT:
+            break
+    if getter is _ABSENT:
+        return False
+
+    binding_receiver: object = owner
+    binding_class = owner_type
+    if is_class:
+        if type_entry is not _ABSENT:
+            # A metaclass entry wins over the class only with both descriptor slots. Inspect its
+            # type's real MRO: asking the descriptor for those attributes could run its code.
+            has_get = False
+            has_data = False
+            for descriptor_class in _CLASS_MRO(type(type_entry)):
+                descriptor_namespace = _CLASS_DICT(descriptor_class)
+                if any(type(key) is not str for key in descriptor_namespace):
+                    return False
+                has_get = has_get or "__get__" in descriptor_namespace
+                has_data = (
+                    has_data
+                    or "__set__" in descriptor_namespace
+                    or "__delete__" in descriptor_namespace
+                )
+                if has_get and has_data:
+                    return False
+
+        for cls in _CLASS_MRO(owner_class):
+            namespace = _CLASS_DICT(cls)
+            if any(type(key) is not str for key in namespace):
+                return False
+            raw = namespace.get(name, _ABSENT)
+            if raw is _ABSENT:
+                continue
+            if type(raw) is classmethod:
+                return _CLASSMETHOD_FUNC(cast("object", raw)) is function
+            type_entry = raw
+            binding_receiver = None
+            binding_class = owner_class
+            break
+
+    if type_entry is not function:
+        return False
+    function_type = type(function)
+    if function_type is _stdlib_types.FunctionType:
+        return binding_receiver is not None
+    function_type_name = _CLASS_NAME(function_type)
+    if type(function_type_name) is not str or function_type_name not in (
+        "cython_function_or_method",
+        "fused_cython_function",
+    ):
+        return False
+    function_namespace = _CLASS_DICT(function_type)
+    if any(type(key) is not str for key in function_namespace):
+        return False
+    native_get = function_namespace.get("__get__", _ABSENT)
+    if (
+        type(native_get) is not _stdlib_types.WrapperDescriptorType
+        or native_get.__objclass__ is not function_type
+    ):
+        return False
+    # Ownership rejects spoofed names, borrowed slots and subclasses before any descriptor call.
+    # The arguments follow the entry's lookup location, not merely the receiver's type.
+    bound: object = native_get(function, binding_receiver, binding_class)
+    return (
+        type(bound) is _stdlib_types.MethodType
+        and _METHOD_FUNC(bound) is function
+        and _METHOD_SELF(bound) is owner
+    )
 
 
 _JOB_REDUCERS: Final[Mapping[type, typing.Callable[[_stdlib_types.MethodType], object]]] = {
@@ -2027,6 +2177,10 @@ _CLASS_BASES: Final = cast(
     "typing.Callable[[type], tuple[type, ...]]", vars(type)["__bases__"].__get__
 )
 _CLASS_MRO: Final = cast("typing.Callable[[type], tuple[type, ...]]", vars(type)["__mro__"].__get__)
+# A missing native instance-dictionary descriptor proves absence only at a zero storage offset.
+_CLASS_DICTOFFSET: Final = cast(
+    "typing.Callable[[type], int]", vars(type)["__dictoffset__"].__get__
+)
 # A class's names, module and flags, read through ``type``'s own descriptors, which no metaclass's
 # ``__getattribute__`` answers (``_type_name``, ``_refusal_message``).
 _CLASS_NAME: Final = cast("typing.Callable[[type], str]", vars(type)["__name__"].__get__)
@@ -2051,14 +2205,16 @@ _PARTIAL_ARGS: Final = cast(
 _PARTIAL_KEYWORDS: Final = cast(
     "typing.Callable[[object], dict[str, object]]", vars(functools.partial)["keywords"].__get__
 )
-# ``dict``'s own ``values``, ``items``, iteration and ``get``, and ``tuple``'s own iteration,
-# typed for the receivers here: a dictionary that a stage hands over (a function's globals,
-# keyword defaults or attributes, an instance's ``__dict__``) can be a subclass of ``dict``, and a
-# function's closure or defaults a subclass of ``tuple``, whose own methods would run its code.
+# ``dict``'s own ``values``, ``items``, iteration, ``get`` and membership, and ``tuple``'s own
+# iteration, typed for the receivers here: a dictionary that a stage hands over (a function's
+# globals, keyword defaults or attributes, an instance's ``__dict__``) can be a subclass of
+# ``dict``, and a function's closure or defaults a subclass of ``tuple``, whose own methods
+# would run its code.
 _DICT_VALUES: Final = cast("typing.Callable[[object], Iterable[object]]", dict.values)
 _DICT_ITEMS: Final = cast("typing.Callable[[object], Iterable[tuple[object, object]]]", dict.items)
 _DICT_KEYS: Final = cast("typing.Callable[[object], Iterable[object]]", dict.__iter__)
 _DICT_GET: Final = cast("typing.Callable[[dict[str, object], str], object]", dict.get)
+_DICT_CONTAINS: Final = cast("typing.Callable[[object, object], bool]", dict.__contains__)
 _CLOSURE_CELLS: Final = cast(
     "typing.Callable[[tuple[_stdlib_types.CellType, ...]], Iterable[_stdlib_types.CellType]]",
     tuple.__iter__,
@@ -2630,6 +2786,138 @@ def _load_by_value(data: bytes) -> object:
     return pickle.loads(data)
 
 
+@final
+class _WorkerPopen(loky.backend.popen_loky_posix.Popen):
+    """loky's POSIX ``Popen`` for ``_WorkerProcess``, with a ``_launch`` that hands the worker its
+    bootstrap through a file and blocks the stop signals only across the fork and exec.
+
+    loky's ``_launch`` pickles the bootstrap (the preparation data, with ``sys.path``, and the
+    process object, with ``_init_worker``'s arguments, which carry the user-code digests), starts
+    the worker, then writes the bootstrap into a pipe that the worker reads only once its
+    interpreter has started. A bootstrap larger than the pipe holds blocks that write, in
+    whichever thread starts the worker (the engine submits on its event loop), for as long as the
+    worker's start takes: a slow or stuck ``sitecustomize`` or ``.pth`` hook, an import from
+    remote storage. Pivot cannot handle a stop meanwhile. This launch writes the bootstrap to an
+    anonymous temporary file before it starts the worker and passes that file as the ``--pipe`` of
+    loky's unchanged entry point, so nothing waits for the worker to read it. A failure to write
+    the file fails the start; it never falls back to the pipe. The worker reads the file from
+    offset 0 through the file description both processes share, and this process neither reads
+    nor writes it after the fork.
+
+    SIGTERM and SIGINT (``worker.STOP_SIGNALS``) are blocked across ``fork_exec`` alone, so the
+    worker starts with both blocked (``_WorkerProcess``) and the starting thread's mask is its
+    own before and after. The rest is loky's: the sentinel pipe, the fds the worker keeps (both
+    resource trackers' and those that reducers add through ``duplicate_for_child`` while the
+    bootstrap is pickled) and the sentinel's finalizer.
+
+    It adapts loky's private launch: ``popen_loky_posix.Popen._launch`` and that module's child
+    entry point, which reads the bootstrap from ``--pipe`` (``loky/backend/popen_loky_posix.py``),
+    ``spawn.get_preparation_data``, ``reduction.dump``, ``reduction._mk_inheritable``,
+    ``fork_exec.fork_exec`` and ``resource_tracker._resource_tracker.getfd``. Read them, and the
+    internals ``_WorkerProcess`` and ``_WorkerContext`` name, in a new loky release before
+    widening ``loky>=3.5.6,<3.8``.
+    """
+
+    @override
+    def _launch(self, process_obj: loky.backend.process.LokyProcess) -> None:
+        tracker_fd = loky.backend.resource_tracker._resource_tracker.getfd()  # pyright: ignore[reportPrivateUsage] - loky's launch passes this tracker's fd
+        mk_inheritable = loky.backend.reduction._mk_inheritable  # pyright: ignore[reportPrivateUsage] - loky's launch marks the worker's fds with it
+        with tempfile.TemporaryFile() as bootstrap:
+            multiprocessing.context.set_spawning_popen(self)
+            try:
+                prep_data = loky.backend.spawn.get_preparation_data(
+                    process_obj.name, getattr(process_obj, "init_main_module", True)
+                )
+                loky.backend.reduction.dump(prep_data, bootstrap)
+                loky.backend.reduction.dump(process_obj, bootstrap)
+            finally:
+                multiprocessing.context.set_spawning_popen(None)
+            bootstrap.flush()
+            bootstrap.seek(0)
+            parent_r, child_w = os.pipe()
+            try:
+                cmd_python = [
+                    sys.executable,
+                    "-m",
+                    # loky names its own ``self.__module__``, which is this module for a subclass.
+                    loky.backend.popen_loky_posix.__name__,
+                    "--process-name",
+                    str(process_obj.name),
+                    "--pipe",
+                    str(mk_inheritable(bootstrap.fileno())),
+                ]
+                mk_inheritable(child_w)
+                mk_inheritable(tracker_fd)
+                self._fds += [bootstrap.fileno(), child_w, tracker_fd]
+                self.duplicate_for_child(prep_data["mp_tracker_fd"])
+                # getfd() and get_preparation_data have started both resource trackers: on loky
+                # 3.5.6 a tracker launch (``ResourceTracker._launch``, in
+                # ``loky/backend/resource_tracker.py``) unblocks both signals in the launching
+                # thread, so none may launch under this mask.
+                previous = signal.pthread_sigmask(signal.SIG_BLOCK, worker.STOP_SIGNALS)
+                try:
+                    pid = loky.backend.fork_exec.fork_exec(
+                        cmd_python, self._fds, env=process_obj.env
+                    )
+                finally:
+                    signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+            except BaseException:
+                os.close(parent_r)
+                raise
+            finally:
+                os.close(child_w)
+        multiprocessing.util.debug(f"launched python with pid {pid} and cmd:\n{cmd_python}")
+        self.sentinel = parent_r
+        self.pid = pid
+        multiprocessing.util.Finalize(self, os.close, (parent_r,))
+
+
+@final
+class _WorkerProcess(loky.backend.process.LokyProcess):
+    """A worker of Pivot's executor: loky's process, started with SIGTERM and SIGINT
+    (``worker.STOP_SIGNALS``) blocked, which the worker unblocks once its stop handlers are
+    installed (``worker.unwind_when_stopped``).
+
+    loky lists a worker in its executor when it starts it, before the worker runs
+    ``_init_worker``. A stop sent to the whole process group (systemd, GNU ``timeout``, Ctrl-C at
+    a terminal) in between would otherwise kill the starting worker, at SIGTERM's default action
+    or through Python's ``KeyboardInterrupt``, and loky would take the pool for broken and SIGKILL
+    every worker it lists, cutting a running stage's cleanup off. A blocked signal stays pending,
+    and the mask survives the fork and exec that start the worker, so the stop waits for those
+    handlers.
+
+    Its ``_Popen`` starts the worker through ``_WorkerPopen``, so whichever thread starts it (the
+    submitting thread, loky's ``_resize``, or loky's manager thread when it replaces a worker that
+    timed out) blocks both only across the fork and exec, and never waits for the worker to read
+    its bootstrap. Module-level, as the worker unpickles this process object by its class's
+    qualified name.
+    """
+
+    @staticmethod
+    @override
+    def _Popen(process_obj: BaseProcess) -> _WorkerPopen:
+        # Overrides ``LokyProcess._Popen`` (``loky/backend/process.py``), which
+        # ``BaseProcess.start`` calls with the process itself.
+        return _WorkerPopen(cast("_WorkerProcess", process_obj))
+
+
+@final
+class _WorkerContext(loky.backend.context.LokyContext):
+    """loky's context, with ``_WorkerProcess`` as its process class. Module-level, as is that
+    class; ``_WORKER_CONTEXT`` is its one instance.
+
+    It replaces ``LokyContext.Process`` (``loky/backend/context.py``). Every worker start goes
+    through ``self._context.Process(...).start()`` in ``ProcessPoolExecutor._adjust_process_count``
+    (``loky/process_executor.py``), so every worker of Pivot's executor is a ``_WorkerProcess``."""
+
+    Process = _WorkerProcess
+
+
+# The context of Pivot's executor. One instance, passed on every call, so loky's ``reuse="auto"``
+# comparison of creation arguments, and ``is_executor_usable``'s, still match.
+_WORKER_CONTEXT: Final = _WorkerContext()
+
+
 def _requested_reusable_executor_kwargs(
     idle_timeout_s: float | None, user_code_root: pathlib.Path | None
 ) -> dict[str, object]:
@@ -2639,10 +2927,11 @@ def _requested_reusable_executor_kwargs(
     (``loaded_source.digests()``): each worker gets them once, when it starts, and loky replaces
     a pool whose workers started with other digests. ``_JOB_REDUCERS`` pickles the bound methods
     of each call, and of each result (loky uses the job reducers for results when
-    ``result_reducers`` is None), with ``_reduce_bound_method``.
+    ``result_reducers`` is None), with ``_reduce_bound_method``. The context is the one
+    ``_WORKER_CONTEXT``, so it compares equal on every call.
     """
     return {
-        "context": None,
+        "context": _WORKER_CONTEXT,
         "timeout": idle_timeout_s,
         "job_reducers": _JOB_REDUCERS,
         "result_reducers": None,
@@ -2692,7 +2981,12 @@ def _get_executor(
     also imports user code as that discovery did (``discovery.install_user_code_loader``), so a
     worker never runs an edited module's previous code; loky replaces a live pool whose
     initializer arguments differ. loky pickles each call and result with ``Pickler``: its
-    pickler is process-wide, and each call carries its name to the worker.
+    pickler is process-wide, and each call carries its name to the worker. Every worker is a
+    ``_WorkerProcess`` of ``_WORKER_CONTEXT``: it starts with SIGTERM and SIGINT blocked and
+    unblocks them once its stop handlers are installed, so a stop sent to the whole process group
+    while it starts cannot break the pool. It reads its bootstrap from a temporary file
+    (``_WorkerPopen``), so a starting worker that has not read it yet never blocks the thread
+    that started it, nor Pivot's stop.
     """
     root = discovery.import_session_root()
     _ensure_deterministic_environment()
@@ -2709,6 +3003,7 @@ def _get_executor(
         kill_workers=kill_workers,
         reuse=False if kill_workers else "auto",
         job_reducers=_JOB_REDUCERS,
+        context=_WORKER_CONTEXT,
         initializer=_init_worker,
         initargs=typing.cast("tuple[object, ...]", requested_kwargs["initargs"]),
     )
@@ -2745,6 +3040,9 @@ def submit[T](
     whether or not the pool still holds the ping's future: a consumer release or a bulk stop
     drops that future, and loky can still hold the record in a later run.
     """
+    # loky internals: ``_pending_work_items``, with each record's ``fn``, by which this leaves
+    # ``keepalive_ping`` records out of the pending stage count, and ``_max_workers``. Check them
+    # in a new loky release before widening ``loky>=3.5.6,<3.8``.
     records = worker._snapshot(pool._pending_work_items.values)  # pyright: ignore[reportPrivateUsage] - worker owns the retrying dictionary snapshot
     pending = sum(1 for record in records if record.fn is not keepalive_ping)
     target_workers = max(pending + 1, prestart_target)
@@ -3107,6 +3405,42 @@ def create_fresh_executor(
 ) -> loky.ProcessPoolExecutor:
     """Force loky to replace its reusable executor without waiting for a worker to warm."""
     return _get_executor(max_workers, idle_timeout_s=idle_timeout_s, kill_workers=True)
+
+
+# The longest ``shutdown_executor`` waits for loky's manager and feeder threads, both together.
+_EXECUTOR_THREADS_JOIN_S: Final = 5.0
+
+
+def shutdown_executor(executor: loky.ProcessPoolExecutor, *, kill_workers: bool) -> None:
+    """Shut ``executor`` down, then wait for its manager thread and its call queue's feeder.
+
+    The call queue holds three named semaphores; when the last reference to the queue goes, each
+    is unlinked and then taken off loky's resource tracker, on the thread that dropped it. The
+    feeder, a daemon thread that nothing waits for, holds the queue through its arguments and can
+    drop it last: an exit then stops that thread between a semaphore's unlink and its write to the
+    tracker, and the tracker reports the semaphore leaked. Holding the queue here until both
+    threads have ended makes the last reference go on the calling thread, so the semaphores are
+    cleaned up before this returns. The two waits share ``_EXECUTOR_THREADS_JOIN_S``; a thread
+    still running then is left, and the queue is cleaned up at exit, as without the wait.
+    """
+    # loky internals: ``_call_queue`` and ``_executor_manager_thread``, which ``shutdown`` sets to
+    # None, and the queue's feeder thread ``_thread``. ``join_executor_internals`` calls
+    # ``call_queue.join_thread()``, but ``loky.backend.queues.Queue._start_thread`` only registers
+    # ``_jointhread`` when ``created_by_this_process`` is false, so it joins no feeder here.
+    # Check these in a new loky release before widening ``loky>=3.5.6,<3.8``.
+    call_queue = executor._call_queue
+    manager_thread = executor._executor_manager_thread
+    executor.shutdown(wait=False, kill_workers=kill_workers)
+    deadline = time.monotonic() + _EXECUTOR_THREADS_JOIN_S
+    if manager_thread is not None and manager_thread.is_alive():
+        manager_thread.join(max(0.0, deadline - time.monotonic()))
+        # A manager thread still running may be starting the feeder, which cannot be joined yet.
+        if manager_thread.is_alive():
+            return
+    # Read only now: the manager thread's first put to the queue starts the feeder.
+    feeder_thread = None if call_queue is None else call_queue._thread
+    if feeder_thread is not None and feeder_thread.is_alive():
+        feeder_thread.join(max(0.0, deadline - time.monotonic()))
 
 
 # Whether the coordinator sends each module cloudpickle pickles by value that a stage reads through

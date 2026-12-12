@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -210,6 +210,7 @@ class KnowledgeStore(ABC):
     ) -> KnowledgeAccessScope:
         """The scope of a review read: one entry, its chunks, evidence or publication
         receipts, or a listing.
+        An activation receipt read by its operation is one as well.
 
         A bound store also takes the review scope of its bound scope
         (``knowledge_review_scope``) here, so a reviewer can read back the archived
@@ -424,7 +425,11 @@ class KnowledgeStore(ABC):
         *,
         access_scope: KnowledgeAccessScope | None = None,
     ) -> KnowledgeActivationReceipt | None:
-        """Load immutable activation attribution for one exact operation."""
+        """Load immutable activation attribution for one exact operation.
+
+        A review read (``_review_read_access_scope``): a bound store also takes its bound
+        scope's review scope, so the receipt of an entry archived since can be read back.
+        """
 
         raise NotImplementedError(
             "This KnowledgeStore does not support knowledge activation receipts."
@@ -694,6 +699,38 @@ class KnowledgeStore(ABC):
         """
 
         return None
+
+    async def record_check_renewals(
+        self,
+        entry_id: str,
+        *,
+        expected_revision: int,
+        renewed: Mapping[str, datetime],
+        access_scope: KnowledgeAccessScope | None = None,
+    ) -> dict[str, datetime]:
+        """Record, by check id, when registered checks found the current revision still
+        correct on their own, and return all of them for it.
+
+        A renewal is not a confirmation: it never sets or moves the revision's
+        confirmation, so ``last_confirmed_at`` and what the model is told come only from
+        a real one. They merge with the ones recorded, the later time winning for each
+        check, the newest ``MAX_CONFIRMATION_RENEWALS`` kept. ``expected_revision`` and
+        the entry's status are checked as ``confirm_entry`` checks them.
+        """
+
+        raise NotImplementedError("This KnowledgeStore does not record check renewals.")
+
+    async def read_check_renewals(
+        self,
+        entry_id: str,
+        *,
+        revision: int | None = None,
+        access_scope: KnowledgeAccessScope | None = None,
+    ) -> dict[str, datetime]:
+        """The check renewals of the current or one exact authorized revision; empty when
+        there are none, it isn't visible, or the store doesn't record them."""
+
+        return {}
 
     @abstractmethod
     async def read_chunks(

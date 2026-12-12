@@ -178,7 +178,7 @@ def test_s087_2_a_sandboxed_launch_passes_one_settings_json_with_the_env_and_the
     env = settings["env"]
     assert isinstance(env, dict)
     assert env[GATE_SESSION] == "1" and env[MAINTAINER] == LOGIN
-    assert set(settings) == {"env", "sandbox", "permissions"}
+    assert set(settings) == {"autoMemoryEnabled", "env", "sandbox", "permissions"}  # #2702
     told = prompt("/t", REPO, [ISSUES], NOW, snapshot=snapshot(checkout), flags=["--trusted-only"])  # S-103-13
     assert cmd[-1] == told + "\n\n" + headless_paragraph(LOGIN)
 
@@ -662,8 +662,10 @@ def test_s087_19_without_sandbox_a_headless_launch_is_the_one_before_this_spec(c
         "AskUserQuestion CronCreate CronDelete ScheduleWakeup RemoteTrigger PushNotification Workflow",
         "--session-id",
         str(SESSION),
+        "--setting-sources",  # spec 139
+        "project,local",
         "--settings",
-        json.dumps({"env": {GATE_SESSION: "1", MAINTAINER: LOGIN}}),
+        json.dumps({"autoMemoryEnabled": False, "env": {GATE_SESSION: "1", MAINTAINER: LOGIN}}),  # #2702
         "-n",
         NAME,
         "--allowedTools",
@@ -696,15 +698,15 @@ def test_s087_14_a_launch_without_the_sandbox_records_no_sandboxed(checkout: Git
 
 def test_s087_19_launchd_sandbox_writes_the_flag_into_the_job(tmp_path: Path) -> None:
     path = str(tools(tmp_path / "bin", "claude", "uvx", "gh", "git"))
-    job = build(REPO, tmp_path / "gate", 15, "shipmill@latest", [], tmp_path, path, nothing, sandbox=True)
+    job = build(REPO, tmp_path / "gate", "shipmill@latest", [], tmp_path, path, nothing, sandbox=True)
     args = plistlib.loads(job.document)["ProgramArguments"]
     assert args[args.index("--refresh") + 1] == "--sandbox"
     parsed = _parser().parse_args(args[args.index("--repo") :])
     assert parsed.command == "gate" and parsed.sandbox is True
-    plain = build(REPO, tmp_path / "gate", 15, "shipmill@latest", [], tmp_path, path, nothing)
+    plain = build(REPO, tmp_path / "gate", "shipmill@latest", [], tmp_path, path, nothing)
     assert "--sandbox" not in plistlib.loads(plain.document)["ProgramArguments"]
     assert _parser().parse_args(["launchd", REPO, "--sandbox"]).sandbox is True
-    pinned = build(REPO, tmp_path / "gate", 15, "shipmill==0.1.0", [], tmp_path, path, nothing, sandbox=True)
+    pinned = build(REPO, tmp_path / "gate", "shipmill==0.1.0", [], tmp_path, path, nothing, sandbox=True)
     pinned.plist.parent.mkdir(parents=True)
     pinned.plist.write_bytes(pinned.document)
     fix = cli_fix(read_job(REPO, tmp_path), REPO)  # a rewrite keeps the sandbox

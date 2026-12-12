@@ -27,6 +27,10 @@ class NoWriterError(UnsupportedLanguageError):
     """The language has a lexicon and no writer."""
 
 
+class FractionRefused(Exception):
+    """The decimal has no fraction reading that reads back as itself."""
+
+
 class UnsupportedFormError(UnsupportedLanguageError):
     """The language has a writer and no words for the form that the call asks for. ``missing`` names what
     it lacks: "form", "gender", "case", "sign", "decimal" or "scientific"."""
@@ -458,6 +462,10 @@ def spell(value: str, lang: str, *, form: SpokenForm = SpokenForm.CARDINAL, gend
             try:
                 text = _speak(writer, each["ruleset"], value, form, places, scientific, read, spec, word, case,
                               maximum)
+            except FractionRefused:
+                if decimals:
+                    raise UnsupportedFormError(f"{writer.name}: the fraction reading of {value} reads back as another number", "decimal") from None
+                continue
             except NoRule as error:
                 raise _no_rule_error(writer, each["ruleset"], case, value, error) from None
             add(text, each["reason"] if number == 0 else "variant_spelling", each.get("names", ()))
@@ -501,11 +509,20 @@ def _fraction_words(writer: Writer, ruleset: str, value: str) -> list[str]:
     total = digits.add(digits.multiply(whole, denominator), numerator)
     if (word := spec.get("words", {}).get(f"{total}/{denominator}")) is not None:
         return [word]  # a named word replaces the mixed form: hi "डेढ़ (साढ़े एक नहीं)"
-    form = spec.get("mixed_words", {}).get(f"{numerator}/{denominator}")
+    form = _mixed_form(spec, whole, numerator, denominator)
     number = digits.add(whole, "1") if form and "{next}" in form else whole
     if form and number != "0" and digits.compare(number, spec.get("mixed_words_below", "100")) < 0:
         return [form.replace("{whole}", writer.render(ruleset, whole)).replace("{next}", writer.render(ruleset, number))]
     return []
+
+
+def _mixed_form(spec: dict, whole: str, rest: str, bottom: str) -> str | None:
+    """The ``mixed_words`` text of the rest, unless the lexicon leaves it out after a whole part that ends in 0."""
+    key = f"{rest}/{bottom}"
+    blocked = spec.get("mixed_words_not_after", {}).get(key)
+    if blocked and re.fullmatch(blocked, whole):
+        return None
+    return spec.get("mixed_words", {}).get(key)
 
 
 @cache
@@ -626,7 +643,7 @@ def _speak(writer: Writer, ruleset: str, value: str, form: SpokenForm, places: i
     if "/" in value:
         return _fraction(writer, ruleset, value, maximum)
     negative, whole, fraction = _split(value)
-    pad = places if decimals == "fraction" else None
+    pad = places if decimals == "fraction" and places is not None and len(fraction) > places else None
     places = writer.decimal["places"] if places is None else places
     if form is SpokenForm.ORDINAL:
         return _ordinal(writer, ruleset, negative, whole, fraction, spec)
@@ -670,6 +687,7 @@ def _plain(writer: Writer, ruleset: str, negative: bool, whole: str, fraction: s
     if fraction and decimals == "fraction":
         fraction = fraction[:places]
         top, bottom = fraction.lstrip("0"), "1" + "0" * len(fraction)
+        _check_fraction_limit(writer, whole, fraction, top)
         by_case = writer.decimal["by_case"]
         if (case or "nominative") not in by_case:
             raise UnsupportedFormError(f"{writer.name}: no case {case!r} for decimals; it has {sorted(by_case)}",
@@ -688,6 +706,20 @@ def _plain(writer: Writer, ruleset: str, negative: bool, whole: str, fraction: s
             spoken = [writer.render(ruleset, d) for d in fraction]
         text += " " + " ".join([word, *spoken])
     return text
+
+
+def _check_fraction_limit(writer: Writer, whole: str, fraction: str, top: str) -> None:
+    """Refuse the fraction reading of more decimals than the limit allows, or of a whole part that ends in a
+    word that the numerator would join."""
+    limit = writer.decimal.get("fraction_limit")
+    if not limit:
+        return
+    if len(fraction) > limit.get("places", len(fraction)):
+        raise FractionRefused
+    for rule in limit.get("unless", ()):
+        if (re.search(rule.get("whole", ""), whole) and re.search(rule.get("numerator", ""), top)
+                and digits.compare(top, rule.get("numerator_below", "1" + "0" * len(top))) < 0):
+            raise FractionRefused
 
 
 def _category(writer: Writer, forms: dict, number: str) -> str:
@@ -786,11 +818,32 @@ def _fraction(writer: Writer, ruleset: str, value: str, maximum: str | None) -> 
         if bottom == "1":
             raise UnsupportedFormError(f"{writer.name}: a fraction over 1 has no counted reading: {value}", "form")
         text = _counted(writer, ruleset, spec, top, bottom)
+        if "mixed_for_ordinals" in spec and _reads_as_ordinal(top, bottom):
+            text = _mixed_for_ordinals(writer, ruleset, spec, whole, rest, bottom)
     elif spec and rest != "0" and digits.compare("2", bottom) <= 0 and digits.compare(bottom, str(spec["limit"])) <= 0:
         text = _mixed(writer, ruleset, spec, whole, rest, bottom)
     if text is None:
         text = f"{writer.render(ruleset, top)} {_ordinal_of(writer, bottom)}"
     return f"{writer.minus(ruleset)} {text}" if negative else text
+
+
+def _reads_as_ordinal(top: str, bottom: str) -> bool:
+    """The count and the ordinal of the denominator are one compound ordinal: the count ends above the
+    place of the ordinal ("сто двадцать вторых" is the 122nd), and a ten before a unit makes none (13 is one word)."""
+    return top != "0" and top.endswith("0" * len(bottom)) and not (len(bottom) == 1 and top[-2:-1] == "1")
+
+
+def _mixed_for_ordinals(writer: Writer, ruleset: str, spec: dict, whole: str, rest: str, bottom: str) -> str:
+    """The whole part and the rest of an improper fraction whose plain spelling is also an ordinal:
+    "шесть целых и две трети", "десять с половиной", or the whole number when there is no rest."""
+    words = spec["mixed_for_ordinals"]
+    if rest == "0":
+        return writer.render(ruleset, whole)
+    if digits.multiply(rest, "2") == bottom:
+        return f"{writer.render(ruleset, whole)} {words['half']}"
+    count = writer.render(spec["numerator"], whole)
+    noun = words["whole"]["one" if writer.plural_category(whole) == "one" else "other"]
+    return f"{count} {noun} {words['joiner']} {_counted(writer, ruleset, spec, rest, bottom)}"
 
 
 def _counted(writer: Writer, ruleset: str, spec: dict, top: str, bottom: str) -> str:
@@ -800,11 +853,11 @@ def _counted(writer: Writer, ruleset: str, spec: dict, top: str, bottom: str) ->
     if (word := spec.get("words", {}).get(f"{top}/{bottom}")) is not None:  # bn "আধা" is 1/2
         return word
     whole, rest = digits.divide_whole(top, bottom)
-    if whole != "0" and (form := spec.get("mixed_words", {}).get(f"{rest}/{bottom}")):  # hi "सवा दो" is 9/4
+    if whole != "0" and (form := _mixed_form(spec, whole, rest, bottom)):  # hi "सवा दो" is 9/4
         number = digits.add(whole, "1") if "{next}" in form else whole
         if digits.compare(number, spec.get("mixed_words_below", "100")) < 0:  # hi: below a hundred, "सवा सौ" is 125
             return form.replace("{whole}", writer.render(ruleset, whole)).replace("{next}", writer.render(ruleset, number))
-    count = writer.render(spec.get("numerator", ruleset), top)
+    count = writer.render(spec.get("numerator_by_denominator", {}).get(bottom) or spec.get("numerator", ruleset), top)
     single = spec.get("single", "")
     if bottom not in spec["named"] and "by_count" in spec:  # the case of the part follows the numerator (pl, cs)
         name = next(rule["ruleset"] for rule in spec["by_count"] if re.fullmatch(rule["count"], top))

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: tiled
-Version: 0.2.23
+Version: 0.2.24
 Summary: Structured Scientific Data Access Service
 Project-URL: Homepage, https://github.com/bluesky/tiled
 Project-URL: Documentation, https://blueskyproject.io/tiled
@@ -21,8 +21,8 @@ Requires-Dist: httpx2>=2.0.0
 Requires-Dist: json-merge-patch
 Requires-Dist: jsonpatch
 Requires-Dist: jsonschema
+Requires-Dist: meteorjson<4,>=3.13.0
 Requires-Dist: msgpack>=1.0.0
-Requires-Dist: orjson
 Requires-Dist: platformdirs
 Requires-Dist: pydantic-settings<2.12.0,>=2
 Requires-Dist: pydantic<3,>=2

@@ -402,12 +402,13 @@ hud_app = _group("Record and grade runs on HUD (hud.ai).")
 hugging_face_app = _group("Read your private Hugging Face repos.")
 inspect_robots_app = _group("Evaluate Dreamscale models with Inspect Robots.")
 auth_app = _group("Manage this machine's sign-in.")
+data_sharing_app = _group("Share your robot data with a model's maker, for a lower price.")
 for group_app in (
     run_app, robots_app, so101_app, yam_app, franka_app, ur_app, xarm7_app, openarm_app,
     models_app,
     sessions_app,
     deployments_app, endpoints_app, checkpoints_app, integrations_app, hud_app,
-    hugging_face_app, inspect_robots_app, train_app, auth_app, datasets_app,
+    hugging_face_app, inspect_robots_app, train_app, auth_app, datasets_app, data_sharing_app,
 ):
     group_app.callback()(_show_group_help)
 robots_app.add_typer(so101_app, name="so101")
@@ -431,6 +432,7 @@ app.add_typer(datasets_app, name="datasets")
 app.add_typer(datasets_app, name="dataset", hidden=True)
 # `dreamscale login` stays a top-level command; auth holds the rest of signing in.
 app.add_typer(auth_app, name="auth")
+app.add_typer(data_sharing_app, name="data-sharing")
 integrations_app.add_typer(hud_app, name="hud")
 integrations_app.add_typer(hugging_face_app, name="hugging-face")
 integrations_app.add_typer(inspect_robots_app, name="inspect-robots")
@@ -2557,6 +2559,40 @@ def integrations_hugging_face_remove(
     from dreamscale.integrations import hugging_face as integration
 
     _run(integration.run_remove, yes=yes)
+
+
+@data_sharing_app.command("status")
+def data_sharing_status() -> None:
+    """Show each model family offering data sharing, its prices and whether you share."""
+    from dreamscale import data_sharing_cmd
+
+    _run(data_sharing_cmd.run_status)
+
+
+_FAMILY_HELP = "The model family, e.g. Bagel-Robotics-1 (optional while only one offers sharing)."
+
+
+@data_sharing_app.command("on")
+def data_sharing_on(
+    family: str | None = typer.Argument(None, help=_FAMILY_HELP),
+    accept_terms: bool = typer.Option(
+        False, "--accept-terms", help="Accept the family's terms (shown) without asking.",
+    ),
+) -> None:
+    """Share your organization's data on a model family: shows its terms, then starts."""
+    from dreamscale import data_sharing_cmd
+
+    _run(data_sharing_cmd.run_on, family=family, accept_terms=accept_terms)
+
+
+@data_sharing_app.command("off")
+def data_sharing_off(
+    family: str | None = typer.Argument(None, help=_FAMILY_HELP),
+) -> None:
+    """Stop sharing your organization's data on a model family."""
+    from dreamscale import data_sharing_cmd
+
+    _run(data_sharing_cmd.run_off, family=family)
 
 
 @inspect_robots_app.command("setup")

@@ -1,21 +1,27 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: base58
-Version: 2.1.1
+Version: 2.2.0
 Summary: Base58 and Base58Check implementation.
 Home-page: https://github.com/keis/base58
 Author: David Keijser
 Author-email: keijser@gmail.com
 License: MIT
-Platform: UNKNOWN
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Requires-Python: >=3.5
+Requires-Python: >=3.7
 Description-Content-Type: text/markdown
-Provides-Extra: tests
 License-File: COPYING
+Provides-Extra: tests
+Requires-Dist: flake8; extra == "tests"
+Requires-Dist: mypy; extra == "tests"
+Requires-Dist: PyHamcrest>=2.0.2; extra == "tests"
+Requires-Dist: pytest>=4.6; extra == "tests"
+Requires-Dist: pytest-benchmark; extra == "tests"
+Requires-Dist: pytest-cov; extra == "tests"
+Dynamic: license-file
 
 # base58
 
@@ -76,5 +82,3 @@ will remain supported but no new features will be added.
 [pypi-downloads-image]: https://img.shields.io/pypi/dm/base58.svg?style=flat
 [travis-image]: https://img.shields.io/travis/keis/base58.svg?style=flat
 [coveralls-image]: https://img.shields.io/coveralls/keis/base58.svg?style=flat
-
-

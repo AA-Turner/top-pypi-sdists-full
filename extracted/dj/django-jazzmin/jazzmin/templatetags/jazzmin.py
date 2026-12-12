@@ -9,6 +9,7 @@ import pprint
 import urllib.parse
 from typing import TypedDict
 
+import django
 from django.conf import settings
 from django.contrib.admin import ListFilter, ModelAdmin
 from django.contrib.admin.helpers import AdminForm, Fieldset, InlineAdminFormSet
@@ -25,7 +26,7 @@ from django.template import Context, Library
 from django.template.defaultfilters import capfirst
 from django.template.loader import get_template
 from django.templatetags.static import static
-from django.utils import formats
+from django.utils import formats, translation
 from django.utils.html import escape
 from django.utils.safestring import mark_safe
 from django.utils.text import get_text_list, slugify
@@ -58,23 +59,6 @@ from ..utils import (
 User = get_user_model()
 register = Library()
 logger = logging.getLogger(__name__)
-
-
-class ChangeListHeader(TypedDict, total=False):
-    """A column header as Django's change list builds it"""
-
-    text: str
-    sortable: bool
-    sorted: bool
-    ascending: bool
-    descending: bool
-    class_attrib: str
-
-
-class ForLoop(TypedDict):
-    """The parts of a template's forloop variable that are used"""
-
-    counter0: int
 
 
 class LogAdded(TypedDict, total=False):
@@ -174,6 +158,14 @@ def get_user_menu(context: Context, user: AbstractUser, admin_site: str = "admin
     options = get_settings()
     request = context.get("request")
     return render_menu(resolve_menu(options.usermenu_links, request), user, request, options, admin_site=admin_site)
+
+
+@register.simple_tag
+def action_button_label() -> str:
+    """
+    Django 6.0 renamed the actions button from "Go" to "Run"; use the one the installed Django translates
+    """
+    return gettext("Run") if django.VERSION >= (6, 0) else gettext("Go")
 
 
 @register.simple_tag
@@ -306,34 +298,19 @@ def jazzmin_list_filter(cl: ChangeList, spec: ListFilter) -> str:
     tpl = get_template(spec.template)
     choices = [dict(choice) for choice in spec.choices(cl)]
     field_key = get_filter_id(spec)
-    matched_key = field_key
+    # Only this filter's own parameters, so a filter on "book" ignores "book__author__id__exact" (#479)
+    parameters = set(spec.expected_parameters())
 
     for choice in choices:
         qs = choice.get("query_string")
         if not qs or not isinstance(qs, str):
             continue
 
-        value = ""
-        matches = {}
-        query_parts = urllib.parse.parse_qs(qs[1:])
-        for key in query_parts.keys():
-            if key == field_key:
-                value = query_parts[key][0]
-                matched_key = key
-            elif key.startswith(field_key + "__") or "__" + field_key + "__" in key:
-                value = query_parts[key][0]
-                matched_key = key
-
-            if value:
-                matches[matched_key] = value
-
-        # Iterate matches, use original as actual values, additional for hidden
-        i = 0
-        for key, value in matches.items():
-            if i == 0:
+        for key, values in urllib.parse.parse_qs(qs[1:]).items():
+            if key in parameters:
                 choice["name"] = key
-                choice["value"] = value
-            i += 1
+                choice["value"] = values[0]
+                break
 
     return tpl.render(
         {"field_name": field_key, "title": getattr(spec, "title", None) or "", "choices": choices, "spec": spec}
@@ -376,13 +353,13 @@ def get_sections(
 
 
 @register.filter
-def has_errors(section: Fieldset | InlineAdminFormSet) -> bool:
+def has_errors(section: Fieldset | InlineAdminFormSet) -> int:
     """
-    Whether a change form section (a fieldset or an inline) has validation errors, so its tab can say so
+    How many validation errors a change form section (a fieldset or an inline) has, so its tab can say so
     """
     if isinstance(section, InlineAdminFormSet):
-        return bool(section.formset.total_error_count())
-    return any(name in section.form.errors for name in flatten(getattr(section, "fields")))
+        return int(section.formset.total_error_count())
+    return sum(name in section.form.errors for name in flatten(getattr(section, "fields")))
 
 
 @register.filter
@@ -504,38 +481,6 @@ def can_view_self(perms: PermWrapper) -> bool:
     return bool(perms[User._meta.app_label][view_perm])
 
 
-@register.simple_tag
-def header_class(header: ChangeListHeader, forloop: ForLoop) -> str:
-    """
-    Adds CSS classes to header HTML element depending on its attributes
-    """
-    classes = []
-    sorted, asc, desc = (
-        header.get("sorted"),
-        header.get("ascending"),
-        header.get("descending"),
-    )
-
-    is_checkbox_column_conditions = (
-        forloop["counter0"] == 0,
-        header.get("class_attrib") == ' class="action-checkbox-column"',
-    )
-    if all(is_checkbox_column_conditions):
-        classes.append("djn-checkbox-select-all")
-
-    if not header["sortable"]:
-        return " ".join(classes)
-
-    if sorted and asc:
-        classes.append("sorting_asc")
-    elif sorted and desc:
-        classes.append("sorting_desc")
-    else:
-        classes.append("sorting")
-
-    return " ".join(classes)
-
-
 @register.filter
 def app_is_installed(app: str) -> bool:
     """
@@ -601,7 +546,7 @@ def action_message_to_list(action: LogEntry) -> list[ActionMessage]:  # noqa: C9
 
                 elif "deleted" in sub_message:
                     sub_message["deleted"]["name"] = gettext(sub_message["deleted"]["name"])
-                    messages.append(deleted(gettext("Deleted “{object}”.").format(**sub_message["deleted"])))
+                    messages.append(deleted(gettext("Deleted {name} “{object}”.").format(**sub_message["deleted"])))
         except (ValueError, RecursionError, KeyError, TypeError, AttributeError):
             # Custom log_change() code can write any JSON; show what doesn't fit Django's shape as raw text
             return [changed(action.change_message)]
@@ -629,3 +574,12 @@ def style_bold_first_word(message: str) -> str:
 @register.filter
 def unicode_slugify(message: str) -> str:
     return str(slugify(message, allow_unicode=True))
+
+
+@register.filter
+def section_slug(section: Fieldset | InlineAdminFormSet) -> str:
+    """
+    The id for a change form section, from its untranslated name, so links to a tab work in every language (#361)
+    """
+    with translation.override(None):
+        return unicode_slugify(str(getattr(section, "name", None) or "General"))

@@ -157,6 +157,12 @@ def evaluate_fold_roi(
 
 _MCP_TOOL_RE = re.compile(r"^mcp__(?P<owner>[^_].*?)__(?P<tool>.+)$")
 
+# The schema warning fires on money: at a high cache hit rate a big schema can
+# be cheap and a small one on an expensive model can be the real rent. An
+# unpriced model has no money figure, so a token floor stays as the fallback.
+DEFAULT_TOOL_SCHEMA_MIN_USD = 0.50
+_UNPRICED_SCHEMA_TOKEN_FLOOR = 15000
+
 
 def tool_schema_owner(tool_name: str) -> str:
     """The server that pays for a declared tool schema.
@@ -197,12 +203,33 @@ def group_tool_schemas(tools: Any) -> Dict[str, Dict[str, int]]:
             tokens = len(json.dumps(tool, ensure_ascii=False)) // 4
         except (TypeError, ValueError):
             tokens = 0
-        entry = grouped.setdefault(owner, {"tools": 0, "tokens": 0})
+        entry = grouped.setdefault(owner, {"tools": 0, "tokens": 0, "names": []})
         entry["tools"] += 1
         entry["tokens"] += tokens
+        # Bare names let the warn stage spot one tool declared by two servers.
+        match = _MCP_TOOL_RE.match(str(name or ""))
+        bare = match.group("tool") if match else str(name or "")
+        if bare and len(entry["names"]) < 64:
+            entry["names"].append(bare)
     return grouped
 
 
+def duplicate_tool_names(by_server: Any) -> Dict[str, List[str]]:
+    """Tool names declared by more than one MCP server, mapped to their owners.
+
+    Two servers declaring `search` cost the schema twice and leave the model
+    guessing which description it should follow."""
+    seen: Dict[str, List[str]] = {}
+    if not isinstance(by_server, dict):
+        return {}
+    for owner, entry in by_server.items():
+        if owner == "host" or not isinstance(entry, dict):
+            continue
+        for name in entry.get("names") or []:
+            owners = seen.setdefault(str(name), [])
+            if str(owner) not in owners:
+                owners.append(str(owner))
+    return {name: owners for name, owners in seen.items() if len(owners) > 1}
 def _read_tail_lines(path: str, max_bytes: int = 65536) -> List[str]:
     """Reads up to the last `max_bytes` of a file safely and fast."""
     try:
@@ -275,6 +302,7 @@ def _scan_zcode_tail(home: str, session_id: str = "", explicit_path: str = "",
     lines = _read_tail_lines(best_path, max_bytes=131072)
     models_seen: List[str] = []
     last_in = last_cr = last_out = last_reason_chars = last_text_chars = 0
+    last_request: Dict[str, Any] = {}
     prev_model = ""
     model_switches = 0
     zero_usage = 0
@@ -328,6 +356,8 @@ def _scan_zcode_tail(home: str, session_id: str = "", explicit_path: str = "",
         last_reason_chars = len(resp.get("reasoningText") or "")
         last_text_chars = len(resp.get("text") or "")
         req_body = (obj.get("request") or {}).get("body") or {}
+        if isinstance(req_body, dict) and (req_body.get("messages") or req_body.get("tools")):
+            last_request = obj.get("request") if isinstance(obj.get("request"), dict) else req_body
         if isinstance(req_body, dict) and isinstance(req_body.get("tools"), list) and not tool_schema_tokens:
             tool_schema_by_server = group_tool_schemas(req_body["tools"])
             tool_schema_tokens = sum(entry["tokens"] for entry in tool_schema_by_server.values())
@@ -364,6 +394,14 @@ def _scan_zcode_tail(home: str, session_id: str = "", explicit_path: str = "",
                             rate_limit_hits[code] = rate_limit_hits.get(code, 0) + 1
 
     cache_hit_pct = round((last_cr / last_in * 100.0), 1) if last_in > 0 else 100.0
+    # What the last prompt was made of, from the same request body the schema
+    # count came from. Empty when the tail carried no body: a warning must not
+    # guess a composition it never read.
+    try:
+        from tokensafe.usage_ledger import _request_composition
+        composition = _request_composition(last_request) or {}
+    except Exception:
+        composition = {}
     return {
         "agent": "zcode",
         "file_path": best_path,
@@ -379,6 +417,8 @@ def _scan_zcode_tail(home: str, session_id: str = "", explicit_path: str = "",
         "visible_chars": last_text_chars,
         "tool_schema_tokens": tool_schema_tokens,
         "tool_schema_by_server": tool_schema_by_server,
+        "history_tokens": int(composition.get("history_tokens") or 0),
+        "tool_result_tokens": int(composition.get("tool_result_tokens") or 0),
         # Names the provenance: these counts came from a real request body, not
         # from the static config estimate the environment auditor falls back to.
         "tool_schema_source": "live_request" if tool_schema_by_server else "",
@@ -528,6 +568,8 @@ SIZE_BASED_CODES = frozenset({
     "cache_ttl_idle",
     "cold_restart",
     "cache_crash",
+    # Names a size and a composition: a guessed transcript is another session's.
+    "heavy_input",
 })
 
 
@@ -585,6 +627,15 @@ def collect_live_burn_snapshot(
     return None
 
 
+def _heavy_input_threshold() -> int:
+    """Prompt size from which the composition is worth naming (default 100k)."""
+    raw = os.environ.get("TOKENSAFE_HEAVY_INPUT_TOKENS", "")
+    try:
+        return max(10_000, int(raw)) if str(raw).strip() else 100_000
+    except (TypeError, ValueError):
+        return 100_000
+
+
 def _output_budget_for(agent: str) -> int:
     """Resolves the output budget: global env, then per-agent env, then the
     calibration file written by `tokensafe usage --calibrate --write`."""
@@ -628,6 +679,31 @@ def _context_handoff_threshold() -> int:
         return max(1, int(os.environ.get("TOKENSAFE_CONTEXT_HANDOFF", "") or 300000))
     except (TypeError, ValueError):
         return 300000
+
+
+def _tool_schema_min_usd() -> float:
+    """The money per 1,000 model calls above which the schema rent is flagged."""
+    raw = os.environ.get("TOKENSAFE_TOOL_SCHEMA_MIN_USD", "")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_TOOL_SCHEMA_MIN_USD
+    return max(0.0, value)
+
+
+def _schema_rent_usd(snapshot: Dict[str, Any], tool_tok: int) -> Optional[float]:
+    """What the declared schemas cost per 1,000 model calls at the cache price.
+
+    None means the figure is unknown: the model has no published price."""
+    if int(tool_tok or 0) <= 0:
+        return None
+    try:
+        from tokensafe.pricing import usd
+        priced = usd(str(snapshot.get("model") or ""), input_miss_tokens=0,
+                     cache_hit_tokens=int(tool_tok) * 1000, output_tokens=0)
+    except Exception:
+        return None
+    return float(priced["usd"]) if priced.get("priced") else None
 
 
 def evaluate_burn_warnings(
@@ -742,7 +818,13 @@ def evaluate_burn_warnings(
             ),
         })
 
-    if tool_tok >= 15000:
+    schema_usd = _schema_rent_usd(snapshot, tool_tok)
+    # The trigger is money per 1,000 model calls, not a token sum: at a high
+    # cache hit rate a big schema can be cheap. An unpriced model has no money
+    # figure, so the token floor is the one signal that still works there.
+    over_money = schema_usd is not None and schema_usd >= _tool_schema_min_usd()
+    over_tokens = schema_usd is None and tool_tok >= _UNPRICED_SCHEMA_TOKEN_FLOOR
+    if over_money or over_tokens:
         message = f"Declared tool schemas add ~{tool_tok:,} tokens on every turn"
         by_server = snapshot.get("tool_schema_by_server") or {}
         if isinstance(by_server, dict) and by_server:
@@ -763,10 +845,70 @@ def evaluate_burn_warnings(
                 parts.append("MCP: " + named)
             if parts:
                 message += f" ({' + '.join(parts)})"
+        if schema_usd is not None:
+            message += (f" — ~${schema_usd:.2f} per 1,000 model calls at the cache-priced "
+                        f"read (limit ${_tool_schema_min_usd():.2f}; TOKENSAFE_TOOL_SCHEMA_MIN_USD)")
+        else:
+            message += (f" — the model has no published price, so the "
+                        f"{_UNPRICED_SCHEMA_TOKEN_FLOOR:,}-token floor decides this warning "
+                        "(TOKENSAFE_TOOL_SCHEMA_MIN_USD applies once it is priced)")
         warnings.append({
             "code": "tool_schema_bloat",
             "message": message + ". Disable unused MCP servers to cut baseline burn.",
         })
+
+    duplicates = duplicate_tool_names(snapshot.get("tool_schema_by_server") or {})
+    if duplicates:
+        sample = ", ".join(
+            f"`{name}` ({' + '.join(owners)})"
+            for name, owners in sorted(duplicates.items())[:3])
+        more = len(duplicates) - 3
+        warnings.append({
+            "code": "duplicate_tool_names",
+            "message": (
+                f"The same tool name is declared by more than one server: {sample}"
+                + (f" and {more} more" if more > 0 else "")
+                + ". The schema is paid twice and the model has to guess which "
+                "description applies; keep one of them."
+            ),
+        })
+
+    heavy_at = _heavy_input_threshold()
+    if in_tok >= heavy_at:
+        schema_tok = tool_tok
+        counted_history = int(snapshot.get("history_tokens") or 0)
+        result_tok = int(snapshot.get("tool_result_tokens") or 0)
+        if schema_tok or counted_history or result_tok:
+            # The split is measured from the request body only. Without it the
+            # warning would name a cause it never read (which is how
+            # "context is 134k" turned into "start a new session" for a
+            # schema-sized problem and vice versa).
+            # Hosts inline only the tail of the conversation (ZCode keeps the
+            # prefix and sends an offset): what is neither schema nor a tool
+            # result is history.
+            history_tok = max(counted_history, in_tok - schema_tok - result_tok)
+            parts = {
+                "history": history_tok,
+                "tool schemas": schema_tok,
+                "tool results": result_tok,
+            }
+            top, top_tokens = max(parts.items(), key=lambda item: item[1])
+            share = (top_tokens / in_tok) if in_tok else 0.0
+            if top == "history" and share >= 0.6:
+                action = "start a fresh session; every extra turn re-sends that history"
+            elif top == "tool schemas" and share >= 0.4:
+                action = "set TOKENSAFE_MCP_PROFILE=lean (6 tools instead of 12)"
+            elif top == "tool results" and share >= 0.4:
+                action = "re-read a stash with run_helper(action='expand') instead of the file"
+            else:
+                action = "watch turn_inputs: the part that grows is the one to cut"
+            warnings.append({
+                "code": "heavy_input",
+                "message": (
+                    f"Heavy input: the last request carried {in_tok:,} tokens, "
+                    f"{top} {top_tokens:,} ({share:.0%}). To cut it, {action}."
+                ),
+            })
 
     if rl_hits:
         summary = ", ".join(f"{k}x{v}" for k, v in sorted(rl_hits.items()))

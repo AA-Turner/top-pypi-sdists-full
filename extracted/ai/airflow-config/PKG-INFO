@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: airflow-config
-Version: 1.13.2
+Version: 1.13.3
 Summary: Airflow utilities for configuration of many DAGs and DAG environments
 Project-URL: Repository, https://github.com/airflow-laminar/airflow-config
 Project-URL: Homepage, https://github.com/airflow-laminar/airflow-config
@@ -18,7 +18,7 @@ Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 Requires-Python: >=3.11
-Requires-Dist: airflow-pydantic<1.8,>=1.6
+Requires-Dist: airflow-pydantic<1.9,>=1.6
 Requires-Dist: colorlog
 Requires-Dist: hydra-core
 Requires-Dist: jinja2

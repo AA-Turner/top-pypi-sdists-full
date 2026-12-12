@@ -52,6 +52,10 @@ from testmu._devtools_types import (
     NetworkQueryResult, RequestTiming,
 )
 from testmu._clipboard_store import ClipboardStore
+# @executor runs a host subprocess and reads its log: nothing page- or
+# mode-specific, so one implementation serves v3 and v4 alike.
+from testmu._execute_custom_script import execute_custom_script
+from testmu._custom_execution_query import custom_execution_query
 
 # --- per mode: served by testmu._v4 / testmu._v3 on each call ---------------------
 # configure(kane_version="v3") switches every name below to the v3 implementation.
@@ -104,6 +108,7 @@ __all__ = [
     "execute_js",
     "execute_api",
     "execute_db",
+    "execute_custom_script",
     "vision_query",
     "textual_query",
     "vision_wait",
@@ -141,6 +146,7 @@ __all__ = [
     "devtools_console_query",
     "devtools_cookies_query",
     "devtools_storage_query",
+    "custom_execution_query",
     "clipboardWrite",
     "clipboardPaste",
     "clipboardClear",

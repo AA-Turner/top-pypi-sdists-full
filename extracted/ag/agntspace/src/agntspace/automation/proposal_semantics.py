@@ -33,6 +33,7 @@ from agntspace.automation.remediation import (
     _WIRED_ACTIONS,
     Remedy,
     _collapse,
+    with_prompt_ref,
 )
 
 log = logging.getLogger(__name__)
@@ -343,6 +344,10 @@ def annotate_proposal_semantics(
             semantics["approve"] = {**semantics["approve"], "offered": False, "effect": ""}
         if "reject_url" in row and not row.get("reject_url"):
             semantics["reject"] = {**semantics["reject"], "offered": False, "effect": ""}
+        # Where each `code` remedy came from, so `POST /api/coding-prompt`
+        # can rebuild it from this catalog and this row's own payload.
+        ref = {"source": "proposal", "id": found.kind, "proposal_id": str(row.get("id") or "")}
+        semantics["remedies"] = [with_prompt_ref(r, ref) for r in semantics["remedies"]]
         row["semantics"] = semantics
     return rows
 

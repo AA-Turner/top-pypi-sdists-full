@@ -1613,6 +1613,12 @@ class Orchestrator:
                     _ff_max = int(_orch_sl.get("force_final_max_tokens", 600))
                 except (TypeError, ValueError):
                     _ff_max = 600  # arch:deterministic — fallback when YAML knob malformed
+                # The YAML value is a FLOOR. A reasoning model spends its
+                # thinking from the same ceiling, so a flat 600 came back
+                # with no text at all (LLM Ops routine, 2026-12-12: 374 + 600
+                # output tokens, "done (0 chars)"). This call is one more tool
+                # round, so it gets at least the tool-round ceiling.
+                _ff_max = max(_ff_max, self._tool_round_max_tokens(resolved_model))
                 try:
                     _final = await self._llm.complete(
                         messages=messages + [Message(role="user", content=_directive)],
@@ -1634,11 +1640,12 @@ class Orchestrator:
                     )
             return response
 
-        # Fallback: plain text completion (no tools available)
+        # Fallback: plain text completion (no tools available). Same output
+        # ceiling as a tool round: a reasoning model thinks from it too.
         plain = await self._llm.complete(
             messages=messages,
             system=system,
-            max_tokens=4096,
+            max_tokens=self._tool_round_max_tokens(resolved_model),
             model=resolved_model,
         )
         await self._record_cost(plain, resolved_model, agent_name)

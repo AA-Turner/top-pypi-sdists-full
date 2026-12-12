@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import threading
 from contextlib import asynccontextmanager
 from datetime import UTC
 from pathlib import Path
@@ -2402,48 +2403,72 @@ async def lifespan(app: FastAPI):
     # are unchanged. NOTE this block now runs AFTER the store block below —
     # the pipelines' lockstep writes land in an already-attached store, the
     # prerequisite for the 6.1 write flip (store becomes the ONLY sink).
+    # SCHEDULED, NOT AWAITED (2026-12-12). Awaited here, this pass kept the
+    # web port on the starting page for 23 minutes on the owner's vault, and
+    # it read every changed file on the event loop. The file work now runs
+    # in a worker thread (VaultSearch._plan_index_pass) and the whole pass is
+    # a background task. Search answers from the existing index meanwhile.
+    # Shutdown sets the stop event and cancels the task before the search
+    # databases close.
+    app.state.boot_index_task = None
+    app.state.boot_index_stop = threading.Event()
     if _process_mode.should_serve_http(_proc_mode):
-        await vault_search.index_vault()
+        _boot_index_stop = app.state.boot_index_stop
 
-        # Recall Floor (input-awareness, 2026-06-24): when [storage].input_index
-        # is enabled, backfill chat + channel messages into the FTS corpus so
-        # chat-time retrieval can reach past conversation turns, not just the
-        # rolling buffer. Best-effort so a backfill error never blocks boot.
-        if getattr(settings, "input_index", False):
-            # NB: log, never print(). Under headless pythonw stdout is invalid,
-            # and a raw print() here raises (crashing the web child before it
-            # binds). The logger's file handler is always valid. (2026-06-24.)
+        async def _boot_search_index() -> None:
             try:
-                _msg_n = await vault_search.index_messages()
-                if _msg_n:
-                    log.info("Recall floor: indexed %d chat/channel messages", _msg_n)
+                await vault_search.index_vault(stop=_boot_index_stop)
             except Exception:
-                log.debug("Recall floor: message backfill failed", exc_info=True)
-
-        # Privacy sweep — drop index docs whose `messages` row is gone (a
-        # deleted conversation). ConversationMemory purges on delete; this is
-        # the runtime backstop that repairs anything that slipped through: a
-        # failed store write, a delete from a process with no sink attached,
-        # or rows predating the purge (103 keyword + 89 semantic orphans
-        # measured on the live vault 2026-07-15). Idempotent, so it doubles as
-        # the one-shot backfill — a clean index costs two indexed SELECTs.
-        #
-        # Deliberately NOT gated on input_index: that flag gates INDEXING, not
-        # SEARCHING. Orphans in vault_fts are MATCHed and injected whether or
-        # not the flag is on today, so a user who indexed messages once and
-        # then turned the flag off would otherwise keep their deleted
-        # conversations recallable forever. Fail-soft — never blocks boot.
-        for _tier_name, _tier in (
-            ("keyword", vault_search), ("semantic", vault_embeddings),
-        ):
-            try:
-                await _tier.purge_orphan_message_docs()
-            except Exception:
-                log.warning(
-                    "Recall floor: %s-tier orphan purge failed — deleted "
-                    "conversations may remain searchable until the next boot",
-                    _tier_name, exc_info=True,
+                log.error(
+                    "Boot search index pass failed; changed files stay unindexed "
+                    "until the next start", exc_info=True,
                 )
+            if _boot_index_stop.is_set():
+                return
+
+            # Recall Floor (input-awareness, 2026-06-24): when [storage].input_index
+            # is enabled, backfill chat + channel messages into the FTS corpus so
+            # chat-time retrieval can reach past conversation turns, not just the
+            # rolling buffer. Best-effort so a backfill error never blocks boot.
+            if getattr(settings, "input_index", False):
+                # NB: log, never print(). Under headless pythonw stdout is invalid,
+                # and a raw print() here raises (crashing the web child before it
+                # binds). The logger's file handler is always valid. (2026-06-24.)
+                try:
+                    _msg_n = await vault_search.index_messages()
+                    if _msg_n:
+                        log.info("Recall floor: indexed %d chat/channel messages", _msg_n)
+                except Exception:
+                    log.debug("Recall floor: message backfill failed", exc_info=True)
+
+            # Privacy sweep — drop index docs whose `messages` row is gone (a
+            # deleted conversation). ConversationMemory purges on delete; this is
+            # the runtime backstop that repairs anything that slipped through: a
+            # failed store write, a delete from a process with no sink attached,
+            # or rows predating the purge (103 keyword + 89 semantic orphans
+            # measured on the live vault 2026-07-15). Idempotent, so it doubles as
+            # the one-shot backfill — a clean index costs two indexed SELECTs.
+            #
+            # Deliberately NOT gated on input_index: that flag gates INDEXING, not
+            # SEARCHING. Orphans in vault_fts are MATCHed and injected whether or
+            # not the flag is on today, so a user who indexed messages once and
+            # then turned the flag off would otherwise keep their deleted
+            # conversations recallable forever. Fail-soft — never blocks boot.
+            for _tier_name, _tier in (
+                ("keyword", vault_search), ("semantic", vault_embeddings),
+            ):
+                try:
+                    await _tier.purge_orphan_message_docs()
+                except Exception:
+                    log.warning(
+                        "Recall floor: %s-tier orphan purge failed — deleted "
+                        "conversations may remain searchable until the next boot",
+                        _tier_name, exc_info=True,
+                    )
+
+        app.state.boot_index_task = asyncio.create_task(
+            _boot_search_index(), name="boot-search-index",
+        )
 
     # SQL-primary storage Phase 3 slice 3.1 — articles.db (wiki article metadata
     # + [[wikilink]] backlinks). ADDITIVE: materializes the wiki markdown into
@@ -2781,8 +2806,10 @@ async def lifespan(app: FastAPI):
     # skill-driven (Rule 12) and SkillLoader does not exist until the line
     # above. Passing skill_loader=None there would have silently fallen back to
     # the built-in defaults and ignored the user's YAML — a config that looks
-    # live and isn't. index_vault() has long settled by this point, which is
-    # the only ordering this sweep actually requires.
+    # live and isn't. The boot index pass may still be running (it is a
+    # background task since 2026-12-12). That is safe: this sweep removes
+    # only entries whose file is gone, and the index pass writes only
+    # entries for files that exist.
     #
     # Heavily gated: a missing file is NOT proof of deletion — it is equally
     # what an unmounted vault looks like — so the engine demands a readable
@@ -4158,6 +4185,27 @@ async def lifespan(app: FastAPI):
     receipt_ingest._model_router = model_router  # noqa: SLF001
     suggestion_engine._model_router = model_router  # noqa: SLF001
     app.state.receipt_ingest = receipt_ingest
+
+    # Optical check for the duplicate audit (2026-12-11): reads what a
+    # receipt image shows (barcode, card reference, printed time) and stores
+    # it as evidence beside the row. Prompt + timeout live in the
+    # transaction-audit skill's audit.yaml `duplicate_audit.optical` block.
+    from agntspace.finance.receipt_identity import IdentityReader
+
+    def _identity_read_prompt() -> tuple[str, float]:
+        try:
+            full = skills.load_skill_config_file("transaction-audit", "audit.yaml") or {}
+        except Exception:
+            full = {}
+        optical = ((full.get("duplicate_audit") or {}).get("optical") or {})
+        return str(optical.get("read_prompt") or ""), float(optical.get("read_timeout_s") or 180)
+
+    app.state.receipt_identity_reader = IdentityReader(
+        ledger=finance_ledger,
+        llm=llm,
+        vault_paths=vault_paths,
+        prompt_loader=_identity_read_prompt,
+    )
     app.state.suggestion_engine = suggestion_engine
 
     # ───────────────────────────────────────────────────────────────
@@ -6014,6 +6062,8 @@ async def lifespan(app: FastAPI):
         config=_load_detector_cfg("finance-duplicate-detect"),
     )
     finance_duplicate_detector._activity = activity_logger
+    finance_duplicate_detector._work_queue = work_queue
+    finance_duplicate_detector._receipt_ingest = receipt_ingest
     app.state.finance_duplicate_detector = finance_duplicate_detector
 
     # Contact candidates (Rule 21, people v2 2026-08-27): person entities
@@ -9176,6 +9226,34 @@ async def lifespan(app: FastAPI):
             "skipped": result.get("skipped_reasons", []),
         }
 
+    async def _wq_finance_identity_read(p: dict) -> dict:
+        """Read one receipt image for the duplicate audit's optical check.
+
+        Queued by the duplicate detector (documents of same-date groups not
+        read yet) and by ``POST /api/finance/duplicates/{id}/read-images``. A
+        failed vision call or an unusable answer RAISES so the queue retries
+        it (Rule 10); a row that has no readable document returns its reason
+        and is not retried, because a retry would fail the same way.
+        """
+        from agntspace.activity.decisions import correlation_scope, new_correlation_id
+        from agntspace.finance.receipt_identity import IdentityReadError
+
+        txn_id = p.get("txn_id") or ""
+        if not txn_id:
+            return {"ok": False, "reason": "no_txn_id"}
+        reader = getattr(app.state, "receipt_identity_reader", None)
+        if reader is None:
+            return {"ok": False, "reason": "reader_not_wired"}
+        with correlation_scope(new_correlation_id("wq-finance_identity_read")):
+            try:
+                out = await reader.read_transaction(txn_id, force=bool(p.get("force")))
+            except IdentityReadError as exc:
+                if exc.reason in {"vision_call_failed", "unparseable_answer", "store_failed"}:
+                    raise
+                log.info("Identity read skipped for %s: %s", txn_id, exc)
+                return {"ok": False, "txn_id": txn_id, "reason": exc.reason, "detail": exc.detail}
+        return {"ok": True, **out}
+
     async def _wq_message_embed_backfill(p: dict) -> dict:  # noqa: ARG001
         """Recall Floor GAP 3 — embed chat/channel messages (the semantic tier).
 
@@ -9222,6 +9300,7 @@ async def lifespan(app: FastAPI):
     work_queue.register_handler("career_screen_listing", _wq_career_screen_listing)
     work_queue.register_handler("receipt_reextract", _wq_receipt_reextract)
     work_queue.register_handler("finance_suggest", _wq_finance_suggest)
+    work_queue.register_handler("finance_identity_read", _wq_finance_identity_read)
     work_queue.register_handler("message_embed_backfill", _wq_message_embed_backfill)
     work_queue.register_handler("extract_shadow", _wq_extract_shadow)  # GAP 7 Phase 2 (needs_llm default)
 
@@ -12954,6 +13033,17 @@ This skill was flagged as missing from **{agent_name}** during a health check.
 
         await stop_loopback_v6_twins(_v6_twins)
 
+    # The boot index pass writes the search index too: signal its worker
+    # thread to stop, then cancel the task, before anything below closes.
+    app.state.boot_index_stop.set()
+    _index_task = getattr(app.state, "boot_index_task", None)
+    if _index_task is not None and not _index_task.done():
+        _index_task.cancel()
+        try:
+            await _index_task
+        except (asyncio.CancelledError, Exception):
+            pass
+
     # The orphan sweep writes the search index: stop it before anything below
     # closes. Cancelling also ends its worker-thread walk (vault/orphan_prune).
     _prune_task = getattr(app.state, "orphan_prune_task", None)
@@ -13645,6 +13735,9 @@ def create_app() -> FastAPI:
 
     from agntspace.api.routes.remediation import router as remediation_router
     app.include_router(remediation_router, prefix="/api")
+
+    from agntspace.api.routes.coding_prompt import router as coding_prompt_router
+    app.include_router(coding_prompt_router, prefix="/api")
 
     # MCP SSE transport — lets remote MCP clients (Claude Desktop, Cursor,
     # etc. on other machines) reach this vault over HTTP. The router is

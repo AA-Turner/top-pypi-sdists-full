@@ -253,6 +253,8 @@ class GoogleHotelsDetailsInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    preferQuality: NotRequired[Literal["best_value", "best_quality"]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
     propertyToken: Required[str]
     """Google Hotels property ID of the hotel, the propertyToken google_hotels.search returns for it."""
     requireFields: NotRequired[list[Literal["stars", "totalPrice"] | str]]
@@ -498,6 +500,8 @@ class GoogleHotelsSearchInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    preferQuality: NotRequired[Literal["best_value", "best_quality"]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
     query: Required[str]
     """What to search for, usually a destination or landmark (e.g. hotels near times square new york)."""
     requireFields: NotRequired[
@@ -696,7 +700,7 @@ class GoogleHotelsNamespace:
         check-in times as normalized JSON.
 
         Example:
-            res = client.google_hotels.details(checkIn="2027-01-10", checkOut="2027-01-12", country="us", propertyToken="ChcImaG28Zbom8uuARoKL20vMDNncTd2NBAB")
+            res = client.google_hotels.details(checkIn="2027-01-11", checkOut="2027-01-13", country="us", propertyToken="ChcImaG28Zbom8uuARoKL20vMDNncTd2NBAB")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google_hotels.details", dict(input), options
@@ -716,7 +720,7 @@ class GoogleHotelsNamespace:
         class and photos as normalized JSON.
 
         Example:
-            res = client.google_hotels.search(checkIn="2027-01-10", checkOut="2027-01-12", country="us", query="hotels near times square new york")
+            res = client.google_hotels.search(checkIn="2027-01-11", checkOut="2027-01-13", country="us", query="hotels near times square new york")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google_hotels.search", dict(input), options
@@ -743,7 +747,7 @@ class AsyncGoogleHotelsNamespace:
         check-in times as normalized JSON.
 
         Example:
-            res = client.google_hotels.details(checkIn="2027-01-10", checkOut="2027-01-12", country="us", propertyToken="ChcImaG28Zbom8uuARoKL20vMDNncTd2NBAB")
+            res = client.google_hotels.details(checkIn="2027-01-11", checkOut="2027-01-13", country="us", propertyToken="ChcImaG28Zbom8uuARoKL20vMDNncTd2NBAB")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google_hotels.details", dict(input), options
@@ -763,7 +767,7 @@ class AsyncGoogleHotelsNamespace:
         class and photos as normalized JSON.
 
         Example:
-            res = client.google_hotels.search(checkIn="2027-01-10", checkOut="2027-01-12", country="us", query="hotels near times square new york")
+            res = client.google_hotels.search(checkIn="2027-01-11", checkOut="2027-01-13", country="us", query="hotels near times square new york")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google_hotels.search", dict(input), options

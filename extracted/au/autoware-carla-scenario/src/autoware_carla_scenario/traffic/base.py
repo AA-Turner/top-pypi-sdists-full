@@ -37,6 +37,7 @@ from __future__ import annotations
 import enum
 import logging
 import math
+from pathlib import Path
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -724,6 +725,24 @@ class TrafficBackend:
     # Lifecycle
     # ------------------------------------------------------------------
 
+    def check_output_dir(self, output_dir: Path) -> None:
+        """Refuse an output directory this backend cannot write its run
+        outputs under, before anything starts.
+
+        :class:`~autoware_carla_scenario.ScenarioQueue` calls it with its
+        ``output_dir`` before it starts CARLA, so that a directory the backend
+        could never use refuses the batch then, not once the world is loaded
+        (the ``sumo`` backend refuses one with a comma, #3366).  The default
+        accepts any.
+
+        Args:
+            output_dir: The directory each run's outputs are written under
+                (:attr:`TrafficContext.output_dir`).
+
+        Raises:
+            ValueError: naming the directory and why it is refused.
+        """
+
     def prepare(self, context: TrafficContext) -> None:
         """Get ready for the run described by *context*.
 
@@ -1152,6 +1171,13 @@ class TrafficBackend:
 
     def remove_background(self, world: "carla.World", handle: str) -> None:
         """Take the background vehicle *handle* off the road."""
+
+    def released_background(self, world: "carla.World") -> set[str]:
+        """The handles of the background vehicles an adversity drives now:
+        released (:meth:`release_actor`) and not resumed yet.  A sink or a
+        construction zone leaves them be, so the adversity is not left
+        driving a destroyed actor (#3419).  None by default."""
+        return set()
 
     def background_actors(self, world: "carla.World") -> dict[str, "carla.Actor"]:
         """The CARLA actor of every background vehicle this backend drives in

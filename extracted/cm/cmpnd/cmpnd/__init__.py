@@ -42,6 +42,7 @@ from .deployment_metadata import (
 from .deployment_runs import RunNotSubmitted, RunRefused, RunResultExpired, RunSubmissionUncertain, RunWaitTimeout
 from .execution import DeployedProgram, RetryableProviderError, RunCancelled, RunFailed
 from .exporter import flush, flush_exporter, sender_health, shutdown_exporter
+from .field_types import Durable
 from .lm_configuration import HostedLM, SystemOne, configure_lm
 from .lm_settings import LMOverrides, LMSettings
 from .mcp_servers import (
@@ -81,6 +82,7 @@ __all__ = [
     "configure",
     "configure_lm",
     "SystemOne",
+    "Durable",
     "HostedLM",
     "get_config",
     "require_config",

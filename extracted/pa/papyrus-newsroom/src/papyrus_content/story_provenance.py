@@ -10,6 +10,16 @@ DECLARATION_ENV = "PAPYRUS_PROVENANCE"
 _current: ContextVar[dict | None] = ContextVar("story_edit_provenance", default=None)
 PERSON_COMMAND = """export PAPYRUS_PROVENANCE='{"actorKind":"person"}'"""
 AI_FIELDS = ("executionMode", "agentVendor", "agentProduct", "modelName", "modelVersionStatus", "modelVersion")
+#: The agent declaration with every required key, for the usage line of a provenance refusal: the line says how to fix the refusal, not the command's syntax.
+AGENT_FORM = '{"actorKind":"agent","executionMode":"interactive","agentVendor":"VENDOR","agentProduct":"PRODUCT","modelName":"MODEL","modelVersionStatus":"unavailable"}'
+
+
+def provenance_usage(surface: str) -> str:
+    """How to declare provenance, as a refusal's ``usage``: the agent form with every required key, the person form, and the guide. ``surface`` is cli or mcp."""
+    tail = ('; with "modelVersionStatus":"reported" add "modelVersion"; a person declares {"actorKind":"person"}. Examples: papyrus guide provenance')
+    if surface == "cli":
+        return f"export {DECLARATION_ENV}='{AGENT_FORM}'{tail}"
+    return f"provenance: {AGENT_FORM} in the call's arguments, or the same JSON in the X-Papyrus-Provenance header{tail}"
 
 
 def declaration(raw, *, agent_only: bool = False) -> dict:
@@ -34,6 +44,15 @@ def declaration(raw, *, agent_only: bool = False) -> dict:
         if not isinstance(raw.get(key), str) or not raw[key].strip():
             raise ValueError(f"Declare a nonempty {key}.")
     return {key: value.strip() for key, value in raw.items() if value is not None}
+
+
+def agent_name_of(provenance) -> str | None:
+    """The name an agent note carries when the agent gives none: the declared vendor, product and model (``Anthropic Claude Code claude-opus-5-5``), or None when
+    the declaration is not an agent's or lacks one of the three."""
+    if not isinstance(provenance, dict) or provenance.get("actorKind") != "agent":
+        return None
+    parts = [str(provenance.get(key) or "").strip() for key in ("agentVendor", "agentProduct", "modelName")]
+    return " ".join(parts) if all(parts) else None
 
 
 def cli_declaration() -> dict:

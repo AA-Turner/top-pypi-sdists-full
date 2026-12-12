@@ -1,4 +1,6 @@
 """The ``papyrus images`` commands (PPY-9ee137): pictures made for Stories and the publication's visual style."""
+from dataclasses import replace
+
 from . import tolerant
 from ..command_registry import Group, Positional, Verb
 
@@ -36,10 +38,11 @@ VERBS: tuple[Verb, ...] = (
          ('papyrus images candidates select candidate-1 --reason "Calmest of the four"',), positionals=(CANDIDATE,), sub_noun="candidates"),
     Verb("images:apply", "images", "apply", "Choose & Apply", "Put a candidate picture on a Story as its cover or an inline picture.",
          "Copy a candidate picture, and its dark twin, into the site's media and put it on the Story as a new draft version. It runs on the site with your sign-in alone and never publishes. "
-         "--story names the Story, --use says cover or inline, --alt is the alt text written by someone who has seen the picture (required; it must not repeat the brief). --caption adds a caption. "
+         "--story names the Story, --use says cover or inline (a cover is set in the front matter only and adds no line to the text; an inline picture goes at the end of the first section unless --after-heading \"Heading text\" puts it right below that heading or --after-paragraph N after the Nth paragraph), --alt is the alt text written by someone who has seen the picture (required; it must not repeat the brief). --caption adds a caption. "
          "--version-id is the Story's current version-id from stories show; a stale one is refused and nothing changes. A third-party picture is applied with its credit, our own figure with none. "
          "Without --reviewed (only a person may say it) the picture stays unreviewed. To change a picture, apply another candidate; images unapply puts the earlier one back.",
-         ('papyrus images apply candidate-1 --story story-1 --use cover --alt "A filing cabinet with one drawer open" --version-id v-3',), positionals=(CANDIDATE,), flags=GUARD),
+         ('papyrus images apply candidate-1 --story story-1 --use cover --alt "A filing cabinet with one drawer open" --version-id v-3',
+          'papyrus images apply candidate-2 --story story-1 --use inline --after-heading "What changed" --alt "A before and after table" --version-id v-4'), positionals=(CANDIDATE,), flags=GUARD),
     Verb("images:unapply", "images", "unapply", "Choose & Apply", "Take an applied picture off a Story.",
          "Take a picture put on a Story by images apply off again, as a newer version: a cover goes back to the one it replaced (or to no cover), an inline picture's line is taken out. "
          "--media-asset is the id the apply answer gave. --version-id is the Story's current version-id; --reason says why. It never publishes.",
@@ -82,6 +85,8 @@ VERBS: tuple[Verb, ...] = (
          "Upload a PNG, JPEG or WebP file of up to 10 MB and print its attachment id, for add-style-example. --kind says whether it is an exemplar or a negative. Runs on the command line only.",
          ("papyrus images pictures create ./calm.png --kind exemplar",), positionals=(Positional("path", "path"),), sub_noun="pictures"),
 )
+# Every images command is picture work: it runs on the person's sign-in, never with AWS credentials (PPY-7ddedb, docs/operating-without-aws.md).
+VERBS = tuple(replace(verb, sign_in_only=True) for verb in VERBS)
 
 _NOT_BUILT = "is not built yet. Run papyrus images --help to see what is."
 

@@ -3629,6 +3629,142 @@ def wiki_reconcile(
         console.print("[green]articles.db is in sync with the wiki markdown.[/green]")
 
 
+def _print_import_finance(fin: dict, *, preview: bool) -> None:
+    """Print what an import did to the ledger, or in a preview would do.
+
+    The preview is the server's own apply loop with every write withheld, so
+    its counts answer what a row count cannot: does this run add rows,
+    replace rows, or only complete the ones already there?
+    """
+    if not fin or "committed" not in fin:
+        return
+    if preview:
+        console.print(
+            f"    {fin.get('committed', 0)} would be added, "
+            f"{fin.get('updated', 0)} would be replaced, "
+            f"{fin.get('unchanged', 0)} stay as they are")
+        if fin.get("updated"):
+            console.print(
+                "    [yellow]A replaced row loses the category and project set on it.[/yellow] "
+                "Put 'source_edits: report' under finance in the profile to keep such rows.")
+        new_merchants = fin.get("new_merchants") or []
+        if new_merchants:
+            names = ", ".join(_console_safe(str(m)) for m in new_merchants[:10])
+            more = f" (+{len(new_merchants) - 10} more)" if len(new_merchants) > 10 else ""
+            console.print(
+                f"    [yellow]{len(new_merchants)} merchant(s) would be created:[/yellow] {names}{more}")
+    elif "unchanged" in fin:
+        console.print(f"    {fin.get('unchanged', 0)} stayed as they were")
+    kept = fin.get("edited_kept", 0)
+    if kept:
+        sample = fin.get("edited_kept_sample") or []
+        ids = ", ".join(_console_safe(str(s)) for s in sample)
+        more = f" (first {len(sample)} of {kept})" if kept > len(sample) else ""
+        verb = "differ" if preview else "differed"
+        console.print(
+            f"    [yellow]{kept} source row(s) {verb} from the ledger and were not replaced[/yellow]"
+            f" - ids{more}: {ids}")
+    fill = fin.get("fill")
+    if not isinstance(fill, dict):
+        return
+    done = "would be completed" if preview else "completed"
+    fields = fill.get("fields") or {}
+    if fields:
+        parts = ", ".join(f"{name} {count}" for name, count in fields.items())
+        console.print(f"    {fill.get('rows', 0)} row(s) {done} in place: {parts}")
+    else:
+        console.print(f"    0 rows {done} in place (nothing was blank)")
+    for label, key in (
+        ("left alone", "skipped"),
+        ("values dropped as out of range", "rejected"),
+        ("writes the ledger refused", "failed"),
+        ("source projects with no mapping", "unmapped_projects"),
+        ("mapped projects that do not exist", "unknown_project_slugs"),
+    ):
+        counts = fill.get(key) or {}
+        if counts:
+            parts = ", ".join(f"{_console_safe(str(k))} {v}" for k, v in counts.items())
+            console.print(f"    [yellow]{label}:[/yellow] {parts}")
+
+
+def _import_collection_preview_line(coll: dict) -> str:
+    """What a run would do to the collection, for the preview line.
+
+    The measured counts when the server sent them: the import's own loop
+    with nothing written. A server older than this client sends only how
+    many rows it has seen before, and that is what the line then says.
+    """
+    measured = coll.get("preview")
+    if isinstance(measured, dict):
+        parts = [
+            f"{measured.get('created', 0)} to create",
+            f"{measured.get('updated', 0)} to update",
+            f"{measured.get('unchanged', 0)} unchanged",
+        ]
+        if measured.get("failed", 0):
+            parts.append(f"{measured.get('failed')} would not be written")
+        return ", ".join(parts)
+    return f"{coll.get('new', 0)} new, {coll.get('update', 0)} imported before"
+
+
+def _print_import_failures(
+    part: object, *, one: str, many: str, preview: bool = False, indent: str = "    ",
+) -> None:
+    """Print the rows a pass did not write: which, why, and what can be done.
+
+    The server groups them by cause and explains each group from the failure
+    catalog, the same text the import page shows. A group's count is exact;
+    its rows are a sample, and the last line says how many more there are.
+    Everything here is server data, so it is printed without markup: an
+    error such as ``[Errno 13]`` would otherwise be read as a style tag.
+    """
+    groups = part.get("failures") if isinstance(part, dict) else None
+    for group in groups or []:
+        if not isinstance(group, dict):
+            continue
+        count = int(group.get("count") or 0)
+        if count <= 0:
+            continue
+        noun = one if count == 1 else many
+        if preview:
+            verb = "would not be written"
+        else:
+            verb = "was not written" if count == 1 else "were not written"
+        console.print(f"{indent}[yellow]{count} {noun} {verb}[/yellow]")
+        _print_import_explanation(group, indent=indent + "  ")
+        rows = [r for r in group.get("rows") or [] if isinstance(r, dict)]
+        for row in rows:
+            title = _console_safe(str(row.get("title") or "(no title)"))
+            rid = str(row.get("id") or "")
+            where = f"  (source row {_console_safe(rid)})" if rid else ""
+            _print_verbatim(f"{indent}  - {title}{where}")
+            if row.get("note"):
+                _print_verbatim(f"{indent}    {_console_safe(str(row['note']))}")
+            elif row.get("detail"):
+                _print_verbatim(f"{indent}    {_console_safe(str(row['detail']))}")
+        if count > len(rows):
+            console.print(f"{indent}  and {count - len(rows)} more")
+
+
+def _print_import_explanation(entry: dict, *, indent: str) -> None:
+    """The cause and the options of one failure, as the server explained it.
+
+    With no explanation from the server (an older one, or a catalog that did
+    not load) the recorded error is printed instead: never nothing.
+    """
+    cause = str(entry.get("cause") or "")
+    if cause:
+        _print_verbatim(f"{indent}{_console_safe(cause)}")
+    elif entry.get("error"):
+        _print_verbatim(f"{indent}{_console_safe(str(entry['error']))}")
+    for remedy in entry.get("remedies") or []:
+        if not isinstance(remedy, dict) or not remedy.get("label"):
+            continue
+        _print_verbatim(f"{indent}> {_console_safe(str(remedy['label']))}")
+        if remedy.get("detail"):
+            _print_verbatim(f"{indent}  {_console_safe(str(remedy['detail']))}")
+
+
 @app.command("import")
 def import_data(
     source_type: str = typer.Option(..., "--type", help="csv | xlsx | sqlite | access"),
@@ -3714,8 +3850,26 @@ def import_data(
                 f"[green]Imported {rep.get('total_tables', 0)} table(s)[/green] — "
                 f"{rep.get('created', 0)} created, {rep.get('updated', 0)} updated")
             for t in tables[:40]:
+                if t.get("table_failed"):
+                    console.print(
+                        f"  [yellow]{_console_safe(str(t.get('table', '?')))}: not imported[/yellow]")
+                    _print_import_explanation(t, indent="      ")
+                    continue
                 fail = f" ({t.get('failed')} failed)" if t.get("failed", 0) else ""
                 console.print(f"  {t.get('slug', '?')}: {t.get('created', 0)} created{fail}")
+                _print_import_failures(t, one="row", many="rows")
+            # A long table list is cut at 40 lines; a table that failed past
+            # that point is still named, never hidden by the cut.
+            for t in tables[40:]:
+                if t.get("table_failed"):
+                    console.print(
+                        f"  [yellow]{_console_safe(str(t.get('table', '?')))}: not imported[/yellow]")
+                    _print_import_explanation(t, indent="      ")
+                elif t.get("failures"):
+                    console.print(
+                        f"  {t.get('slug', '?')}: {t.get('created', 0)} created "
+                        f"({t.get('failed', 0)} failed)")
+                    _print_import_failures(t, one="row", many="rows")
         return
 
     coll = rep.get("collection", {})
@@ -3724,9 +3878,14 @@ def import_data(
         console.print("[bold]Import preview[/bold] (nothing written)")
         console.print(
             f"  {coll.get('slug', '?')}: {coll.get('total', 0)} rows "
-            f"({coll.get('new', 0)} new, {coll.get('update', 0)} update)")
+            f"({_import_collection_preview_line(coll)})")
+        _print_import_failures(
+            coll.get("preview"), one="item", many="items", preview=True)
         if rep.get("finance", {}).get("enabled"):
             console.print(f"  Finance: {fin.get('total', 0)} transactions")
+            _print_import_finance(fin.get("preview") or {}, preview=True)
+            _print_import_failures(
+                fin.get("preview"), one="ledger row", many="ledger rows", preview=True)
         if rep.get("problems"):
             console.print(f"  [yellow]Problems:[/yellow] {'; '.join(rep['problems'])}")
         console.print("[dim]Run without --dry-run to apply.[/dim]")
@@ -3735,16 +3894,22 @@ def import_data(
         raise typer.Exit(code=1)
     else:
         console.print("[green]Import applied.[/green]")
+        # A server older than this client does not report "unchanged".
+        same = f", {coll['unchanged']} unchanged" if "unchanged" in coll else ""
         console.print(
             f"  {coll.get('collection_slug', '?')}: {coll.get('created', 0)} created, "
-            f"{coll.get('updated', 0)} updated, {coll.get('failed', 0)} failed")
+            f"{coll.get('updated', 0)} updated{same}, {coll.get('failed', 0)} failed")
+        _print_import_failures(coll, one="item", many="items")
         if coll.get("graph_triples"):
             console.print(f"  Graph triples: {coll.get('graph_triples', 0)}")
         if fin:
             console.print(
                 f"  Finance: {fin.get('committed', 0)} committed, {fin.get('updated', 0)} updated")
+            _print_import_finance(fin, preview=False)
+            _print_import_failures(fin, one="ledger row", many="ledger rows")
         if rep.get("tasks"):
             console.print(f"  Tasks: {rep['tasks'].get('created', 0)} created")
+            _print_import_failures(rep["tasks"], one="task", many="tasks")
 
 
 @app.command("export-journal")
@@ -9995,6 +10160,7 @@ def finance_duplicates(
     table.add_column("Merchant")
     table.add_column("Total", justify="right")
     table.add_column("Dates")
+    table.add_column("Images")
     table.add_column("Keep", style="cyan")
     table.add_column("Why")
     for g in groups:
@@ -10005,6 +10171,7 @@ def finance_duplicates(
             _console_safe(str(g.get("merchant_slug", ""))),
             f"{g.get('total', '')} {g.get('currency', '')}".strip(),
             ", ".join(dates),
+            str(g.get("images") or "-").replace("_", " "),
             str(g.get("suggested_keep", "")),
             _console_safe(str(g.get("cause", ""))[:70]),
         )
@@ -10074,6 +10241,38 @@ def finance_duplicates_suppress(
             detail = None
         console.print(f"[red]{_console_safe(str(detail or exc))}[/red]")
         raise typer.Exit(1) from exc
+
+
+@app.command(name="finance-duplicates-read-images")
+def finance_duplicates_read_images(
+    group_id: str = typer.Argument(..., help="Group id from `finance-duplicates`"),
+    force: bool = typer.Option(False, "--force", help="Read again images already read"),
+) -> None:
+    """Compare a group's receipt images: queue an optical read of each one.
+
+    Each read looks for what names one purchase (barcode, card reference,
+    printed time). The verdict updates once the reads finish; list the group
+    again with `finance-duplicates`.
+    """
+    import httpx
+    base = _get_base_url()
+    if not _check_server(base):
+        raise typer.Exit(1)
+    try:
+        result = _post(f"/api/finance/duplicates/{group_id}/read-images", data={"force": force})
+    except httpx.HTTPStatusError as exc:
+        try:
+            detail = exc.response.json().get("detail")
+        except ValueError:
+            detail = None
+        console.print(f"[red]{_console_safe(str(detail or exc))}[/red]")
+        raise typer.Exit(1) from exc
+    queued = result.get("queued", [])
+    already = result.get("already_read", [])
+    console.print(
+        f"[green]Queued {len(queued)} image read(s)[/green]"
+        + (f", {len(already)} already read (use --force to read again)" if already else "")
+    )
 
 
 @app.command(name="finance-unsplit")
@@ -20097,6 +20296,110 @@ def wiki_files(
     summary = ", ".join(f"{k} {v}" for k, v in counts.items() if v)
     console.print(f"{total} files{shown}" + (f"  ·  {summary}" if summary else ""), markup=False)
 
+
+# ── Coding-agent prompt + developer tools (Rule 8 parity, 2026-12-12) ───────
+#
+# The same POST /api/coding-prompt the "Copy prompt for coding agent" button
+# calls, and the same [developer] switch Settings → Developer tools writes.
+
+
+def _coding_prompt_error(exc) -> None:
+    import httpx
+
+    if isinstance(exc, httpx.HTTPStatusError):
+        try:
+            detail = exc.response.json().get("detail")
+        except Exception:  # noqa: BLE001
+            detail = None
+        message = detail.get("message") if isinstance(detail, dict) else detail
+        console.print(f"Could not build the prompt: {message or exc.response.status_code}", markup=False)
+    else:
+        console.print(f"Could not reach AgntSpace: {exc}", markup=False)
+    raise typer.Exit(1)
+
+
+@app.command("coding-prompt")
+def coding_prompt_cmd(
+    proposal: str = typer.Option("", "--proposal", "-p", help="Proposal id or unique prefix"),
+    rule: str = typer.Option("", "--rule", "-r", help="Failure-catalog rule id"),
+    signal: str = typer.Option("", "--signal", help="The failure's reason code (with --rule)"),
+    evidence_file: Path | None = typer.Option(None, "--evidence-file", help="File holding the error text (with --rule)"),
+    output: Path | None = typer.Option(None, "--output", "-o", help="Write the prompt to this file"),
+) -> None:
+    """Print the coding-agent prompt for a code remedy.
+
+    Same text as the "Copy prompt for coding agent" button. Give a proposal
+    (--proposal) or a failure-catalog rule (--rule). It changes nothing in
+    AgntSpace.
+    """
+    import httpx
+
+    if bool(proposal) == bool(rule):
+        console.print("Give exactly one of --proposal or --rule.", markup=False)
+        raise typer.Exit(2)
+    base = _get_base_url()
+    if not _check_server(base):
+        raise typer.Exit(1)
+
+    if proposal:
+        row = _resolve_proposal(_fetch_proposal_rows(), proposal)
+        if row is None:
+            console.print(f"No pending proposal matching '{proposal}'.", markup=False)
+            raise typer.Exit(1)
+        refs = [
+            r.get("prompt_ref") for r in (row.get("semantics") or {}).get("remedies") or []
+            if r.get("kind") == "code" and r.get("prompt_ref")
+        ]
+        if not refs:
+            console.print(
+                f"'{row.get('kind', '')}' proposals list no code change, so there is no prompt to build.",
+                markup=False,
+            )
+            raise typer.Exit(1)
+        body: dict = {"ref": refs[0], "page": "cli"}
+    else:
+        evidence = ""
+        if evidence_file is not None:
+            evidence = evidence_file.read_text(encoding="utf-8", errors="replace")
+        body = {"ref": {"source": "remediation", "id": rule, "signal": signal}, "evidence": evidence, "page": "cli"}
+
+    try:
+        out = _post("/api/coding-prompt", body)
+    except (httpx.HTTPError, ValueError) as exc:
+        _coding_prompt_error(exc)
+        return
+    prompt = str(out.get("prompt") or "") if isinstance(out, dict) else ""
+    if output is not None:
+        output.write_text(prompt, encoding="utf-8", newline="\n")
+        console.print(f"Wrote the prompt to {output}", markup=False)
+        return
+    _print_verbatim(prompt)
+
+
+@app.command("developer-tools")
+def developer_tools_cmd(
+    state: str = typer.Argument("", help="on, off, or leave empty to show the current setting"),
+) -> None:
+    """Show or hide the developer controls (Copy prompt for coding agent)."""
+    import httpx
+
+    base = _get_base_url()
+    if not _check_server(base):
+        raise typer.Exit(1)
+    choice = state.strip().lower()
+    try:
+        if choice in ("on", "off"):
+            out = _put("/api/settings/developer-tools", {"enabled": choice == "on"})
+        elif not choice:
+            out = _get("/api/settings/developer-tools")
+        else:
+            console.print("Use on, off, or no argument.", markup=False)
+            raise typer.Exit(2)
+    except httpx.HTTPError as exc:
+        console.print(f"Could not reach AgntSpace: {exc}", markup=False)
+        raise typer.Exit(1) from exc
+    enabled = bool(out.get("enabled")) if isinstance(out, dict) else False
+    console.print(f"Developer tools: {'on' if enabled else 'off'}", markup=False)
 
 if __name__ == "__main__":
     app()

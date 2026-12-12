@@ -4,6 +4,7 @@ import re
 from typing import Any, Generator, Literal
 
 import sqlglot
+from sqlglot.optimizer.scope import traverse_scope
 import sqlglot.tokens
 import sqlparse
 from sqlparse.sql import Function, Identifier, IdentifierList, Token, TokenList
@@ -25,6 +26,26 @@ cleanup_regex: dict[str, re.Pattern] = {
     # This matches everything except a space.
     "all_punctuations": re.compile(r"([^\s]+)$"),
 }
+
+
+_JOIN_KEYWORDS: frozenset[str] = frozenset({
+    'JOIN',
+    'INNER JOIN',
+    'LEFT JOIN',
+    'LEFT OUTER JOIN',
+    'RIGHT JOIN',
+    'RIGHT OUTER JOIN',
+    'FULL JOIN',
+    'FULL OUTER JOIN',
+    'CROSS JOIN',
+    'STRAIGHT_JOIN',
+    'NATURAL JOIN',
+    'NATURAL INNER JOIN',
+    'NATURAL LEFT JOIN',
+    'NATURAL LEFT OUTER JOIN',
+    'NATURAL RIGHT JOIN',
+    'NATURAL RIGHT OUTER JOIN',
+})
 
 
 def last_word(
@@ -131,6 +152,7 @@ def get_last_select(parsed: TokenList) -> TokenList:
 def extract_from_part(parsed: TokenList, stop_at_punctuation: bool = True) -> Generator[Any, None, None]:
     tbl_prefix_seen = False
     for item in parsed.tokens:
+        is_join = item.ttype is Keyword and ' '.join(item.value.upper().split()) in _JOIN_KEYWORDS
         if tbl_prefix_seen:
             if is_subselect(item):
                 yield from extract_from_part(item, stop_at_punctuation)
@@ -151,17 +173,12 @@ def extract_from_part(parsed: TokenList, stop_at_punctuation: bool = True) -> Ge
             # Also 'SELECT * FROM abc JOIN def' will trigger this elif
             # condition. So we need to ignore the keyword JOIN and its variants
             # INNER JOIN, FULL OUTER JOIN, etc.
-            elif item.ttype is Keyword and (not item.value.upper() == "FROM") and (not item.value.upper().endswith("JOIN")):
+            elif item.ttype is Keyword and item.value.upper() != "FROM" and not is_join:
                 return None
             else:
                 yield item
-        elif (item.ttype is Keyword or item.ttype is Keyword.DML) and item.value.upper() in (
-            "COPY",
-            "FROM",
-            "INTO",
-            "UPDATE",
-            "TABLE",
-            "JOIN",
+        elif is_join or (
+            (item.ttype is Keyword or item.ttype is Keyword.DML) and item.value.upper() in ("COPY", "FROM", "INTO", "UPDATE", "TABLE")
         ):
             tbl_prefix_seen = True
         # 'SELECT a, FROM abc' will detect FROM as part of the column list.
@@ -295,8 +312,12 @@ def extract_tables_from_complete_statements(sql: str) -> list[tuple[str | None, 
 
     tables = []
     for fine_statement in finely_parsed:
+        cte_references: set[int] = set()
+        for scope in traverse_scope(fine_statement):
+            cte_names = {name.lower() for name in scope.cte_sources}
+            cte_references.update(id(table) for table in scope.tables if not table.db and table.name.lower() in cte_names)
         for identifier in fine_statement.find_all(sqlglot.exp.Table):
-            if identifier.parent_select and identifier.parent_select.sql().startswith('WITH'):
+            if id(identifier) in cte_references:
                 continue
             tables.append((
                 None if identifier.db == '' else identifier.db,
@@ -322,6 +343,10 @@ def find_prev_keyword(sql: str) -> tuple[Token | None, str]:
     logical_operators = ("AND", "OR", "NOT", "BETWEEN")
 
     for t in reversed(flattened):
+        # ASC and DESC only qualify the expression before them, so look past
+        # them to the clause they belong to, such as ORDER BY.
+        if t.ttype is Keyword.Order:
+            continue
         if t.value == "(" or (t.is_keyword and (t.value.upper() not in logical_operators)):
             # Find the location of token t in the original parsed statement
             # We can't use parsed.token_index(t) because t may be a child token

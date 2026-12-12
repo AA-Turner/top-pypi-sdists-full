@@ -14,6 +14,7 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Internet :: WWW/HTTP",
 ]
 dependencies = [
@@ -35,7 +36,7 @@ Changelog = "https://github.com/Averyy/wafer/releases"
 [project.optional-dependencies]
 # patchright is capped at the newest release verified with live solves: wafer
 # patches its driver internals, which CI cannot check against real sites.
-browser = ["patchright>=1.59.1,<1.65", "opencv-python-headless", "onnxruntime", "Pillow", "huggingface_hub", "faster-whisper", "quickjs-ng>=0.17.0.2"]
+browser = ["patchright>=1.59.1,<1.65", "opencv-python-headless", "onnxruntime", "Pillow", "huggingface_hub", "quickjs-ng>=0.17.0.2"]
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.24",
@@ -78,6 +79,7 @@ exclude = [".DS_Store", "**/.DS_Store", "**/.gitkeep"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 markers = [
     "live: test hits the real network (skipped unless WAFER_LIVE=1)",
 ]

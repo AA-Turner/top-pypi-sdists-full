@@ -39,17 +39,41 @@ mod tests {
   use super::DEFAULT_OUTLINE_RULES;
   use crate::{
     combined_extractor::CombinedExtractors, extractor::parse_outline_rules, model::SymbolType,
+    options::OutlineExtractorOptions,
   };
   use ast_grep_core::tree_sitter::LanguageExt;
   use ast_grep_language::SupportLang;
 
   fn rust_combined() -> CombinedExtractors<SupportLang> {
+    rust_combined_with(Default::default())
+  }
+
+  fn rust_combined_with(options: OutlineExtractorOptions) -> CombinedExtractors<SupportLang> {
     let rules = parse_outline_rules::<SupportLang>(DEFAULT_OUTLINE_RULES)
       .expect("builtin outline rules should deserialize")
       .into_iter()
       .filter(|rule| rule.common().language == SupportLang::Rust)
       .collect::<Vec<_>>();
-    CombinedExtractors::try_from(rules, &Default::default()).expect("rules should compile")
+    CombinedExtractors::try_from_rules(rules, options, &Default::default())
+      .expect("rules should compile")
+  }
+
+  #[test]
+  fn markdown_builtin_rules_extract_headings() {
+    let rules = parse_outline_rules::<SupportLang>(DEFAULT_OUTLINE_RULES)
+      .expect("builtin outline rules should deserialize")
+      .into_iter()
+      .filter(|rule| rule.common().language == SupportLang::Markdown)
+      .collect::<Vec<_>>();
+    let combined =
+      CombinedExtractors::try_from(rules, &Default::default()).expect("rules should compile");
+    let grep = SupportLang::Markdown.ast_grep("# First heading\n\nSecond heading\n---\n");
+    let items = combined.extract(grep.root()).collect::<Vec<_>>();
+    let names = items
+      .iter()
+      .map(|item| item.entry.name.as_ref())
+      .collect::<Vec<_>>();
+    assert_eq!(names, vec!["First heading", "Second heading"]);
   }
 
   #[test]
@@ -415,6 +439,128 @@ impl<T: Future> CoreStage<T> {
   }
 
   #[test]
+  fn rust_builtin_rules_extract_type_aliases() {
+    let combined = rust_combined();
+    let grep = SupportLang::Rust.ast_grep(
+      r#"
+pub type Result<T> = std::result::Result<T, Error>;
+type Inner = u8;
+pub(crate) type Map<K, V>
+where
+  K: Eq,
+= HashMap<K, V>;
+
+impl Parse for Config {
+  type Output = u8;
+}
+"#,
+    );
+
+    let items = combined.extract(grep.root()).collect::<Vec<_>>();
+    let aliases = items
+      .iter()
+      .filter(|item| item.entry.symbol_type == SymbolType::TypeParameter)
+      .map(|item| {
+        (
+          item.entry.name.as_ref(),
+          item.entry.signature.as_ref(),
+          item.is_exported,
+        )
+      })
+      .collect::<Vec<_>>();
+    assert_eq!(
+      aliases,
+      vec![
+        (
+          "Result",
+          "pub type Result<T> = std::result::Result<T, Error>",
+          true
+        ),
+        ("Inner", "type Inner = u8", false),
+        ("Map", "pub(crate) type Map<K, V>", true),
+      ]
+    );
+  }
+
+  #[test]
+  fn rust_builtin_rules_list_type_aliases_in_inline_modules() {
+    let combined = rust_combined();
+    let grep = SupportLang::Rust.ast_grep(
+      r#"
+mod api {
+  pub type Id = u64;
+  type Raw = u8;
+
+  impl Parse for Config {
+    type Output = u8;
+  }
+
+  const SIZE: usize = {
+    type Local = u8;
+    1
+  };
+}
+"#,
+    );
+
+    let items = combined.extract(grep.root()).collect::<Vec<_>>();
+    let api = items
+      .iter()
+      .find(|item| item.entry.name == "api")
+      .expect("inline module should be extracted");
+    let aliases = api
+      .members
+      .iter()
+      .filter(|member| member.entry.symbol_type == SymbolType::TypeParameter)
+      .map(|member| {
+        (
+          member.entry.name.as_ref(),
+          member.entry.signature.as_ref(),
+          member.is_public,
+        )
+      })
+      .collect::<Vec<_>>();
+    assert_eq!(
+      aliases,
+      vec![
+        ("Id", "pub type Id = u64", true),
+        ("Raw", "type Raw = u8", false),
+      ]
+    );
+  }
+
+  #[test]
+  fn rust_type_filter_keeps_nested_aliases_out_of_top_level() {
+    let combined = rust_combined_with(OutlineExtractorOptions {
+      symbol_types: Some(vec![SymbolType::TypeParameter]),
+      ..Default::default()
+    });
+    let grep = SupportLang::Rust.ast_grep(
+      r#"
+pub type Result<T> = std::result::Result<T, Error>;
+
+mod api {
+  pub type Id = u64;
+}
+
+impl Parse for Config {
+  type Output = u8;
+}
+
+fn helper() {
+  type Local = u8;
+}
+"#,
+    );
+
+    let names = combined
+      .extract(grep.root())
+      .map(|item| item.entry.name.to_string())
+      .collect::<Vec<_>>();
+    assert_eq!(names, vec!["Result"]);
+  }
+
+  #[test]
   fn rust_builtin_rules_extract_async_functions_and_methods() {
     let combined = rust_combined();
     let grep = SupportLang::Rust.ast_grep(
@@ -574,6 +720,111 @@ trait Service {
       vec![
         ("poll", "async fn poll(&self)", true),
         ("defaulted", "async fn defaulted<T>(&self) -> usize", true),
+      ]
+    );
+  }
+
+  #[test]
+  fn rust_builtin_rules_preserve_equals_in_const_and_static_types() {
+    let combined = rust_combined();
+    for (source, signature) in [
+      (
+        "pub const CURSOR: Option<&dyn Iterator<Item = u8>> = None;",
+        "pub const CURSOR: Option<&dyn Iterator<Item = u8>>",
+      ),
+      (
+        "pub static SHARED: Option<&(dyn Iterator<Item = u8> + Sync)> = None;",
+        "pub static SHARED: Option<&(dyn Iterator<Item = u8> + Sync)>",
+      ),
+      (
+        "static mut CURSOR: Option<&dyn Iterator<Item = u8>> = None;",
+        "static mut CURSOR: Option<&dyn Iterator<Item = u8>>",
+      ),
+      (
+        "pub(crate) const SAME: [u8; (1 == 1) as usize] = [0];",
+        "pub(crate) const SAME: [u8; (1 == 1) as usize]",
+      ),
+      (
+        "const BUFFER: [u8; { let size = 1; size }] = [0];",
+        "const BUFFER: [u8; { let size = 1; size }]",
+      ),
+      (
+        "static BUFFER: [u8; { let size = 1; size }] = [0];",
+        "static BUFFER: [u8; { let size = 1; size }]",
+      ),
+    ] {
+      let grep = SupportLang::Rust.ast_grep(source);
+      let items = combined.extract(grep.root()).collect::<Vec<_>>();
+      assert_eq!(items.len(), 1, "{source}");
+      assert_eq!(items[0].entry.signature, signature, "{source}");
+    }
+  }
+
+  #[test]
+  fn rust_builtin_rules_keep_const_and_static_modifiers() {
+    let combined = rust_combined();
+    let grep = SupportLang::Rust.ast_grep(
+      r#"
+pub const LIMIT: usize = 3;
+pub(crate) const LOCAL: &str = "a=b";
+const PRIVATE: u8 = 1;
+pub(super) static NAME: &str = "x";
+static mut COUNTER: u32 = 0;
+pub static mut SHARED: u32 = 0;
+"#,
+    );
+
+    let items = combined
+      .extract(grep.root())
+      .map(|item| {
+        (
+          item.entry.symbol_type,
+          item.entry.name.to_string(),
+          item.entry.signature.to_string(),
+          item.is_exported,
+        )
+      })
+      .collect::<Vec<_>>();
+
+    assert_eq!(
+      items,
+      vec![
+        (
+          SymbolType::Constant,
+          "LIMIT".to_string(),
+          "pub const LIMIT: usize".to_string(),
+          true
+        ),
+        (
+          SymbolType::Constant,
+          "LOCAL".to_string(),
+          "pub(crate) const LOCAL: &str".to_string(),
+          true
+        ),
+        (
+          SymbolType::Constant,
+          "PRIVATE".to_string(),
+          "const PRIVATE: u8".to_string(),
+          false
+        ),
+        (
+          SymbolType::Variable,
+          "NAME".to_string(),
+          "pub(super) static NAME: &str".to_string(),
+          true
+        ),
+        (
+          SymbolType::Variable,
+          "COUNTER".to_string(),
+          "static mut COUNTER: u32".to_string(),
+          false
+        ),
+        (
+          SymbolType::Variable,
+          "SHARED".to_string(),
+          "pub static mut SHARED: u32".to_string(),
+          true
+        ),
       ]
     );
   }

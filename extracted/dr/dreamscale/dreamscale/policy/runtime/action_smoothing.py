@@ -58,6 +58,11 @@ def resolve_action_smoothing(
     if requested_mode == "auto":
         # The model's own join where it names one (Praxis-1: continuation), else motion.
         own = contract.default_smoothing
+        if own == "continuation" and (
+            strategy.smoothing_new_weight is not None
+            or strategy.smoothing_correction_steps is not None
+        ):
+            own = "motion"
         mode = (own or "motion") if absolute_action_space else "output"
     else:
         mode = requested_mode

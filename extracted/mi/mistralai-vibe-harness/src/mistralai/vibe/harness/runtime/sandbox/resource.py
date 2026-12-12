@@ -9,6 +9,7 @@ from typing import Protocol, cast, runtime_checkable
 from ...app_server.session import SandboxConfig
 from ...core import protocol as core_protocol
 from ..agents.models import RootSandboxReference
+from ..logging import get_logger
 from ..process_transport import TransportBackgroundProcessGateway
 from ..sandbox_loss import is_sandbox_lost_error
 from ..session.configuration import (
@@ -48,6 +49,7 @@ from .definitions import (
     SandboxProcessReset,
     SandboxProvisioningIdentity,
     SandboxProvisioningStepStage,
+    SandboxReplacementReason,
     SandboxUnnamedSignalExit,
     UnprovisionedSandbox,
 )
@@ -74,6 +76,8 @@ from .provisioning import (
     is_setup_script_failure,
 )
 from .recovery import ProcessReset
+
+logger = get_logger(__name__)
 
 # How long close and continue-as-new wait for in-flight provisioning before cancelling it.
 PROVISIONING_SETTLE_GRACE_SECONDS = 30.0
@@ -311,7 +315,9 @@ class SandboxResource:
         self._steps = tuple(provisioning_steps)
         self._closed = False
         self._preserve_for_continuation = False
-        self._loss_listener: Callable[[], None] | None = None
+        self._loss_listener: Callable[[SandboxReplacementReason], None] | None = None
+        # Deletes of released sandboxes that no caller waits for; close() waits for them.
+        self._background_deletes: set[asyncio.Task[None]] = set()
         self._provisioning_observer: SandboxProvisioningObserver | None = None
         self.handlers: dict[core_protocol.RuntimeBuiltinToolName, BuiltinToolHandler] = {}
         self.command_environment: core_protocol.CommandEnvironment = (
@@ -547,7 +553,9 @@ class SandboxResource:
 
         return self._replace_on_loss
 
-    def mark_lost(self, observed_generation: int) -> None:
+    def mark_lost(
+        self, observed_generation: int, *, reason: SandboxReplacementReason = "lost"
+    ) -> None:
         """Forget one confirmed-lost generation without deleting its absent provider resource."""
 
         if (
@@ -558,16 +566,16 @@ class SandboxResource:
             or self._state.identity.generation != observed_generation
         ):
             return
-        self._forget(self._state)
+        self._forget(self._state, reason)
 
-    def _forget(self, ready: _Ready) -> None:
+    def _forget(self, ready: _Ready, reason: SandboxReplacementReason) -> None:
         self._state = _Unprovisioned(next=ready.identity.next_generation(), stale_driver=True)
         # The durability hears every loss itself: no coordinator listens while a local root is
         # unloaded, though its children keep using the sandbox.
         if self._durability is not None:
             self._durability.lost()
         if self._loss_listener is not None:
-            self._loss_listener()
+            self._loss_listener(reason)
 
     async def release(self) -> bool:
         """Delete the ready sandbox while the Session goes on; return whether one was deleted.
@@ -580,25 +588,53 @@ class SandboxResource:
         provider's lease deletes it.
         """
 
-        if (
-            self._closed
-            or not self._replace_on_loss
-            or not isinstance(self._state, _Ready)
-            or self._provisioning is not None
-        ):
+        cleanup = self._start_release("idle_release")
+        if cleanup is None:
             return False
-        driver = self._driver
-        port = self._hook_port()
-        self._forget(self._state)
-        # One owned task: a cancel during the destroy hooks must not skip the delete, since the
-        # state above already forgot this sandbox and close() would no longer delete it.
-        cleanup = asyncio.create_task(self._delete_released(driver, port))
         _, cancellation = await wait_for_owned_task(
             cleanup, failure_note="Sandbox release also failed"
         )
         if cancellation is not None:
             raise cancellation
         return True
+
+    async def replace_unhealthy(self) -> bool:
+        """Forget a sandbox that can no longer start processes, as ``release`` does, and return
+        without waiting for its delete: the destroy hooks and the provider's delete may take
+        minutes in such a sandbox. ``close`` waits for that delete; a failed one is logged."""
+
+        cleanup = self._start_release("unhealthy")
+        if cleanup is None:
+            return False
+        self._background_deletes.add(cleanup)
+        cleanup.add_done_callback(self._background_delete_done)
+        return True
+
+    def _start_release(self, reason: SandboxReplacementReason) -> asyncio.Task[None] | None:
+        if (
+            self._closed
+            or not self._replace_on_loss
+            or not isinstance(self._state, _Ready)
+            or self._provisioning is not None
+        ):
+            return None
+        driver = self._driver
+        port = self._hook_port()
+        self._forget(self._state, reason)
+        # One owned task: a cancel during the destroy hooks must not skip the delete, since the
+        # state above already forgot this sandbox and close() would no longer delete it.
+        return asyncio.create_task(self._delete_released(driver, port))
+
+    def _background_delete_done(self, task: asyncio.Task[None]) -> None:
+        self._background_deletes.discard(task)
+        if task.cancelled() or (error := task.exception()) is None:
+            return
+        # The sandbox is already forgotten; the provider's lease deletes it.
+        logger.warning(
+            "Released sandbox was not deleted",
+            error_type=type(error).__name__,
+            error=str(error),
+        )
 
     async def _delete_released(self, driver: SandboxDriver, port: SandboxHookPort) -> None:
         if self._hooks:
@@ -617,14 +653,14 @@ class SandboxResource:
 
         return self._durability.writing() if self._durability is not None else nullcontext()
 
-    def on_loss(self, listener: Callable[[], None]) -> None:
+    def on_loss(self, listener: Callable[[SandboxReplacementReason], None]) -> None:
         """Call ``listener`` each time ``mark_lost`` forgets a ready generation."""
 
         if self._loss_listener is not None:
             raise RuntimeError("Sandbox loss listener is already set")
         self._loss_listener = listener
 
-    def remove_loss_listener(self, listener: Callable[[], None]) -> None:
+    def remove_loss_listener(self, listener: Callable[[SandboxReplacementReason], None]) -> None:
         """Stop calling ``listener``, but keep a newer listener set since.
 
         Compared with ``==``: callers pass a bound method, which is a new object each access.
@@ -1064,6 +1100,8 @@ class SandboxResource:
             command_environment=self.command_environment,
             calls=self._execution,
             process_reset=self._process_reset(),
+            replace_sandbox=self.replace_unhealthy,
+            sandbox_generation=lambda: self.current_generation,
             unnamed_signal_exits=isinstance(self._driver, SandboxUnnamedSignalExit),
         ).handlers
 
@@ -1134,6 +1172,8 @@ class SandboxResource:
             raise cancellation
 
     async def _close_owned_resource(self) -> None:
+        # Each delete runs to its end; a failed one was logged where it ended.
+        await asyncio.gather(*self._background_deletes, return_exceptions=True)
         await self.settle_provisioning()
         if self._preserve_for_continuation:
             return

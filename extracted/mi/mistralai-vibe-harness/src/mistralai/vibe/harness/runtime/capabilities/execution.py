@@ -529,6 +529,7 @@ class CapabilityActionExecutor(ActionExecutor):
                     action_id=action.action_id,
                     call_id=action.call_id,
                     result=core_protocol.ToolFailureResult(error=result.error),
+                    duration_ms=result.duration_ms,
                 ),
             )
         return _provided_tool_failure(

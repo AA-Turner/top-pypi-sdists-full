@@ -4,6 +4,7 @@ import ast
 import re
 import sys
 
+from skylos.rules.danger._literal_tables import LiteralTables
 from skylos.rules.danger.danger_web.html_context import (
     ATTR_SAFE,
     CLEAN,
@@ -22,6 +23,7 @@ from skylos.rules.danger.module_namespace import (
     module_name_for,
     module_rebinding,
 )
+from skylos.rules.danger.import_proof import provider_binding_is_stable
 from skylos.rules.danger.taint import XSS_SANITIZERS, TaintVisitor
 from skylos.rules.danger.untrusted_sources import UntrustedSourceIndex
 
@@ -65,6 +67,44 @@ _QUOTE_ESCAPING_SANITIZERS = frozenset(
 )
 _NUMBER_BUILTINS = frozenset(
     {"int", "float", "bool", "complex", "len", "ord", "id", "hash"}
+)
+_SAFE_ASCII_CALLS = frozenset(
+    {
+        "base64.b64encode",
+        "base64.urlsafe_b64encode",
+        "base64.standard_b64encode",
+        "base64.b32encode",
+        "base64.b32hexencode",
+        "base64.b16encode",
+        "binascii.hexlify",
+        "binascii.b2a_hex",
+        "binascii.b2a_base64",
+        "uuid.uuid1",
+        "uuid.uuid3",
+        "uuid.uuid4",
+        "uuid.uuid5",
+        "uuid.UUID",
+        "secrets.token_hex",
+        "secrets.token_urlsafe",
+    }
+)
+_ASCII_BYTES_CALLS = frozenset(
+    name for name in _SAFE_ASCII_CALLS if name.startswith(("base64.", "binascii."))
+)
+_CUSTOM_ALPHABET_OPTIONS = {
+    "base64.b64encode": "altchars",
+    "binascii.hexlify": "sep",
+    "binascii.b2a_hex": "sep",
+}
+_HASHLIB_FACTORIES = frozenset(
+    f"hashlib.{name}"
+    for name in (
+        "new", "md5", "sha1", "sha224", "sha256", "sha384", "sha512",
+        "sha3_224", "sha3_256", "sha3_384", "sha3_512", "blake2b", "blake2s",
+    )
+)
+_ASCII_IMPORT_PREFIXES = _SAFE_ASCII_CALLS | _HASHLIB_FACTORIES | frozenset(
+    {"base64", "binascii", "hashlib", "secrets", "uuid"}
 )
 _SAME_START_METHODS = frozenset(
     {"strip", "lstrip", "rstrip", "lower", "upper", "casefold"}
@@ -372,11 +412,13 @@ class _XSSFlowChecker(TaintVisitor):
     def __init__(self, tree, file_path, findings, sanitizers=None, project_root=None):
         super().__init__(file_path, findings, sanitizers=sanitizers)
         self.untrusted_sources = UntrustedSourceIndex(tree)
+        self._literal_tables = LiteralTables(tree)
         self._tree = tree
         self._caller_sources: UntrustedSourceIndex | None = None
         self._counts = None
         self._imports = None
         self._stable_builtins: dict[str, bool] = {}
+        self._stable_ascii_apis: dict[str, bool] = {}
         self._sanitizer_prefixes = _dotted_prefixes(self.sanitizers)
         self._helpers = None
         self._parents = None
@@ -485,8 +527,19 @@ class _XSSFlowChecker(TaintVisitor):
         names, computed = cached[1]
         return not computed and qualified.rsplit(".", 1)[-1] not in names
 
+    _DIRECT_TEMPLATE_CTORS = {
+        "jinja2.Template": "source",
+        "jinja2.environment.Template": "source",
+        "mako.template.Template": "text",
+        "tornado.template.Template": "template_string",
+        "django.template.Template": "template_string",
+        "django.template.base.Template": "template_string",
+        "chameleon.PageTemplate": "body",
+    }
+
     def _template_source_arg(self, node: ast.Call, qn: str):
         last = qn.split(".")[-1]
+        kw_name = "source"
         if last == "from_string":
             # jinja2.Environment().from_string(src) / env.from_string(src);
             # require a receiver that looks like a Jinja environment.
@@ -495,12 +548,19 @@ class _XSSFlowChecker(TaintVisitor):
             receiver = (_qualified_name_from_call_target(node.func.value) or "").lower()
             if "env" not in receiver and "jinja" not in receiver:
                 return None
-        elif last != "render_template_string":
-            return None
+        elif last == "render_template_string":
+            kw_name = "source"
+        else:
+            resolved = self.untrusted_sources.resolved_import(
+                self._current_function(), qn
+            )
+            if resolved not in self._DIRECT_TEMPLATE_CTORS:
+                return None
+            kw_name = self._DIRECT_TEMPLATE_CTORS[resolved]
         if node.args:
             return node.args[0]
         for kw in node.keywords:
-            if kw.arg == "source":
+            if kw.arg == kw_name:
                 return kw.value
         return None
 
@@ -508,8 +568,11 @@ class _XSSFlowChecker(TaintVisitor):
         tmpl = self._template_source_arg(node, qn)
         if tmpl is None or isinstance(tmpl, ast.Constant):
             return
+        function = self._current_function()
+        if self._literal_tables.finite_string_lookup(tmpl, function or self._tree):
+            return
         evidence = self.untrusted_sources.evidence(
-            self._current_function(),
+            function,
             tmpl,
             sink=f"`{qn}()` template source",
             missing_guard="pass user input as a template variable, not template text",
@@ -748,7 +811,79 @@ class _XSSFlowChecker(TaintVisitor):
             and self._builtin_is_stable(func.id)
         ):
             return CLEAN
+        if not self._has_api_patching and self._proven_ascii_output(node, scope):
+            return CLEAN
         return None
+
+    def _verified_ascii_api(self, node, scope, expected):
+        if not isinstance(node, ast.Call):
+            return None
+        name = _qualified_name_from_call(node)
+        if not name or not self._may_import(name, _ASCII_IMPORT_PREFIXES):
+            return None
+        resolved = self.untrusted_sources.resolved_import(scope.func, name)
+        if resolved not in expected or not self._import_names_are_stable(name):
+            return None
+        if resolved not in self._stable_ascii_apis:
+            self._stable_ascii_apis[resolved] = (
+                self._sanitizer_is_unpatched(resolved)
+                and provider_binding_is_stable(
+                    resolved, self._tree, self.file_path, self._project_root
+                )
+            )
+        return resolved if self._stable_ascii_apis[resolved] else None
+
+    def _fixed_ascii_encoder(self, node, scope, expected):
+        resolved = self._verified_ascii_api(node, scope, expected)
+        if resolved is None or any(isinstance(arg, ast.Starred) for arg in node.args):
+            return False
+        if any(kw.arg is None for kw in node.keywords):
+            return False
+        return self._encoder_has_default_alphabet(node, resolved)
+
+    @staticmethod
+    def _encoder_has_default_alphabet(node, resolved):
+        option = _CUSTOM_ALPHABET_OPTIONS.get(resolved)
+        if option is None:
+            return True
+        alternates = [kw.value for kw in node.keywords if kw.arg == option]
+        alternates.extend(node.args[1:2])
+        return all(isinstance(value, ast.Constant) and value.value is None for value in alternates)
+
+    def _ascii_receiver(self, node, scope):
+        if isinstance(node, ast.Name):
+            binding = self._single_local_binding(node.id, scope.func)
+            if binding is not None and (binding.lineno, binding.col_offset) < (node.lineno, node.col_offset):
+                return binding.value
+        return node
+
+    def _proven_ascii_method(self, node, scope):
+        func = node.func
+        if not isinstance(func, ast.Attribute) or node.args or node.keywords:
+            return False
+        if func.attr not in {"hexdigest", "hex"}:
+            return False
+        receiver = self._ascii_receiver(func.value, scope)
+        if func.attr == "hexdigest":
+            return self._verified_ascii_api(receiver, scope, _HASHLIB_FACTORIES) is not None
+        return self._fixed_ascii_encoder(receiver, scope, _ASCII_BYTES_CALLS) or (
+            self._is_native_hash_digest(receiver, scope)
+        )
+
+    def _is_native_hash_digest(self, receiver, scope):
+        if not isinstance(receiver, ast.Call) or receiver.args or receiver.keywords:
+            return False
+        digest = receiver.func
+        return (
+            isinstance(digest, ast.Attribute)
+            and digest.attr == "digest"
+            and self._verified_ascii_api(digest.value, scope, _HASHLIB_FACTORIES) is not None
+        )
+
+    def _proven_ascii_output(self, node, scope):
+        return self._fixed_ascii_encoder(node, scope, _SAFE_ASCII_CALLS) or (
+            self._proven_ascii_method(node, scope)
+        )
 
     def _call_level(self, node: ast.Call, scope: _Scope) -> int:
         level = self._plain_call_level(node, scope)

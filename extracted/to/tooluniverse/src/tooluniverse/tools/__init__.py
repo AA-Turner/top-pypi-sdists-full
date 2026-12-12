@@ -1,7 +1,7 @@
 """
 ToolUniverse Tools
 
-Type-safe Python interface to 3055 scientific tools.
+Type-safe Python interface to 3073 scientific tools.
 Each tool is in its own module for minimal import overhead.
 
 Usage:
@@ -524,6 +524,9 @@ from .DiseaseSH_get_vaccine_coverage import DiseaseSH_get_vaccine_coverage
 from .DiseaseSh_get_country_stats import DiseaseSh_get_country_stats
 from .DiseaseSh_get_global_stats import DiseaseSh_get_global_stats
 from .DiseaseSh_get_historical import DiseaseSh_get_historical
+from .Diversity_alpha import Diversity_alpha
+from .Diversity_beta import Diversity_beta
+from .Diversity_rarefaction import Diversity_rarefaction
 from .DomainExpertValidator import DomainExpertValidator
 from .DoseResponse_calculate_ic50 import DoseResponse_calculate_ic50
 from .DoseResponse_compare_potency import DoseResponse_compare_potency
@@ -1399,6 +1402,11 @@ from .HealthCanadaDPD_get_product import HealthCanadaDPD_get_product
 from .HealthCanadaDPD_search_by_ingredient import HealthCanadaDPD_search_by_ingredient
 from .HealthCanadaDPD_search_products import HealthCanadaDPD_search_products
 from .HealthConditions_search import HealthConditions_search
+from .HealthEcon_discount import HealthEcon_discount
+from .HealthEcon_icer import HealthEcon_icer
+from .HealthEcon_markov_trace import HealthEcon_markov_trace
+from .HealthEcon_net_benefit import HealthEcon_net_benefit
+from .HealthEcon_psa import HealthEcon_psa
 from .Hemolytik2_search_peptides import Hemolytik2_search_peptides
 from .HuBMAP_get_dataset import HuBMAP_get_dataset
 from .HuBMAP_get_dataset_provenance import HuBMAP_get_dataset_provenance
@@ -2361,6 +2369,12 @@ from .PopGen_fst import PopGen_fst
 from .PopGen_haplotype_count import PopGen_haplotype_count
 from .PopGen_hwe_test import PopGen_hwe_test
 from .PopGen_inbreeding import PopGen_inbreeding
+from .PowerAnalysis_correlation import PowerAnalysis_correlation
+from .PowerAnalysis_one_mean import PowerAnalysis_one_mean
+from .PowerAnalysis_one_proportion import PowerAnalysis_one_proportion
+from .PowerAnalysis_survival import PowerAnalysis_survival
+from .PowerAnalysis_two_means import PowerAnalysis_two_means
+from .PowerAnalysis_two_proportions import PowerAnalysis_two_proportions
 from .Progenetix_cnv_search import Progenetix_cnv_search
 from .Progenetix_get_cnv_frequencies import Progenetix_get_cnv_frequencies
 from .Progenetix_list_cohorts import Progenetix_list_cohorts
@@ -2703,6 +2717,10 @@ from .Sequence_reverse_complement import Sequence_reverse_complement
 from .Sequence_stats import Sequence_stats
 from .SmartAPI_get_api import SmartAPI_get_api
 from .SmartAPI_search_apis import SmartAPI_search_apis
+from .SolutionPrep_calculate import SolutionPrep_calculate
+from .SpectralMatch_cosine import SpectralMatch_cosine
+from .SpectralMatch_entropy import SpectralMatch_entropy
+from .SpectralMatch_modified_cosine import SpectralMatch_modified_cosine
 from .SpliceAI_get_max_delta import SpliceAI_get_max_delta
 from .SpliceAI_predict_pangolin import SpliceAI_predict_pangolin
 from .SpliceAI_predict_splice import SpliceAI_predict_splice
@@ -4117,6 +4135,9 @@ __all__ = [
     "DiseaseSh_get_country_stats",
     "DiseaseSh_get_global_stats",
     "DiseaseSh_get_historical",
+    "Diversity_alpha",
+    "Diversity_beta",
+    "Diversity_rarefaction",
     "DomainExpertValidator",
     "DoseResponse_calculate_ic50",
     "DoseResponse_compare_potency",
@@ -4756,6 +4777,11 @@ __all__ = [
     "HealthCanadaDPD_search_by_ingredient",
     "HealthCanadaDPD_search_products",
     "HealthConditions_search",
+    "HealthEcon_discount",
+    "HealthEcon_icer",
+    "HealthEcon_markov_trace",
+    "HealthEcon_net_benefit",
+    "HealthEcon_psa",
     "Hemolytik2_search_peptides",
     "HuBMAP_get_dataset",
     "HuBMAP_get_dataset_provenance",
@@ -5558,6 +5584,12 @@ __all__ = [
     "PopGen_haplotype_count",
     "PopGen_hwe_test",
     "PopGen_inbreeding",
+    "PowerAnalysis_correlation",
+    "PowerAnalysis_one_mean",
+    "PowerAnalysis_one_proportion",
+    "PowerAnalysis_survival",
+    "PowerAnalysis_two_means",
+    "PowerAnalysis_two_proportions",
     "Progenetix_cnv_search",
     "Progenetix_get_cnv_frequencies",
     "Progenetix_list_cohorts",
@@ -5862,6 +5894,10 @@ __all__ = [
     "Sequence_stats",
     "SmartAPI_get_api",
     "SmartAPI_search_apis",
+    "SolutionPrep_calculate",
+    "SpectralMatch_cosine",
+    "SpectralMatch_entropy",
+    "SpectralMatch_modified_cosine",
     "SpliceAI_get_max_delta",
     "SpliceAI_predict_pangolin",
     "SpliceAI_predict_splice",

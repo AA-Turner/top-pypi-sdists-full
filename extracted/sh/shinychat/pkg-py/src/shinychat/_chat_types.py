@@ -13,7 +13,7 @@ from typing import (
 )
 
 from htmltools import HTML, HTMLDependency, Tag, TagChild, TagList
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, with_config
 
 if TYPE_CHECKING:
     from shiny.session import Session
@@ -23,10 +23,18 @@ from ._html_islands import (
     IslandBlockPart,
     derive_island_parts,
 )
+from ._persisted_model import PersistedModel
 from ._typing_extensions import NotRequired, TypedDict, TypeGuard
 from ._utils_types import DEPRECATED, DEPRECATED_TYPE, MISSING, MISSING_TYPE
 
 Role = Literal["assistant", "user", "system"]
+# Why a restored conversation is view-only: its model context is unavailable,
+# an app restore failed, or its checkpoint is unfinished/invalid.
+ReadOnlyReason = Literal[
+    "model_unavailable",
+    "app_restore_failed",
+    "interrupted",
+]
 
 SerializedDep = dict[str, object]
 
@@ -42,6 +50,7 @@ class StringSegment(TypedDict):
     content_type: ContentType
 
 
+@with_config(ConfigDict(extra="allow"))
 class ToolRequestBlock(TypedDict):
     """A tool call request from the server.
 
@@ -60,6 +69,7 @@ class ToolRequestBlock(TypedDict):
     grouping: NotRequired[Literal["none", "tool", "all"]]
 
 
+@with_config(ConfigDict(extra="allow"))
 class ToolResultBlock(TypedDict):
     """The result of a completed tool call.
 
@@ -90,6 +100,7 @@ class ToolResultBlock(TypedDict):
     footer: NotRequired[str]
 
 
+@with_config(ConfigDict(extra="allow"))
 class WebSearchSource(TypedDict):
     """One source in a ``web_search_results`` block.
 
@@ -102,6 +113,7 @@ class WebSearchSource(TypedDict):
     domain: NotRequired[str]
 
 
+@with_config(ConfigDict(extra="allow"))
 class WebSearchBlock(TypedDict):
     """A web search query.
 
@@ -116,6 +128,7 @@ class WebSearchBlock(TypedDict):
     id: NotRequired[str]
 
 
+@with_config(ConfigDict(extra="allow"))
 class WebSearchResultsBlock(TypedDict):
     """Results for a preceding ``web_search`` block."""
 
@@ -126,6 +139,7 @@ class WebSearchResultsBlock(TypedDict):
     search_id: NotRequired[str]
 
 
+@with_config(ConfigDict(extra="allow"))
 class WebSearchCitationsBlock(TypedDict):
     """Citations for the most recent ``web_search`` block.
 
@@ -139,6 +153,7 @@ class WebSearchCitationsBlock(TypedDict):
     sources: list[WebSearchSource]
 
 
+@with_config(ConfigDict(extra="allow"))
 class WebFetchBlock(TypedDict):
     """A fetched URL from a web search session."""
 
@@ -148,6 +163,7 @@ class WebFetchBlock(TypedDict):
     status: NotRequired[Literal["success", "error"]]
 
 
+@with_config(ConfigDict(extra="allow"))
 class HtmlBlock(TypedDict):
     """Trusted HTML rendered through the RawHTML sink.
 
@@ -228,6 +244,7 @@ StructuredBlock = Union[
     HtmlBlock,
 ]
 
+
 # Structured blocks the markdown-stream wire supports: `html_block` and
 # the web_* family. Tool blocks are out of scope for streams.
 StreamBlock = Union[
@@ -305,6 +322,35 @@ class UpdateInputAction(TypedDict):
     focus: NotRequired[bool]
     attachments: NotRequired[list[dict[str, Any]]]
     attachment_mode: NotRequired[Literal["append", "set"]]
+
+
+class RemoveMessageAction(TypedDict):
+    type: Literal["remove_message"]
+    id: str
+
+
+class InputReceivedAction(TypedDict):
+    """The server finished admitting a browser submission without rejecting it.
+
+    Sent for a submission carrying a ``client_message_id``. Until it (or
+    ``input_rejected``) arrives, a history-enabled browser keeps the submitted
+    text in its composer, locked, and does not show the message in the chat.
+    This acknowledgement moves it into the chat and clears the composer.
+    """
+
+    type: Literal["input_received"]
+    id: str
+
+
+class InputRejectedAction(TypedDict):
+    """The server rejected a browser submission before accepting it.
+
+    The browser discards the held submission and unlocks its composer, which
+    still holds the text and attachments.
+    """
+
+    type: Literal["input_rejected"]
+    id: str
 
 
 class RemoveLoadingAction(TypedDict):
@@ -390,6 +436,19 @@ class HistoryUpdateAction(TypedDict):
     enabled: bool
     conversations: list[dict[str, Any]]  # ConversationMeta dumps
     active_id: str | None
+    # True only while the active record is view-only (its saved model
+    # context is unavailable, or its app state could not be restored);
+    # absent/false means writable, so older peers that never send it keep
+    # the writable default.
+    active_read_only: NotRequired[bool]
+    # Explanation only, emitted solely alongside ``active_read_only``. It
+    # never gates ordering; absent reasons are treated as the model case.
+    active_read_only_reason: NotRequired[ReadOnlyReason]
+    # True only when the selected position is a known terminal incomplete
+    # submission whose valid parent can still be restored by an explicit
+    # Retry/Edit: no source isolation, no live producer, and no unrelated
+    # model-unavailable restriction. Absent/false means not permitted.
+    active_can_resubmit: NotRequired[bool]
 
 
 class HistoryNavigateAction(TypedDict):
@@ -399,9 +458,52 @@ class HistoryNavigateAction(TypedDict):
     reload: NotRequired[bool]
 
 
+class HistoryTransitionCompleteAction(TypedDict):
+    type: Literal["history_transition_complete"]
+    requestId: str
+
+
+class HistoryTransitionRejectedAction(TypedDict):
+    type: Literal["history_transition_rejected"]
+    requestId: str
+    reason: str
+
+
+class HistoryEditProjectionAction(TypedDict):
+    type: Literal["history_edit_projection"]
+    requestId: str
+    index: int
+    content: str
+    attachments: list[dict[str, Any]]
+    # The server has staged this submission under the projected row identity.
+    exchange_id: str
+
+
 class UpdateSiblingsAction(TypedDict):
     type: Literal["update_siblings"]
     data: dict[int, dict[str, int]]
+
+
+class ExchangeMetadata(TypedDict):
+    status: Literal["pending", "ok", "error", "cancelled"]
+    retryable: bool
+    # Parent checkpoint validity, independent of outcome or Retry eligibility.
+    parent_editable: bool
+    error_message: NotRequired[str]
+    # True when this exchange failed before acceptance ("message not sent")
+    # rather than in the provider: the row offers Retry/Edit while ordinary
+    # continuation stays blocked by the read-only state.
+    preparation_failed: NotRequired[bool]
+    # True on the selected leaf whose accepted input has an invalid checkpoint
+    # but was sent (an ``ok`` or provider ``error`` exchange): typed
+    # follow-up is denied and the row offers Retry/Edit through its valid
+    # parent. Never set on a ``preparation_failed`` row.
+    follow_up_denied: NotRequired[bool]
+
+
+class UpdateExchangeMetadataAction(TypedDict):
+    type: Literal["update_exchange_metadata"]
+    data: dict[int, ExchangeMetadata]
 
 
 ChatAction = Union[
@@ -412,7 +514,10 @@ ChatAction = Union[
     BlockInsertAction,
     ClearAction,
     UpdateInputAction,
+    InputReceivedAction,
+    InputRejectedAction,
     RemoveLoadingAction,
+    RemoveMessageAction,
     UpdateCancelAction,
     UpdateUploadAction,
     GreetingAction,
@@ -427,7 +532,11 @@ ChatAction = Union[
     DrawerUpdateAction,
     HistoryUpdateAction,
     HistoryNavigateAction,
+    HistoryTransitionCompleteAction,
+    HistoryTransitionRejectedAction,
+    HistoryEditProjectionAction,
     UpdateSiblingsAction,
+    UpdateExchangeMetadataAction,
 ]
 
 
@@ -449,6 +558,8 @@ class ChatMessageDict(TypedDict):
     role: Role
     html_deps: NotRequired[list[SerializedDep]]
     attachments: NotRequired[list[Attachment]]
+    status: NotRequired[Literal["cancelled", "error"]]
+    error: NotRequired[dict[str, str]]
 
 
 class ChatMessage:
@@ -668,7 +779,7 @@ class ChatGreeting:
             # The greeting payload is a single string with no blocks channel.
             # TagList().render() escapes bare strings (safe under the
             # client's innerHTML). Mixed markdown and UI greetings need a
-            # segments channel (follow-up: shinychat#2dzc).
+            # segments channel.
             ui = TagList(content).render()
             content, ui_deps = ui["html"], ui["dependencies"]
             deps = deps + ui_deps
@@ -776,7 +887,7 @@ class ContentSegment(_SegmentBase):
     html_deps: list[HTMLDependency] | None = None
 
 
-class StoredSegment(_SegmentBase):
+class StoredSegment(_SegmentBase, PersistedModel):
     html_deps: list[SerializedDep] | None = None
 
 
@@ -806,7 +917,7 @@ def ensure_string_segment(
         segments.insert(0, StoredSegment(content="", content_type=content_type))
 
 
-class StoredMessage(BaseModel):
+class StoredMessage(PersistedModel):
     role: Role
     # Interleaved in content order, mirroring ChatMessage.segments and the
     # wire format: StoredSegment entries for strings, StructuredBlock dicts
@@ -928,47 +1039,3 @@ def as_stored_message(
     return _assemble_stored_message(
         message, lambda deps: serialize_html_deps(deps, session)
     )
-
-
-def initial_message_payload(
-    message: ChatMessage,
-) -> "tuple[dict[str, Any], list[HTMLDependency]]":
-    """Build the ``data-initial-messages`` JSON entry for one message.
-
-    No session exists at UI render time, so the payload omits every
-    ``html_deps`` field. The raw :class:`~htmltools.HTMLDependency` objects
-    are returned separately for the caller to attach to the container tag.
-
-    The entry shape matches the ``message`` wire action's payload:
-    ``{"role": ..., "segments": [...]}``, plus ``attachments`` when
-    present.
-    """
-    stored = StoredMessage.from_chat_message(message)
-    segments: list[SegmentPayload] = []
-    for seg in stored.wire_segments():
-        stripped = seg
-        if is_structured_segment(stripped) and "html_deps" in stripped:
-            stripped = cast(
-                SegmentPayload,
-                {k: v for k, v in stripped.items() if k != "html_deps"},
-            )
-        segments.append(stripped)
-    payload: dict[str, Any] = {"role": stored.role, "segments": segments}
-    if stored.attachments:
-        payload["attachments"] = [a.model_dump() for a in stored.attachments]
-
-    # Collect every dep object: message-level deps plus the per-block
-    # stash, deduped by identity so island deps attached at both levels
-    # aren't doubled on the container tag.
-    deps: list[HTMLDependency] = []
-    seen: set[int] = set()
-    for dep in message.html_deps:
-        if id(dep) not in seen:
-            seen.add(id(dep))
-            deps.append(dep)
-    for dep_objs in message._block_html_deps.values():
-        for dep in dep_objs:
-            if id(dep) not in seen:
-                seen.add(id(dep))
-                deps.append(dep)
-    return payload, deps

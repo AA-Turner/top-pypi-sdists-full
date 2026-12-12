@@ -42,7 +42,8 @@ from tracebloc.api.responses import (
 from tracebloc.console.logger import say
 from tracebloc.exceptions import APIError
 from tracebloc.inference import refusal_message
-from tracebloc.utils.constants import CUSTOM, MULTICHANNEL, TYPE
+from tracebloc.training.plan_keys import unused_plan_keys
+from tracebloc.utils.constants import CUSTOM, MULTICHANNEL, OBJECT_DETECTION, TYPE
 
 
 #: The one create refusal worded as missing fields: the platform's
@@ -230,6 +231,11 @@ class ExperimentSubmitter:
         if include_data_per_edge:
             payload["data_per_edge"] = json.dumps(f.data_per_edge)
             payload["data_per_class"] = f.data_per_class
+        for key in unused_plan_keys(f.category, f.framework, f.loss_function):
+            del payload[key]
+        if f.category == OBJECT_DETECTION:
+            # Scored on mAP, so the plan names that, not ``accuracy`` (#1708).
+            payload["metrics"] = str(["mAP@50"])
         return payload
 
     def _model_and_run_fields(self, f: _FacadePrivates) -> dict[str, Any]:

@@ -27,7 +27,7 @@ def _remote(text: Any, fallback: str) -> str:
     return shown if len(shown) <= REMOTE_MESSAGE_LIMIT else shown[:REMOTE_MESSAGE_LIMIT - 1] + "…"
 
 
-_STORY_ERROR_CLASSES = {"stale_version": "StaleRevision", "stale_revision": "StaleRevision", "not-found": "NotFound"}   # every other code is an InvalidArgument
+_STORY_ERROR_CLASSES = {"stale_version": "StaleRevision", "stale_revision": "StaleRevision", "not-found": "NotFound", "unavailable": "Unavailable"}   # every other code is an InvalidArgument
 
 
 class StaffStoryCommands:
@@ -39,20 +39,17 @@ class StaffStoryCommands:
         result = call_story_operation(self.client, operation, {key: value for key, value in arguments.items() if value is not None})
         if result.get("ok") is False:
             error = (result.get("errors") or [{}])[0]
+            if error.get("code") in ("approval-required", "approval-rejected") and isinstance(result.get("details"), dict):
+                raise _tools().ApprovalRequired(error["code"], _remote(error.get("message"), "A person must approve this."), result["details"])
             raise getattr(_tools(), _STORY_ERROR_CLASSES.get(error.get("code"), "InvalidArgument"))(_remote(error.get("message"), "The site refused the request."))
         return result
 
     # --- Write & Edit --------------------------------------------------------------------------------------------------------------------------
     def _checked_type(self, value):
         """The ``--type`` of a command, checked against the site's own list of Story types where this process can read it (a checkout's ``projection.json``)."""
-        from .story_types import checked_story_type
+        from .command_runner import checked_type_argument
 
-        if value is None:
-            return None
-        try:
-            return checked_story_type(value)
-        except ValueError as error:
-            raise _tools().InvalidArgument(str(error), field="type") from None
+        return checked_type_argument(value)
 
     def story_create(self, principal, *, title, type=None, section=None, stage=None, summary=None, reference=None, withAssignment=False) -> dict:
         type = self._checked_type(type)
@@ -95,10 +92,12 @@ class StaffStoryCommands:
     def story_localizations(self, principal, *, lineageId) -> dict:
         return self._story_operation(principal, "list_localizations", {"lineageId": lineageId})
 
-    def story_save_revision_from_files(self, principal, *, lineageId, expectedCurrentVersionId, body, reason, images=None, frontMatter=None, advance=False, stage=None) -> dict:
-        from .story_commands import save_version
+    def story_save_revision_from_files(self, principal, *, lineageId, expectedCurrentVersionId, body, reason, images=None, frontMatter=None, advance=False, stage=None,
+                                       dryRun=False) -> dict:
+        from .story_folder_save import save_from_folder
 
-        return save_version(self.client, lineageId, expected=expectedCurrentVersionId, body=body, reason=reason, images=images, front_matter=frontMatter, advance=advance, stage=stage)
+        return save_from_folder(self, principal, lineageId, expected=expectedCurrentVersionId, body=body, reason=reason, images=images, front_matter=frontMatter,
+                                advance=bool(advance), stage=stage, dry_run=bool(dryRun))
 
     # --- Checklist & Links ---------------------------------------------------------------------------------------------------------------------
     def story_complete_step(self, principal, *, lineageId, step, state="done", reason=None, note=None, evidence=None, onInstructionOf=None, quote=None) -> dict:
@@ -120,6 +119,12 @@ class StaffStoryCommands:
             first = (answer.get("errors") or [{}])[0]
             raise _tools().InvalidArgument(_remote(first.get("message"), "The step was not changed."))
         return answer
+
+    def story_citation_worklist(self, principal, *, lineageId, version=None) -> dict:
+        return self._story_operation(principal, "citation_worklist", {"lineageId": lineageId, "version": version})
+
+    def story_record_citation_check(self, principal, *, lineageId, body, version=None) -> dict:
+        return self._story_operation(principal, "record_citation_check", {"lineageId": lineageId, "answers": body, "version": version})
 
     def story_link_reference(self, principal, *, lineageId, reference, role, note=None, citationKey=None) -> dict:
         return self._story_operation(principal, "link_reference", {"lineageId": lineageId, "reference": reference, "role": role, "note": note, "citationKey": citationKey})
@@ -143,8 +148,11 @@ class StaffStoryCommands:
         """A note on a Story. The caller decides the kind: naming an agent saves an agent note (a hosted tool is always an agent and must name it), otherwise it is a person's note."""
         from .operator_errors import OperatorError
         from .story_commands import add_story_note
+        from .story_provenance import agent_name_of, current_provenance
         from .user_auth_mode import iam_requested
 
+        if not (agent and str(agent).strip()):   # the declared provenance already names the agent: vendor, product and model
+            agent = agent_name_of(current_provenance()) or agent
         if getattr(principal, "is_agent", False) and not (agent and str(agent).strip()):
             raise _tools().InvalidArgument("An agent names itself: give --agent with the agent's name, so the note is shown labelled as AI.", field="agent")
         operator = iam_requested() and (principal.is_operator or principal.subject == "operator")

@@ -854,7 +854,7 @@ class SaveSource(Wire):
     why: str | None = None
     document_form: str | None = Field(default=None, description="The form of this record of the work, as an open slug such as abstract.")
     sensitivity: list[str] | None = _SENSITIVITY
-    options: dict[str, Any] | None = Field(default=None, description="Rare settings: raw_protection, source_identity, expected_sha256, correction, custody_only, import_identity.")
+    options: dict[str, Any] | None = Field(default=None, description="Rare settings: raw_protection, source_identity, expected_sha256, correction, custody_only, import_identity, link (the post's provider record).")
     detail: Detail | None = _DETAIL
 
 
@@ -1543,13 +1543,14 @@ TOOLS: dict[str, WireTool] = {t.name: t for t in (  # nosemgrep: ep-word-dict --
           [Route("plan_memory", when={"action": "query"}, inverse={"continuation": "more"}, bag="options"),
            Route("plan_memory", when={"action": "inspect"}, reverse=_spell_collection_list)], idempotent=True,
           claims=(("plan_memory", "query"),)),
-    _tool("add_plan_item", "Add plan item", "Add an item to a plan the person owns.",
+    _tool("add_plan_item", "Add plan item",
+          "Add an item to a plan the person owns. A day or period sets window_start and window_end.",
           AddPlanItem, "write", _add_plan_item,
           [Route("plan_memory", when={"action": "add"}, inverse={"response_detail": "detail"})],
           claims=(("plan_memory", "add"),),
           captures=True),
     _tool("edit_plan_item", "Edit plan item",
-          "Change one plan item, or move it to a new status with `status`.",
+          "Change one plan item, or move it to a new status with `status`. A day or period goes in window_start and window_end.",
           EditPlanItem, "write", _edit_plan_item,
           [Route("plan_memory", when={"action": "update"}, inverse={"item_id": "plan_item", "response_detail": "detail"},
                  derived=frozenset({"plan_id", "expected_item_version", "expected_container_hash"})),

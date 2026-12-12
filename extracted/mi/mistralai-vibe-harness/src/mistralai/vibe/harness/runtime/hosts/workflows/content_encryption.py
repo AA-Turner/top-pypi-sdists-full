@@ -8,6 +8,7 @@ decrypts it when the worker reads it back. So sealing and opening here need no k
 
 import base64
 import contextvars
+import enum
 import functools
 import inspect
 import json
@@ -20,13 +21,18 @@ import pydantic_core
 import temporalio.activity
 import temporalio.workflow
 from mistralai.extra.workflows.encoding.config import ZstdCompressionConfig
+from mistralai.extra.workflows.encoding.models import EncodedPayloadOptions
 from mistralai.extra.workflows.encoding.payload_compressor import compressor_from_config
+from mistralai.workflows.core.temporal.payload_codec import MistralWorkflowsPayloadCodec
 from pydantic import BaseModel, Field, JsonValue, TypeAdapter
 from pydantic_core import to_jsonable_python
+from temporalio.converter import PayloadCodec
 from temporalio.exceptions import ActivityError, ApplicationError
 
 from ....session_values import EncryptedValue
 from ...content_encryption import ENCRYPTED_ERROR_TEXT
+from ...errors import ApplicationFailure
+from .application_errors import activity_failure, application_error, uncarried
 from .sticky_activities import SEALED_FORM_ATTRIBUTE, call_activity
 
 # Partial encryption runs before the codec compresses, so a large value only the worker reads is
@@ -108,6 +114,44 @@ def _encrypted_growth(text: str) -> int:
     return 4 * -(-(size + _NONCE_AND_TAG_BYTES) // 3) - size
 
 
+class PayloadOffloaded(enum.Enum):
+    """The codec sends the payload to blob storage: Temporal receives a small reference to it."""
+
+    OFFLOADED = "offloaded"
+
+
+async def sealable_result_bytes(result: object) -> int | PayloadOffloaded:
+    """The bytes the running sealable activity's ``result`` takes as its worker's codec sends it.
+
+    In an encrypted Session the activity returns its result sealed; the worker sends the
+    result's JSON, which the codec encodes. Offloaded when the codec sends the result to blob
+    storage, from its offloading size: Temporal then receives a small reference, so no payload
+    size limits the result. Outside an activity, or with no Workflows codec, the bytes of the
+    result's JSON.
+    """
+
+    data = pydantic_core.to_json(_seal(result) if activity_payloads_sealed() else result)
+    codec = _running_activity_codec()
+    if not isinstance(codec, MistralWorkflowsPayloadCodec):
+        return len(data)
+    encoder = codec.payload_encoder
+    encoded, options = await encoder.encode_payload_content(data, allow_offloading=False)
+    # The codec decides to offload before it encrypts the whole payload.
+    offloadable = len(encoded) - (
+        _NONCE_AND_TAG_BYTES if EncodedPayloadOptions.ENCRYPTED in options else 0
+    )
+    offloading = encoder.offloading_config
+    if offloading is not None and offloadable >= offloading.min_size_bytes:
+        return PayloadOffloaded.OFFLOADED
+    return len(encoded)
+
+
+def _running_activity_codec() -> PayloadCodec | None:
+    if not temporalio.activity.in_activity():
+        return None
+    return temporalio.activity.client().data_converter.payload_codec
+
+
 def activity_payloads_sealed() -> bool:
     """Whether the running activity got sealed payloads, so it seals what else it sends Temporal."""
 
@@ -183,7 +227,11 @@ def sealable_activity[**P, R](
                 result = await function(*bound.args, **bound.kwargs)
                 return _seal(result)
             except Exception as error:
-                raise _sealed_failure(error) from None
+                # Mapped first, so the sealed failure keeps an ApplicationFailure's retry flag.
+                mapped = (
+                    application_error(error) if isinstance(error, ApplicationFailure) else error
+                )
+                raise _sealed_failure(mapped) from None
             finally:
                 _RUNNING_SEALED.reset(token)
 
@@ -210,7 +258,14 @@ def sealable_activity[**P, R](
                 raise ApplicationError(
                     "This worker runs only encrypted Sessions", non_retryable=True
                 )
-            return await function(*args, **kwargs)
+            try:
+                return await function(*args, **kwargs)
+            except ApplicationFailure as failure:
+                # Called in-process, a failure a retry cannot fix is carried past the local retry,
+                # whichever code raised it.
+                if (raised := activity_failure(failure)) is None:
+                    raise
+                raise raised  # noqa: B904 - it carries the failure's own cause
 
         setattr(run_plain, SEALABLE_ACTIVITY_ATTRIBUTE, True)
         setattr(run_sealed, SEALABLE_ACTIVITY_ATTRIBUTE, True)
@@ -225,7 +280,7 @@ def sealable_activity[**P, R](
         @functools.wraps(plain)
         async def call(*args: P.args, **kwargs: P.kwargs) -> R:
             if not _seals_activity_payloads():
-                return await call_activity(plain, *args, **kwargs)
+                return await uncarried(call_activity(plain, *args, **kwargs))
             bound = signature.bind(*args, **kwargs)
             # By position, so a default skipped by keyword keeps its place.
             bound.apply_defaults()

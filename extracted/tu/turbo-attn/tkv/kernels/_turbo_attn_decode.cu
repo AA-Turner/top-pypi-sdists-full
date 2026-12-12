@@ -2220,7 +2220,7 @@ tq_decode_unified_splitk_mtp_kernel(
     // (The aging emit sums every row's score of a key in one store, so its
     // builds keep one pass and the first row's start.)
     const int ring_th_first = loader_tensors.ring_q != nullptr
-        ? base_causal - loader_tensors.ring_w : INT_MAX;
+        ? (loader_tensors.ring_w < 0 ? 0 : base_causal - loader_tensors.ring_w) : INT_MAX;
 #endif
     for (int tile_start = loop_start; tile_start < split_end;
          tile_start += TILE_TOKENS) {
@@ -3270,9 +3270,13 @@ static TqRingPtrs tq_ring_ptrs(
     TORCH_CHECK(rs.scalar_type() == torch::kFloat32 && rs.is_contiguous()
                     && rs.numel() == 2 * rows * num_kv_heads,
                 "ring_s must be (2, rows, num_kv_heads) float32");
-    TORCH_CHECK(rt.scalar_type() == torch::kInt32 && rt.is_contiguous() && rt.numel() == rows + TQ_RING_MAP,
-                "ring_tag must be int32: one entry per ring row, then the chunk map");
-    TORCH_CHECK(ring_w >= 1 && ring_entries > 0, "s8 ring: w >= 1, entries > 0");
+    const int64_t want_tag = ring_w < 0 ? (rows + TQ_RING_MAP + (TQ_RING_MAP >> 5))
+                                        : (rows + TQ_RING_MAP);
+    TORCH_CHECK(rt.scalar_type() == torch::kInt32 && rt.is_contiguous() && rt.numel() == want_tag,
+                "ring_tag must be int32: one entry per ring row, chunk map"
+                " (plus kept bitmap when ring_w == -1)");
+    TORCH_CHECK((ring_w >= 1 || ring_w == -1) && ring_entries > 0,
+                "s8 ring: w >= 1 (or -1 for arbitrary-position), entries > 0");
     r.q = rq.data_ptr<int8_t>();
     r.s = rs.data_ptr<float>();
     r.tag = rt.data_ptr<int32_t>();

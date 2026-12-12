@@ -59,7 +59,7 @@ from .policy import (
 from .providers.utils import split_base64_data_uri
 
 if TYPE_CHECKING:
-    from opentelemetry.metrics import Counter
+    from opentelemetry.metrics import Counter, Histogram
 
 logger = get_logger(__name__)
 
@@ -67,7 +67,30 @@ _METER_NAME = "mistralai.vibe.harness"
 IMAGE_RESOLUTION_OUTCOMES_METRIC = "agents_platform.agent_runtime.completion.image_source.outcomes"
 """OpenTelemetry counter recording image resolution and degradation outcomes."""
 
+IMAGE_RESOLUTION_DURATION_METRIC = (
+    "agents_platform.agent_runtime.completion.image_source.duration_seconds"
+)
+"""OpenTelemetry histogram recording completion-time image source resolution duration."""
+
+_IMAGE_RESOLUTION_DURATION_BUCKETS: tuple[float, ...] = (
+    0.005,
+    0.01,
+    0.025,
+    0.05,
+    0.1,
+    0.25,
+    0.5,
+    1.0,
+    2.5,
+    5.0,
+    10.0,
+    30.0,
+    60.0,
+)
+
 _monotonic = time.monotonic
+
+type ImageResolutionStatus = Literal["ok", "degraded"]
 
 type ImageResolutionOutcome = Literal[
     "resolved",
@@ -83,24 +106,34 @@ type ImageResolutionOutcome = Literal[
 ]
 
 
+@dataclass(frozen=True, slots=True)
+class _Instruments:
+    outcomes: "Counter"
+    duration_seconds: "Histogram"
+
+
 @cache
-def _outcome_counter() -> "Counter | None":
+def _instruments() -> _Instruments | None:
     if _otel_metrics is None:
         return None
     meter = _otel_metrics.get_meter(_METER_NAME)
-    return meter.create_counter(
-        IMAGE_RESOLUTION_OUTCOMES_METRIC,
-        unit="{image}",
-        description="Completion image resolution and degradation outcomes.",
+    return _Instruments(
+        outcomes=meter.create_counter(
+            IMAGE_RESOLUTION_OUTCOMES_METRIC,
+            unit="{image}",
+            description="Completion image resolution and degradation outcomes.",
+        ),
+        duration_seconds=meter.create_histogram(
+            IMAGE_RESOLUTION_DURATION_METRIC,
+            unit="s",
+            description=(
+                "Wall-clock duration of completion-time source image resolution "
+                "(including retries and normalization), recorded only when a request "
+                "contains at least one source image."
+            ),
+            explicit_bucket_boundaries_advisory=list(_IMAGE_RESOLUTION_DURATION_BUCKETS),
+        ),
     )
-
-
-def _record_outcomes(outcomes: Mapping[ImageResolutionOutcome, int]) -> None:
-    counter = _outcome_counter()
-    if counter is None:
-        return
-    for outcome, count in outcomes.items():
-        counter.add(count, {"outcome": outcome})
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,6 +244,8 @@ async def resolve_image_sources[RequestT: CompletionRequest](
     replacements: dict[_Place, CompletionImageContentPart | CompletionTextContentPart] = {}
     outcomes: dict[ImageResolutionOutcome, int] = {}
     degraded: dict[ImageResolutionOutcome, int] = {}
+    started: float | None = None
+    source_degraded = False
 
     def record(outcome: ImageResolutionOutcome, *, is_degraded: bool) -> None:
         outcomes[outcome] = outcomes.get(outcome, 0) + 1
@@ -219,6 +254,8 @@ async def resolve_image_sources[RequestT: CompletionRequest](
 
     known_bytes = 0
     for place, part in _newest_first_images(request.messages):
+        if part.source is not None and started is None:
+            started = _monotonic()
         if part.source is None and _holds_no_data(part):
             logger.warning(
                 "Completion request holds an image with no data",
@@ -231,6 +268,7 @@ async def resolve_image_sources[RequestT: CompletionRequest](
             replacements[place] = CompletionTextContentPart(
                 text=_over_bytes_text(part.source, max_bytes)
             )
+            source_degraded = True
             record("over_bytes", is_degraded=True)
             continue
         if part.source is None:
@@ -291,15 +329,25 @@ async def resolve_image_sources[RequestT: CompletionRequest](
                     shown_part = CompletionTextContentPart(
                         text=_over_bytes_text(part.source, max_bytes)
                     )
+                    if part.source is not None:
+                        source_degraded = True
                     record("over_bytes", is_degraded=True)
                 elif resolved_entry is not None:
                     record("resolved", is_degraded=False)
         elif resolved_entry is not None:
+            source_degraded = True
             record(resolved_entry.outcome, is_degraded=True)
         if shown_part is not part:
             replacements[place] = shown_part
 
-    _record_outcomes(outcomes)
+    if (instruments := _instruments()) is not None:
+        for outcome, count in outcomes.items():
+            instruments.outcomes.add(count, {"outcome": outcome})
+        if started is not None:
+            status: ImageResolutionStatus = "degraded" if source_degraded else "ok"
+            instruments.duration_seconds.record(
+                max(_monotonic() - started, 0.0), {"status": status}
+            )
     if degraded:
         logger.warning(
             "Completion images degraded to text",
@@ -585,9 +633,11 @@ def _with_replaced_parts(
 
 
 __all__ = [
+    "IMAGE_RESOLUTION_DURATION_METRIC",
     "IMAGE_RESOLUTION_OUTCOMES_METRIC",
     "IMAGE_SOURCE_RETRY_DELAY_SECONDS",
     "ImageResolutionOutcome",
+    "ImageResolutionStatus",
     "ImageSourceResolution",
     "ImageSourceResolver",
     "ImageUnavailable",

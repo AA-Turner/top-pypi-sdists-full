@@ -13,5 +13,6 @@ pub(crate) mod repeated_tool_failure;
 pub(super) mod sign_in;
 pub(super) mod skills;
 pub(super) mod subagents;
+pub(super) mod text_tool_call_recovery;
 pub(super) mod tool_discovery;
 pub(super) mod usage;

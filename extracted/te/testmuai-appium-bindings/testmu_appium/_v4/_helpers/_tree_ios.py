@@ -37,6 +37,7 @@ import re
 import xml.etree.ElementTree as ET
 from collections import Counter
 
+from testmu_appium._v4._helpers._tick_icon import tick_states
 from testmu_appium._v4._helpers._tree import (
     FRAGMENT_SEPARATOR,
     ILLEGAL_XML,
@@ -300,18 +301,38 @@ def _is_admitted(node, screen_w, screen_h, parent=None):
             or _type_of(node) in WEB_CONTAINER_TYPES)
 
 
-def _states_for(type_name, attrs):
+#: Types that report their own position as a "1"/"0" value.
+_TWO_STATE_TYPES = frozenset({"Switch", "Toggle", "CheckBox", "RadioButton"})
+
+
+def _checked_for(type_name, attrs, drawn=None):
+    """Whether this control is on, or None when it has no on/off state.
+
+    ``drawn`` is the state of a tick icon that belongs to this node. The node's own
+    selected trait outranks it.
+    """
+    value = _text(attrs, "value")
+    if type_name in _TWO_STATE_TYPES:
+        return value in ("1", "true", "YES") if value else None
+    if drawn is not None:
+        return drawn or (value == "1" and type_name != "StaticText")
+    return None
+
+
+def _states_for(type_name, attrs, drawn=None):
     states = []
     if attrs.get("enabled") == "false":
         states.append("disabled")
     value = _text(attrs, "value")
-    if type_name in ("Switch", "Toggle", "CheckBox", "RadioButton"):
+    if type_name in _TWO_STATE_TYPES:
         # A switch reports its position as the string "1"/"0", not a boolean.
         if value in ("1", "true", "YES"):
             states.append("checked")
     elif value == "1" and type_name in ("Button", "Cell", "Tab", "MenuItem"):
         # The selected tab reports value="1"; an unselected one reports nothing.
         states.append("selected")
+    if drawn is not None:
+        states.append("checked" if _checked_for(type_name, attrs, drawn) else "unchecked")
     if type_name in SECRET_TYPES:
         states.append("password")
     return states
@@ -546,6 +567,12 @@ def parse_tree(xml_str, screen_w, screen_h):
             ],
         }
 
+    drawn_states = tick_states(
+        root, parent_of, type_of=_type_of, bounds_of=_bounds,
+        has_row=lambda n: _is_admitted(n, screen_w, screen_h, parent_of.get(n)),
+        is_owner=lambda n: _type_of(n) not in _SCROLL_CONTAINER_TYPES | WEB_CONTAINER_TYPES,
+    )
+
     elements = []
     emitted_parent_by_path = {}
 
@@ -594,7 +621,7 @@ def parse_tree(xml_str, screen_w, screen_h):
                 "visual_name": _visual_label(name)[:MAX_NAME_LEN],
                 "bounds": box,
                 "center": (cx, cy),
-                "states": _states_for(type_name, attrs),
+                "states": _states_for(type_name, attrs, drawn_states.get(node)),
                 "affordances": _affordances_for(attrs),
                 "scrollable": scrollable,
                 "scroll_axis": _scroll_axis(node, type_name, scrollable),
@@ -638,7 +665,7 @@ def parse_tree(xml_str, screen_w, screen_h):
                 "displayed": _optional_bool(attrs, "visible"),
                 "clickable": None,
                 "checkable": None,
-                "checked": None,
+                "checked": _checked_for(type_name, attrs, drawn_states.get(node)),
                 "enabled": _optional_bool(attrs, "enabled"),
                 "focusable": None,
                 "focused": _optional_bool(attrs, "focused"),

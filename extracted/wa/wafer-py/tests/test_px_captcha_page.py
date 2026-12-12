@@ -165,3 +165,61 @@ class TestAPostIsNotSentAgain:
         with patch("asyncio.sleep"), pytest.raises(ChallengeDetected):
             await session.post(_PRODUCT, json={"order": 1})
         assert [url for _, url, *_ in mock.request_log].count(_PRODUCT) == 1
+
+
+class TestBlockRedirect:
+    """The 3xx into the block page, seen by a follow_redirects=False caller.
+
+    www.walmart.ca, 2026-12-09: a category page answered 307 with this Location
+    (uuid zeroed here), body "blocked - redirecting", and wafer returned it as a
+    plain 307, so a session with a browser_solver never solved it.
+    """
+
+    _WALMART = (
+        "/blocked?url=L2VuL2Jyb3dzZS9ncm9jZXJ5L3BhbnRyeS1mb29kL2NlcmVhbC1icmVha2Zh"
+        "c3QvMTAwMTlfNjAwMDE5NDMyNjM0Nl82MDAwMTk0MzI4NTA2P3BhZ2U9Mg==&uuid="
+        "00000000-0000-0000-0000-000000000000&vid=&g=b"
+    )
+
+    @pytest.mark.parametrize(
+        "location",
+        [
+            _WALMART,
+            "https://www.walmart.ca" + _WALMART,
+            "/are-you-human?url=L2lwL3Rlc3QvMTIz&uuid=0000&vid=&g=b",
+        ],
+    )
+    def test_the_block_hop_is_perimeterx(self, location):
+        headers = {"location": location, "content-type": "text/plain"}
+        verdict = detect_challenge(307, headers, "blocked - redirecting")
+        assert verdict == ChallengeType.PERIMETERX
+
+    @pytest.mark.parametrize(
+        "location",
+        [
+            "/blocked",  # an ordinary page of that name
+            "/blocked?url=not-a-path&uuid=1&g=b",
+            "/account/blocked?url=L2lwL3Rlc3Q=&uuid=1&g=b",
+        ],
+    )
+    def test_other_redirects_are_not(self, location):
+        headers = {"location": location}
+        assert detect_challenge(302, headers, "") is None
+
+    def test_a_text_plain_hop_is_flagged_through_a_session(self):
+        # The loop judged a body only for page content types, so the
+        # text/plain hop came back as a plain 307.
+        location = self._WALMART
+        session, client = make_sync_session(
+            [
+                MockResponse(
+                    307,
+                    {"location": location, "content-type": "text/plain"},
+                    "blocked - redirecting",
+                )
+            ],
+            follow_redirects=False,
+            max_rotations=0,
+        )
+        response = session.get("https://www.walmart.ca/en/browse/grocery?page=2")
+        assert response.challenge_type == "perimeterx"

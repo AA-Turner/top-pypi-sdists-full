@@ -102,6 +102,7 @@ class Session:
     # Kept for compatibility: what the server says of the session's engine, if anything.
     engine: str | None = None
     engine_reason: str | None = None
+    rollout_archival: dict[str, Any] | None = None
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> Session:
@@ -166,6 +167,7 @@ class Session:
                 data["deployment_keep_warm"]
                 if isinstance(data.get("deployment_keep_warm"), str) else None
             ),
+            rollout_archival=_rollout_archival(data.get("rollout_archival")),
         )
 
 
@@ -193,6 +195,7 @@ TRAININGS_PATH = "/v1/trainings"
 UPLOADS_PATH = "/v1/uploads"
 DATASETS_PATH = "/v1/datasets"
 HUGGING_FACE_PATH = "/v1/integrations/hugging-face"
+DATA_SHARING_PATH = "/v1/data-sharing"
 
 # Who is calling, for the control plane's usage analytics: the command line sets "cli" when it
 # starts (cli.main); Python code using the SDK stays "sdk". Sent with the version, nothing else.
@@ -1099,6 +1102,33 @@ class ControlPlaneClient:
     async def disconnect_hugging_face(self) -> dict[str, Any]:
         return await self._hugging_face_call("DELETE")
 
+    # --- data sharing: the organization's, per model family (DSL-616) --------------------------
+
+    async def _data_sharing_call(self, method: str, path: str = "", **kwargs: Any) -> dict:
+        resp = await self._client.request(method, DATA_SHARING_PATH + path, **kwargs)
+        _raise_for_auth(resp)
+        code = _error_code(resp)
+        if resp.status_code >= 400 and code and code not in ("internal_error", "not_found"):
+            # data_sharing_not_offered, data_sharing_terms_changed, impersonation_read_only.
+            raise errors.from_payload(resp.json())
+        _raise_for_status(resp)
+        return resp.json()
+
+    async def data_sharing_status(self) -> dict[str, Any]:
+        """``{"families": [...]}``: each model family offering data sharing to your organization,
+        its prices, its terms (text and version) and whether your organization shares."""
+        return await self._data_sharing_call("GET")
+
+    async def start_data_sharing(self, family: str, terms_version: str) -> dict[str, Any]:
+        """Share your organization's data on ``family``, accepting the terms of
+        ``terms_version``; answers as ``data_sharing_status``."""
+        return await self._data_sharing_call(
+            "POST", "/start", json={"family": family, "terms_version": terms_version}
+        )
+
+    async def stop_data_sharing(self, family: str) -> dict[str, Any]:
+        return await self._data_sharing_call("POST", "/stop", json={"family": family})
+
     # --- hosted benchmarks: runs on Dreamscale's simulators (dreamscale.sim.hosted) -----------
 
     async def sim_runs_request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
@@ -1284,3 +1314,16 @@ def _transport_profile(raw: object) -> dict[str, Any] | None:
         "levers_off": [x for x in levers_off if isinstance(x, str)]
         if isinstance(levers_off, list) else [],
     }
+
+
+def _rollout_archival(raw: object) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    enabled = raw.get("enabled")
+    family = raw.get("family")
+    if type(enabled) is not bool:
+        return None
+    out: dict[str, Any] = {"enabled": enabled}
+    if isinstance(family, str) and family.strip():
+        out["family"] = family.strip()
+    return out

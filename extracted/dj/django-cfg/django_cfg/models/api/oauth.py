@@ -120,6 +120,21 @@ class GoogleOAuthConfig(OAuthProviderConfig):
 
     provider_id: ClassVar[str] = "google"
 
+    one_tap_enabled: bool = Field(
+        default=False,
+        description="Allow sign-in with Google One Tap.",
+    )
+
+    one_tap_signup_enabled: bool = Field(
+        default=False,
+        description="Allow first-time One Tap users to create an account with a Google-managed mailbox.",
+    )
+
+    one_tap_link_verified_gmail: bool = Field(
+        default=False,
+        description="Allow One Tap to connect an exact, previously verified Gmail address on an eligible account.",
+    )
+
     allowed_hosted_domains: List[str] = Field(
         default_factory=list,
         description=(

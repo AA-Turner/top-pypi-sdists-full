@@ -50,8 +50,31 @@ void crossing_blocks(const Front &f, cd *z, const std::vector<std::pair<int64_t,
 // read formed at k as `Front::build` forms them. A fill under the size scope
 // (`ni_eval::crossing_cheb_in_scope`) builds no table and returns false, with
 // `*small` (when given) set.
+//
+// `kept` (momwire#2323, a sector route's RESTRICTED fill): only the basis rows
+// `keep` marks are formed, each folded into z's row `zrow[r]`, z's element
+// (i, j) at `z[i * ds0 + j * ds1]`. Every table call the square fill makes is
+// still made (marked and prepared over every point), so the table builds what
+// the square fill's builds, and only the points a kept row reads are then
+// read from it: every kept row the square fill's, bit for bit.
+struct KeptRows {
+    const std::vector<char> *keep = nullptr;
+    const int64_t *zrow = nullptr;
+    int64_t ds0 = 0, ds1 = 0;
+    // false (the sector routes, momwire#2323 follow-up): mark the kept rows'
+    // points alone, not every point the square fill marks (`replay`).
+    bool replay = true;
+};
 bool crossing_blocks_cheb(const Front &f, double k, cd *z, const std::vector<std::pair<int64_t, int>> &tents,
-                          uintptr_t cancel_flag, bool *small = nullptr);
+                          uintptr_t cancel_flag, bool *small = nullptr, const KeptRows *kept = nullptr);
+
+// Whether a crossing fill over these segments is inside `crossing_cheb`'s
+// size scope, by the measure `crossing_blocks_exact` takes (`near_axis_size`,
+// each segment from its start's z to its end's at its own wire's radius,
+// above and below summed apart), counted nowhere: asked before any fill
+// (momwire#2323, the sector routes' cost rule).
+bool crossing_cheb_scope_of(const double *z_lo, const double *z_hi, const double *h, const double *radius,
+                            const char *below, int64_t n_seg, double gz);
 
 // The opt-in feature `crossing_anchors` (`ni_eval::Features::crossing_anchors`):
 // a frequency sweep's cross blocks and node charges computed exactly at a few

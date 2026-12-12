@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: mteb
-Version: 2.28.4
+Version: 2.28.6
 Summary: Massive Text Embedding Benchmark
 Author-email: MTEB Contributors <niklas@huggingface.co>, Kenneth Enevoldsen <kenneth.enevoldsen@cas.au.dk>, Nouamane Tazi <nouamane@huggingface.co>, Nils Reimers <info@nils-reimers.de>
 Maintainer-email: Kenneth Enevoldsen <kenneth.enevoldsen@cas.au.dk>, Roman Solomatin <risolomatin@gmail.com>, Isaac Chung <chungisaac1217@gmail.com>
@@ -111,6 +111,8 @@ Requires-Dist: openai>=1.41.0; extra == "openai"
 Requires-Dist: tiktoken>=0.8.0; extra == "openai"
 Provides-Extra: model2vec
 Requires-Dist: model2vec>=0.3.0; extra == "model2vec"
+Provides-Extra: static-experts
+Requires-Dist: tiktoken>=0.8.0; extra == "static-experts"
 Provides-Extra: pylate
 Requires-Dist: pylate>=1.3.1; python_version < "3.15" and extra == "pylate"
 Provides-Extra: colnanovdr
@@ -161,7 +163,7 @@ Requires-Dist: octen>=0.4.0; extra == "octen"
 Provides-Extra: llm2vec
 Requires-Dist: llm2vec<0.3.0,>=0.2.3; python_version < "3.15" and extra == "llm2vec"
 Provides-Extra: timm
-Requires-Dist: timm<1.1.0,>=1.0.15; extra == "timm"
+Requires-Dist: timm<1.1.0,>=1.0.18; extra == "timm"
 Provides-Extra: presonance-metric-vision
 Requires-Dist: timm==1.0.22; extra == "presonance-metric-vision"
 Provides-Extra: radio

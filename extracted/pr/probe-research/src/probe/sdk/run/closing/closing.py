@@ -205,24 +205,35 @@ class ClosingMixin:
                     _UNSET if getattr(self, "_closed_status", None) is None else None
                 )
             self._finish_done.set()
-            if self._finish_result is not _UNSET:
-                self._settled()
+            try:
+                self._say_held_notices()  # a finish that raised is a close all the same
+            finally:  # a second Ctrl-C while it prints still settles the run
+                if self._finish_result is not _UNSET:
+                    self._settled()
             raise
         self._clear_close_mark()
         self._finish_result = result
         self._finish_done.set()
-        # Delivery trouble held back by the notices' 5-minute limit, said once
-        # at the close (plan 1.7). Never raises.
+        try:
+            self._say_held_notices()
+            # And the process's delivery counts, to our telemetry (plan 1.12).
+            report = getattr(self._client, "_report_delivery", None)
+            if report is not None:
+                report(final=True)
+        finally:  # last, even on a second Ctrl-C: it may close this run's client (a `create_new` run's)
+            self._settled()
+        return result
+
+    def _say_held_notices(self) -> None:
+        """Delivery trouble held back by the notices' 5-minute limit, said once at the close (plan 1.7), whether the
+        close returned or raised (a refused write's `DeliveryIncomplete` names the run's writes, not the process's).
+        Never raises."""
+        poll = getattr(self._client, "_poll_delivery", None)
+        if poll is not None:
+            poll(force=True)  # the worker may have refused a write during the close, since the last poll
         notices = getattr(self._client, "_notices", None)
         if notices is not None:
             notices.summary()
-        # And the process's delivery counts, to our telemetry (plan 1.12).
-        report = getattr(self._client, "_report_delivery", None)
-        if report is not None:
-            report(final=True)
-        # Last: it may close this run's client (a `create_new` run's).
-        self._settled()
-        return result
 
     def _map_exit_code(self, exit_code: int) -> str:
         """``finish(exit_code=)``'s verdict: the launcher's mapping, with the OOM counter this

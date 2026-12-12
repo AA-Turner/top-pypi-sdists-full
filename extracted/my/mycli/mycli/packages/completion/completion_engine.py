@@ -23,6 +23,8 @@ _ENUM_VALUE_RE = re.compile(
     re.IGNORECASE,
 )
 _QUOTED_ENUM_TOKENS = re.compile(r"""--(?=\s|$)[^\n]*|\#[^\n]*|/\*[\s\S]*?(?:\*/|$)|`(?:``|[^`])*`|['"]""")
+_ON_DUPLICATE_KEY_UPDATE_RE = re.compile(r"\bon\s+duplicate\s+key\s+update\s*$", re.IGNORECASE)
+_WINDOW_PARTITION_BY_RE = re.compile(r"\(\s*partition\s+by\s*$", re.IGNORECASE)
 
 # missing because not binary
 #   BETWEEN
@@ -481,6 +483,24 @@ def _token_is_lparen(ctx: SuggestContext) -> bool:
     return bool(ctx.token_value and ctx.token_value.endswith('('))
 
 
+def _token_is_on_duplicate_key_update(ctx: SuggestContext) -> bool:
+    if not _token_value_is(ctx, 'update'):
+        return False
+    text = ctx.text_before_cursor
+    if ctx.word_before_cursor:
+        text = text[: -len(ctx.word_before_cursor)]
+    return bool(_ON_DUPLICATE_KEY_UPDATE_RE.search(text))
+
+
+def _token_is_window_partition_by(ctx: SuggestContext) -> bool:
+    if not _token_value_is(ctx, 'by'):
+        return False
+    text = ctx.text_before_cursor
+    if ctx.word_before_cursor:
+        text = text[: -len(ctx.word_before_cursor)]
+    return bool(_WINDOW_PARTITION_BY_RE.search(text))
+
+
 def _token_is_relation_keyword(ctx: SuggestContext) -> bool:
     return bool(
         (ctx.token_value and ctx.token_value.endswith('join') and isinstance(ctx.token, Token) and ctx.token.is_keyword)
@@ -560,7 +580,12 @@ SUGGEST_BASED_ON_LAST_TOKEN_RULES = [
     ),
     SuggestRule(
         'set_order_by_distinct',
-        lambda ctx: _token_value_is(ctx, 'set', 'order by', 'distinct'),
+        lambda ctx: _token_value_is(ctx, 'set', 'order by', 'group by', 'distinct'),
+        _emit_column_for_tables,
+    ),
+    SuggestRule(
+        'window_partition_by',
+        _token_is_window_partition_by,
         _emit_column_for_tables,
     ),
     SuggestRule(
@@ -606,6 +631,11 @@ SUGGEST_BASED_ON_LAST_TOKEN_RULES = [
         'select_where_having',
         lambda ctx: _token_value_is(ctx, 'select', 'where', 'having'),
         _emit_select_like,
+    ),
+    SuggestRule(
+        'on_duplicate_key_update',
+        _token_is_on_duplicate_key_update,
+        _emit_column_for_tables,
     ),
     SuggestRule(
         'relation_keyword',
@@ -810,13 +840,15 @@ def suggest_type(full_text: str, text_before_cursor: str) -> list[dict[str, Any]
         # cumulatively summing statement lengths to find the one that bounds the
         # current position
         current_pos = len(text_before_cursor)
+        # A partially typed word is not parsed, so the statements can end before the cursor.
+        parsed_end = sum(len(str(statement)) for statement in parsed)
         stmt_start, stmt_end = 0, 0
 
         for statement in parsed:
             stmt_len = len(str(statement))
             stmt_start, stmt_end = stmt_end, stmt_end + stmt_len
 
-            if stmt_end >= current_pos:
+            if stmt_end >= parsed_end:
                 text_before_cursor = full_text[stmt_start:current_pos]
                 full_text = full_text[stmt_start:]
                 break

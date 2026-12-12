@@ -46,13 +46,20 @@ from cayu.storage._knowledge_lookup_schema import (
 )
 from cayu.storage._knowledge_order_schema import POSTGRES_KNOWLEDGE_ORDER_DDL
 from cayu.storage._knowledge_validity_schema import (
+    KNOWLEDGE_CHECK_RENEWALS_REVISION,
     KNOWLEDGE_CONFIRMER_REVISION,
     KNOWLEDGE_VALIDITY_REVISION,
+    POSTGRES_KNOWLEDGE_CHECK_RENEWALS_DDL,
     POSTGRES_KNOWLEDGE_CONFIRMER_DDL,
     POSTGRES_KNOWLEDGE_VALIDITY_DDL,
 )
 from cayu.storage._model_policy_schema import POSTGRES_MODEL_POLICY_DDL
-from cayu.storage._notice_schema import NOTICE_REVISION, POSTGRES_NOTICE_DDL
+from cayu.storage._notice_schema import (
+    NOTICE_REVISION,
+    NOTICE_TEXT_AUDIENCE_REVISION,
+    POSTGRES_NOTICE_DDL,
+    POSTGRES_NOTICE_TEXT_AUDIENCE_DDL,
+)
 from cayu.storage._participant_bindings_schema import POSTGRES_PARTICIPANT_BINDINGS_DDL
 from cayu.storage._product_operation_schema import POSTGRES_PRODUCT_OPERATION_DDL
 from cayu.storage._redundant_index_schema import (
@@ -1099,6 +1106,10 @@ _MIGRATION_STEPS: dict[int, tuple[str, ...]] = {
     KNOWLEDGE_VALIDITY_REVISION: POSTGRES_KNOWLEDGE_VALIDITY_DDL,
     # Who or what made a revision's latest confirmation.
     KNOWLEDGE_CONFIRMER_REVISION: POSTGRES_KNOWLEDGE_CONFIRMER_DDL,
+    # Each registered check's own renewals, apart from confirmations.
+    KNOWLEDGE_CHECK_RENEWALS_REVISION: POSTGRES_KNOWLEDGE_CHECK_RENEWALS_DDL,
+    # Who a notice's text may be shown to.
+    NOTICE_TEXT_AUDIENCE_REVISION: POSTGRES_NOTICE_TEXT_AUDIENCE_DDL,
     128: (
         """CREATE TABLE IF NOT EXISTS cayu_task_retry_keys (
         retry_key TEXT COLLATE "C" PRIMARY KEY,

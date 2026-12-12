@@ -4,6 +4,12 @@ A host whose Session code can run again from its history (the Workflows host) se
 probe once with ``set_replay_probe``. Every other host keeps the default probe, so every event is
 logged. The Runtime never imports a workflow framework here.
 
+The same host sets the Workflow code probe with ``_set_workflow_code_probe``. While it says the
+caller runs in Workflow code, a log call names an error it is given with ``exc_info`` (or
+``exception``) in the fields ``error_type``, ``error_message`` and ``error_stack``, and never
+formats a traceback: that reads each frame's source file in the Workflow's thread, which on a
+loaded worker outlasts Temporal's 2 s deadlock check.
+
 The Runtime is a library: it never configures logging. Until the process configures structlog, an
 event goes to the stdlib logger of the same name, so the host's handlers and levels decide what is
 shown, and a process without logging set up shows only warnings and errors, on stderr, in
@@ -95,11 +101,11 @@ def print_every_event_until_configured() -> None:
     _print_every_event = True
 
 
-def _never_replaying() -> bool:
+def _never() -> bool:
     return False
 
 
-_replay_probe: Callable[[], bool] = _never_replaying
+_replay_probe: Callable[[], bool] = _never
 
 
 def set_replay_probe(probe: Callable[[], bool]) -> None:
@@ -110,6 +116,19 @@ def set_replay_probe(probe: Callable[[], bool]) -> None:
     """
     global _replay_probe
     _replay_probe = probe
+
+
+_workflow_code_probe: Callable[[], bool] = _never
+
+
+def _set_workflow_code_probe(probe: Callable[[], bool]) -> None:
+    """Set the function that says whether the caller runs in Workflow code.
+
+    The probe runs at each log call, so it must be cheap, must not raise, and must return
+    ``False`` outside Workflow code, in Activities too: there a line keeps its ``exc_info``.
+    """
+    global _workflow_code_probe
+    _workflow_code_probe = probe
 
 
 def replaying() -> bool:
@@ -133,6 +152,9 @@ def _replay_checked_method(target: Callable[[], Any], method: str) -> Callable[.
         async def alog(*args: Any, **kwargs: Any) -> Any:
             if _replay_probe():
                 return None
+            if _workflow_code_probe():
+                called, kwargs = _without_traceback(method, kwargs)
+                return await getattr(target(), called)(*args, **kwargs)
             return await getattr(target(), method)(*args, **kwargs)
 
         return alog
@@ -140,14 +162,50 @@ def _replay_checked_method(target: Callable[[], Any], method: str) -> Callable[.
     def log(*args: Any, **kwargs: Any) -> Any:
         if _replay_probe():
             return None
+        if _workflow_code_probe():
+            called, kwargs = _without_traceback(method, kwargs)
+            return getattr(target(), called)(*args, **kwargs)
         return getattr(target(), method)(*args, **kwargs)
 
     return log
 
 
+# `_without_traceback` and the functions it calls keep in sync with the same functions in the Agents
+# SDK's `_internal/replay_safe_logging.py`.
+_EXCEPTION_METHODS = {"exception": "error", "aexception": "aerror"}
+
+
+def _without_traceback(method: str, kwargs: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """The method and fields of a Workflow code log call, with the error its ``exc_info`` names
+    (``exception`` names the one being handled) in error fields, and no ``exc_info``.
+
+    A field the caller names itself (``error_type``, ``error_message`` or ``error_stack``) keeps
+    the caller's value.
+    """
+    exc_info = kwargs.pop("exc_info", method in _EXCEPTION_METHODS)
+    error = _logged_error(exc_info)
+    if error is not None:
+        kwargs = {**_error_fields(error), **kwargs}
+    return _EXCEPTION_METHODS.get(method, method), kwargs
+
+
+def _logged_error(exc_info: object) -> BaseException | None:
+    # structlog takes an error, an exc_info tuple, or a true value for the error being handled.
+    if isinstance(exc_info, BaseException):
+        return exc_info
+    if (
+        isinstance(exc_info, tuple)
+        and len(exc_info) == 3
+        and isinstance(exc_info[1], BaseException)
+    ):
+        return exc_info[1]
+    return sys.exc_info()[1] if exc_info else None
+
+
 class _ReplaySafeLogger:
-    """A structlog logger that follows the host's logging configuration and drops its events while
-    the replay probe says Session code replays.
+    """A structlog logger that follows the host's logging configuration, drops its events while
+    the replay probe says Session code replays, and names an error without formatting a traceback
+    while the Workflow code probe says the caller runs in Workflow code.
 
     Once the process has configured structlog, events follow that configuration. Until then, they
     go through the stdlib logger of the same name, and never reach structlog's default output, which
@@ -261,20 +319,22 @@ def failure_error_type(error: core_protocol.ProtocolError) -> str:
 
 
 def error_stack(error: BaseException) -> str:
-    """Return where ``error`` was raised, one ``file:line in function`` frame per line.
+    """Return where ``error`` was raised, one ``file:line in function`` frame per line, then, after
+    a ``caused by:`` line each, the frames of each error it was raised ``from``, directly or not,
+    that has frames: the fault is often there, such as in a hook's own code.
 
     It holds no message, source line or local: a message can echo a tool's arguments, a URL or a
     path, and a renderer given live frames (Rich's ``show_locals``) would print the locals. A
     frame whose filename names no file, such as code compiled from a string, shows ``<dynamic>``:
-    whoever compiled it chose that name, and it can hold anything. Only the innermost
-    ``_ERROR_STACK_FRAMES`` frames are kept, and source files are never read.
+    whoever compiled it chose that name, and it can hold anything. Each part keeps only its
+    innermost ``_ERROR_STACK_FRAMES`` frames, and source files are never read. A Workflow code log
+    line also carries ``error_message``, in place of the ``exception`` field that already carried
+    the messages.
     """
+    return _error_chain(error)[1]
 
-    frames = traceback.StackSummary.extract(
-        traceback.walk_tb(error.__traceback__),
-        limit=-_ERROR_STACK_FRAMES,
-        lookup_lines=False,
-    )
+
+def _frame_lines(frames: traceback.StackSummary) -> str:
     return "\n".join(
         f"{_frame_file(frame.filename)}:{frame.lineno} in {frame.name}" for frame in frames
     )
@@ -282,6 +342,45 @@ def error_stack(error: BaseException) -> str:
 
 def _frame_file(filename: str) -> str:
     return filename if os.path.isfile(filename) else "<dynamic>"
+
+
+def _error_fields(error: BaseException) -> dict[str, str]:
+    """The fields that name ``error`` on a Workflow code log line, in place of ``exc_info``.
+
+    ``error_type`` is its class name. ``error_message`` is the ``format_exception_only`` text of
+    the error and of each cause or context it chains to, outer first (a traceback prints them
+    root first). ``error_stack`` is :func:`error_stack`, from the same walk of the chain.
+
+    These fields read no source file, where a renderer given ``exc_info`` reads each frame's
+    source line in the Workflow's thread (Rich also highlights it).
+    """
+    messages, stack = _error_chain(error)
+    return {"error_type": type(error).__name__, "error_message": messages, "error_stack": stack}
+
+
+def _error_chain(error: BaseException) -> tuple[str, str]:
+    """The ``error_message`` and ``error_stack`` of ``error``, from one walk of its chain."""
+    # `limit` and `lookup_lines` reach every link: no link reads a source line. The links follow
+    # a traceback's chain, the cause, else the context unless it is suppressed, and end at an
+    # error already seen.
+    messages: list[str] = []
+    stacks: list[str] = []
+    link: traceback.TracebackException | None = traceback.TracebackException(
+        type(error),
+        error,
+        error.__traceback__,
+        limit=-_ERROR_STACK_FRAMES,
+        lookup_lines=False,
+        compact=True,
+    )
+    raised_from = True
+    while link is not None:
+        messages.append("".join(link.format_exception_only()).rstrip("\n"))
+        if raised_from and link.stack:
+            stacks.append(_frame_lines(link.stack))
+        raised_from = raised_from and link.__cause__ is not None
+        link = link.__cause__ or link.__context__
+    return "\n".join(messages), "\ncaused by:\n".join(stacks)
 
 
 __all__ = [

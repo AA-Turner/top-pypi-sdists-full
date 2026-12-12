@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: prefect-docker
-Version: 0.8.0
+Version: 0.8.1
 Summary: Prefect integrations for interacting with Docker.
 Author-email: "Prefect Technologies, Inc." <help@prefect.io>
 License: Apache License 2.0

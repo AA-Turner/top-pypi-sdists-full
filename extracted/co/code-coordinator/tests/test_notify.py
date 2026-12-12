@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -1709,6 +1710,70 @@ class TestPostOrphanedReviewFindings:
             notify_mod.post_orphaned_review_findings(config)
 
         assert "orphan5" in state_mod.load_notified()
+
+    def test_blank_repo_github_resolved_from_config(
+        self, coord_dir: Path, config: Config, tmp_path: Path
+    ) -> None:
+        """A row with a blank `repo_github` column (an older/migrated row)
+        still posts — the repo is re-resolved from `coordinator.yml` via
+        `repo_name`, instead of handing `gh` an empty `--repo`."""
+        _record_review_assignment("orphan7", review_target="91", repo_github="")
+        from coord.db import get_connection
+        conn = get_connection()
+        conn.execute(
+            "UPDATE assignments SET status='done', finished_at=1234.0, "
+            "repo_github=NULL WHERE assignment_id='orphan7'"
+        )
+        conn.commit()
+
+        log_path = _make_log_with_review(tmp_path, "approve", "Fine.")
+        agent_status = {
+            "active": [],
+            "completed": [_agent_completed("orphan7", "done", log_path=log_path)],
+        }
+        with patch.object(notify_mod, "_agent_status", return_value=agent_status), \
+             patch("coord.notify.github_ops.post_pr_review") as mock_review:
+            posted = notify_mod.post_orphaned_review_findings(config)
+
+        assert "orphan7" in posted
+        mock_review.assert_called_once()
+        repo_arg = mock_review.call_args.args[0]
+        assert repo_arg == "acme/api"  # resolved from config's `api` repo, not left blank
+
+    def test_blank_repo_github_and_unknown_repo_name_skips(
+        self, coord_dir: Path, config: Config, tmp_path: Path
+    ) -> None:
+        """When neither the stored `repo_github` nor a config lookup by
+        `repo_name` can resolve a repo, skip (never post with an empty
+        `--repo`) and release the post claim so a later retry isn't
+        permanently blocked."""
+        _record_review_assignment("orphan8", review_target="92", repo_github="")
+        from coord.db import get_connection
+        conn = get_connection()
+        conn.execute(
+            "UPDATE assignments SET status='done', finished_at=1234.0, "
+            "repo_github=NULL, repo_name='no-such-repo' WHERE assignment_id='orphan8'"
+        )
+        conn.commit()
+
+        log_path = _make_log_with_review(tmp_path, "approve", "Fine.")
+        agent_status = {
+            "active": [],
+            "completed": [_agent_completed("orphan8", "done", log_path=log_path)],
+        }
+        with patch.object(notify_mod, "_agent_status", return_value=agent_status), \
+             patch("coord.notify.github_ops.post_pr_review") as mock_review, \
+             patch("coord.notify.github_ops.post_issue_comment") as mock_comment:
+            posted = notify_mod.post_orphaned_review_findings(config)
+
+        assert posted == []
+        mock_review.assert_not_called()
+        mock_comment.assert_not_called()
+
+        # Claim was released, not left stuck — a later pass can retry.
+        from coord.state import claim_review_post, release_review_post_claim
+        assert claim_review_post("orphan8")
+        release_review_post_claim("orphan8")
 
     def test_run_calls_orphaned_posting(
         self, coord_dir: Path, config: Config, tmp_path: Path
@@ -6676,3 +6741,99 @@ class TestEnsureStalledRootPush:
         )
 
         assert result is False
+
+
+class TestAgentConnectTimeout4398:
+    """#4398: a coord-agent call's connect leg is bounded independently of
+    its read budget, and a connect failure is swallowed the same way any
+    other per-machine reachability failure is.
+
+    A bare float ``timeout=`` applies the SAME budget to connect AND
+    read/write/pool, so a call that needs a generous read budget (a big
+    ``/logs`` tail) also tolerates a slow-to-respond connect for just as
+    long. ``_agent_timeout`` decouples the two: a short, fixed connect
+    budget regardless of how long the read leg is allowed to run.
+    """
+
+    def test_agent_timeout_connect_is_short_and_independent_of_read(self) -> None:
+        t = notify_mod._agent_timeout(15.0)
+
+        assert t.connect == notify_mod.AGENT_CONNECT_TIMEOUT_SECS
+        assert t.connect < 15.0
+        assert t.read == 15.0
+
+    def test_agent_status_passes_a_short_connect_timeout(self) -> None:
+        """``_agent_status`` must hand httpx a `Timeout` whose connect leg
+        is `AGENT_CONNECT_TIMEOUT_SECS`, not the same value as its read
+        budget."""
+        captured = {}
+
+        def _get(url, timeout=None):
+            captured["timeout"] = timeout
+            resp = MagicMock()
+            resp.raise_for_status.return_value = None
+            resp.json.return_value = {}
+            return resp
+
+        with patch.object(notify_mod.httpx, "get", _get):
+            notify_mod._agent_status("dell64.tailnet", timeout=30.0)
+
+        assert captured["timeout"].connect == notify_mod.AGENT_CONNECT_TIMEOUT_SECS
+        assert captured["timeout"].read == 30.0
+
+    def test_agent_status_a_stuck_connect_returns_none_not_a_hang(self) -> None:
+        """A `ConnectTimeout` must be swallowed and reported as
+        unreachable — exactly like any other per-machine reachability
+        failure — never raised up into the `coord notify` loop."""
+        import httpx
+
+        def _get(url, timeout=None):
+            raise httpx.ConnectTimeout("timed out")
+
+        with patch.object(notify_mod.httpx, "get", _get):
+            assert notify_mod._agent_status("dell64.tailnet") is None
+
+    def test_fetch_raw_log_text_by_id_a_stuck_connect_returns_none(self) -> None:
+        import httpx
+
+        def _get(url, timeout=None):
+            raise httpx.ConnectError("connection refused")
+
+        with patch.object(notify_mod.httpx, "get", _get):
+            result = notify_mod._fetch_raw_log_text_by_id(
+                "abc123", None, "dell64.tailnet",
+            )
+
+        assert result is None
+
+    def test_agent_status_a_real_unresponsive_host_is_bounded(self) -> None:
+        """No mocking of httpx/exceptions: exercises the REAL connect path
+        against ``192.0.2.1`` (RFC 5737 TEST-NET-1 — reserved for
+        documentation/testing, never routable) so the actual
+        httpx/httpcore connect-timeout machinery has to fire, not a stand-
+        in for it. Runs the call on a thread with a bounded ``Event.wait``
+        so a regression (e.g. a future caller passing ``timeout=None``,
+        which httpx treats as "block forever") fails this test promptly
+        instead of hanging the suite. The assertion window is generous
+        (connect budget + 10s) to absorb CI network variance; a genuinely
+        unbounded connect would still exceed it by many minutes."""
+        result: dict = {}
+        done = threading.Event()
+
+        def _call() -> None:
+            result["value"] = notify_mod._agent_status("192.0.2.1")
+            done.set()
+
+        thread = threading.Thread(target=_call, daemon=True)
+        start = time.monotonic()
+        thread.start()
+        finished = done.wait(timeout=notify_mod.AGENT_CONNECT_TIMEOUT_SECS + 10.0)
+        elapsed = time.monotonic() - start
+
+        assert finished, (
+            "agent status call to an unresponsive host did not return "
+            "within a bounded connect window — the connect leg is no "
+            "longer timed out"
+        )
+        assert elapsed < notify_mod.AGENT_CONNECT_TIMEOUT_SECS + 10.0
+        assert result["value"] is None

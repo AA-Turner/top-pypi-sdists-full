@@ -4,9 +4,10 @@ use crate::credentials::models::PermissionScope;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::runs::models::{
-    CommandPlan, PastRunResults, PlannerResource, PublicationCache, PublishedJobs,
-    SelectionProblem, SelectionVocabulary,
+    CommandPlan, PastRunResults, PlannerResource, PublishedJobs, SelectionProblem,
+    SelectionVocabulary,
 };
+use crate::snapshots::models::{CachedPublication, PublicationCache};
 
 /// Each past run a command's selectors name, by the run ID as typed.
 pub type PastRuns = BTreeMap<String, PastRunResults>;
@@ -51,8 +52,12 @@ pub trait PreparedPublication: std::fmt::Debug + Send + Sync {
     /// Every value each selector type takes here, with its node count; `snapshot_id` is left for the caller.
     fn vocabulary(&self) -> SelectionVocabulary;
 
-    /// When `command` is a build whose selection resolves to a job group: how it builds the groups; `None` for any other command, or why the command is refused.
-    fn grouped_build(&self, _command: &[String]) -> Result<Option<JobGroupBuild>, String> {
+    /// When `command` is a build whose selection resolves to a job group: how it builds the groups, leaving out members that select no node given the `past` runs; `None` for any other command, or why the command is refused.
+    fn grouped_build(
+        &self,
+        _command: &[String],
+        _past: &PastRuns,
+    ) -> Result<Option<JobGroupBuild>, String> {
         Ok(None)
     }
 }
@@ -99,7 +104,7 @@ pub(crate) type ExecutionScope = (PermissionScope, Option<String>);
 /// Publications prepared once per snapshot, least recently used first out within each location and target.
 pub(crate) type SnapshotSlots = crate::snapshots::models::SnapshotCells<
     (uuid::Uuid, String),
-    std::sync::Arc<crate::runs::models::CachedPublication>,
+    std::sync::Arc<CachedPublication>,
 >;
 
 /// The `(message, phase)` failure and the warnings a node's finishing fact reports.

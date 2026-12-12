@@ -679,6 +679,7 @@ class TkvFlags:
     recent_ring_w: int | None = None
     recent_ring_seqs: int = 0
     recent_ring_budget: float = 0.0
+    recent_ring_policy: str = "fifo"
     autotune_splits: bool = True
     warm_autotune_full: bool = False
     autotune_force_resweep: bool = False

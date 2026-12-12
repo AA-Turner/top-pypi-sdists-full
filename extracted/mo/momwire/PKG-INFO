@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: momwire
-Version: 0.103.0
+Version: 0.104.0
 Summary: A pure-Python method-of-moments antenna simulator with optional C++ accelerators
 Author-email: "Steven M. Burns" <smburns47@gmail.com>
 Project-URL: Homepage, https://github.com/stevenmburns/momwire
@@ -18,7 +18,7 @@ Requires-Dist: scipy>=1.7
 Requires-Dist: threadpoolctl>=3
 Provides-Extra: test
 Requires-Dist: pytest<9.2; extra == "test"
-Requires-Dist: pytest-xdist; extra == "test"
+Requires-Dist: pytest-xdist<3.9; extra == "test"
 Requires-Dist: matplotlib; extra == "test"
 Requires-Dist: scikit-rf; extra == "test"
 Requires-Dist: pyyaml; extra == "test"

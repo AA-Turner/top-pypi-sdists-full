@@ -137,7 +137,11 @@ def _server():
             url = urlparse(self.path)
             port = self.server.server_address[1]
             record.requests.append(
-                {"path": url.path, **{h: self.headers.get(h) for h in _HEADERS}}
+                {
+                    "path": url.path,
+                    "order": [name.lower() for name in self.headers],
+                    **{h: self.headers.get(h) for h in _HEADERS},
+                }
             )
             ctype, extra = "text/html", {}
             frame = (
@@ -272,19 +276,16 @@ async def _collect_async(page, record, url):
     return {"reports": dict(record.reports), "requests": list(record.requests)}
 
 
-# The documented UA probe launch gets no network (see README).
-_PROBE_ARGS = ["--proxy-server=http://127.0.0.1:9", "--disable-background-networking"]
-
-
 def _launch_kwargs(headless, user_agent=None, probe=False):
     from wafer.browser import hardened_launch_config
+    from wafer.browser._solver import _OFFLINE_ARGS  # the UA probe's (README)
 
     kwargs = {"user_agent": user_agent} if user_agent else {}
     config = hardened_launch_config(headless=headless, **kwargs)
     return {
         "headless": headless,
         "channel": "chrome",
-        "args": list(config.args) + (_PROBE_ARGS if probe else []),
+        "args": list(config.args) + (list(_OFFLINE_ARGS) if probe else []),
         "ignore_default_args": list(config.ignore_default_args),
     }
 
@@ -505,6 +506,15 @@ def test_browser_solver(site, truth, headless):
     finally:
         solver.close()
     _assert_indistinguishable(observed, truth)
+    if not headless:
+        # A user-agent override moves User-Agent up in a worker's request.
+        # Headless needs the override, so it keeps that order; its solver ran
+        # first here, and must not hand its override to this one's driver.
+        orders = [
+            {r["path"]: r["order"] for r in seen["requests"]}["/worker.js"]
+            for seen in (observed, truth)
+        ]
+        assert orders[0] == orders[1]
 
 
 def test_solver_sleeps_release_late_iframes(site):

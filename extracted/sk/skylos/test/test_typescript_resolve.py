@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -436,6 +437,58 @@ def test_package_local_tsconfig_paths_override_root_in_monorepo(tmp_path):
     assert resolver.resolve("@app/components/Button", str(importer)) == str(
         local_target
     )
+
+
+def test_workspace_directory_entry_uses_native_separators(tmp_path):
+    _write(
+        tmp_path / "package.json",
+        json.dumps({"name": "@w/root", "workspaces": ["packages/*"]}),
+    )
+    package = tmp_path / "packages" / "core"
+    _write(package / "package.json", json.dumps({"name": "@w/core", "main": "./src"}))
+    target = package / "src" / "index.ts"
+    importer = tmp_path / "packages" / "app" / "src" / "main.ts"
+    _write(target, "export const core = 1;")
+    _write(importer, "import { core } from '@w/core';")
+
+    resolver = MonorepoResolver(str(tmp_path))
+
+    assert resolver.resolve("@w/core", str(importer)) == str(target)
+
+
+def test_tsconfig_wildcard_directory_index_uses_native_separators(tmp_path):
+    _write(
+        tmp_path / "tsconfig.json",
+        json.dumps(
+            {"compilerOptions": {"baseUrl": ".", "paths": {"@app/*": ["src/*"]}}}
+        ),
+    )
+    target = tmp_path / "src" / "feature" / "index.ts"
+    importer = tmp_path / "src" / "main.ts"
+    _write(target, "export const feature = 1;")
+    _write(importer, "import { feature } from '@app/feature';")
+
+    resolver = MonorepoResolver(str(tmp_path))
+
+    assert resolver.resolve("@app/feature", str(importer)) == str(target)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="requires native Windows path separators")
+def test_tsconfig_wildcard_alias_resolves_with_native_separators(tmp_path):
+    _write(
+        tmp_path / "tsconfig.json",
+        json.dumps(
+            {"compilerOptions": {"baseUrl": ".", "paths": {"@app/*": ["src/*"]}}}
+        ),
+    )
+    target = tmp_path / "src" / "util.ts"
+    importer = tmp_path / "src" / "main.ts"
+    _write(target, "export const one = 1;")
+    _write(importer, "import { one } from '@app/util';")
+
+    resolver = MonorepoResolver(str(tmp_path))
+
+    assert resolver.resolve("@app/util", str(importer)) == str(target)
 
 
 def test_workspace_package_exports_mjs_target_resolves_to_mts_source(tmp_path):

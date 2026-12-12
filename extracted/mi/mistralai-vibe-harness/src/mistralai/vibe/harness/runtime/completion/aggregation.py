@@ -5,6 +5,7 @@ from ..content import says_nothing
 from ..image_sources import strip_image_sources
 from ..logging import get_logger
 from .models import (
+    CONTENT_FILTER_REASON,
     EMPTY_REPLY_REASON,
     CompletionError,
     CompletionFailure,
@@ -87,11 +88,23 @@ class CompletionResultAssembler:
         if usage is None:
             # Compaction reads the reported input tokens, so a reply without them fails.
             raise CompletionError(CompletionFailure(kind="provider", message=NO_USAGE_MESSAGE))
+        # The filter can stop a reply anywhere, inside its answer or a tool call: what came
+        # before is not a reply to keep, and an empty one is a refusal, not an empty reply.
+        # Another attempt is mostly filtered again, as Anthropic's `refusal` is declined again.
+        if finish_reason == "content_filter":
+            raise CompletionError(
+                CompletionFailure(
+                    kind="incomplete",
+                    message="The model provider's content filter stopped the reply.",
+                    retryable=False,
+                    details={"reason": CONTENT_FILTER_REASON},
+                )
+            )
         parts = self._parts
         # An agent may end its turn with no text, as a wake with nothing to say does: a reply
         # that stops, or is cut off at its output limit (Core recovers it), is the result. A
-        # reply that names a tool call or a filter but has nothing to show is retried, and so
-        # is a compaction reply with no part: Core checks a summary with one part itself.
+        # reply that names a tool call but has nothing to show is retried, and so is a
+        # compaction reply with no part: Core checks a summary with one part itself.
         blank = says_nothing(parts)
         if self._purpose == "agent" and blank and finish_reason in ("stop", "length"):
             # One line per accepted empty end, so every host can count the turns that end silent.

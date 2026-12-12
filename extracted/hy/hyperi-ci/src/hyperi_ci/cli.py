@@ -1708,6 +1708,18 @@ def bench_table_cmd(
     reuse: Annotated[
         Path | None, typer.Option("--reuse", help="Run a built bundle and compare")
     ] = None,
+    wait_load: Annotated[
+        Path | None,
+        typer.Option(
+            "--wait-load",
+            help="After --build-only, never before: wait for a quiet host, warm"
+            " --cpus and save the load reading in this bundle",
+        ),
+    ] = None,
+    cpus: Annotated[
+        str,
+        typer.Option("--cpus", help="The CPUs --reuse runs pinned to, e.g. 0,2"),
+    ] = "",
     project_dir: ProjectDirOpt = None,
     before: Annotated[
         str | None, typer.Option("--before", help="The baseline revision")
@@ -1732,6 +1744,13 @@ def bench_table_cmd(
             help="Also build the --before revision in two more paths",
         ),
     ] = False,
+    recheck: Annotated[
+        bool,
+        typer.Option(
+            "--recheck",
+            help="Also build both revisions in one fresh path, for --build-floor",
+        ),
+    ] = False,
     host_class: Annotated[
         str,
         typer.Option(
@@ -1752,6 +1771,21 @@ def bench_table_cmd(
             help="No baseline yet: require the AFTER side's static inventory",
         ),
     ] = False,
+    fallback_host: Annotated[
+        bool,
+        typer.Option(
+            "--fallback-host",
+            help="Ran on a build mule, not the quiet mule: every row stays provisional",
+        ),
+    ] = False,
+    equivalent: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--equivalent",
+            help="ID=PATH: the owner-approved test that a required arm's old and new"
+            " outputs decode to the same records (repeatable)",
+        ),
+    ] = None,
 ) -> None:
     """Build two revisions' benches the same way, into one bundle.
 
@@ -1760,31 +1794,58 @@ def bench_table_cmd(
     source with --locked and writes executables, runners, fixtures, a manifest
     and MD5SUMS to --out. `--reuse DIR` checks the sums, runs both sides in
     three ABBA blocks under the caller's pin, and writes DIR/table.tsv: every
-    required arm of the BEFORE baseline with a status and verdict. A missing
-    arm, or an arm whose two sides report different input fingerprints, fails.
+    required arm of the BEFORE baseline with a status and verdict. Each arm is
+    gated on the larger of its noise floor and the baseline's. A missing arm,
+    or an arm whose two sides report different input fingerprints, fails.
     `--drop ID=REASON` reports an owner-approved drop as dropped, not missing.
-    `--first-baseline` requires the AFTER side's static inventory instead.
-    `--build-floor` adds two rebuilds of --before for each arm's build floor. A
-    clean comparison writes DIR/performance.tsv, the AFTER side as baseline
-    rows. Older gungraun on one side builds with an overlay that moves only the
-    gungraun crates.
+    `--equivalent ID=PATH` compares an arm's whole rows across a new expected
+    digest, labelled `output changed: equivalent`.
+    `--first-baseline` requires the AFTER side's static inventory instead, and
+    runs six blocks so each floor reads 12 runs.
+    `--build-floor` adds two rebuilds of --before for each arm's build floor.
+    `--recheck` adds both revisions rebuilt in one fresh path, which settles a
+    row whose delta is under twice its build floor. A clean comparison writes DIR/performance.tsv, the AFTER side as baseline
+    rows, and every run writes its reads to DIR/performance-reads/. Older
+    gungraun on one side builds with an overlay that moves only the gungraun
+    crates. `--fallback-host` marks a run on a build mule.
+
+    `--wait-load DIR --cpus 0,2` runs between the two, once the bench binaries
+    are built: it waits up to 15 minutes for the 1-minute load to fall under
+    0.1, warms each CPU with a 45 s busy loop and saves the reading that cleared
+    the wait, which `--reuse` records as load_1m and fails without.
     """
+    if wait_load is not None:
+        from hyperi_ci.languages.rust import bench_load
+
+        try:
+            numbers = [int(c) for c in cpus.split(",") if c.strip()]
+            load = bench_load.wait_load(wait_load, numbers)
+        except (ValueError, bench_load.LoadError) as exc:
+            typer.echo(f"bench table --wait-load: {exc}", err=True)
+            raise typer.Exit(1) from exc
+        typer.echo(f"1-minute load {load:.2f}, saved in {wait_load}")
+        raise typer.Exit(0)
     if reuse is not None:
         from hyperi_ci.languages.rust.bench_reuse import reuse as compare
 
-        drops: dict[str, str] = {}
-        for item in drop or []:
-            arm, sep, why = item.partition("=")
-            if not sep or not arm.strip() or not why.strip():
-                typer.echo(f"--drop needs ID=REASON, got {item!r}", err=True)
-                raise typer.Exit(2)
-            drops[arm.strip()] = why.strip()
+        def pairs(items: list[str] | None, flag: str) -> dict[str, str]:
+            parsed: dict[str, str] = {}
+            for item in items or []:
+                arm, sep, value = item.partition("=")
+                if not sep or not arm.strip() or not value.strip():
+                    typer.echo(f"{flag} needs ID=VALUE, got {item!r}", err=True)
+                    raise typer.Exit(2)
+                parsed[arm.strip()] = value.strip()
+            return parsed
+
         rc, text = compare(
             reuse,
             allow_no_fingerprint=allow_no_fingerprint,
             host_class=host_class,
-            drops=drops,
+            drops=pairs(drop, "--drop"),
             first_baseline=first_baseline,
+            fallback_host=fallback_host,
+            equivalents=pairs(equivalent, "--equivalent"),
         )
         if text:
             (reuse / "table.tsv").write_text(text, encoding="utf-8", newline="\n")
@@ -1800,7 +1861,9 @@ def bench_table_cmd(
         )
         raise typer.Exit(2)
     root = Path(project_dir) if project_dir else Path.cwd()
-    raise typer.Exit(build(root, before, after, out, build_floor=build_floor))
+    raise typer.Exit(
+        build(root, before, after, out, build_floor=build_floor, recheck=recheck)
+    )
 
 
 mirror_app = typer.Typer(help="Docker Hub images served from the GHCR mirror")

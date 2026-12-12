@@ -2051,25 +2051,65 @@ def _source_file_key(value) -> str | None:
     return os.path.normcase(os.path.abspath(path))
 
 
-def _python_import_bindings_by_module_attr(definitions, module_names) -> dict:
-    """Map ``module.binding`` to the Python imports that bind it in ``module``."""
-    if not module_names:
-        return {}
+def _python_module_import_bindings(definitions, module_names):
     module_by_file = {str(path): module for path, module in module_names.items()}
-    bindings = defaultdict(list)
     for definition in definitions:
         if getattr(definition, "type", None) != "import":
+            continue
+        if getattr(definition, "import_scope", None):
             continue
         filename = str(getattr(definition, "filename", ""))
         if _reference_language_family(filename) != "python":
             continue
         module = module_by_file.get(filename)
-        if not module:
-            continue
         binding = _definition_binding_name(definition)
-        if binding:
-            bindings[f"{module}.{binding}"].append(definition)
-    return bindings
+        if module and binding:
+            yield filename, module, binding, definition
+
+
+def _python_import_bindings_by_module_attr(
+    definitions, module_names, module_root, module_prefixes
+) -> tuple[dict, dict]:
+    """Index Python imports by canonical and source-backed import names."""
+    if not module_names:
+        return {}, {}
+    from skylos.deadcode.python_import_roots import PythonImportRoots
+
+    roots = PythonImportRoots(module_root) if module_root is not None else None
+    file_aliases = {}
+    bindings = defaultdict(list)
+    aliases = defaultdict(lambda: defaultdict(list))
+    for filename, module, binding, definition in _python_module_import_bindings(
+        definitions, module_names
+    ):
+        name = f"{module}.{binding}"
+        bindings[name].append(definition)
+        for prefix in module_prefixes:
+            bindings[f"{prefix}.{name}"].append(definition)
+        if roots is None:
+            continue
+        if filename not in file_aliases:
+            file_aliases[filename] = roots.aliases(filename)
+        for root, alias in file_aliases[filename]:
+            aliases[f"{alias}.{binding}"][root].append(definition)
+    return bindings, aliases
+
+
+def _resolve_reexported_import_bindings(
+    ref: str, ref_file, bindings: dict, aliases: dict
+) -> list:
+    if ref in bindings:
+        return bindings[ref]
+    candidates = aliases.get(ref)
+    if not candidates:
+        return []
+    importer = Path(str(ref_file))
+    roots = [root for root in candidates if importer.is_relative_to(root)]
+    if roots:
+        return candidates[max(roots, key=lambda root: len(root.parts))]
+    if len(candidates) == 1:
+        return next(iter(candidates.values()))
+    return []
 
 
 def _definition_binding_name(definition) -> str:
@@ -2575,7 +2615,11 @@ class Skylos:
             if "." not in def_obj.name:
                 continue
             parent = def_obj.name.rsplit(".", 1)[0]
-            if parent in exported_classes and not def_obj.simple_name.startswith("_"):
+            if (
+                parent in exported_classes
+                and not def_obj.simple_name.startswith(("_", "#"))
+                and not getattr(def_obj, "is_private_member", False)
+            ):
                 def_obj.is_exported = True
                 def_obj.references = max(def_obj.references, 1)
 
@@ -2620,8 +2664,10 @@ class Skylos:
                 if str(def_obj.filename).endswith(".java"):
                     continue
                 parent = target_name.rsplit(".", 1)[0]
-                if parent in transitive_classes and not def_obj.simple_name.startswith(
-                    "_"
+                if (
+                    parent in transitive_classes
+                    and not def_obj.simple_name.startswith(("_", "#"))
+                    and not getattr(def_obj, "is_private_member", False)
                 ):
                     def_obj.is_exported = True
                     def_obj.references = max(def_obj.references, 1)
@@ -2659,6 +2705,7 @@ class Skylos:
         workspace_inventory=None,
         *,
         framework_bindings=None,
+        complete_scope=False,
     ):
         if not hasattr(self, "ts_consumed_exports"):
             return
@@ -2704,6 +2751,8 @@ class Skylos:
             project_root=str(self._project_root),
             workspace_inventory=workspace_inventory,
             exclude_folders=exclude_folders,
+            importers_of=getattr(self, "_ts_importers_of", {}),
+            complete_scope=complete_scope,
         )
         lifecycle_entry_points = _discover_ts_vscode_lifecycle_entry_files(
             files or [],
@@ -3545,6 +3594,8 @@ class Skylos:
         non_import_by_simple = defaultdict(list)
         non_import_by_file_and_simple = defaultdict(list)
         for definition in self.defs.values():
+            if definition.is_private_member and definition.type == "variable":
+                continue
             simple_name_lookup[definition.simple_name].append(definition)
             if definition.type != "import":
                 non_import_by_simple[definition.simple_name].append(definition)
@@ -3562,8 +3613,13 @@ class Skylos:
             if d.type == "method":
                 _methods_by_file_and_name[(str(d.filename), d.simple_name)].append(d)
 
-        reexported_import_bindings = _python_import_bindings_by_module_attr(
-            self.defs.values(), getattr(self, "_module_names_by_file", None)
+        reexported_import_bindings, reexported_import_aliases = (
+            _python_import_bindings_by_module_attr(
+                self.defs.values(),
+                getattr(self, "_module_names_by_file", None),
+                getattr(self, "_module_root_path", None) or scan_root,
+                self._module_alias_prefix_values,
+            )
         )
 
         csharp_by_name = defaultdict(list)
@@ -3734,10 +3790,17 @@ class Skylos:
                     if d.type == "method":
                         d.references += 1
 
-            if ref_family in {None, "python"} and ref in reexported_import_bindings:
-                # ``from pkg.mod import name`` / ``mod.name`` elsewhere reads the
-                # name that pkg.mod binds by importing it, so that import is used.
-                for binding in reexported_import_bindings[ref]:
+            if ref_family in {None, "python"} and reexported_import_bindings:
+                reexport_ref = (
+                    ref.split("::import::", 1)[1] if "::import::" in ref else ref
+                )
+                matched_reexports = _resolve_reexported_import_bindings(
+                    reexport_ref,
+                    ref_file,
+                    reexported_import_bindings,
+                    reexported_import_aliases,
+                )
+                for binding in matched_reexports:
                     if str(binding.filename) != str(ref_file):
                         binding.references += 1
 
@@ -3758,8 +3821,7 @@ class Skylos:
 
             if file_key in self.defs:
                 definition = self.defs[file_key]
-                # Same-provider local imports share a legacy graph key. Their
-                # reads reach the provider, but not an unread outer binding.
+                # Preserve provider liveness independently of the guarded binding.
                 if not getattr(definition, "unread_type_checking_import", False):
                     definition.references += 1
                 if file_key in import_to_original:
@@ -3934,7 +3996,10 @@ class Skylos:
 
             if len(non_import_defs_fallback) == 1:
                 candidate = non_import_defs_fallback[0]
-                if ref_mod and receiver_evidence.rules_out(candidate):
+                if ref_mod and (
+                    receiver_evidence.rules_out(candidate)
+                    or receiver_evidence.is_external_module(ref_mod)
+                ):
                     continue
                 candidate.references += 1
                 continue
@@ -4053,8 +4118,11 @@ class Skylos:
             for defn in self.defs.values():
                 if not _compatible_family(defn, "python"):
                     continue
-                if defn.type in ("method", "function"):
+                if defn.type == "method":
                     pass
+                elif defn.type == "function":
+                    if receiver_evidence.rules_out(defn):
+                        continue
                 elif defn.type == "variable" and "." in defn.name:
                     if receiver_evidence.rules_out(defn):
                         continue
@@ -5729,7 +5797,14 @@ class Skylos:
 
                 for definition in defs:
                     if definition.type == "import":
-                        key = f"{definition.filename}:{definition.name}"
+                        import_scope = getattr(definition, "import_scope", None)
+                        if import_scope:
+                            key = (
+                                f"{definition.filename}:{import_scope}"
+                                f"::import::{definition.name}"
+                            )
+                        else:
+                            key = f"{definition.filename}:{definition.name}"
                         if str(definition.filename).endswith(_RUST_SOURCE_EXTS):
                             from skylos.visitors.languages.rust.import_bindings import (
                                 import_definition_key,
@@ -7357,10 +7432,47 @@ class Skylos:
 
         self._rust_project = None
         has_rust_files = any(str(file).endswith(_RUST_SOURCE_EXTS) for file in files)
+        scan_dependency_usage = (
+            enable_quality
+            and "SKY-U005" not in project_ignore
+            and scans_repository_root
+            and requested_changed_files is None
+            and not os.environ.get("SKYLOS_DIFF_BASE")
+        )
         if has_rust_files and (enable_dead_code or enable_danger):
             from skylos.visitors.languages.rust.project_model import build_project
 
             self._rust_project = build_project(root, files)
+        if has_rust_files and scan_dependency_usage:
+            try:
+                from skylos.rules.quality.cargo_dependencies import scan_cargo_dependencies
+
+                all_quality.extend(
+                    scan_cargo_dependencies(
+                        project_root,
+                        strict=project_cfg.get("strict_dependencies") is True,
+                        files=files,
+                        exclude_folders=exclude_folders,
+                        rust_project=self._rust_project,
+                    )
+                )
+            except Exception:
+                if os.getenv("SKYLOS_DEBUG"):
+                    logger.error("cargo dependency usage scan failed", exc_info=True)
+        has_go_files = any(str(file).endswith(".go") for file in files)
+        if has_go_files and scan_dependency_usage:
+            try:
+                from skylos.rules.quality.go_dependencies import scan_go_dependencies
+
+                all_quality.extend(
+                    scan_go_dependencies(
+                        project_root,
+                        exclude_folders=exclude_folders,
+                    )
+                )
+            except Exception:
+                if os.getenv("SKYLOS_DEBUG"):
+                    logger.error("go dependency usage scan failed", exc_info=True)
         self._dart_bound_files = set()
         self._dart_binding_call_graph = {}
         self._csharp_reference_context_by_file = csharp_reference_context
@@ -7558,6 +7670,24 @@ class Skylos:
                 )
                 self._dart_bound_files = set(binding_report.get("processed_files", ()))
                 self._dart_binding_call_graph = binding_report.get("call_graph", {})
+            complete_ts_scope = (
+                scans_repository_root
+                and requested_changed_files is None
+                and not diff_scope_enabled
+                and set(exclude_folders or ()).issubset(DEFAULT_EXCLUDE_FOLDERS)
+                and not analysis_errors
+                and not (
+                    self._generated_file_scope and self._generated_file_scope.excluded
+                )
+            )
+            if any(str(file).endswith(_TS_JS_SOURCE_EXTS) for file in files):
+                from skylos.visitors.languages.typescript.ts_private_members import (
+                    apply_private_member_observations,
+                )
+
+                self.refs = apply_private_member_observations(
+                    self.defs.values(), self.refs, complete_scope=complete_ts_scope
+                )
             self._mark_refs(progress_callback=progress_callback, scan_root=root)
             if has_rust_files:
                 from skylos.visitors.languages.rust.project_liveness import (
@@ -7612,6 +7742,7 @@ class Skylos:
                 exclude_folders,
                 workspace_inventory=workspace_inventory,
                 framework_bindings=sveltekit_export_bindings,
+                complete_scope=complete_ts_scope,
             )
 
             if progress_callback:
@@ -7685,6 +7816,25 @@ class Skylos:
                 unused_files=empty_files,
                 all_suppressed=all_suppressed,
             )
+            if self._rust_project is not None:
+                from skylos.visitors.languages.rust.orphan_files import (
+                    find_orphan_rust_files,
+                )
+
+                dead_rust_files = find_orphan_rust_files(
+                    files,
+                    self._rust_project,
+                    self._analysis_scope,
+                    analysis_errors,
+                )
+                _extend_unsuppressed_dead_file_findings(
+                    dead_rust_files,
+                    project_ignore=project_ignore,
+                    per_file_ignore_lines=per_file_ignore_lines,
+                    per_file_ignore_rules=per_file_ignore_rules,
+                    unused_files=empty_files,
+                    all_suppressed=all_suppressed,
+                )
 
             unused_ts_exports = self._find_unused_ts_exports(
                 files,
@@ -7729,30 +7879,61 @@ class Skylos:
         analysis_errors, outside_diff_warnings = _split_outside_diff_analysis_errors(
             analysis_errors, changed_files
         )
-        if (
-            enable_danger
-            and self._rust_project is not None
-            and "SKY-D216" not in project_ignore
-        ):
+        if enable_danger and self._rust_project is not None:
             from skylos.visitors.languages.rust.project_security import (
-                sibling_http_findings,
+                sibling_security_findings,
             )
 
-            selected = {
-                str(file)
+            rust_file_ignores = {
+                str(file): frozenset(cfg.get("ignore", ()))
                 for _, _, _, file, _, cfg in file_contexts
-                if str(file).endswith(".rs") and "SKY-D216" not in cfg.get("ignore", ())
+                if str(file).endswith(".rs")
             }
             existing = {
-                (row.get("file"), row.get("line"))
+                (row.get("rule_id"), row.get("file"), row.get("line"))
                 for row in all_dangers
-                if row.get("rule_id") == "SKY-D216"
             }
             _extend_unsuppressed_danger_findings(
                 (
                     row
-                    for row in sibling_http_findings(self._rust_project, selected)
-                    if (row["file"], row["line"]) not in existing
+                    for row in sibling_security_findings(
+                        self._rust_project, set(rust_file_ignores)
+                    )
+                    if row.get("rule_id") not in project_ignore
+                    and row.get("rule_id") not in rust_file_ignores.get(row["file"], ())
+                    and (row.get("rule_id"), row["file"], row["line"]) not in existing
+                ),
+                project_ignore=project_ignore,
+                per_file_ignore_lines=per_file_ignore_lines,
+                per_file_ignore_rules=per_file_ignore_rules,
+                all_dangers=all_dangers,
+                all_suppressed=all_suppressed,
+            )
+        complete_project_scope = (
+            scans_repository_root
+            and requested_changed_files is None
+            and not diff_scope_enabled
+            and not os.getenv("SKYLOS_DIFF_BASE")
+            and set(exclude_folders or ()).issubset(DEFAULT_EXCLUDE_FOLDERS)
+            and not (analysis_errors or outside_diff_warnings)
+            and not (self._generated_file_scope and self._generated_file_scope.excluded)
+        )
+        tito_index = None
+        if enable_danger and any(Path(file).suffix in {".py", ".pyw"} for file in files):
+            from skylos.rules.danger.tito_summaries import scan_python_tito_sinks
+
+            tito_hits, tito_index = scan_python_tito_sinks(
+                files, project_root, complete_scope=complete_project_scope
+            )
+            existing_positions = {
+                (row.get("rule_id"), row.get("file"), row.get("line"), row.get("col"))
+                for row in all_dangers
+            }
+            _extend_unsuppressed_danger_findings(
+                (
+                    row for row in tito_hits
+                    if (row.get("rule_id"), row.get("file"), row.get("line"), row.get("col"))
+                    not in existing_positions
                 ),
                 project_ignore=project_ignore,
                 per_file_ignore_lines=per_file_ignore_lines,
@@ -7792,6 +7973,19 @@ class Skylos:
             all_dangers = refute_constant_argument_findings(
                 all_dangers, project_root=project_root, suppressed=all_suppressed
             )
+            from skylos.rules.danger.cross_file_sinks import (
+                reconcile_python_cross_file_findings,
+            )
+
+            all_dangers = reconcile_python_cross_file_findings(all_dangers)
+            from skylos.rules.danger.path_refutation import refute_infeasible_path_findings
+
+            all_dangers = refute_infeasible_path_findings(
+                all_dangers,
+                tito_index=tito_index,
+                project_root=project_root,
+                suppressed=all_suppressed,
+            )
             from skylos.visitors.languages.typescript.weak_hash_callers import (
                 list_weak_hashes_of_credentials,
             )
@@ -7807,7 +8001,12 @@ class Skylos:
             )
         if enable_danger:
             from skylos.reporting.metadata_paths import relativize_receiver_paths
+            from skylos.rules.danger.cross_file_sinks import (
+                strip_python_cross_file_metadata,
+            )
 
+            strip_python_cross_file_metadata(all_dangers)
+            strip_python_cross_file_metadata(all_suppressed)
             relativize_receiver_paths(all_dangers, project_root)
             relativize_receiver_paths(all_suppressed, project_root)
         member_filter = {
@@ -7874,6 +8073,64 @@ class Skylos:
                 thr > CONFIDENCE_CAPS["experimental_language"]
                 and rust_coverage["below_threshold_count"] > 0
             )
+        if (
+            enable_dead_code
+            and self._rust_project is not None
+            and "SKY-U003" not in project_ignore
+        ):
+            from skylos.visitors.languages.rust.unused_fields import (
+                find_unused_struct_fields,
+            )
+
+            dead_fn_lines: dict[Path, set[int]] = defaultdict(set)
+            for defn in self.defs.values():
+                if (
+                    defn.type in {"function", "method"}
+                    and defn.references == 0
+                    and not defn.is_exported
+                    and str(defn.filename).endswith(".rs")
+                ):
+                    try:
+                        dead_fn_lines[Path(defn.filename).resolve()].add(defn.line)
+                    except OSError:
+                        pass
+            rust_unused_fields = find_unused_struct_fields(
+                self._rust_project,
+                self._analysis_scope,
+                analysis_errors,
+                dead_fn_lines=dead_fn_lines,
+            )
+            field_coverage = {}
+            self._enum_member_findings.extend(
+                _report_member_findings(
+                    rust_unused_fields, field_coverage, "SKY-U003", **member_filter
+                )
+            )
+        if (
+            enable_dead_code
+            and "SKY-U003" not in project_ignore
+            and self._has_complete_python_reachability_scope()
+            and not (self._generated_file_scope and self._generated_file_scope.excluded)
+            and (receivers := getattr(self, "_attribute_receiver_evidence", None))
+            is not None
+        ):
+            from skylos.deadcode.private_attributes import (
+                find_unused_private_attributes,
+            )
+
+            py_unused_attrs = find_unused_private_attributes(
+                files,
+                project_root,
+                analysis_errors,
+                receivers.subclassed_class_sites(),
+            )
+            if py_unused_attrs:
+                attr_coverage = {}
+                self._enum_member_findings.extend(
+                    _report_member_findings(
+                        py_unused_attrs, attr_coverage, "SKY-U003", **member_filter
+                    )
+                )
         self._namespace_member_findings = []
         namespace_member_coverage = {
             "status": "not_run",
@@ -7935,6 +8192,18 @@ class Skylos:
         result["analysis_summary"]["namespace_member_analysis"] = (
             namespace_member_coverage
         )
+        result["test_only_dead_code"] = []
+        if enable_dead_code and "SKY-A137" not in project_ignore:
+            from skylos.deadcode.test_only_zombies import find_test_only_zombies
+
+            zombie_findings, zombie_summary = find_test_only_zombies(
+                files,
+                project_root,
+                complete_scope=complete_project_scope,
+                rust_project=self._rust_project,
+            )
+            result["test_only_dead_code"] = zombie_findings
+            result["analysis_summary"]["test_only_zombie_analysis"] = zombie_summary
         result["analysis_summary"].update(npm_import_usage_summary)
         result["analysis_summary"]["component_import_graph"] = component_import_coverage
         if npm_dependency_analysis is not None:

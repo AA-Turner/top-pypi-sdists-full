@@ -80,6 +80,26 @@ def _stuck_in_cooldown_hosts() -> dict[str, str | None]:
     return {h: target for h in hosts}
 
 
+def _last_tick_cordon_verdict() -> tuple[list[str], str | None]:
+    """Hosts the NEWEST `coord release propagate` tick itself cordoned, and
+    the target version it ran against (#4392).
+
+    Thin wrapper around
+    :func:`coord.commands.release._last_tick_cordoned_hosts` — same
+    journal, same "newest record only" reading, reused rather than
+    reimplemented (mirrors `_stuck_in_cooldown_hosts` above). Degrades to
+    ``([], None)`` on any error (no journal, an unreadable one, a thin
+    client) — never load-bearing, same contract as every other reader of
+    this journal in this module.
+    """
+    from coord.commands.release import _last_tick_cordoned_hosts  # noqa: PLC0415
+
+    try:
+        return _last_tick_cordoned_hosts()
+    except Exception:  # noqa: BLE001 — a status render must never fail on this
+        return [], None
+
+
 def _outside_reach_crit_advisories() -> list[dict]:
     """CRIT ``gate.advisory`` findings from the newest `coord release
     propagate` run (#2595) — same journal, same degrade-to-nothing contract
@@ -1304,6 +1324,83 @@ def _host_resolution_lines(machine, ts_map: dict[str, tuple[str, str]] | None) -
     )]
 
 
+def _agent_crash_check_lines(
+    machine, state: str, *, probe_ssh: bool, ssh_timeout: float,
+) -> list[str]:
+    """#4393: `OFFLINE` (`connection refused`) only proves "nothing is
+    listening" — it cannot say whether that's because `coord-agent`
+    crash-looped past systemd's restart rate limit (fixable with one
+    remote command) or because something else entirely is going on. A
+    `TIMEOUT`/`DNS_ERROR` host never answered the original probe at all,
+    so an SSH attempt would not tell us anything new either — this only
+    ever fires for `OFFLINE` specifically.
+
+    Without `--ssh` this only names the gap (so an operator staring at
+    "unreachable" at 3am knows there IS a sharper answer available, not
+    just that there isn't one). With `--ssh` it actually asks, and reports
+    whichever of :class:`coord.network.SshCrashCheck`'s outcomes came
+    back — a confirmed crash-loop, a confirmed-stopped unit (same remedy,
+    different cause — see `SshCrashCheck.stopped`), confirmed running
+    (some other cause), or "could not determine", which must read as
+    exactly that, never as silently confirming either a crash or a clean
+    bill of health. A known-launchd host skips the probe entirely — it
+    only knows how to ask systemd.
+    """
+    from coord import network, restart_cmd  # noqa: PLC0415
+
+    if state != network.OFFLINE:
+        return []
+    # The probe only knows how to ask systemd (`systemctl --user is-failed
+    # coord-agent`) — a launchd host (no live /health to ask, since it's
+    # offline) would just get "command not found" back, which reads as
+    # "could not determine" and sends the operator to a systemd command
+    # that doesn't exist on their box. Say so plainly instead of probing.
+    if restart_cmd.resolve_supervisor(machine) == restart_cmd.LAUNCHD:
+        return [
+            "  → connection refused could mean coord-agent crash-looped "
+            "(fixable with a restart) rather than the host being "
+            f"unreachable — but {machine.host} is a launchd host and this "
+            "check only knows how to ask systemd, so --ssh can't help "
+            "here; check by hand with "
+            f"{restart_cmd.restart_hint(restart_cmd.LAUNCHD)}."
+        ]
+    if not probe_ssh:
+        return [
+            "  → connection refused could mean coord-agent crash-looped "
+            "(fixable with a restart) rather than the host being "
+            "unreachable — re-run with --ssh to check."
+        ]
+    check = network.ssh_agent_crash_check(machine, timeout=ssh_timeout)
+    supervisor = restart_cmd.resolve_supervisor(machine)
+    if check.crashed is True:
+        return [
+            f"  → confirmed over SSH ({check.detail}): coord-agent "
+            "crash-looped to a permanent systemd failure — the host "
+            f"itself is reachable. Remedy: "
+            f"{restart_cmd.restart_hint(supervisor)} on {machine.host}."
+        ]
+    if check.crashed is False:
+        return [
+            f"  → checked over SSH ({check.detail}): coord-agent's unit "
+            "is running — connection refused has some OTHER cause (wrong "
+            "port, firewall, agent bound to a different address)."
+        ]
+    if check.stopped:
+        return [
+            f"  → confirmed over SSH ({check.detail}): coord-agent's unit "
+            "is stopped, not crash-looped — it was stopped by hand or "
+            "exited cleanly before `Restart=on-failure` fired. The host "
+            f"itself is reachable. Remedy: "
+            f"{restart_cmd.restart_hint(supervisor)} on {machine.host}."
+        ]
+    return [
+        f"  → could not confirm over SSH ({check.detail}) whether this "
+        "is a crash-looped agent or a genuinely unreachable host — "
+        f"check by hand: ssh {machine.host} 'systemctl --user is-failed "
+        "coord-agent'."
+    ]
+
+
 def _health_vs_config_lines(machine, health: dict) -> list[tuple[bool, str]]:
     """Cross-check a machine's ``/health`` against what ``coordinator.yml``
     declares for it. Returns ``(is_problem, line)`` pairs (#1712).
@@ -1527,6 +1624,57 @@ def _unit_enablement_lines(health: dict) -> list[tuple[bool, str]]:
                 out.append((True, f"        fix: {detail}"))
         elif severity == "unknown":
             out.append((False, f"  ? unit enablement{label}: {headroom}"))
+    return out
+
+
+#: `check_id` -> human label, for the two H-1 checks that answer "is this
+#: host running out of disk" (#4402): the shared cache/per-checkout `target/`
+#: scan (`coord/health/checks/cargo_targets.py`) is as much a disk-space
+#: signal as the raw filesystem probe (`coord/health/checks/disk.py`) — the
+#: 2026-12-12 incident's actual 165G offender was a stale cargo-target
+#: directory, not bare `df` usage alone.
+_DISK_SPACE_CHECK_LABELS = {"disk": "disk", "cargo_targets": "cargo targets"}
+
+
+def _disk_space_lines(health: dict) -> list[tuple[bool, str]]:
+    """Render a machine's ``disk``/``cargo_targets`` H-1 results (#4402) as
+    ``coord doctor`` lines.
+
+    Before this, `/health`'s `health` block already carried both checks —
+    every agent has run them on its own `/health` poll since #1628/#2137 —
+    but `coord doctor` never projected them into its own report, so a host
+    at 100% full produced no line here at all. This mirrors
+    `_unit_drift_lines` immediately above: project the one check id(s)
+    `coord doctor` cares about, nothing recomputed.
+
+    An agent predating #1628 simply has no ``disk``/``cargo_targets``
+    entries here, so this renders nothing for it — never a false "clean".
+
+    Pure function — no I/O — so it's testable without a live fleet.
+    """
+    out: list[tuple[bool, str]] = []
+    results = ((health.get("health") or {}).get("results") or [])
+    for r in results:
+        check_id = r.get("check_id")
+        label = _DISK_SPACE_CHECK_LABELS.get(check_id)
+        if label is None:
+            continue
+        severity = r.get("severity")
+        subject = r.get("subject")
+        headroom = r.get("headroom", "")
+        suffix = f" {subject}" if subject else ""
+        if severity == "crit":
+            out.append((True, f"  ✗ CRIT {label}{suffix}: {headroom}"))
+            detail = r.get("detail")
+            if detail:
+                out.append((True, f"        {detail}"))
+        elif severity == "warn":
+            out.append((True, f"  ⚠ {label}{suffix}: {headroom}"))
+            detail = r.get("detail")
+            if detail:
+                out.append((True, f"        {detail}"))
+        elif severity == "unknown":
+            out.append((False, f"  ? {label}{suffix}: {headroom}"))
     return out
 
 
@@ -1912,12 +2060,28 @@ def _store_backend_lines(
         "--pypi` uses, and the same resolution (`_resolve_expected`)."
     ),
 )
+@click.option(
+    "--ssh/--no-ssh", "probe_ssh", default=False, show_default=True,
+    help=(
+        "For a machine that reads `connection refused`, also SSH in and "
+        "check whether `coord-agent`'s systemd unit crash-looped to a "
+        "permanent failure (#4393) — distinguishes 'host unreachable, go "
+        "check the box' from 'host is fine, just run a restart command' "
+        "instead of reporting both identically as 'unreachable'."
+    ),
+)
+@click.option(
+    "--ssh-timeout", default=8.0, show_default=True, type=float,
+    help="Timeout for the --ssh crash-check probe (seconds).",
+)
 def doctor(
     config_path: Path,
     machine_filter: str | None,
     timeout: float,
     expected: str | None,
     use_pypi: bool,
+    probe_ssh: bool,
+    ssh_timeout: float,
 ) -> None:
     from coord import network
     from coord.network import check_all
@@ -1960,6 +2124,10 @@ def doctor(
         if not s.is_online:
             click.echo(f"  ✗ unreachable — {s.reason}")
             any_problem = True
+            for line in _agent_crash_check_lines(
+                m, s.state, probe_ssh=probe_ssh, ssh_timeout=ssh_timeout
+            ):
+                click.echo(line)
             continue
 
         health = s.health or {}
@@ -1969,6 +2137,17 @@ def doctor(
         # machine, and it must not be skipped just because the agent is also
         # too old to report tool_versions.
         for is_problem, line in _health_vs_config_lines(m, health):
+            click.echo(line)
+            if is_problem:
+                any_problem = True
+
+        # #4402: a host at 100% full crashes workers with zero captured
+        # output and fails `coord agent update` outright — and neither
+        # showed up anywhere in this command until now. The agent already
+        # runs the `disk`/`cargo_targets` H-1 checks on every `/health`
+        # poll; this just surfaces them the same way `_unit_drift_lines`
+        # does for unit drift immediately below.
+        for is_problem, line in _disk_space_lines(health):
             click.echo(line)
             if is_problem:
                 any_problem = True
@@ -2174,7 +2353,12 @@ def doctor(
 
     from coord.board_service import read_board  # noqa: PLC0415
     from coord.machine_pause import cordons as fetch_release_cordons  # noqa: PLC0415
-    from coord.release_cordon import idle_overdue_cordons  # noqa: PLC0415
+    from coord.release_cordon import (  # noqa: PLC0415
+        CordonedIdle,
+        UncordonedBehind,
+        idle_overdue_cordons,
+        uncordoned_behind_hosts,
+    )
 
     try:
         busy_names: set[str] | None = {
@@ -2188,7 +2372,7 @@ def doctor(
     host_versions = {
         name: (health or {}).get("version") for name, health in machine_health.items()
     }
-    overdue_idle: tuple = ()
+    overdue_idle: tuple[CordonedIdle, ...] = ()
     if busy_names is not None:
         idle_names = {mach.name for mach in cfg.machines} - busy_names
         try:
@@ -2200,12 +2384,39 @@ def doctor(
             )
         except Exception:  # noqa: BLE001
             overdue_idle = ()
-    if overdue_idle:
+    # #4392: the mirror case `idle_overdue_cordons` above cannot see — a host
+    # a propagate tick already decided to cordon (per that tick's own
+    # verdict, read back from the journal) whose cordon has since gone
+    # missing while it is still idle and behind. See `UncordonedBehind`'s
+    # and `uncordoned_behind_hosts`'s own docstrings for why this is built
+    # from propagate's decision rather than re-answered from scratch, and
+    # why that keeps collateral/cooldown/`--no-cordon` hosts out of it.
+    # Uses the SAME `host_versions`/`idle_names`/cordon store already built
+    # above for `overdue_idle` — one read, two pure questions asked of it.
+    uncordoned_behind: tuple[UncordonedBehind, ...] = ()
+    if busy_names is not None:
+        try:
+            confirmed_cordoned, confirmed_target = _last_tick_cordon_verdict()
+            uncordoned_behind = uncordoned_behind_hosts(
+                host_versions=host_versions,
+                target_version=resolved_expected,
+                cordons=fetch_release_cordons(),
+                idle_hosts=idle_names,
+                now=_time.time(),
+                confirmed_cordoned=confirmed_cordoned,
+                confirmed_target_version=confirmed_target,
+            )
+        except Exception:  # noqa: BLE001
+            uncordoned_behind = ()
+    if overdue_idle or uncordoned_behind:
         click.echo("")
         click.echo("release cordons (coord release cordon):")
         for overdue in overdue_idle:
             any_problem = True
             click.echo(f"  ✗ CRIT: {overdue.message}")
+        for stuck in uncordoned_behind:
+            any_problem = True
+            click.echo(f"  ✗ CRIT: {stuck.message}")
 
     # #2607: name the #2587 roll-pending marker here too, not just in `coord
     # drive-queue status` — an operator running `coord doctor` to ask "why

@@ -33,7 +33,6 @@ that can reference the following variables:
 
   * ``PollinationsAI``: ``{"balance": float}``
   * ``Yupp``:            ``{"credits": {"remaining": int, "total": int}}``
-  * ``PuterJS``:         raw JSON from the provider's metering API.
   * ``GeminiCLI``:       ``{"buckets": [...]}``
 
   Access nested fields with dot-notation: ``quota.balance``,
@@ -378,6 +377,12 @@ class RouterConfig:
     routes: Dict[str, ModelRouteConfig] = {}
     """Mapping from model name → :class:`ModelRouteConfig`."""
 
+    model_aliases: Dict[str, object] = {}
+    """Exact model-name aliases (``model_aliases:`` section)."""
+
+    claude_code: Dict[str, object] = {}
+    """Claude tier routes (``claude_code:`` section: fable/opus/sonnet/haiku)."""
+
     @classmethod
     def load(cls, path: str) -> None:
         """Load and parse a ``config.yaml`` file at *path*.
@@ -424,12 +429,23 @@ class RouterConfig:
                 )
 
         cls.routes = new_routes
+
+        aliases = data.get("model_aliases") or {}
+        cls.model_aliases = dict(aliases) if isinstance(aliases, dict) else {}
+        claude_code = data.get("claude_code") or {}
+        cls.claude_code = (
+            {str(k).lower(): v for k, v in claude_code.items()}
+            if isinstance(claude_code, dict)
+            else {}
+        )
         debug.log(f"config.yaml: Loaded {len(new_routes)} model route(s) from {path}")
 
     @classmethod
     def clear(cls) -> None:
         """Remove all loaded routes."""
         cls.routes.clear()
+        cls.model_aliases = {}
+        cls.claude_code = {}
 
     @classmethod
     def get(cls, model_name: str) -> Optional[ModelRouteConfig]:

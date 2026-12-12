@@ -111,6 +111,26 @@ class McpRequestTimeoutError(McpSourceUnavailableError):
     reason = "timeout"
 
 
+# Why the MCP client's cap refused an answer: over its size limit, or compressed, which the
+# client asks the server not to send.
+type McpAnswerRefusal = Literal["over_limit", "compressed"]
+
+
+class McpAnswerRefusedError(McpSourceUnavailableError):
+    """The client's cap refused a request's answer, in any phase: over the limit, or compressed.
+
+    `StreamableHttpMcpClient.call_tool` turns it into a failed tool result, whose text says
+    whether the tool may have run. Out of a listing, no tool ran, and the same answer comes
+    again, so a retry cannot help: a Workflow fails the listing at once.
+    Not registered below: it travels to a Workflow as the `McpSourceUnavailableError` it
+    extends, whose reason, `request_failed`, a caller already knows.
+    """
+
+    def __init__(self, message: str, *, refusal: McpAnswerRefusal) -> None:
+        super().__init__(message)
+        self.refusal: McpAnswerRefusal = refusal
+
+
 MCP_SOURCE_UNAVAILABLE_ERRORS: dict[str, type[McpSourceUnavailableError]] = {
     error.__name__: error
     for error in (
@@ -993,6 +1013,8 @@ def _mcp_tool_result_to_capability_result(
 
 __all__ = [
     "MCP_SOURCE_UNAVAILABLE_ERRORS",
+    "McpAnswerRefusedError",
+    "McpAnswerRefusal",
     "McpCapabilityHost",
     "McpCredentialRejectedError",
     "McpOAuthRequiredError",

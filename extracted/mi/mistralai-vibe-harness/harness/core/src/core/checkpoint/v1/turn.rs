@@ -185,6 +185,8 @@ impl CheckpointTurnState {
                     pending_context: restore_pending_context(pending_context)?,
                     model_input_ready,
                     output_limit_retries,
+                    // Not saved: a restored turn starts the count again.
+                    text_tool_call_retries: 0,
                     output_type,
                     delivered_steering,
                     input_reduced,

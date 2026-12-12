@@ -60,6 +60,9 @@ impl HarnessSession {
                 "initial history and conversation seed cannot both be supplied".into(),
             ));
         }
+        let waiting = conversation
+            .as_ref()
+            .map_or(0, ConversationSeed::waiting_notes);
         let imported = conversation.map(ConversationSeed::import).transpose()?;
         let initial_history = imported.as_ref().map_or(initial_history, |messages| {
             messages.iter().map(|item| item.message.clone()).collect()
@@ -71,6 +74,10 @@ impl HarnessSession {
             messages.retain(StoredMessage::is_generated_system);
             messages.extend(imported);
             state.context = crate::core::model_context::ModelContext::new(messages);
+            state
+                .context
+                .restore_waiting_context(waiting)
+                .map_err(RestoreError::Invalid)?;
             crate::core::validate_seeded_create(
                 state.config(),
                 state.resolved_tools(),

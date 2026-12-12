@@ -259,7 +259,8 @@ __device__ __forceinline__ void tq_verify_packed_piece(
     const int first = s_first + grp;
     const int nmine = first < s_end ? (s_end - first + kG - 1) / kG : 0;
 #if TQ_RING
-    const int s_zone = Producer::ring_zone_tile(ring_win);
+    const bool comb_mode = (lt.ring_q != nullptr) && (lt.ring_w < 0) && ((page_size & 15) == 0);
+    const int s_zone = comb_mode ? 0x7fffffff : Producer::ring_zone_tile(ring_win);
     const int na = s_zone <= first ? 0 : min(nmine, (s_zone - first + kG - 1) / kG);
 #else
     const int na = nmine;
@@ -274,7 +275,25 @@ __device__ __forceinline__ void tq_verify_packed_piece(
                 p_start, (first + kG * j) * 16 + r, split_start, split_end, kvh, part, kParts,
                 myring + (j % kStages) * Sh::kStageBytes + r * kRowB);
     };
+#if TQ_RING
+    auto issue_comb = [&](int j) {
+        const int r = tg / kParts, part = tg % kParts;
+        if (j < nmine)
+            Producer::issue_comb_row(lt, cache, page_indices, page_size, page_stride, token_stride,
+                p_start, (first + kG * j) * 16 + r, split_start, split_end,
+                kvh, num_kv_heads, head_dim, part, kParts,
+                myring + (j % kStages) * Sh::kStageBytes + r * kRowB,
+                s_ri[grp][j % kStages], r);
+        cp_async_commit();
+    };
+#endif
     auto issue = [&](int j) {
+#if TQ_RING
+        if (comb_mode) {
+            issue_comb(j);
+            return;
+        }
+#endif
         if (j < na) issue_archival(j);
 #if TQ_RING
         else {
@@ -429,6 +448,32 @@ __device__ __forceinline__ void tq_verify_packed_piece(
     // archival stages; the last kStages archival tiles (whose refills may be
     // ring-zone items) run after it, so no zone code sits inside it.
 #if TQ_RING
+    if (comb_mode) {
+        // Unified 1-item pipeline for comb_c16_s (ring_w < 0): 1 cp.async stage and
+        // 1 bar() per tile. Archival cp.async never waits on ring_map!
+        for (int i = 0; i < nmine; ++i) {
+            const int st_i = i % kStages;
+            const int base = s_ri[grp][st_i][0];
+            if (base < 0) {
+                typename Producer::Tile operands;
+                operands.load(myring + st_i * Sh::kStageBytes, g, qd, nshift, vbyte, koff);
+                consume(operands, i, [&]() {
+                    cp_async_wait<kStages - 2>();
+                    bar();
+                    issue_comb(i + kStages);
+                });
+            } else {
+                typename Producer::CombS8Tile operands;
+                operands.load(myring + st_i * Sh::kStageBytes, base, lt,
+                              kvh, num_kv_heads, head_dim, g, qd, sl, tsc_k, tsc_v);
+                consume(operands, i, [&]() {
+                    cp_async_wait<kStages - 2>();
+                    bar();
+                    issue_comb(i + kStages);
+                });
+            }
+        }
+    } else {
     const int na_hot = max(0, na - kStages);
 #else
     const int na_hot = na;
@@ -453,8 +498,6 @@ __device__ __forceinline__ void tq_verify_packed_piece(
             issue(i + kStages);
         });
     }
-#endif
-#if TQ_RING
     // Ring-zone tiles: items j (K) and j + 1 (V).
     for (int i = na, j = na; i < nmine; ++i, j += 2) {
         typename Producer::ZoneTile operands;
@@ -469,6 +512,7 @@ __device__ __forceinline__ void tq_verify_packed_piece(
         cp_async_wait<kStages - 2>();  // the next tile's first item
         bar();                         // and every read of the V item done
         issue(j + 1 + kStages);
+    }
     }
 #endif
     cp_async_wait<0>();

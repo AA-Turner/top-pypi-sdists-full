@@ -20,6 +20,7 @@ import logging
 from typing import Any, cast
 
 from tracebloc.console.logger import say
+from tracebloc.training.plan_keys import unused_plan_keys
 from tracebloc.training.shape import (  # training/'s shared category lists
     _IMAGE_CATEGORIES,  # pyright: ignore[reportPrivateUsage]
     _TABULAR_CATEGORIES,  # pyright: ignore[reportPrivateUsage]
@@ -180,7 +181,7 @@ class TrainingSummary(_FacadeCoordinator):
                 f"validation_split: {self._f.plan._validation_split}\n",
                 "\n \033[1mHyperparameters\033[0m\n\n",
                 f"optimizer: {self._f.plan._optimizer}\n",
-                f"loss_function: {self._f.loss_function}\n",
+                f"loss_function: {self._loss_text()}\n",
                 f"learning_rate: {self._f.plan._learning_rate}\n",
                 f"layers_freeze: {self._f.layers_non_trainable}\n",
                 f"earlystopCallback: {self._f.callbacks_cfg._early_stop_callback}\n",
@@ -194,6 +195,13 @@ class TrainingSummary(_FacadeCoordinator):
         else:
             say("Error: Not all Training Parameters are set properly\n", level=logging.ERROR)
             return
+
+    def _loss_text(self) -> object:
+        """The plan's loss, or why the run sends none (``unused_plan_keys``)."""
+        f = self._f
+        if "loss_function" in unused_plan_keys(f.category, f.framework, f.loss_function):
+            return "not sent (the detection model computes its own loss)"
+        return f.loss_function
 
     def _print_category_parameters(self) -> None:
         """Print the feature, time-series and LLM/LoRA parameters the category has."""
@@ -317,7 +325,7 @@ class TrainingSummary(_FacadeCoordinator):
                 "Hyperparameters",
                 [
                     ("optimizer", self._f.plan._optimizer),
-                    ("loss_function", self._f.loss_function),
+                    ("loss_function", self._loss_text()),
                     ("learning_rate", self._f.plan._learning_rate),
                     ("layers_freeze", self._f.layers_non_trainable),
                 ],

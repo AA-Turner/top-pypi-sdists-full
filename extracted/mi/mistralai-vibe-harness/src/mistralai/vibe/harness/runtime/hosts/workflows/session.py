@@ -768,6 +768,11 @@ class WorkflowSessionHost:
                 runtime_builtin_tools=runtime_builtin_tools,
                 filesystem=self._filesystem,
                 session_event_publisher=workflow_event_publisher,
+                session_id=(
+                    self._restored_state.session_id
+                    if self._restored_state is not None
+                    else harness_config.task_id
+                ),
                 completion_observation_context=self._completion_observation_context,
                 first_output_timeout_seconds=agent_config.first_output_timeout_seconds,
                 stream_idle_timeout_seconds=stream_idle_seconds,

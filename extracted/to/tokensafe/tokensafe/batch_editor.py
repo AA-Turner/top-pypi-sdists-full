@@ -42,6 +42,11 @@ from tokensafe.format_parsers.ansi import strip_ansi
 MAX_BATCH_FILES = 50
 MAX_REPLACEMENT_FILE_BYTES = 256 * 1024
 MAX_VERIFY_OUTPUT_CHARS = 4000
+# Below these sizes a read can never have been paged, so a target-less range hunk
+# needs no prior read. The byte bound matches the MCP response budget, the line
+# bound keeps the historical "this file is cheap" case working.
+_UNREAD_GUARD_MIN_LINES = int(os.environ.get("TOKENSAFE_UNREAD_GUARD_LINES", "80") or 80)
+_UNREAD_GUARD_MIN_BYTES = int(os.environ.get("TOKENSAFE_UNREAD_GUARD_BYTES", "8000") or 8000)
 # Payload caps: a single call that re-emits libraries is a rewrite in disguise.
 MAX_REPLACEMENT_CHARS = int(os.environ.get("TOKENSAFE_MAX_REPLACEMENT_CHARS", "200000") or 200000)
 MAX_HUNKS_PER_FILE = int(os.environ.get("TOKENSAFE_MAX_HUNKS_PER_FILE", "200") or 200)
@@ -141,6 +146,31 @@ _VERIFY_JS_FORBIDDEN_FLAGS = frozenset({
 })
 _VERIFY_JS_FORBIDDEN_FLAG_PREFIXES = ("--require=", "--import=", "--loader=", "--package=", "--preload=")
 _DISALLOWED_SYSTEM_DIRS = frozenset({"/etc", "/usr", "/bin", "/sbin", "/System", "/private/etc"})
+# Path segments that hold tool state, not project code. Editing them corrupts a
+# repository (`.git/hooks` executes on the next git command) or TokenSafe itself.
+_VCS_STATE_SEGMENTS = frozenset({".git", ".hg", ".svn", "_darcs", ".tokensafe", ".gitmodules"})
+
+
+def _rel_segments(path: str, base: str) -> List[str]:
+    try:
+        rel = os.path.relpath(path, base)
+    except ValueError:
+        return []
+    if rel.startswith(".."):
+        return []
+    return [part for part in rel.replace("\\", "/").split("/") if part and part != "."]
+
+
+def _vcs_segment(path: str, base: str) -> str:
+    for part in _rel_segments(path, base):
+        if part in _VCS_STATE_SEGMENTS:
+            return part
+    return ""
+
+
+def _vcs_or_service_path(path: str, base: str) -> bool:
+    """True for a path inside version-control or TokenSafe service state."""
+    return bool(_vcs_segment(path, base))
 
 
 def _has_unquoted_shell_operators(cmd_str: str) -> bool:
@@ -1183,9 +1213,22 @@ STRING_REPLACEMENT_WARNING = (
     '(the string form is rejected from 5.15)'
 )
 
+# A hunk that names a file and also carries text is ambiguous; the file is the
+# payload-free form and wins, but the caller is told (silence here deleted lines
+# on 2026-12-12: an empty `replacement` beside `replacement_file` was read as
+# "delete", because the schema requires the field).
+REPLACEMENT_FILE_WINS = (
+    'replacement_file was given with a non-empty `replacement`; the file content was used'
+)
+
 # 5.14.1 warns; 5.15 flips this to 'reject' (the rejection path and its test
 # already exist, so the release is a one-line default change).
-STRING_REPLACEMENT_POLICY = "warn"
+# The env override exists so the whole suite can run against the FUTURE policy
+# before the flip lands (`TOKENSAFE_STRING_REPLACEMENT_POLICY=reject`) instead
+# of trusting that no test still sends the string form.
+STRING_REPLACEMENT_POLICY = (
+    os.environ.get("TOKENSAFE_STRING_REPLACEMENT_POLICY") or "warn"
+).strip().lower()
 
 
 def _normalize_hunk_text(value: Any) -> Any:
@@ -1223,8 +1266,15 @@ def _normalize_hunks(
         for hunk in hunks:
             if not isinstance(hunk, dict):
                 continue
-            if isinstance(hunk.get("replacement"), str):
-                rel = str(edit.get("path") or "")
+            rel = str(edit.get("path") or "")
+            file_spec = hunk.get("replacement_file")
+            file_path = file_spec.strip() if isinstance(file_spec, str) else ""
+            current = hunk.get("replacement")
+            # The schema requires `replacement`, so a caller that supplies a file
+            # has nothing else to send but an empty string. Reading that as
+            # "delete these lines" silently removed the text the file carried.
+            placeholder = isinstance(current, str) and not current.strip()
+            if isinstance(current, str) and not placeholder:
                 if STRING_REPLACEMENT_POLICY == "reject":
                     return (
                         f"{rel}: `replacement` must be an array of lines, not a string. "
@@ -1244,22 +1294,26 @@ def _normalize_hunks(
             for key in ("target", "replacement"):
                 if isinstance(hunk.get(key), list):
                     hunk[key] = _normalize_hunk_text(hunk[key])
-            if hunk.get("replacement") is None and isinstance(
-                    hunk.get("replacement_file"), str):
-                rel = hunk["replacement_file"].strip()
-                if not rel:
-                    continue
-                path = rel if os.path.isabs(rel) else os.path.join(
-                    base_dir or os.getcwd(), rel)
-                try:
-                    with open(path, "r", encoding="utf-8", newline="") as handle:
-                        data = handle.read(MAX_REPLACEMENT_FILE_BYTES + 1)
-                except OSError as exc:
-                    return f"replacement_file '{rel}' is not readable: {exc}"
-                if len(data) > MAX_REPLACEMENT_FILE_BYTES:
-                    return (f"replacement_file '{rel}' is larger than "
-                            f"{MAX_REPLACEMENT_FILE_BYTES} bytes; split the edit.")
-                hunk["replacement"] = data
+            if not file_path:
+                continue
+            if current is not None and not placeholder and current != "":
+                if warnings is not None:
+                    warnings.append({
+                        "message": REPLACEMENT_FILE_WINS,
+                        "path": rel,
+                        "code": "REPLACEMENT_FILE_WINS",
+                    })
+            path = file_path if os.path.isabs(file_path) else os.path.join(
+                base_dir or os.getcwd(), file_path)
+            try:
+                with open(path, "r", encoding="utf-8", newline="") as handle:
+                    data = handle.read(MAX_REPLACEMENT_FILE_BYTES + 1)
+            except OSError as exc:
+                return f"replacement_file '{file_path}' is not readable: {exc}"
+            if len(data) > MAX_REPLACEMENT_FILE_BYTES:
+                return (f"replacement_file '{file_path}' is larger than "
+                        f"{MAX_REPLACEMENT_FILE_BYTES} bytes; split the edit.")
+            hunk["replacement"] = data
     return None
 
 
@@ -1478,10 +1532,23 @@ def _execute_batch_edits_impl(
         abs_path = real_target
 
         # The OUMV policy file is the user's, not the agent's: an agent that could
-        # rewrite it could grant itself every permission it denies.
+        # rewrite it could grant itself every permission it denies. Checked before
+        # the VCS guard so its own, more specific refusal is what the caller sees.
         from tokensafe import oumv_home
         if oumv_home.is_policy_config_path(abs_path):
             failed_files.append({"path": rel_path, "error": oumv_home.policy_edit_refusal(abs_path)})
+            continue
+
+        # Version-control and service state are never the agent's to edit. A hunk
+        # rewrote <repo>/.git/HEAD in the 2026-12-11 audit, which breaks or
+        # hijacks the repository (a planted hook runs on the next git command).
+        # Realpath is already applied, so a symlink cannot launder the path.
+        if _vcs_or_service_path(real_target, real_base):
+            failed_files.append({
+                "path": rel_path,
+                "error": ("Refusing to edit version-control or service state "
+                          f"('{_vcs_segment(real_target, real_base)}/'); edit project files instead."),
+            })
             continue
 
         # File creation vs hunk modification
@@ -1713,6 +1780,12 @@ def _execute_batch_edits_impl(
             # region the model never received: the 2026-12-08 paidz replay edited
             # lines 785-792 after response-budget paging had stopped at 749, and
             # the repair cost an hour. `allow_unread_range` is the explicit exit.
+            #
+            # The guard applies when the file is big enough that a read could
+            # have been paged — in lines or in bytes, the reason the guard
+            # exists. A file that always fits one response needs no prior read,
+            # and the old fixed `> 80 lines` rule left a 120-line file unguarded
+            # while blocking a 24-byte one (2026-12-11 audit).
             if (
                 target is None
                 and read_coverage is not None
@@ -1720,9 +1793,8 @@ def _execute_batch_edits_impl(
                 and not hunk.get("allow_unread_range")
                 and s_val is not None
                 and e_val is not None
-                # A small file is cheap enough that a blind range edit cannot
-                # hide a 250-line hole; the guard targets bot.ts-sized files.
-                and original_line_count > 80
+                and (original_line_count > _UNREAD_GUARD_MIN_LINES
+                     or len(original_text.encode("utf-8", "replace")) > _UNREAD_GUARD_MIN_BYTES)
             ):
                 try:
                     covered, requested = read_coverage(abs_path, s_val, e_val)
@@ -1933,9 +2005,14 @@ def _execute_batch_edits_impl(
         write_aborted = False
         for abs_p, p_info in prepared_files.items():
             try:
-                if p_info["hunk_count"] == 0 and not p_info["is_create"]:
+                if (p_info["hunk_count"] == 0 and not p_info["is_create"]
+                        and not p_info.get("allow_overwrite")):
                     # Pure no-op batch entry: report it, but never rewrite identical
                     # bytes (that would bump mtime/inode and invalidate readers).
+                    # `create` + `overwrite: true` on an existing file is NOT a
+                    # no-op: its whole purpose is to replace the content, and the
+                    # old check reported "Applied 1 file(s)" while writing nothing
+                    # (2026-12-11 audit).
                     noop_info = {
                         "path": p_info["rel_path"],
                         "hunks": 0,
@@ -2300,7 +2377,9 @@ def plan_delete_range(text: str, start: Any, end: Any):
     if s_val == 1 and e_val >= total:
         return None, ("refusing to delete every line of the file; use apply_edits with "
                       "overwrite/create, or a narrower range")
-    return [{"start_line": s_val, "end_line": e_val, "replacement": ""}], None
+    # Array of lines, not a string: the string form is rejected from 5.15, and a
+    # planner has no reason to emit the deprecated shape.
+    return [{"start_line": s_val, "end_line": e_val, "replacement": []}], None
 
 
 def plan_move_range(text: str, from_line: Any, to_line: Any, dest: Any):
@@ -2333,11 +2412,12 @@ def plan_move_range(text: str, from_line: Any, to_line: Any, dest: Any):
         # Insert before line dest by re-emitting that line after the block: the
         # engine rejects start_line > end_line, so an empty-span hunk is not an option.
         insert = {"start_line": d_val, "end_line": d_val,
-                  "replacement": "\n".join(block + [lines[d_val - 1]])}
+                  "replacement": block + [lines[d_val - 1]]}
     else:
         insert = {"start_line": total, "end_line": total,
-                  "replacement": "\n".join([lines[total - 1]] + block)}
-    return [{"start_line": f_val, "end_line": t_val, "replacement": ""}, insert], None
+                  "replacement": [lines[total - 1]] + block}
+    # Arrays of lines in every hunk: `replacement` as a string is rejected from 5.15.
+    return [{"start_line": f_val, "end_line": t_val, "replacement": []}, insert], None
 
 
 def plan_rename_symbol(text: str, old: Any, new: Any):
@@ -2359,12 +2439,13 @@ def plan_rename_symbol(text: str, old: Any, new: Any):
         changed.append((index, pattern.sub(lambda _m: new_s, line)))
     if not changed:
         return None, f"no identifier-boundary occurrences of '{old_s}'"
+    # Arrays of lines in both shapes: `replacement` as a string is rejected from 5.15.
     if len(changed) <= _STRUCTURAL_MAX_HUNKS:
-        hunks = [{"start_line": i + 1, "end_line": i + 1, "replacement": line}
+        hunks = [{"start_line": i + 1, "end_line": i + 1, "replacement": [line]}
                  for i, line in changed]
     else:
         first, last = changed[0][0], changed[-1][0]
         replaced = {i: line for i, line in changed}
         block = [replaced.get(i, lines[i]) for i in range(first, last + 1)]
-        hunks = [{"start_line": first + 1, "end_line": last + 1, "replacement": "\n".join(block)}]
+        hunks = [{"start_line": first + 1, "end_line": last + 1, "replacement": block}]
     return hunks, None

@@ -4,6 +4,8 @@ pub(crate) mod claim_helpers;
 mod cost_budget_helpers;
 #[path = "failure_events/helpers.rs"]
 pub(crate) mod failure_event_helpers;
+#[path = "group_filters/helpers.rs"]
+pub(crate) mod group_filter_helpers;
 #[path = "group_finish/helpers.rs"]
 pub(crate) mod group_finish_helpers;
 #[path = "helpers.rs"]
@@ -34,6 +36,8 @@ mod test_group_admission;
 mod test_group_declarations;
 #[path = "test_group_dependencies.rs"]
 mod test_group_dependencies;
+#[path = "test_group_filters.rs"]
+mod test_group_filters;
 #[path = "test_group_finish.rs"]
 mod test_group_finish;
 #[path = "test_group_retries.rs"]
@@ -68,6 +72,8 @@ mod test_node_errors;
 mod test_node_event_resources;
 #[path = "test_node_results.rs"]
 mod test_node_results;
+#[path = "test_outlived_member_retries.rs"]
+mod test_outlived_member_retries;
 #[path = "test_past_runs.rs"]
 mod test_past_runs;
 #[path = "test_permissions.rs"]

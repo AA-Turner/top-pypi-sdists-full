@@ -10,7 +10,10 @@ def mat3(matrix: np.ndarray, values: Any) -> Any: ...
 class RGBSpace(ColorSpace):
     n_channels: int
     matrix: np.ndarray
-
+    @staticmethod
+    def decode(v: np.ndarray, /) -> np.ndarray: ...
+    @staticmethod
+    def encode(v: np.ndarray, /) -> np.ndarray: ...
     def __init__(
         self,
         *,

@@ -408,7 +408,7 @@ def _effective_config(
     return base_config.model_copy(
         update={
             "capabilities": materialization.core_capabilities,
-            "plugins": [*base_config.plugins, *materialization.core_plugins],
+            "plugins": materialization.core_plugins,
             "skill_catalog_fingerprint": materialization.skill_catalog_fingerprint,
         }
     )
@@ -2053,7 +2053,9 @@ class SessionRuntime(SessionCommandHandler):
                 error_ends_session=error_ends_session,
             )
         finally:
-            if coordinator is not None and watcher is not None:
+            # A Worker that stops without evicting its runs leaves this coroutine to the garbage
+            # collector; the stop's log timer would then become a timer of another Workflow run.
+            if coordinator is not None and watcher is not None and not _coroutine_is_closing():
                 await coordinator.stop_watching(watcher)
 
     async def _serve(
@@ -2434,7 +2436,7 @@ class SessionRuntime(SessionCommandHandler):
                 raise RuntimeError(f"Harness turn {turn_id!r} cannot make progress")
         finally:
             # Coroutine finalization cannot await cancellation in a discarded loop.
-            if not isinstance(sys.exception(), GeneratorExit):
+            if not _coroutine_is_closing():
                 await _cancel_task(continuation_task)
                 await _cancel_task(command_task)
                 await _cancel_task(advance_task)
@@ -6494,6 +6496,17 @@ def _build_replayed_command_result(result: SessionCommandResult) -> SessionComma
 
 def _never_a_cancellation(_error: Exception) -> bool:
     return False
+
+
+def _coroutine_is_closing() -> bool:
+    """Whether the `finally` that calls this runs because its coroutine is closed, not cancelled.
+
+    The garbage collector closes a coroutine whose loop was dropped, during whatever runs then. A
+    closed coroutine cannot wait, and what it schedules through the running loop (a timer, a task)
+    lands on the loop running then. On a Workflow's loop, such a timer is a command of another
+    Workflow run.
+    """
+    return isinstance(sys.exception(), GeneratorExit)
 
 
 async def _cancel_task[T](task: asyncio.Task[T] | None) -> None:

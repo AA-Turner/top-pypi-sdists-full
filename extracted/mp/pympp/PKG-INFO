@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: pympp
-Version: 0.31.0
+Version: 0.31.2
 Summary: Python SDK for the Machine Payments Protocol (MPP)
 Project-URL: Homepage, https://mpp.dev
 Project-URL: Documentation, https://mpp.dev/sdk/python

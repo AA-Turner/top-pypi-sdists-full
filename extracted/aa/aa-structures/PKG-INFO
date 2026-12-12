@@ -1,10 +1,11 @@
 Metadata-Version: 2.5
 Name: aa-structures
-Version: 4.1.0
-Summary: An app for managing EVE Online structures with Alliance Auth.
+Version: 4.2.0
+Summary: Monitor your EVE Online corporation structures and get alerts on Discord. Built for Alliance Auth.
 Author-email: Erik Kalkoken <erik.kalkoken@gmail.com>
 Requires-Python: >=3.10
 Description-Content-Type: text/markdown
+License-Expression: MIT
 Classifier: Environment :: Web Environment
 Classifier: Framework :: Django
 Classifier: Framework :: Django :: 4.2
@@ -15,102 +16,83 @@ Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Internet :: WWW/HTTP
 Classifier: Topic :: Internet :: WWW/HTTP :: Dynamic Content
 License-File: LICENSE
-Requires-Dist: allianceauth-app-utils>=1.33
+Requires-Dist: allianceauth-app-utils>=1.35
 Requires-Dist: allianceauth>=4,<6
-Requires-Dist: dhooks-lite>=1.0
+Requires-Dist: dhooks-lite>=2.1
 Requires-Dist: django-esi>=8,<11
-Requires-Dist: django-eveuniverse>=2.2
+Requires-Dist: django-eveuniverse>=2.3
 Requires-Dist: django-multiselectfield
 Requires-Dist: django-navhelper
 Requires-Dist: humanize>=4.7
 Requires-Dist: pyyaml>=6
-Requires-Dist: redis-simple-mq>=1.1
+Requires-Dist: redis-simple-mq>=2.1
+Requires-Dist: typing_extensions>=4.4
+Requires-Dist: aa-structuretimers>=3 ; extra == "test"
 Requires-Dist: coverage ; extra == "test"
 Requires-Dist: factory_boy ; extra == "test"
 Requires-Dist: markdown ; extra == "test"
-Requires-Dist: pookx ; extra == "test"
+Requires-Dist: pook>=2.2 ; extra == "test"
 Project-URL: Documentation, https://aa-structures.readthedocs.io
 Project-URL: Homepage, https://github.com/AllianceAuth-Apps/aa-structures
 Provides-Extra: test
 Import-Name: structures
 
-# Structures
+<div align="center">
 
-An app for managing EVE Online structures with Alliance Auth.
+<h1>Structures</h1>
 
 [![release](https://img.shields.io/pypi/v/aa-structures?label=release)](https://pypi.org/project/aa-structures/)
 [![python](https://img.shields.io/pypi/pyversions/aa-structures)](https://pypi.org/project/aa-structures/)
-[![django](https://img.shields.io/pypi/djversions/aa-structures?label=django)](https://pypi.org/project/aa-structures/)
-[![CI/CD Pipeline](https://github.com/AllianceAuth-Apps/aa-structures/actions/workflows/ci-cd.yaml/badge.svg)](https://github.com/AllianceAuth-Apps/aa-structures/actions/workflows/ci-cd.yaml)
+[![alliance auth](https://img.shields.io/badge/alliance_auth-4.x_%7C_5.x-blue)](https://gitlab.com/allianceauth/allianceauth)
+[![CI/CD](https://github.com/AllianceAuth-Apps/aa-structures/actions/workflows/ci-cd.yaml/badge.svg)](https://github.com/AllianceAuth-Apps/aa-structures/actions/workflows/ci-cd.yaml)
 [![codecov](https://codecov.io/github/AllianceAuth-Apps/aa-structures/graph/badge.svg?token=yRNDqovwKm)](https://codecov.io/github/AllianceAuth-Apps/aa-structures)
-[![Documentation Status](https://readthedocs.org/projects/aa-structures/badge/?version=latest)](https://aa-structures.readthedocs.io/en/latest/?badge=latest)
-[![license](https://img.shields.io/badge/license-MIT-green)](https://github.com/AllianceAuth-Apps/aa-structures#MIT-1-ov-file)
-[![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit&logoColor=white)](https://github.com/pre-commit/pre-commit)
-[![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
-[![chat](https://img.shields.io/discord/790364535294132234)](https://discord.gg/zmh52wnfvM)
 
-## Overview
+Monitor your EVE Online corporation structures and get alerts on Discord.<br>Built for Alliance Auth.
 
-Built for [Alliance Auth](https://gitlab.com/allianceauth/allianceauth), it allows all member corporations to see a current list of all their structures in Auth. In addition it allows forwarding EVE Online notifications to Discord.
+**[Installation](https://aa-structures.readthedocs.io/en/stable/operations.html#installation)** · **[Documentation](https://aa-structures.readthedocs.io/en/stable/)** · **[Discord](https://discord.gg/zmh52wnfvM)**
+
+<img src="https://raw.githubusercontent.com/AllianceAuth-Apps/aa-structures/main/docs/_static/img/structure_list.png" width="700" alt="Structures structure list">
+<br><br>
+
+</div>
 
 ## Features
 
-Structures adds the following main features to Alliance Auth:
+- **Structure list**: Monitor all your Upwell structures, customs offices, skyhooks, starbases and jump gates, with tags and totals per corporation
+- **Structure details**: Inspect fittings, fuel and ammo of Upwell structures, taxes and access of customs offices, and starbase configurations
+- **Public customs offices**: Show your members where your customs offices and skyhooks are, and which customs offices they can use at what tax rate
+- **Game notifications**: Forward game notifications to Discord channels – structures, moon mining, sovereignty, wars, bills, corporation projects and membership
+- **Additional notifications**: Get extra alerts on Discord for low fuel, refueled structures and reinforced starbases
+- **Timers**: Automatically add timers to other apps like Structure Timers, e.g. when a structure is reinforced or a moon extraction starts
+- **Permissions**: Define which structures users can see, based on their corporation and alliance
+- **Multiple sync characters**: Add more characters per corporation for faster updates and as backup
+- **Service monitoring**: Get notified about invalid tokens and failed syncs, or monitor the status with third party tools
+- **Multilingual**: English · Русский
 
-- Structure browser with a detailed list of all structures owned by member corporations, automatically synced with the game server
-- Structures include all Upwell structures, Customs Offices and Starbases (POSes)
-- Automatically forwards EVE Online notifications to Discord channels as alerts for these categories:
-  - Upwell structures
-  - Customs Offices
-  - Starbases
-  - Moon mining
-  - Sovereignty
-  - Wars
-  - Corporation membership changes
-- Automatically adds timers from relevant notifications to [Alliance Auth Structure Timers](https://allianceauth.readthedocs.io/en/latest/features/apps/timerboard.html) or [Structure Timers II](https://github.com/AllianceAuth-Apps/aa-structuretimers) app (if installed)
-- Fittings, contents of Upwell structures (e.g. fuel blocks and ammo) and current fuel usage
-- Additional structure notifications generated by the app:
-  - Configurable alerts to warn about fuel running low in structures and starbases (can replace the ESI fuel notifications)
-  - Notifications to inform when structures have been refueled (BETA)
-  - Configurable alerts to warn about jump fuel (liquid ozone) running low in jump gates
-  - Starbase reinforced (BETA)
-- Tax rates and access settings of Customs Offices
-- Permissions define which structures are visible to a user based on organization membership
-- Self-defined tags help to better organize structures
-- Faster notifications and more resilient syncing with multiple sync characters per structure owner
-- Automatically sends alerts to users and admins when tokens become invalid or sync from ESI fails, and recovers automatically from temporary SSO outages
-- Interface for 3rd party monitoring of the services status
-- Chinese :cn:, English :us:, German :de: and Russian :ru: localization
+See the [documentation](https://aa-structures.readthedocs.io/en/stable/) for all features, installation and configuration.
 
-> [!TIP]
-> Please also check out [Discord Notify](https://github.com/AllianceAuth-Apps/aa-discordnotify) that will automatically forward auth notifications to the respective users on Discord.
+> [!NOTE]
+> Structures is an app for [Alliance Auth](https://gitlab.com/allianceauth/allianceauth), the popular community platform for managing EVE Online groups. You need a running Alliance Auth installation to use it.
 
-## Screenshots
+## Related apps
 
-Here is an example for the main list of structures:
+These apps work well together with Structures:
 
-![StructureList](https://imgpile.com/images/GCxK7E.png)
+- [Discord Notify](https://github.com/AllianceAuth-Apps/aa-discordnotify): Forward Alliance Auth notifications to users on Discord, e.g. when a sync fails (not needed for the game notifications from Structures)
+- [Structure Timers II](https://github.com/AllianceAuth-Apps/aa-structuretimers): Keep track of structure timers, including those created by Structures
 
-You can also see the fittings and contents of any Upwell structure:
+## Support & Contribution
 
-![Fitting](https://imgpile.com/images/GCxtQh.png)
+For bugs and feature requests, please open an [issue](https://github.com/AllianceAuth-Apps/aa-structures/issues). For questions, join our [Discord](https://discord.gg/zmh52wnfvM) server.
 
-The tax rate and access configuration of customs offices is visible too:
+Contributions are welcome! See [CONTRIBUTING](https://github.com/AllianceAuth-Apps/aa-structures/blob/main/CONTRIBUTING.md), or discuss your idea on Discord first.
 
-![Poco details](https://imgpile.com/images/GCxPyg.png)
+## Credits
 
-And you can see the configuration for starbases:
-
-![Starbase details](https://imgpile.com/images/GCxMPr.png)
-
-This is an example for a notification posted on Discord:
-
-![Notification example](https://i.imgur.com/oqBqeFy.png)
-
-## Documentation
-
-Please see the [documentation](https://aa-structures.readthedocs.io/en/latest/) for installation and configuration.
+"EVE", "EVE Online", "CCP", and all related logos and images are trademarks or registered trademarks of CCP hf.
 

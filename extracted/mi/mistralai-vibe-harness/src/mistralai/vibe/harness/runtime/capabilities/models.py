@@ -1047,6 +1047,9 @@ class CapabilityInvocationFailed(RuntimeModel):
     carries them."""
     mocked: bool = Field(default=False, exclude_if=lambda mocked: not mocked)
     """A replacement implementation, such as a test double, produced this result, not the tool."""
+    duration_ms: Annotated[int, Field(ge=0)] | None = Field(default=None, exclude=True)
+    """How long the tool ran before its call failed, in milliseconds, measured by the host that
+    ran it. Not serialized, because an older Runtime rejects unknown fields."""
 
 
 _SESSION_CONTENT_BLOCKS = (

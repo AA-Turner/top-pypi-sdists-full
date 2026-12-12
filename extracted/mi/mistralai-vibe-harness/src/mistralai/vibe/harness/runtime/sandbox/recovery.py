@@ -5,9 +5,10 @@ process's file limit, its memory or its process limit is full says so: the helpe
 ``COMMAND_NOT_STARTED_EXIT_CODE`` and names the error. Every later call fails the same way until
 something frees them. The sandbox tools then stop the processes the tools' commands started there,
 and run the call once more; when that does not help, the call fails and the sandbox keeps its
-files (``SandboxHelperRoute``).
+files, unless the reset itself could not start, which replaces the sandbox (``SandboxHelperRoute``).
 
-Only the helper's own signal counts, never text in its stderr: a command's failure, or a path the
+Only what the helper, the shell or interpreter that starts it, or the sandbox's command runner
+says before any operation ran counts (``sandbox_exhaustion``): a command's failure, or a path the
 model chose, cannot pass for an exhausted sandbox.
 """
 
@@ -35,11 +36,15 @@ type SandboxExhaustion = Literal["enfile", "emfile", "enomem", "eagain"]
 """What the sandbox ran out of: ``enfile`` its open file table, ``emfile`` one process's open file
 limit, ``enomem`` its memory, ``eagain`` the processes it may start."""
 
-type SandboxRecoveryOutcome = Literal["retried", "failed", "open_file_limit", "not_reset"]
+type SandboxRecoveryOutcome = Literal[
+    "retried", "failed", "open_file_limit", "not_reset", "replaced"
+]
 """``retried``: the call ran again after the reset. ``failed``: the reset did not help, so the
 call failed and the sandbox was kept. ``open_file_limit``: a
 process's own open file limit, which nothing recovers, so the call failed. ``not_reset``: this
-Session does not recover the sandbox, as a borrower, so the call failed."""
+Session does not recover the sandbox, as a borrower, so the call failed. ``replaced``: the reset
+could not start, for the call's own reason, in enough recoveries in a row, so the sandbox was
+replaced and the call failed as lost."""
 
 type ProcessReset = Literal["this_session", "owning_session", "none"]
 """Who stops the processes of a sandbox that can no longer start processes: ``this_session``, the
@@ -64,6 +69,10 @@ class SandboxRecoverySettings(RuntimeModel):
     """How long a process has to exit after SIGTERM before it gets SIGKILL."""
     reported_processes: Annotated[int, Field(ge=0, le=20)] = 5
     """How many processes, those with the most open files, the diagnostics name."""
+    replace_after_unstartable_resets: Annotated[int, Field(ge=1, le=10)] = 2
+    """After how many recoveries in a row whose reset could not start, for the same reason as the
+    call, the sandbox is replaced: once may be a passing peak, as a build that briefly fills the
+    process limit, and a replacement loses the files changed since the last checkpoint."""
 
 
 class ProcessCount(RuntimeModel):
@@ -101,12 +110,16 @@ class ProcessResetReport(RuntimeModel):
 def sandbox_exhaustion(exit_code: int, stderr: str) -> SandboxExhaustion | None:
     """What the sandbox ran out of before a helper run could start its operation, or None.
 
-    Only two sources say so, and neither holds text the model chose, such as a path. The helper
+    Only these sources say so, and none holds text the model chose, such as a path. The helper
     exits with ``COMMAND_NOT_STARTED_EXIT_CODE`` and names the error on its last stderr line when it
     could not start a `bash` command. A shell that could not start the helper's interpreter at all
-    exits with 126 or 127 and names only that interpreter. Any other helper exit, whatever its
-    stderr says, is no exhaustion: a command's own failure, or a path the model chose, cannot pass
-    for one.
+    exits with 126 or 127 and names only that interpreter, or the library the dynamic loader could
+    not open, by errno number. Koyeb's command runner that could not start the command at all
+    answers only ``Failed to start command``, as exit 1: it names no reason, but a missing command
+    or working directory fails otherwise, so it counts as ``eagain``, a sandbox that could not
+    start a process. A helper that started exits 1 only with its own traceback, so a command cannot
+    make it say only that. Any other helper exit, whatever its stderr says, is no exhaustion: a
+    command's own failure, or a path the model chose, cannot pass for one.
     """
 
     text = remove_frames(stderr).strip()
@@ -114,6 +127,8 @@ def sandbox_exhaustion(exit_code: int, stderr: str) -> SandboxExhaustion | None:
         lines = text.splitlines()
         match = _NOT_STARTED_LINE.match(lines[-1]) if lines else None
         return _EXHAUSTION_BY_ERRNO[match["errno"]] if match is not None else None
+    if exit_code == _INTERPRETER_FAILED_EXIT_CODE:
+        return "eagain" if text == _RUNNER_COULD_NOT_START else None
     if exit_code not in _SHELL_COULD_NOT_RUN_EXIT_CODES:
         return None
     # Before the per-process limit: its message starts the same.
@@ -125,7 +140,32 @@ def sandbox_exhaustion(exit_code: int, stderr: str) -> SandboxExhaustion | None:
         return "enomem"
     if "Resource temporarily unavailable" in text:
         return "eagain"
-    return None
+    loader = _LOADER_COULD_NOT_OPEN.search(text)
+    return _EXHAUSTION_BY_LINUX_ERRNO.get(int(loader["errno"])) if loader is not None else None
+
+
+def host_command_exhaustion(exit_code: int, stderr: str) -> SandboxExhaustion | None:
+    """What the sandbox ran out of when a command of the host's own failed, or None.
+
+    The helper install and the process reset hold no text the model chose and run none of its
+    code, so besides what ``sandbox_exhaustion`` reads, the error their interpreter died on
+    counts, also during its startup: the last ``OSError`` of its traceback.
+    """
+
+    exhaustion = sandbox_exhaustion(exit_code, stderr)
+    if exhaustion is not None or exit_code != _INTERPRETER_FAILED_EXIT_CODE:
+        return exhaustion
+    errors = list(_OS_ERROR.finditer(remove_frames(stderr)))
+    return _EXHAUSTION_BY_LINUX_ERRNO.get(int(errors[-1]["errno"])) if errors else None
+
+
+def not_started_stderr(exhaustion: SandboxExhaustion) -> str:
+    """The stderr line of a helper that did not start its command for ``exhaustion``."""
+
+    name = _ERRNO_BY_EXHAUSTION[exhaustion]
+    return (
+        f"{sandbox_helpers.COMMAND_NOT_STARTED_MESSAGE}: {name}: the helper install did not start\n"
+    )
 
 
 def open_file_limit(stderr: str) -> int | None:
@@ -148,6 +188,26 @@ _NOT_STARTED_LINE = re.compile(
     rf"^{re.escape(sandbox_helpers.COMMAND_NOT_STARTED_MESSAGE)}: "
     r"(?P<errno>ENFILE|EMFILE|ENOMEM|EAGAIN)(?: limit=(?P<limit>\d+))?: "
 )
+
+
+# The sandbox's numbers, not this host's: the loader that cannot open libc has no error names.
+_EXHAUSTION_BY_LINUX_ERRNO: dict[int, SandboxExhaustion] = {
+    23: "enfile",
+    24: "emfile",
+    12: "enomem",
+    11: "eagain",
+}
+_LOADER_COULD_NOT_OPEN = re.compile(r"cannot open shared object file: Error (?P<errno>\d+)$", re.M)
+
+
+_ERRNO_BY_EXHAUSTION: dict[SandboxExhaustion, str] = {
+    exhaustion: name for name, exhaustion in _EXHAUSTION_BY_ERRNO.items()
+}
+# Not anchored to lines: Koyeb may join a command's stderr lines with nothing between them.
+_OS_ERROR = re.compile(r"OSError: \[Errno (?P<errno>\d+)\] ")
+_INTERPRETER_FAILED_EXIT_CODE = 1
+# All that Koyeb's command runner says when it could not start a command.
+_RUNNER_COULD_NOT_START = "Failed to start command"
 
 
 # The exit codes of a shell that could not run the helper's interpreter.
@@ -277,7 +337,9 @@ __all__ = [
     "SandboxExhaustion",
     "SandboxRecoveryOutcome",
     "SandboxRecoverySettings",
+    "host_command_exhaustion",
     "kept_notice",
+    "not_started_stderr",
     "open_file_limit",
     "record_unhealthy_sandbox",
     "recovery_notice",

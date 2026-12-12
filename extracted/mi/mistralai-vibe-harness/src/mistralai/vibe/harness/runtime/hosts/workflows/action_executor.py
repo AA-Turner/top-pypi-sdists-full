@@ -56,6 +56,7 @@ from .activity_failures import (
 )
 from .completion_history import CompletionHistoryUnavailableError
 from .session_events import (
+    WorkflowCompletionEventTarget,
     WorkflowSessionEventPublisher,
     WorkflowStartedHistoryTask,
     WorkflowToolResultTarget,
@@ -93,6 +94,7 @@ class WorkflowActionExecutor(ActionExecutor, PendingLLMActionExecutor, Completio
         | None = None,
         filesystem: FilesystemHandler | None = None,
         session_event_publisher: WorkflowSessionEventPublisher | None = None,
+        session_id: str | None = None,
         completion_observation_context: CompletionObservationContext | None = None,
         first_output_timeout_seconds: float | None = None,
         stream_idle_timeout_seconds: float = STREAM_IDLE_SECONDS,
@@ -112,6 +114,13 @@ class WorkflowActionExecutor(ActionExecutor, PendingLLMActionExecutor, Completio
         self._runtime_builtin_tools = dict(runtime_builtin_tools or {})
         self._filesystem = filesystem
         self._session_event_publisher = session_event_publisher
+        self._session_id = (
+            session_id
+            if session_id is not None
+            else (
+                session_event_publisher.session_id if session_event_publisher is not None else None
+            )
+        )
         self._observation_context_for_turn = observation_context_factory(
             completion_observation_context
         )
@@ -221,6 +230,11 @@ class WorkflowActionExecutor(ActionExecutor, PendingLLMActionExecutor, Completio
         omit_tools = history is not None and (
             history.tool_catalog == "read" or is_standalone_compaction(completion_request)
         )
+        event_target = (
+            self._session_event_publisher.completion_event_target(completion_events)
+            if self._session_event_publisher is not None
+            else None
+        )
         activity_request = WorkflowCompletionActivityRequest(
             request=(
                 completion_request.model_copy(
@@ -231,12 +245,12 @@ class WorkflowActionExecutor(ActionExecutor, PendingLLMActionExecutor, Completio
             ),
             provider=provider,
             http_headers=_action_completion_http_headers(current_headers, pending.action.action_id),
-            event_target=(
-                self._session_event_publisher.completion_event_target(completion_events)
-                if self._session_event_publisher is not None
-                else None
-            ),
+            event_target=event_target,
             observation_context=observation_context,
+            # Omit when `event_target` already carries the same Session id so normal live
+            # completions stay wire-compatible with pre-0.1.39 workers and avoid duplicating
+            # the UUID in Temporal history.
+            session_id=_activity_session_id(event_target, self._session_id),
             first_output_timeout_seconds=self._first_output_timeout_seconds,
             # The default stays unset, so workers that predate the field accept it.
             stream_idle_timeout_seconds=(
@@ -317,6 +331,7 @@ class WorkflowActionExecutor(ActionExecutor, PendingLLMActionExecutor, Completio
                         "history": None,
                         "event_target": fallback_event_target,
                         "observation_context": fallback_observation_context,
+                        "session_id": _activity_session_id(fallback_event_target, self._session_id),
                         "prior_stalls": fallback.prior_stalls,
                         "prior_attempts": fallback.prior_attempts,
                     }
@@ -420,6 +435,22 @@ class WorkflowActionExecutor(ActionExecutor, PendingLLMActionExecutor, Completio
 
         publisher.adopt_started_history_tasks(tasks)
         await complete_entries_of_stopped_call(publisher, tasks)
+
+
+def _activity_session_id(
+    event_target: WorkflowCompletionEventTarget | None,
+    session_id: str | None,
+) -> str | None:
+    """Return an explicit Session id only when `event_target` does not already carry it.
+
+    Omitting `session_id` when `event_target` already holds the identical value keeps normal
+    live completions wire-compatible with pre-0.1.39 workers and avoids duplicating the UUID
+    in Temporal history.
+    """
+
+    if event_target is not None and event_target.session_id == session_id:
+        return None
+    return session_id
 
 
 def _action_completion_http_headers(

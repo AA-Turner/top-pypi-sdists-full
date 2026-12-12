@@ -296,6 +296,39 @@ class MerchantResolver:
     # ────────────────────────────────────────────────────────────────────
     # Mutations
     # ────────────────────────────────────────────────────────────────────
+    async def _target_slug(
+        self, slug: str, canonical_name: str,
+    ) -> tuple[str, Merchant | None]:
+        """The slug ``upsert_merchant`` writes to, and the record found at
+        the slug it first derived. One derivation, shared with
+        ``peek_merchant``, so a preview can never name a different merchant
+        than the write would."""
+        target_slug = slug or _slugify(canonical_name)
+        if not target_slug:
+            # Non-Latin canonical name → use a stable hash of the name
+            import hashlib
+            digest = hashlib.sha256(canonical_name.encode("utf-8")).hexdigest()[:8]
+            target_slug = f"merchant-{digest}"
+
+        existing = await self.get(target_slug)
+        if existing and existing.canonical_name.lower() != canonical_name.strip().lower():
+            # Slug collision with a different merchant — disambiguate
+            import hashlib
+            digest = hashlib.sha256(canonical_name.encode("utf-8")).hexdigest()[:6]
+            target_slug = f"{target_slug}-{digest}"
+        return target_slug, existing
+
+    async def peek_merchant(self, *, slug: str = "", canonical_name: str) -> tuple[str, bool]:
+        """Read-only twin of ``upsert_merchant``: the slug it would write to
+        and whether a merchant is already stored there. Writes nothing — a
+        dry run asks this instead of creating merchants to find out."""
+        if not self._initialized:
+            await self.initialize()
+        if not canonical_name.strip():
+            return "", False
+        target_slug, _ = await self._target_slug(slug, canonical_name)
+        return target_slug, (await self.get(target_slug)) is not None
+
     async def upsert_merchant(
         self,
         *,
@@ -324,20 +357,7 @@ class MerchantResolver:
         if not canonical_name.strip():
             return ""
 
-        # Derive slug if not provided
-        target_slug = slug or _slugify(canonical_name)
-        if not target_slug:
-            # Non-Latin canonical name → use a stable hash of the name
-            import hashlib
-            digest = hashlib.sha256(canonical_name.encode("utf-8")).hexdigest()[:8]
-            target_slug = f"merchant-{digest}"
-
-        existing = await self.get(target_slug)
-        if existing and existing.canonical_name.lower() != canonical_name.strip().lower():
-            # Slug collision with a different merchant — disambiguate
-            import hashlib
-            digest = hashlib.sha256(canonical_name.encode("utf-8")).hexdigest()[:6]
-            target_slug = f"{target_slug}-{digest}"
+        target_slug, existing = await self._target_slug(slug, canonical_name)
 
         merged_aliases: list[str] = []
         seen: set[str] = set()

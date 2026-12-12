@@ -45,15 +45,14 @@ from structures.tests.testdata.factories import (
 MODULE_PATH = "structures.admin"
 
 
-class MockRequest(object):
+class MockRequest:
     def __init__(self, user=None):
         self.user = user
 
 
 class TestFuelNotificationConfigAdminView(TestCase):
     @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
+    def setUpTestData(cls):
         cls.defaults = {
             "is_enabled": True,
             "channel_ping_type": Webhook.PingType.HERE,
@@ -67,7 +66,7 @@ class TestFuelNotificationConfigAdminView(TestCase):
         # when
         response = self.client.post(
             reverse("admin:structures_fuelalertconfig_add"),
-            data={**self.defaults, **{"start": 12, "end": 5, "repeat": 2}},
+            data={**self.defaults, "start": 12, "end": 5, "repeat": 2},
         )
         # then
         self.assertRedirects(
@@ -82,7 +81,7 @@ class TestFuelNotificationConfigAdminView(TestCase):
         # when
         response = self.client.post(
             reverse("admin:structures_fuelalertconfig_change", args=[config.pk]),
-            data={**self.defaults, **{"start": 48, "end": 0, "repeat": 2}},
+            data={**self.defaults, "start": 48, "end": 0, "repeat": 2},
         )
         # then
         self.assertRedirects(
@@ -101,7 +100,7 @@ class TestFuelNotificationConfigAdminView(TestCase):
         # when
         response = self.client.post(
             reverse("admin:structures_fuelalertconfig_change", args=[config.pk]),
-            data={**self.defaults, **{"start": 48, "end": 0, "repeat": 2}},
+            data={**self.defaults, "start": 48, "end": 0, "repeat": 2},
         )
         # then
         self.assertRedirects(
@@ -122,7 +121,10 @@ class TestFuelNotificationConfigAdminView(TestCase):
             reverse("admin:structures_fuelalertconfig_change", args=[config.pk]),
             data={
                 **self.defaults,
-                **{"start": 48, "end": 24, "repeat": 12, "is_enabled": False},
+                "start": 48,
+                "end": 24,
+                "repeat": 12,
+                "is_enabled": False,
             },
         )
         # then
@@ -137,7 +139,7 @@ class TestFuelNotificationConfigAdminView(TestCase):
         # when
         response = self.client.post(
             reverse("admin:structures_fuelalertconfig_add"),
-            data={**self.defaults, **{"start": 1, "end": 2, "repeat": 1}},
+            data={**self.defaults, "start": 1, "end": 2, "repeat": 1},
         )
         # then
         self.assertEqual(response.status_code, 200)
@@ -150,7 +152,7 @@ class TestFuelNotificationConfigAdminView(TestCase):
         # when
         response = self.client.post(
             reverse("admin:structures_fuelalertconfig_add"),
-            data={**self.defaults, **{"start": 48, "end": 24, "repeat": 36}},
+            data={**self.defaults, "start": 48, "end": 24, "repeat": 36},
         )
         # then
         self.assertEqual(response.status_code, 200)
@@ -164,7 +166,7 @@ class TestFuelNotificationConfigAdminView(TestCase):
         # when
         response = self.client.post(
             reverse("admin:structures_fuelalertconfig_add"),
-            data={**self.defaults, **{"start": 36, "end": 0, "repeat": 8}},
+            data={**self.defaults, "start": 36, "end": 0, "repeat": 8},
         )
         # then
         self.assertEqual(response.status_code, 200)
@@ -177,7 +179,7 @@ class TestFuelNotificationConfigAdminView(TestCase):
         # when
         response = self.client.post(
             reverse("admin:structures_fuelalertconfig_add"),
-            data={**self.defaults, **{"start": 36, "repeat": 8}},
+            data={**self.defaults, "start": 36, "repeat": 8},
         )
         # then
         self.assertEqual(response.status_code, 200)
@@ -190,7 +192,7 @@ class TestFuelNotificationConfigAdminView(TestCase):
         # when
         response = self.client.post(
             reverse("admin:structures_fuelalertconfig_add"),
-            data={**self.defaults, **{"start": 36, "end": 8}},
+            data={**self.defaults, "start": 36, "end": 8},
         )
         # then
         self.assertEqual(response.status_code, 200)
@@ -203,7 +205,7 @@ class TestFuelNotificationConfigAdminView(TestCase):
         # when
         response = self.client.post(
             reverse("admin:structures_fuelalertconfig_add"),
-            data={**self.defaults, **{"start": 36, "end": 8}},
+            data={**self.defaults, "start": 36, "end": 8},
         )
         # then
         self.assertEqual(response.status_code, 200)
@@ -239,6 +241,9 @@ class TestNotificationAdmin(TestCase):
         super().setUpClass()
         cls.factory = RequestFactory()
         cls.modeladmin = NotificationAdmin(model=Notification, admin_site=AdminSite())
+
+    @classmethod
+    def setUpTestData(cls):
         cls.user = SuperuserFactory()
         cls.owner = OwnerFactory()
 
@@ -383,6 +388,9 @@ class TestNotificationAdminWebhooks(TestCase):
         super().setUpClass()
         cls.factory = RequestFactory()
         cls.modeladmin = NotificationAdmin(model=Notification, admin_site=AdminSite())
+
+    @classmethod
+    def setUpTestData(cls):
         cls.user = SuperuserFactory()
 
     def test_should_return_name_of_owner_webhook(self):
@@ -428,6 +436,9 @@ class TestOwnerAdmin(TestCase):
         super().setUpClass()
         cls.factory = RequestFactory()
         cls.modeladmin = OwnerAdmin(model=Owner, admin_site=AdminSite())
+
+    @classmethod
+    def setUpTestData(cls):
         cls.user = SuperuserFactory()
         cls.alliance = EveAllianceInfoFactory(
             alliance_id=3001, alliance_name="Wayne Enterprises"
@@ -488,9 +499,9 @@ class TestOwnerAdmin(TestCase):
     @patch(MODULE_PATH + ".OwnerAdmin.message_user", spec=True)
     def test_action_reset_characters(self, mock_message_user):
         # given
-        owner_1 = OwnerFactory(characters=False)
+        owner_1 = OwnerFactory()
         character_1 = OwnerCharacterFactory(owner=owner_1, is_enabled=False)
-        owner_2 = OwnerFactory(characters=False)
+        owner_2 = OwnerFactory()
         character_2 = OwnerCharacterFactory(owner=owner_2, is_enabled=False)
         # when
         queryset = Owner.objects.filter(pk=owner_1.pk)
@@ -544,6 +555,9 @@ class TestStructureAdmin(TestCase):
         super().setUpClass()
         cls.factory = RequestFactory()
         cls.modeladmin = StructureAdmin(model=Structure, admin_site=AdminSite())
+
+    @classmethod
+    def setUpTestData(cls):
         cls.user = SuperuserFactory()
         cls.alliance = EveAllianceInfoFactory(
             alliance_id=3001, alliance_name="Wayne Enterprises"
@@ -723,6 +737,9 @@ class TestWebhookAdmin(TestCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.modeladmin = WebhookAdmin(model=Webhook, admin_site=AdminSite())
+
+    @classmethod
+    def setUpTestData(cls):
         cls.user = SuperuserFactory()
 
     @patch(MODULE_PATH + ".WebhookAdmin.message_user", spec=True)

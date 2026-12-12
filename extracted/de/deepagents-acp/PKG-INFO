@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: deepagents-acp
-Version: 0.1.0
+Version: 0.1.1
 Summary: Agent Client Protocol integration for Deep Agents
 Project-URL: Homepage, https://docs.langchain.com/oss/python/deepagents/overview
 Project-URL: Documentation, https://reference.langchain.com/python/deepagents/
@@ -18,7 +18,7 @@ Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Requires-Python: <4.0,>=3.11
 Requires-Dist: agent-client-protocol<2.0.0,>=1.0.0
-Requires-Dist: deepagents
+Requires-Dist: deepagents>=0.7.49
 Requires-Dist: python-dotenv>=1.2.2
 Description-Content-Type: text/markdown
 

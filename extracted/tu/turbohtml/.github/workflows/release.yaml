@@ -22,14 +22,14 @@ jobs:
         with:
           persist-credentials: false
       - name: 🐍 Install uv
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           version: latest-known
           python-version: "3.15"
           enable-cache: false
       - name: 📦 Export Linux build requirements
         id: linux
-        uses: tox-dev/github-workflows/export-build-constraints@6.8.5
+        uses: tox-dev/github-workflows/export-build-constraints@6.9.0
         with:
           lock: pylock.pgo.toml
           target-platform: linux_x86_64
@@ -40,7 +40,7 @@ jobs:
         run: cp "$SOURCE" "$RUNNER_TEMP/build-constraints-linux.txt"
       - name: 📦 Export Linux ARM build requirements
         id: linux_arm
-        uses: tox-dev/github-workflows/export-build-constraints@6.8.5
+        uses: tox-dev/github-workflows/export-build-constraints@6.9.0
         with:
           lock: pylock.pgo.toml
           target-platform: linux_aarch64
@@ -51,7 +51,7 @@ jobs:
         run: cp "$SOURCE" "$RUNNER_TEMP/build-constraints-linux-arm.txt"
       - name: 📦 Export macOS build requirements
         id: macos
-        uses: tox-dev/github-workflows/export-build-constraints@6.8.5
+        uses: tox-dev/github-workflows/export-build-constraints@6.9.0
         with:
           lock: pylock.pgo.toml
           target-platform: macos_arm64
@@ -62,7 +62,7 @@ jobs:
         run: cp "$SOURCE" "$RUNNER_TEMP/build-constraints-macos.txt"
       - name: 📦 Export Windows build requirements
         id: windows
-        uses: tox-dev/github-workflows/export-build-constraints@6.8.5
+        uses: tox-dev/github-workflows/export-build-constraints@6.9.0
         with:
           lock: pylock.pgo.toml
           target-platform: windows_amd64
@@ -73,7 +73,7 @@ jobs:
         run: cp "$SOURCE" "$RUNNER_TEMP/build-constraints-windows.txt"
       - name: 📦 Export Windows ARM build requirements
         id: windows_arm
-        uses: tox-dev/github-workflows/export-build-constraints@6.8.5
+        uses: tox-dev/github-workflows/export-build-constraints@6.9.0
         with:
           lock: pylock.pgo.toml
           target-platform: windows_arm64
@@ -108,7 +108,7 @@ jobs:
           artifact-ids: ${{ needs.build-constraints.outputs.artifact-id }}
           path: ${{ runner.temp }}
       - name: 🐍 Install uv
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           version: latest-known
           python-version: "3.15"
@@ -135,7 +135,7 @@ jobs:
     runs-on: windows-11-arm
     steps:
       - name: 🐍 Install uv
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
         env:
           UV_VENV_SEED: "true"
         with:
@@ -190,7 +190,7 @@ jobs:
             tools/bench-data/normalize.css tools/bench-data/pico \
             tools/bench-data/underscore tools/bench-data/backbone
       - name: 🐍 Install uv
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           version: latest-known
           python-version: "3.15"
@@ -264,7 +264,7 @@ jobs:
           path: dist
           merge-multiple: true
       - name: 🐍 Install uv
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           version: latest-known
           python-version: "3.15"
@@ -328,7 +328,7 @@ jobs:
   github-notes:
     name: 📝 Render GitHub Release notes
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    uses: tox-dev/github-workflows/.github/workflows/release-notes.yaml@b34c57a8a06e7b043c2ddd0b6b7a8a778d7aa8f7 # 6.8.5
+    uses: tox-dev/github-workflows/.github/workflows/release-notes.yaml@b9f1edf8ded87a4b7cf02bf504b23b3deac0309f # 6.9.0
     permissions:
       contents: read
     with:
@@ -339,7 +339,7 @@ jobs:
     name: 🚀 Publish GitHub Release
     needs: [publish, github-notes]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    uses: tox-dev/github-workflows/.github/workflows/github-release.yaml@b34c57a8a06e7b043c2ddd0b6b7a8a778d7aa8f7 # 6.8.5
+    uses: tox-dev/github-workflows/.github/workflows/github-release.yaml@b9f1edf8ded87a4b7cf02bf504b23b3deac0309f # 6.9.0
     permissions:
       contents: write
     with:

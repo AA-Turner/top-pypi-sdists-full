@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 
 use crate::core::config::OutputLimitRecovery;
 use crate::core::features::output_limit_recovery;
+use crate::core::features::text_tool_call_recovery::{self, TextToolCall};
 use crate::core::hooks::{CompletionHookOutput, HookPoint, PreLlmCallOutput};
 use crate::core::step_protocol::{DeterminismContext, TurnStopReason};
 use crate::core::tools::context::ToolContext;
@@ -53,6 +54,10 @@ pub(in crate::core::turn) struct CandidateTurn {
     max_iterations: Option<u32>,
     output_limit_recovery: OutputLimitRecovery,
     output_limit_retries: u32,
+    text_tool_call_retries: u32,
+    /// The turn asks for an answer matching an output type, so its answer is
+    /// JSON that may name a tool without calling it.
+    structured_output: bool,
 }
 
 impl CandidateTurn {
@@ -61,12 +66,16 @@ impl CandidateTurn {
         max_iterations: Option<u32>,
         output_limit_recovery: OutputLimitRecovery,
         output_limit_retries: u32,
+        text_tool_call_retries: u32,
+        structured_output: bool,
     ) -> Self {
         Self {
             iterations,
             max_iterations,
             output_limit_recovery,
             output_limit_retries,
+            text_tool_call_retries,
+            structured_output,
         }
     }
 
@@ -117,12 +126,22 @@ pub(in crate::core::turn) enum CompletionResolution {
         action_id: String,
         next_iteration: u32,
         feedback: StoredMessage,
-        /// The discarded candidate reached the output token limit, so the
-        /// retry counts against the turn's output limit recovery budget.
-        output_limit: bool,
+        /// The recovery budget the retry counts against.
+        budget: RetryBudget,
     },
     Finish(CompletionFinish),
     Accept(AcceptedCompletion),
+}
+
+/// Why Core retries a completion, which decides the turn counter it spends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::core::turn) enum RetryBudget {
+    /// A Hook asked for the retry; no recovery budget applies.
+    Hook,
+    /// The completion reached the output token limit.
+    OutputLimit,
+    /// The completion held a tool call written as text.
+    TextToolCall,
 }
 
 pub(in crate::core::turn) enum CompletionWait {
@@ -184,6 +203,11 @@ pub(in crate::core::turn) fn resolve_completion(
             if recovers_from_output_limit(&context.turn, &candidate) {
                 return Ok(CompletionTransition {
                     resolution: output_limit_retry(&context, action_id, &candidate),
+                });
+            }
+            if let Some(found) = recovers_from_text_tool_call(&context, &candidate) {
+                return Ok(CompletionTransition {
+                    resolution: text_tool_call_retry(&context, action_id, &found),
                 });
             }
             settle_cut_off_tool_calls(&mut candidate);
@@ -317,7 +341,7 @@ fn resolve_retry(
         action_id,
         next_iteration,
         feedback,
-        output_limit: false,
+        budget: RetryBudget::Hook,
     })
 }
 
@@ -346,7 +370,40 @@ fn output_limit_retry(
             output_limit_recovery::CutOffAt::of(&candidate.message),
             output_tokens,
         ))),
-        output_limit: true,
+        budget: RetryBudget::OutputLimit,
+    }
+}
+
+/// A completion without tool calls whose text holds a tool call written as
+/// text asked for a tool that never ran. While the turn has fewer than
+/// `MAX_CONSECUTIVE_RETRIES` such discards in a row and an iteration to spend,
+/// discard it before any Hook sees it and ask the model to call the tool again.
+/// A completion cut off at the output limit is left to output-limit recovery,
+/// and a turn with an output type answers in JSON, so neither is read.
+fn recovers_from_text_tool_call(
+    context: &CandidateContext<'_>,
+    candidate: &CompletionCandidate,
+) -> Option<TextToolCall> {
+    if context.turn.text_tool_call_retries >= text_tool_call_recovery::MAX_CONSECUTIVE_RETRIES
+        || !context.turn.has_iteration_for_retry()
+        || context.turn.structured_output
+        || candidate.finish_reason == CompletionFinishReason::Length
+    {
+        return None;
+    }
+    text_tool_call_recovery::find(&candidate.message, context.tools.model_tool_names())
+}
+
+fn text_tool_call_retry(
+    context: &CandidateContext<'_>,
+    action_id: String,
+    found: &TextToolCall,
+) -> CompletionResolution {
+    CompletionResolution::Retry {
+        action_id,
+        next_iteration: context.turn.iterations + 1,
+        feedback: StoredMessage::injected(Message::user(text_tool_call_recovery::feedback(found))),
+        budget: RetryBudget::TextToolCall,
     }
 }
 

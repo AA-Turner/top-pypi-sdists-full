@@ -16,11 +16,13 @@ from capnp.includes.schema_cpp cimport (MessageReader,)
 from builtins import memoryview as BuiltinsMemoryview
 from cpython cimport array, Py_buffer, PyObject_CheckBuffer
 from cpython.buffer cimport PyBUF_SIMPLE, PyBUF_WRITABLE, PyBUF_WRITE, PyBUF_READ, PyBUF_CONTIG_RO, PyBuffer_FillInfo
-from cpython.memoryview cimport PyMemoryView_FromMemory, PyMemoryView_FromBuffer
-from cpython.bytes cimport PyBytes_FromStringAndSize
+from cpython.buffer cimport PyObject_GetBuffer as _PyObject_GetBuffer_checked
+from cpython.memoryview cimport PyMemoryView_FromMemory, PyMemoryView_FromObject
+from cpython.bytes cimport PyBytes_FromStringAndSize, PyBytes_GET_SIZE
 from cpython.exc cimport PyErr_Clear
+from cpython.pyport cimport PY_SSIZE_T_MAX
 from cython.operator cimport dereference as deref
-from libc.stdlib cimport malloc, free
+from libc.stdlib cimport calloc, malloc, free
 from libc.string cimport memcpy
 from libcpp.utility cimport move
 
@@ -52,6 +54,8 @@ _CAPNP_VERSION_MAJOR = capnp.CAPNP_VERSION_MAJOR
 _CAPNP_VERSION_MINOR = capnp.CAPNP_VERSION_MINOR
 _CAPNP_VERSION_MICRO = capnp.CAPNP_VERSION_MICRO
 _CAPNP_VERSION = capnp.CAPNP_VERSION
+
+cdef char _EMPTY_DATA_VIEW_SENTINEL = 0
 
 cdef dict _type_registry = {}
 
@@ -1173,6 +1177,152 @@ cdef class _MessageSize:
         self.word_count = word_count
         self.cap_count = cap_count
 
+
+@cython.internal
+cdef class _BorrowedBufferView:
+    """Buffer-protocol exporter that pins an owner while a view borrows its memory."""
+    cdef object _owner
+    cdef const char* _ptr
+    cdef Py_ssize_t _size
+    cdef bint _readonly
+
+    cdef _init(self, object owner, const void* ptr, Py_ssize_t size, bint readonly):
+        self._owner = owner
+        self._ptr = <const char*>ptr
+        self._size = size
+        self._readonly = readonly
+        return self
+
+    def __getbuffer__(self, Py_buffer *buffer, int flags):
+        if PyBuffer_FillInfo(buffer, self, <void*>self._ptr, self._size,
+                             self._readonly, flags) < 0:
+            raise BufferError("Failed to create borrowed buffer view")
+
+    def __releasebuffer__(self, Py_buffer *buffer):
+        pass
+
+    def __len__(self):
+        return self._size
+
+    def __repr__(self):
+        if self._readonly:
+            return '<capnp borrowed buffer view size=%d read-only>' % self._size
+        return '<capnp borrowed buffer view size=%d writable>' % self._size
+
+
+cdef inline object _memoryview_borrowing(object owner, void* ptr, Py_ssize_t size,
+                                         bint readonly):
+    cdef _BorrowedBufferView exporter
+    exporter = _BorrowedBufferView()._init(owner, ptr, size, readonly)
+    return PyMemoryView_FromObject(exporter)
+
+
+cdef object _pin_reader_source_buffer(object reader):
+    """Keep the caller's buffer exported while a view into a message read from it is alive.
+
+    A message read with ``from_bytes()`` from a buffer other than ``bytes`` (bytearray, mmap,
+    memoryview, ...) releases its buffer export when the ``with`` block ends, after which the
+    buffer may be resized or closed. A view borrowing that memory therefore holds its own export.
+    """
+    cdef _FlatArrayMessageReader message
+    cdef _BufferView source
+    obj = reader
+    for _ in range(1000):  # bounded: _parent is a public attribute
+        if obj is None or isinstance(obj, _MessageReader):
+            break
+        obj = getattr(obj, '_parent', None)
+    if not isinstance(obj, _FlatArrayMessageReader):
+        return None
+    message = obj
+    source = message._buffer_view
+    if source is None:
+        return None
+    if source.closed:
+        raise ValueError(
+            "cannot create a view: the message was read with from_bytes() and its "
+            "'with' block has ended"
+        )
+    return _BufferView(<object>source.view.obj)
+
+
+cdef void _data_field_ptr_reader(_DynamicStructReader self, field,
+                                 void** data_ptr, size_t* data_size) except *:
+    cdef C_DynamicValue.Reader val
+    cdef capnp.Data.Reader temp_data
+
+    try:
+        val = self.thisptr.get(field)
+    except KjException as e:
+        raise e._to_python() from None
+
+    if val.getType() != capnp.TYPE_DATA:
+        raise TypeError("Field '{}' is not a DATA field".format(field))
+
+    temp_data = val.asData()
+    data_ptr[0] = <void*>temp_data.begin()
+    data_size[0] = temp_data.size()
+    if data_size[0] == 0 and data_ptr[0] == NULL:
+        data_ptr[0] = <void*>&_EMPTY_DATA_VIEW_SENTINEL
+
+
+cdef void _data_field_ptr_builder(_DynamicStructBuilder self, field,
+                                  void** data_ptr, size_t* data_size) except *:
+    cdef C_DynamicValue.Builder val
+    cdef capnp.Data.Builder temp_data
+
+    try:
+        val = self.thisptr.get(field)
+    except KjException as e:
+        raise e._to_python() from None
+
+    if val.getType() != capnp.TYPE_DATA:
+        raise TypeError("Field '{}' is not a DATA field".format(field))
+
+    temp_data = val.asData()
+    data_ptr[0] = <void*>temp_data.begin()
+    data_size[0] = temp_data.size()
+    if data_size[0] == 0 and data_ptr[0] == NULL:
+        data_ptr[0] = <void*>&_EMPTY_DATA_VIEW_SENTINEL
+
+
+@cython.internal
+cdef class _SegmentViews:
+    cdef object _builder
+    cdef list _views
+
+    cdef _init(self, _MessageBuilder builder):
+        cdef schema_cpp.ConstWordArrayArrayPtr segments = builder.thisptr.getSegmentsForOutput()
+        cdef size_t i
+        cdef size_t word_count
+        cdef Py_ssize_t byte_count
+
+        self._builder = builder
+        self._views = []
+        for i in range(0, segments.size()):
+            word_count = segments[i].size()
+            if word_count > <size_t>(PY_SSIZE_T_MAX // 8):
+                raise OverflowError("segment is too large to expose as a Python buffer")
+            byte_count = <Py_ssize_t>(8 * word_count)
+            self._views.append(_BorrowedBufferView()._init(
+                builder,
+                segments[i].begin(),
+                byte_count,
+                True))
+        return self
+
+    def __getitem__(self, index):
+        return self._views[index]
+
+    def __iter__(self):
+        return iter(self._views)
+
+    def __len__(self):
+        return len(self._views)
+
+    def __repr__(self):
+        return '<capnp segment views count=%d>' % len(self)
+
+
 if getattr(_sys, 'subversion', [''])[0] == 'PyPy':
     from pickle_helper import _struct_reducer
 else:
@@ -1227,27 +1377,24 @@ cdef class _DynamicStructReader:
         return self.thisptr.hasByField(field.thisptr)
 
     cpdef get_data_as_view(self, field):
+        """Efficiently get a read-only memoryview for a DATA field without copying.
+
+        .. warning::
+            The returned memoryview *borrows* memory owned by this message. It stays valid while
+            the memoryview (and any object derived from it) is alive; an internal exporter pins
+            this reader for that duration. Do not let the message be mutated underneath an
+            outstanding view.
+
+        An unset/empty DATA field yields a valid, zero-length view (it does not raise).
         """
-        Efficiently get a read-only memoryview for a DATA field without copying.
-        """
-        cdef C_DynamicValue.Reader val
-        cdef capnp.Data.Reader temp_data
+        cdef void* data_ptr
+        cdef size_t data_size
 
-        try:
-            val = self.thisptr.get(field)
-        except KjException as e:
-            raise e._to_python() from None
-
-        if val.getType() != capnp.TYPE_DATA:
-            raise TypeError("Field '{}' is not a DATA field".format(field))
-
-        temp_data = val.asData()
-
-        # Return read-only memoryview
-        cdef Py_buffer buf
-        if PyBuffer_FillInfo(&buf, self, <void*>temp_data.begin(), temp_data.size(), 1, PyBUF_CONTIG_RO) < 0:
-            raise KjException("Failed to create buffer info")
-        return PyMemoryView_FromBuffer(&buf)
+        _data_field_ptr_reader(self, field, &data_ptr, &data_size)
+        source_pin = _pin_reader_source_buffer(self)
+        if source_pin is not None:
+            return _memoryview_borrowing((self, source_pin), data_ptr, <Py_ssize_t>data_size, True)
+        return _memoryview_borrowing(self, data_ptr, <Py_ssize_t>data_size, True)
 
     cpdef _which_str(self):
         try:
@@ -1451,7 +1598,8 @@ cdef class _DynamicStructBuilder:
     cpdef to_segments(_DynamicStructBuilder self):
         """Returns the struct's containing message as a Python list of Python bytes objects.
 
-        This avoids making copies.
+        This copies each output segment into a Python-owned bytes object. Use
+        to_segment_views() for zero-copy, read-only borrowed segment views.
 
         NB: This is not currently supported on PyPy.
 
@@ -1461,6 +1609,31 @@ cdef class _DynamicStructBuilder:
         cdef _MessageBuilder builder = self._parent
         segments = builder.get_segments_for_output()
         return segments
+
+    cpdef to_segment_views(_DynamicStructBuilder self):
+        """Returns the struct's containing message as zero-copy, read-only segment views.
+
+        The returned object is a sequence of read-only buffer-protocol views, one per output
+        segment. Each view borrows memory owned by the message builder; the segment pointers and
+        sizes are captured eagerly at call time (a snapshot).
+
+        .. warning::
+            The views (and any buffer exported from them, e.g. by ``memoryview()`` or by a
+            consumer that holds them) keep the builder pinned and remain valid only while no
+            mutation happens. Do NOT mutate, re-set, reset, or reuse the builder while any view or
+            exported buffer is still alive -- this includes calls that may allocate (e.g. getting
+            an unset pointer/struct/list field). Mutating after the snapshot can grow/relocate
+            segments, leaving the views pointing at stale or truncated data. Sharing the views
+            across threads or ``await`` points while the builder may change is a data race.
+
+            Lifetime is enforced only by buffer-protocol reference counting (memory is not freed
+            while a view is held); correctness of the *contents* is the caller's responsibility.
+
+        :rtype: sequence
+        """
+        self._check_write()
+        cdef _MessageBuilder builder = self._parent
+        return _SegmentViews()._init(builder)
 
     cpdef _to_bytes_packed_helper(_DynamicStructBuilder self, word_count):
         cdef _MessageBuilder builder = self._parent
@@ -1653,30 +1826,29 @@ cdef class _DynamicStructBuilder:
         return _DynamicOrphan()._init(self.thisptr.disown(field), self._parent)
 
     cpdef get_data_as_view(self, field):
+        """Efficiently get a writable memoryview for a DATA field without copying.
+
+        This allows in-place modification of the underlying buffer::
+
+            msg.get_data_as_view('myField')[0] = 0xFF
+
+        .. warning::
+            The returned memoryview *borrows* mutable memory owned by this message builder. It is
+            valid while the memoryview (and any object derived from it) is alive; an internal
+            exporter pins this builder for that duration. Do NOT mutate, re-set, reset, or reuse the
+            builder while a view is outstanding -- including calls that may allocate (e.g. getting
+            an unset pointer/struct/list field), since those can relocate or stale the borrowed
+            memory. Sharing a view across threads or ``await`` points while the builder may change
+            is a data race.
+
+        An unset/empty DATA field yields a valid but zero-length view (writes are no-ops); to write
+        into the field, initialize it to the desired size first.
         """
-        Efficiently get a writable memoryview for a DATA field without copying.
+        cdef void* data_ptr
+        cdef size_t data_size
 
-        This allows in-place modification of the underlying buffer:
-        msg.get_data_as_view('myField')[0] = 0xFF
-        """
-        cdef C_DynamicValue.Builder val
-        cdef capnp.Data.Builder temp_data
-
-        try:
-            val = self.thisptr.get(field)
-        except KjException as e:
-            raise e._to_python() from None
-
-        if val.getType() != capnp.TYPE_DATA:
-            raise TypeError("Field '{}' is not a DATA field".format(field))
-
-        temp_data = val.asData()
-
-        # Return writable memoryview
-        cdef Py_buffer buf
-        if PyBuffer_FillInfo(&buf, self, <void*>temp_data.begin(), temp_data.size(), 0, PyBUF_WRITABLE) < 0:
-            raise KjException("Failed to create buffer info")
-        return PyMemoryView_FromBuffer(&buf)
+        _data_field_ptr_builder(self, field, &data_ptr, &data_size)
+        return _memoryview_borrowing(self, data_ptr, <Py_ssize_t>data_size, False)
 
     cpdef as_reader(self):
         """A method for casting this Builder to a Reader
@@ -1739,9 +1911,8 @@ cdef class _DynamicStructBuilder:
         for key, val in d.iteritems():
             if key != 'which':
                 if isinstance(val, str):
-                    field = self.schema.fields.get(key)
-                    dtype = field.proto.slot.type.which()
-                    if dtype == "data":
+                    key_bytes = key.encode()
+                    if self.thisptr.getSchema().getFieldByName(key_bytes).getType().isData():
                         # decode bytes from utf-8 base64 encoding
                         val = base64.b64decode(val)
                 try:
@@ -2217,6 +2388,7 @@ cdef class _RemotePromise:
 cdef class _Request(_DynamicStructBuilder):
     cdef Request * thisptr_child
     cdef public bint is_consumed
+    cdef bint is_streaming
 
     cdef _init_child(self, Request other, parent):
         self.thisptr_child = new Request(move(other))
@@ -2232,6 +2404,8 @@ cdef class _Request(_DynamicStructBuilder):
         if self.is_consumed:
             raise KjException('Request has already been sent. You can only send a request once.')
         self.is_consumed = True
+        if self.is_streaming:
+            return _voidpromise_to_asyncio(self.thisptr_child.sendStreaming())
         return _RemotePromise()._init(self.thisptr_child.send(), self._parent)
 
 
@@ -2312,6 +2486,13 @@ cdef class _DynamicCapabilityClient:
             for key, val in kwargs.items():
                 _setDynamicField(<DynamicStruct_Builder>deref(request), key, val, self)
 
+    cdef bint _is_streaming(self, name):
+        # Methods declared `-> stream` are sent with sendStreaming(), which goes
+        # through the connection's flow controller: the returned awaitable
+        # completes when the window has room, not when the server returns.
+        cdef _InterfaceMethod meth = self.schema.methods_inherited.get(name, None)
+        return meth is not None and meth.thisptr.isStreaming()
+
     cpdef _send_helper(self, name, word_count, args, kwargs):
         # if word_count is None:
         #     word_count = 0
@@ -2320,6 +2501,10 @@ cdef class _DynamicCapabilityClient:
 
         self._set_fields(request, name, args, kwargs)
 
+        if self._is_streaming(name):
+            stream_result = _voidpromise_to_asyncio(request.sendStreaming())
+            del request
+            return stream_result
         cdef _RemotePromise result = _RemotePromise()._init(request.send(), self)
         del request
         return result
@@ -2328,6 +2513,7 @@ cdef class _DynamicCapabilityClient:
         # if word_count is None:
         #     word_count = 0
         cdef _Request req = _Request()._init_child(self.thisptr.newRequest(name), self)
+        req.is_streaming = self._is_streaming(name)
 
         self._set_fields(req.thisptr_child, name, args, kwargs)
 
@@ -3460,6 +3646,13 @@ class _StructModule(object):
 
         Enabling `builder` will allow you to change the contents of `buf`, so do this with care.
 
+        .. warning::
+            For buffers other than ``bytes`` (``bytearray``, ``mmap``, ``memoryview``, ...) the
+            message stops holding the buffer when the ``with`` block ends. Do not use the
+            returned reader, or any reader obtained from it, after the block. Views from
+            :meth:`_DynamicStructReader.get_data_as_view` taken inside the block keep the buffer
+            exported (so it cannot be resized or closed) until they are released.
+
         :rtype: :class:`_DynamicStructReader` or :class:`_DynamicStructBuilder`
         """
         message = None
@@ -4242,23 +4435,26 @@ cdef class _MultipleBytesMessageReader:
     cdef public object traversal_limit_in_words, nesting_limit, schema
 
     def __init__(self, buf, schema, traversal_limit_in_words=None, nesting_limit=None):
+        cdef _AlignedBuffer aligned
+        cdef _BufferView view
         self.offset = 0
         self.schema = schema
         self.traversal_limit_in_words = traversal_limit_in_words
         self.nesting_limit = nesting_limit
 
-        self.sz = len(buf)
         if isinstance(buf, bytes):
+            self.sz = PyBytes_GET_SIZE(buf)
             self.ptr = buf
             if (<uintptr_t>self.ptr) % 8 != 0:
-                aligned = _AlignedBuffer(buf)
+                aligned = _AlignedBuffer()
+                aligned.copy_from(self.ptr, self.sz)
                 self.ptr = aligned.buf
                 self._object_to_pin = aligned
             else:
                 self._object_to_pin = buf
-                self.ptr = buf
         elif PyObject_CheckBuffer(buf):
             view = _BufferView(buf)
+            self.sz = view.view.len
             self.ptr = view.buf
             self._object_to_pin = view
         else:
@@ -4363,26 +4559,17 @@ cdef class _MultipleBytesPackedAnyMessageReader:
 
 @cython.internal
 cdef class _AlignedBuffer:
-    cdef char * buf
-    cdef bint allocated
-    cdef Py_buffer view
+    cdef char *buf
 
-    # other should also have a length that's a multiple of 8
-    def __init__(self, other):
-        if PyObject_GetBuffer(other, &self.view, PyBUF_SIMPLE) != 0:
-            raise KjException("could not get read buffer")
-        other_len = len(other)
-
-        # malloc is defined as being word aligned
-        # we don't care about adding NULL terminating character
-        self.buf = <char *>malloc(other_len)
-        memcpy(self.buf, self.view.buf, other_len)
-        self.allocated = True
+    cdef void copy_from(self, const void *source, Py_ssize_t size) except *:
+        self.buf = <char *>malloc(size if size else 1)
+        if self.buf == NULL:
+            raise MemoryError()
+        if size:
+            memcpy(self.buf, source, size)
 
     def __dealloc__(self):
-        if self.allocated:
-            free(self.buf)
-        PyBuffer_Release(&self.view)
+        free(self.buf)
 
 
 @cython.internal
@@ -4446,16 +4633,17 @@ cdef class _FlatArrayMessageReader(_MessageReader):
     def __init__(self, buf, traversal_limit_in_words=None, nesting_limit=None):
         cdef schema_cpp.ReaderOptions opts = make_reader_opts(traversal_limit_in_words, nesting_limit)
         cdef _AlignedBuffer aligned
-
-        sz = len(buf)
-        if sz % 8 != 0:
-            raise ValueError("input length must be a multiple of eight bytes")
-
+        cdef _BufferView view
+        cdef Py_ssize_t sz
         cdef char * ptr
         if isinstance(buf, bytes):
+            sz = PyBytes_GET_SIZE(buf)
+            if sz % 8 != 0:
+                raise ValueError("input length must be a multiple of eight bytes")
             ptr = buf
             if (<uintptr_t>ptr) % 8 != 0:
-                aligned = _AlignedBuffer(buf)
+                aligned = _AlignedBuffer()
+                aligned.copy_from(ptr, sz)
                 ptr = aligned.buf
                 self._object_to_pin = aligned
             else:
@@ -4463,6 +4651,10 @@ cdef class _FlatArrayMessageReader(_MessageReader):
             self._buffer_view = None
         elif PyObject_CheckBuffer(buf):
             view = _BufferView(buf)
+            sz = view.view.len
+            if sz % 8 != 0:
+                view.close()
+                raise ValueError("input length must be a multiple of eight bytes")
             ptr = view.buf
             self._object_to_pin = view
             self._buffer_view = view
@@ -4486,41 +4678,45 @@ cdef class _FlatArrayMessageReader(_MessageReader):
 cdef class _SegmentArrayMessageReader(_MessageReader):
 
     cdef object _objects_to_pin
-    cdef uint num_segments
+    cdef Py_ssize_t acquired_views
     cdef schema_cpp.ConstWordArrayPtr* _seg_ptrs
     cdef Py_buffer* views
 
     def __init__(self, segments, traversal_limit_in_words=None, nesting_limit=None):
         cdef schema_cpp.ReaderOptions opts = make_reader_opts(traversal_limit_in_words, nesting_limit)
-        # take a Python array of bytes and constructs a ConstWordArrayArrayPtr
-        num_segments = len(segments)
-        cdef schema_cpp.ConstWordArrayPtr seg_ptr
-        self._seg_ptrs = <schema_cpp.ConstWordArrayPtr*>malloc(num_segments * sizeof(schema_cpp.ConstWordArrayPtr))
-        self.views = <Py_buffer*>malloc(num_segments * sizeof(Py_buffer))
-        self.num_segments = num_segments
-        self._objects_to_pin = []
-        for i in range(0, num_segments):
-            if PyObject_GetBuffer(segments[i], &self.views[i], PyBUF_SIMPLE) != 0:
-                raise KjException("could not get read buffer")
+        cdef Py_ssize_t num_segments = len(segments)
+        cdef Py_buffer *view
+        cdef void *ptr
+        cdef _AlignedBuffer aligned
 
-            if (<uintptr_t>self.views[i].buf) % 8 != 0:
-                aligned = _AlignedBuffer(segments[i])
-                self.views[i].buf = aligned.buf
+        self._seg_ptrs = <schema_cpp.ConstWordArrayPtr*>calloc(num_segments, sizeof(schema_cpp.ConstWordArrayPtr))
+        self.views = <Py_buffer*>calloc(num_segments, sizeof(Py_buffer))
+        if num_segments and (self._seg_ptrs == NULL or self.views == NULL):
+            raise MemoryError()
+
+        self._objects_to_pin = []
+        for i in range(num_segments):
+            view = &self.views[i]
+            _PyObject_GetBuffer_checked(segments[i], view, PyBUF_SIMPLE)
+            self.acquired_views = i + 1
+
+            ptr = view.buf
+            if (<uintptr_t>ptr) % 8 != 0:
+                aligned = _AlignedBuffer()
+                aligned.copy_from(ptr, view.len)
+                ptr = aligned.buf
                 self._objects_to_pin.append(aligned)
-            else:
-                self._objects_to_pin.append(segments[i])
-            seg_ptr = schema_cpp.ConstWordArrayPtr(<schema_cpp.word*>self.views[i].buf, self.views[i].len//8)
-            self._seg_ptrs[i] = seg_ptr
+            self._seg_ptrs[i] = schema_cpp.ConstWordArrayPtr(<schema_cpp.word*>ptr, view.len // 8)
         self.thisptr = new schema_cpp.SegmentArrayMessageReader(
             schema_cpp.ConstWordArrayArrayPtr(self._seg_ptrs, num_segments),
             opts)
 
     def __dealloc__(self):
+        del self.thisptr
         free(self._seg_ptrs)
-        for i in range(0, self.num_segments):
+        for i in range(self.acquired_views):
             PyBuffer_Release(&self.views[i])
         free(self.views)
-        del self.thisptr
 
 
 @cython.internal

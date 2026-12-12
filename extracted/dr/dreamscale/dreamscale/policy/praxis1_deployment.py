@@ -70,6 +70,32 @@ def _rtc_valid(method, cap, trained) -> bool:
             and cap % RTC_TOKEN_ROWS == 0)
 
 
+def _parse_grippers(data: dict) -> tuple[int, ...] | None:
+    if "grippers" not in data:
+        return ()
+    raw = data["grippers"]
+    if not isinstance(raw, (list, tuple)):
+        return None
+    return tuple(raw)
+
+
+def _joint_groups(action_dim: int, grippers: tuple[int, ...]) -> tuple[tuple[int, ...], ...]:
+    """Partition non-gripper action indices into contiguous joint groups."""
+    grips = set(grippers)
+    groups: list[tuple[int, ...]] = []
+    run: list[int] = []
+    for i in range(action_dim):
+        if i in grips:
+            if run:
+                groups.append(tuple(run))
+                run = []
+        else:
+            run.append(i)
+    if run:
+        groups.append(tuple(run))
+    return tuple(groups)
+
+
 @dataclass(frozen=True)
 class Praxis1SessionDeployment:
     id: str
@@ -81,6 +107,8 @@ class Praxis1SessionDeployment:
     action_hz: float
     action_space: str
     joint_unit: str | None
+    grippers: tuple[int, ...] = ()
+    gripper_unit: str | None = None
     # Off, or trained: the late-bound prefix, at most ``rtc_max_delay`` committed rows held.
     rtc_method: str = "off"
     rtc_max_delay: int | None = None
@@ -98,6 +126,10 @@ class Praxis1SessionDeployment:
         return self.action_space == "absolute_joint_position"
 
     @property
+    def normalized_gripper_indices(self) -> tuple[int, ...]:
+        return self.grippers if self.gripper_unit in ("normalized", "normalized_0_1") else ()
+
+    @property
     def so101_cameras(self) -> tuple[str, ...] | None:
         """Camera keys (side, or side + wrist) when `dreamscale run so101` drives this."""
         return so101_camera_keys(self)
@@ -109,6 +141,8 @@ class Praxis1SessionDeployment:
             camera=lambda camera: Praxis1Camera.model_validate(camera, strict=False),
             extra=lambda data: {
                 "joint_unit": data.get("joint_unit"),
+                "grippers": _parse_grippers(data),
+                "gripper_unit": data.get("gripper_unit"),
                 "rtc_method": data.get("rtc_method"),
                 "rtc_max_delay": data.get("rtc_max_delay"),
                 "wire_image": (
@@ -128,6 +162,15 @@ class Praxis1SessionDeployment:
             or result.action_hz != ACTION_HZ
             or not isinstance(result.action_space, str) or result.action_space not in HOLD
             or (result.joints and not result.joint_unit)
+            or (result.joint_unit is not None
+                and (not isinstance(result.joint_unit, str)
+                     or not 1 <= len(result.joint_unit) <= 32))
+            or (result.gripper_unit is not None
+                and (not isinstance(result.gripper_unit, str)
+                     or not 1 <= len(result.gripper_unit) <= 32))
+            or result.grippers is None
+            or any(type(i) is not int or not 0 <= i < result.action_dim for i in result.grippers)
+            or len(set(result.grippers)) != len(result.grippers)
             or not 1 <= len(result.cameras) <= MAX_CAMERAS
             or len(set(result.camera_keys)) != len(result.cameras)
             or result.wire_image not in ALL_WIRE_IMAGES
@@ -141,6 +184,11 @@ class Praxis1SessionDeployment:
 def runtime_contract(resolved, deployment):
     if not isinstance(deployment, Praxis1SessionDeployment):
         deployment = Praxis1SessionDeployment.from_json(deployment)
+    groups = (
+        _joint_groups(deployment.action_dim, deployment.grippers)
+        if deployment.joints and deployment.joint_unit in {"rad", "deg"}
+        else ()
+    )
     return build_runtime_contract(
         resolved, deployment, label="Praxis-1",
         # Trained: the session runs the late-bound prefix contract, so the policy's queue sends
@@ -159,6 +207,16 @@ def runtime_contract(resolved, deployment):
         hold_last_command=True,
         default_mode="async" if deployment.rtc_method == "trained" else DEFAULT_MODE,
         async_max_stale_rows=ASYNC_MAX_STALE_ROWS,
+        **(
+            {
+                "joint_groups": groups,
+                "gripper_indices": deployment.grippers,
+                "normalized_gripper_indices": deployment.normalized_gripper_indices,
+                "default_smoothing": "continuation",
+            }
+            if groups
+            else {}
+        ),
     )
 
 

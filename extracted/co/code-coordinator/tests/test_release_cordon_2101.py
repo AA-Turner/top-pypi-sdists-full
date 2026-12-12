@@ -979,6 +979,231 @@ def test_idle_overdue_cordons_renders_cross_series_drift_as_major_version_behind
 
 
 # ══════════════════════════════════════════════════════════════════════════
+# #4392: `idle_overdue_cordons`'s mirror image — a host that is idle and
+# behind with NO cordon at all, not merely a cordon that has gone stale.
+# Observed live: `precision` sat idle, un-cordoned and 6 releases behind for
+# 3+ hours with nothing louder than `coord status`'s passive
+# `agent-version: ... ⚠` line.
+# ══════════════════════════════════════════════════════════════════════════
+
+
+def test_uncordoned_behind_hosts_fires_on_an_idle_behind_host_a_tick_already_cordoned():
+    """Only fires when a past propagate tick's OWN verdict, for the exact
+    same target version, already named this host as cordoned (#4392
+    review) — not from re-deriving "should this be cordoned?" here."""
+    now = 10_000.0
+
+    [found] = rc.uncordoned_behind_hosts(
+        host_versions={"precision": "0.5.937"},
+        target_version="0.5.943",
+        cordons={},
+        idle_hosts={"precision"},
+        now=now,
+        confirmed_cordoned=["precision"],
+        confirmed_target_version="0.5.943",
+    )
+
+    assert found.machine == "precision"
+    assert found.drift == 6
+    assert "precision" in found.message
+    assert "IDLE" in found.message
+    assert "6 releases behind" in found.message
+    assert "coord agent update --machine precision" in found.message
+
+
+def test_uncordoned_behind_hosts_ignores_a_busy_host():
+    """Not idle -> not this check's business; a busy host is draining or
+    simply working, same as every other read in this module."""
+    now = 10_000.0
+
+    assert rc.uncordoned_behind_hosts(
+        host_versions={"precision": "0.5.937"},
+        target_version="0.5.943",
+        cordons={},
+        idle_hosts=set(),
+        now=now,
+        confirmed_cordoned=["precision"],
+        confirmed_target_version="0.5.943",
+    ) == ()
+
+
+def test_uncordoned_behind_hosts_ignores_a_host_that_is_actually_cordoned():
+    """An active cordon on this host is `idle_overdue_cordons`'s own
+    question — this function must never double-fire on the same host."""
+    now = 10_000.0
+    live = rc.Cordon(
+        machine="precision", target_version="0.5.943",
+        created_at=now - 60, renewed_at=now - 60, expires_at=now + 3540,
+    )
+
+    assert rc.uncordoned_behind_hosts(
+        host_versions={"precision": "0.5.937"},
+        target_version="0.5.943",
+        cordons={"precision": live},
+        idle_hosts={"precision"},
+        now=now,
+        confirmed_cordoned=["precision"],
+        confirmed_target_version="0.5.943",
+    ) == ()
+
+
+def test_uncordoned_behind_hosts_fires_once_a_cordon_has_expired():
+    """An EXPIRED cordon record is not an active one — same "ignore expired"
+    contract every other read in this module already honours."""
+    now = 10_000.0
+    expired = rc.Cordon(
+        machine="precision", target_version="0.5.943",
+        created_at=now - 7200, renewed_at=now - 7200, expires_at=now - 1,
+    )
+
+    [found] = rc.uncordoned_behind_hosts(
+        host_versions={"precision": "0.5.937"},
+        target_version="0.5.943",
+        cordons={"precision": expired},
+        idle_hosts={"precision"},
+        now=now,
+        confirmed_cordoned=["precision"],
+        confirmed_target_version="0.5.943",
+    )
+
+    assert found.machine == "precision"
+
+
+def test_uncordoned_behind_hosts_ignores_a_current_host():
+    now = 10_000.0
+
+    assert rc.uncordoned_behind_hosts(
+        host_versions={"precision": "0.5.943"},
+        target_version="0.5.943",
+        cordons={},
+        idle_hosts={"precision"},
+        now=now,
+        confirmed_cordoned=["precision"],
+        confirmed_target_version="0.5.943",
+    ) == ()
+
+
+def test_uncordoned_behind_hosts_never_fabricates_a_drift_count():
+    """No `target_version` given -> this never fires on a guess."""
+    now = 10_000.0
+
+    assert rc.uncordoned_behind_hosts(
+        host_versions={"precision": "0.5.937"},
+        target_version=None,
+        cordons={},
+        idle_hosts={"precision"},
+        now=now,
+        confirmed_cordoned=["precision"],
+        confirmed_target_version=None,
+    ) == ()
+
+
+def test_uncordoned_behind_hosts_renders_cross_series_drift_as_major_version_behind():
+    now = 10_000.0
+
+    [found] = rc.uncordoned_behind_hosts(
+        host_versions={"precision": "0.4.111"},
+        target_version="0.5.0",
+        cordons={},
+        idle_hosts={"precision"},
+        now=now,
+        confirmed_cordoned=["precision"],
+        confirmed_target_version="0.5.0",
+    )
+
+    assert found.drift == rc.CROSS_SERIES_DRIFT
+    assert "9999" not in found.message
+    assert "major/minor version behind" in found.message
+
+
+def test_uncordoned_behind_hosts_respects_the_drift_threshold():
+    now = 10_000.0
+
+    assert rc.uncordoned_behind_hosts(
+        host_versions={"precision": "0.5.941"},
+        target_version="0.5.943",
+        cordons={},
+        idle_hosts={"precision"},
+        now=now,
+        threshold=3,
+        confirmed_cordoned=["precision"],
+        confirmed_target_version="0.5.943",
+    ) == ()
+
+
+# ── #4392 review: the false-positive classes `plan_cordons` leaves
+# idle-and-behind-but-uncordoned ON PURPOSE must never fire here. ─────────
+
+
+def test_uncordoned_behind_hosts_ignores_a_collateral_spared_host():
+    """#2176: a host `plan_cordons` spared as collateral (blocked behind a
+    busy daemon host) never reaches a tick's own `cordoned` list, so it
+    must never appear in `confirmed_cordoned` and must never fire here —
+    even though it is, right now, idle, behind, and uncordoned."""
+    now = 10_000.0
+
+    assert rc.uncordoned_behind_hosts(
+        host_versions={"quadraui": "0.5.937"},
+        target_version="0.5.943",
+        cordons={},
+        idle_hosts={"quadraui"},
+        now=now,
+        confirmed_cordoned=(),  # the tick's own verdict never named it
+        confirmed_target_version="0.5.943",
+    ) == ()
+
+
+def test_uncordoned_behind_hosts_ignores_a_stuck_in_cooldown_host():
+    """#2240: a host left uncordoned only by the post-release cooldown is
+    #2490's own finding (`stuck_in_cooldown`), not this one's — it never
+    lands in a tick's `cordoned` list either."""
+    now = 10_000.0
+
+    assert rc.uncordoned_behind_hosts(
+        host_versions={"dellserver": "0.5.937"},
+        target_version="0.5.943",
+        cordons={},
+        idle_hosts={"dellserver"},
+        now=now,
+        confirmed_cordoned=(),
+        confirmed_target_version="0.5.943",
+    ) == ()
+
+
+def test_uncordoned_behind_hosts_ignores_a_host_before_any_tick_for_the_new_target():
+    """The normal gap right after a release and before the next propagate
+    tick: the newest journal record (if any) still reflects an OLDER
+    target version, so nothing has decided anything for the new one yet —
+    this must stay quiet rather than CRIT on every host fleet-wide the
+    instant `resolved_expected` moves."""
+    now = 10_000.0
+
+    assert rc.uncordoned_behind_hosts(
+        host_versions={"precision": "0.5.937"},
+        target_version="0.5.943",
+        cordons={},
+        idle_hosts={"precision"},
+        now=now,
+        confirmed_cordoned=["precision"],
+        confirmed_target_version="0.5.942",  # a tick ran, but for the PRIOR target
+    ) == ()
+
+
+def test_uncordoned_behind_hosts_ignores_every_host_with_no_journal_at_all():
+    """A thin client, or a host that has never run propagate — degrades to
+    nothing, same as every other journal reader in this module."""
+    now = 10_000.0
+
+    assert rc.uncordoned_behind_hosts(
+        host_versions={"precision": "0.5.937"},
+        target_version="0.5.943",
+        cordons={},
+        idle_hosts={"precision"},
+        now=now,
+    ) == ()
+
+
+# ══════════════════════════════════════════════════════════════════════════
 # #2595: `DRAIN OVERDUE` reaches the notifier, not just `coord release
 # propagate`'s own stderr/journal — same live cordon store `coord status`/
 # `coord doctor` read, same `DrainEscalation` wording `_escalate_drain`

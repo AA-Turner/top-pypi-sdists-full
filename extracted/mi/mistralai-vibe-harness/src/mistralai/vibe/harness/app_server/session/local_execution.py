@@ -612,10 +612,15 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         method: str,
         params: SessionModel,
         result_type: type[ResultT],
+        *,
+        own_session: bool = False,
     ) -> ResultT:
-        """Route one typed Session procedure to the local control plane."""
+        """Route one typed Session procedure to the local control plane.
 
-        self.record.validate_public_procedure(method)
+        ``own_session`` is a call from one of the Session's own Hooks.
+        """
+
+        self.record.validate_public_procedure(method, own_session=own_session)
         if method not in RETAINED_RECORD_PROCEDURES:
             self._ensure_open()
         result: SessionModel

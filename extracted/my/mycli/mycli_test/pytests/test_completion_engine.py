@@ -1702,6 +1702,19 @@ def test_insert_into_lparen_comma_suggests_cols():
     assert suggestions == [{"type": "column", "tables": [(None, "abc", None)]}]
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "INSERT INTO abc VALUES (1) ON DUPLICATE KEY UPDATE ",
+        "INSERT INTO abc VALUES (1) ON DUPLICATE KEY UPDATE id = 1, ",
+        "INSERT INTO abc SET id = 1 ON DUPLICATE KEY UPDATE ",
+    ],
+)
+def test_on_duplicate_key_update_suggests_cols(text):
+    suggestions = suggest_type(text, text)
+    assert suggestions == [{"type": "column", "tables": [(None, "abc", None)]}]
+
+
 def test_partially_typed_col_name_suggests_col_names():
     suggestions = suggest_type("SELECT * FROM tabl WHERE col_n", "SELECT * FROM tabl WHERE col_n")
     assert sorted_dicts(suggestions) == sorted_dicts([
@@ -1983,6 +1996,24 @@ def test_2_statements_2nd_current():
     ])
 
 
+def test_2_statements_2nd_current_with_partial_word():
+    suggestions = suggest_type("select * from a; select * from b where x", "select * from a; select * from b where x")
+    assert sorted_dicts(suggestions) == sorted_dicts([
+        {"type": "alias", "aliases": ["b"]},
+        {"type": "column", "tables": [(None, "b", None)]},
+        {"type": "function", "schema": []},
+        {"type": "introducer"},
+    ])
+
+    suggestions = suggest_type("select * from a; select * from b y where y.x", "select * from a; select * from b y where y.x")
+    assert sorted_dicts(suggestions) == sorted_dicts([
+        {"type": "column", "tables": [(None, "b", "y")]},
+        {"type": "table", "schema": "y"},
+        {"type": "view", "schema": "y"},
+        {"type": "function", "schema": "y"},
+    ])
+
+
 def test_2_statements_1st_current():
     suggestions = suggest_type("select * from ; select * from b", "select * from ")
     assert sorted_dicts(suggestions) == sorted_dicts([
@@ -2120,6 +2151,38 @@ def test_favorite_name_suggestion(expression):
 
 def test_order_by():
     text = "select * from foo order by "
+    suggestions = suggest_type(text, text)
+    assert suggestions == [{"tables": [(None, "foo", None)], "type": "column"}]
+
+
+def test_group_by():
+    text = "select * from foo group by "
+    suggestions = suggest_type(text, text)
+    assert suggestions == [{"tables": [(None, "foo", None)], "type": "column"}]
+
+
+@pytest.mark.parametrize(
+    ("full_text", "text_before_cursor"),
+    [
+        ("select row_number() over (partition by ) from foo", "select row_number() over (partition by "),
+        ("select row_number() over (partition by a, ) from foo", "select row_number() over (partition by a, "),
+        ("select a from foo window w as (partition by ", "select a from foo window w as (partition by "),
+    ],
+)
+def test_window_partition_by(full_text, text_before_cursor):
+    suggestions = suggest_type(full_text, text_before_cursor)
+    assert suggestions == [{"tables": [(None, "foo", None)], "type": "column"}]
+
+
+def test_table_partition_by_suggests_keywords():
+    text = "create table foo (a int) partition by "
+    suggestions = suggest_type(text, text)
+    assert suggestions == [{"type": "keyword"}]
+
+
+@pytest.mark.parametrize('direction', ['asc', 'desc'])
+def test_order_by_after_sort_direction(direction):
+    text = f"select * from foo order by a {direction}, "
     suggestions = suggest_type(text, text)
     assert suggestions == [{"tables": [(None, "foo", None)], "type": "column"}]
 

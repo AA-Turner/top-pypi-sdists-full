@@ -18,6 +18,7 @@ ry = []
 
 [dependencies]
 pyo3 = { workspace = true, features = [] }
+ryo3-core = { workspace = true }
 sqlformat = { workspace = true }
 
 [lints]

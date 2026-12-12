@@ -196,7 +196,8 @@ class DeliveryNotices:
     SLOWED = "slowed"
 
     _FIX = {
-        DEAD_LETTER: "see `probe outbox status`, fix the cause, then `probe outbox retry`",
+        DEAD_LETTER: "see `probe outbox status --failed`, fix the cause, then `probe outbox retry` (a big file: add it "
+                     "again)",
         DROP: "free disk space next to the outbox, or see `probe outbox status`",
         STALLED: "they stay on disk; see `probe outbox status`",
         REFUSED: "a per-run token writes only its own run, so send another run's writes with its own token",

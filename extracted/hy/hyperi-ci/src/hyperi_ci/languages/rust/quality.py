@@ -23,6 +23,7 @@ from hyperi_ci.common import (
     announce,
     error,
     info,
+    is_linux,
     run_cmd,
     strip_ansi,
     success,
@@ -41,8 +42,9 @@ from hyperi_ci.languages.rust._manifest import (
     is_root_package_workspace,
     split_feature_sets,
 )
+from hyperi_ci.languages.rust.bench_config import BenchConfigError, load_block
 from hyperi_ci.languages.rust.targets import cargo_metadata
-from hyperi_ci.quality import cargo_flags, osv_scanner
+from hyperi_ci.quality import cargo_flags, cargo_lock, osv_scanner
 from hyperi_ci.quality.ignores import IgnoreEntry, for_tool, load_ignores
 from hyperi_ci.tools import matches_pin
 from hyperi_ci.versions import tool_version
@@ -221,6 +223,10 @@ def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
     ignores = load_ignores(config._raw)
     had_failure = False
 
+    # First: every cargo command after it rewrites a stale lock in place.
+    if cargo_lock.run(config) != 0:
+        had_failure = True
+
     mode = resolve_tool_mode("fmt", config, language="rust")
     had_failure |= not run_gate_tool("cargo fmt", ["cargo", "fmt", "--check"], mode)
 
@@ -334,11 +340,34 @@ def run_package_check(config: CIConfig) -> bool:
     return run_gate_tool("cargo package", cmd, mode)
 
 
+def bench_features(config: CIConfig) -> list[str]:
+    """Return ``package/feature`` for each feature a ``bench:`` gungraun source enables.
+
+    The bench runs on Linux, where its arms behind a platform-limited feature
+    compile, so off Linux this is empty. An invalid block warns and adds none.
+    """
+    if not is_linux():
+        return []
+    try:
+        block = load_block(config)
+    except BenchConfigError as exc:
+        warn(f"  clippy: bench: block is invalid, its features not added: {exc}")
+        return []
+    found: set[str] = set()
+    for source in block.sources if block else ():
+        if source.kind == "gungraun":
+            found |= {f"{source.package}/{feature}" for feature in source.features}
+    return sorted(found)
+
+
 def run_clippy(config: CIConfig, extra_env: dict[str, str] | None = None) -> bool:
     """Run clippy once per feature set: production code strict, tests and benches relaxed.
 
-    Examples get the relaxed lints in a pass of their own, whose mode is
-    ``quality.rust.clippy_examples`` (``warn`` by default) and never above clippy's.
+    The tests and benches pass adds the features the ``bench:`` block's
+    gungraun sources enable on Linux (``bench_features``), so arms behind a
+    platform-limited feature compile there. Examples get the relaxed lints in a
+    pass of their own, whose mode is ``quality.rust.clippy_examples`` (``warn``
+    by default) and never above clippy's.
 
     Args:
         config: Merged CI configuration.
@@ -362,6 +391,11 @@ def run_clippy(config: CIConfig, extra_env: dict[str, str] | None = None) -> boo
     )
     if mode == "warn" and examples_mode == "blocking":
         examples_mode = "warn"
+    bench_args = (
+        ["--features", ",".join(found)]
+        if mode != "disabled" and (found := bench_features(config))
+        else []
+    )
 
     passed = True
     for feature_set in split_feature_sets(features):
@@ -377,6 +411,8 @@ def run_clippy(config: CIConfig, extra_env: dict[str, str] | None = None) -> boo
 
         test_cmd = ["cargo", "clippy", *workspace_args, "--tests", "--benches"]
         test_cmd.extend(feature_args)
+        if feature_set != "all":
+            test_cmd.extend(bench_args)
         allow_flags = [f"-A{rule}" for rule in test_ignore]
         test_cmd.extend(["--", *deny, *allow_flags, *user_allows])
         passed &= run_gate_tool(f"clippy tests ({feature_set})", test_cmd, mode)

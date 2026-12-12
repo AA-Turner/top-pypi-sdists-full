@@ -1,15 +1,14 @@
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Collection, Sequence
 from datetime import datetime, timezone
 from functools import cached_property
-from typing import Any, Callable, Optional, cast
+from typing import Any, cast
 
 from redis import Redis
 from rq.cron import CronJob, CronScheduler
 from rq.utils import as_text
 
-from .connection_utils import get_connection, get_redis_connection, get_unique_connection_configs
-from .settings import get_queues_map
+from .connection_utils import get_connection, get_connection_group, get_connection_groups, get_connection_identity
 
 # `CronJob.get_job_ids()` and the job history sorted set backing it were added in RQ 2.11
 CRON_JOB_HISTORY_SUPPORTED = hasattr(CronJob, 'get_job_ids')
@@ -38,15 +37,14 @@ def get_cron_job_history(
     return [(as_text(job_id), datetime.fromtimestamp(score, tz=timezone.utc)) for job_id, score in entries]
 
 
-def get_cron_job_data(cron_job: CronJob, queues_map: Optional[dict[str, int]] = None) -> dict[str, Any]:
+def get_cron_job_data(cron_job: CronJob, queue_names: Collection[str]) -> dict[str, Any]:
     """
     Returns a dict describing `cron_job` for display purposes.
 
-    `queue_index` is None when the cron job's queue is not present in RQ_QUEUES, in which case
-    the dashboard can't link to that queue's views.
+    `queue_names` are the queues configured on the cron scheduler's connection.
+    `queue_configured` is False when the cron job's queue is not among them, in which case the
+    dashboard can't link to that queue's views.
     """
-    if queues_map is None:
-        queues_map = get_queues_map()
 
     if cron_job.cron:
         schedule = f"Cron: {cron_job.cron}"
@@ -68,7 +66,7 @@ def get_cron_job_data(cron_job: CronJob, queues_map: Optional[dict[str, int]] = 
         "name": getattr(cron_job, 'name', None) or cron_job.func_name,
         "func_name": cron_job.func_name,
         "queue_name": cron_job.queue_name,
-        "queue_index": queues_map.get(cron_job.queue_name),
+        "queue_configured": cron_job.queue_name in queue_names,
         "schedule": schedule,
         "latest_enqueue_time": cron_job.latest_enqueue_time,
         "next_enqueue_time": cron_job.next_enqueue_time,
@@ -106,64 +104,28 @@ class DjangoCronScheduler(CronScheduler):
     - Integrates with RQ_QUEUES configuration from Django settings
     """
 
-    _connection_config: Optional[dict[str, Any]]
-
     def __init__(
         self,
-        connection: Optional[Redis] = None,
+        connection: Redis | None = None,
         logging_level: int = logging.INFO,
         name: str = '',
     ):
-        """
-        Initialize DjangoCronScheduler with optional Redis connection.
-
-        If connection is not provided, it will be set when the first job is registered via register().
-
-        Args:
-            connection: Optional Redis connection instance
-            logging_level: Logging level for the scheduler
-            name: Optional name for the scheduler instance
-        """
-        # Call parent __init__ with the provided connection (or None)
         super().__init__(connection=cast(Redis, connection), logging_level=logging_level, name=name)
-
-        # Track our django_rq specific state
-        if connection is not None:
-            self._connection_config = self._get_connection_config(connection)
-        else:
-            self._connection_config = None
-
-    def _get_connection_config(self, connection: Redis) -> dict[str, Any]:
-        """
-        Extract Redis connection configuration to compare connections.
-
-        Args:
-            connection: Redis connection instance
-
-        Returns:
-            Dictionary of connection parameters for comparison
-        """
-        kwargs = connection.connection_pool.connection_kwargs
-
-        # Only compare essential connection parameters that determine if
-        # two connections are to the same Redis instance
-        essential_params = ['host', 'port', 'db', 'username', 'password']
-        return {key: kwargs.get(key) for key in essential_params if key in kwargs}
 
     def register(
         self,
         func: Callable[..., Any],
         queue_name: str,
-        args: Optional[tuple[Any, ...]] = None,
-        kwargs: Optional[dict[str, Any]] = None,
-        interval: Optional[int] = None,
-        cron: Optional[str] = None,
-        job_timeout: Optional[int] = None,
+        args: tuple[Any, ...] | None = None,
+        kwargs: dict[str, Any] | None = None,
+        interval: int | None = None,
+        cron: str | None = None,
+        job_timeout: int | None = None,
         result_ttl: int = 500,
-        ttl: Optional[int] = None,
-        failure_ttl: Optional[int] = None,
-        meta: Optional[dict[str, Any]] = None,
-        webhooks: Optional[Sequence[Any]] = None,
+        ttl: int | None = None,
+        failure_ttl: int | None = None,
+        meta: dict[str, Any] | None = None,
+        webhooks: Sequence[Any] | None = None,
         name: str = '',
     ):
         """
@@ -194,25 +156,17 @@ class DjangoCronScheduler(CronScheduler):
         Raises:
             ValueError: If queue not found or uses different Redis connection
         """
-        # Get connection for this queue
         connection = get_connection(queue_name)
-        current_config = self._get_connection_config(connection)
-
-        if self._connection_config:
-            # Validate that this queue uses the same Redis connection
-            if current_config != self._connection_config:
-                raise ValueError(
-                    f"Queue '{queue_name}' uses a different Redis connection than previously "
-                    + 'registered queues. All jobs in a DjangoCronScheduler instance must use '
-                    + 'queues with the same Redis connection.'
-                )
-        else:
-            # First registration - set connection
+        # The parent types connection as required, but Django RQ can defer it until registration.
+        current_connection = cast(Redis | None, self.connection)
+        if current_connection is None:
             self.connection = connection
-            self._connection_config = current_config
-            # Clear cached_property so it recalculates with new connection
-            if 'connection_index' in self.__dict__:
-                del self.__dict__['connection_index']
+        elif get_connection_identity(connection) != get_connection_identity(current_connection):
+            raise ValueError(
+                f"Queue '{queue_name}' uses a different Redis connection than previously "
+                'registered queues. All jobs in a DjangoCronScheduler instance must use '
+                'queues with the same Redis connection.'
+            )
 
         # Now call parent register method. `webhooks` and `name` are only passed along when
         # set, since CronScheduler.register() only accepts them on rq >= 2.10 and >= 2.11
@@ -238,40 +192,28 @@ class DjangoCronScheduler(CronScheduler):
 
     @cached_property
     def connection_index(self) -> int:
-        """
-        Returns the index of this scheduler's Redis connection in the unique connection configs list.
-
-        This allows identifying which connection the scheduler is using, which can be useful for
-        monitoring and management purposes (e.g., identifying schedulers by connection_index).
-
-        Returns:
-            The index of the connection in get_unique_connection_configs()
-
-        Raises:
-            ValueError: If no connection has been set yet (before first register() call),
-                       or if the connection config cannot be found in unique configs
-        """
-        if not self._connection_config:
+        """Return the index of this scheduler's Redis database in the configured groups."""
+        connection = cast(Redis | None, self.connection)
+        if connection is None:
             raise ValueError('No connection has been set for this scheduler yet.')
+        identity = get_connection_identity(connection)
+        for index, group in enumerate(get_connection_groups()):
+            if group.identity == identity:
+                return index
+        raise ValueError("No queue in RQ_QUEUES uses this scheduler's Redis connection.")
 
-        unique_configs = get_unique_connection_configs()
-
-        # Find which index matches our connection by comparing essential params
-        for i, unique_config in enumerate(unique_configs):
-            conn = get_redis_connection(unique_config)
-            config = self._get_connection_config(conn)
-
-            # If it matches our connection config, this is our index
-            if config == self._connection_config:
-                return i
-
-        # This should never happen - if we have a connection_config, it must be in the list
-        raise ValueError('Could not find matching connection config in unique configs.')
+    @cached_property
+    def queue_names(self) -> list[str]:
+        """Return the names of the RQ_QUEUES queues on this scheduler's Redis database."""
+        try:
+            return get_connection_group(self.connection_index).names
+        except ValueError:
+            # The scheduler has no connection yet, or no configured queue uses it.
+            return []
 
     def get_jobs_data(self) -> list[dict[str, Any]]:
         """Returns a list of dicts describing each registered cron job for display purposes."""
-        queues_map = get_queues_map()
-        return [get_cron_job_data(job, queues_map) for job in self.get_jobs()]
+        return [get_cron_job_data(job, self.queue_names) for job in self.get_jobs()]
 
     @classmethod
     def all(cls, connection: Redis, cleanup: bool = True) -> list['DjangoCronScheduler']:  # type: ignore[override]

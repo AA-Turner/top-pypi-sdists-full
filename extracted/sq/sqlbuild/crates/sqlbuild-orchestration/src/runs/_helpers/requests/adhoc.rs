@@ -26,11 +26,12 @@ use crate::runs::_helpers::requests::rerun_bounds::{rerun_fit, rerun_source};
 use crate::runs::_helpers::requests::run_id::refuse_derived_run_id;
 use crate::runs::constants::{ADHOC_AUDIT_TAG, ADHOC_GROUP_CODE, LOAD_VERB};
 use crate::runs::models::{
-    AdhocCheckRequest, AdhocPermission, AdhocRunRequest, CachedPublication, CommandPlan,
-    FrozenAdhoc, RerunFit, RunCommand, RunKind, RunOrigin, RunRequest, RunSoFar, RunStatus,
+    AdhocCheckRequest, AdhocPermission, AdhocRunRequest, CommandPlan, FrozenAdhoc, RerunFit,
+    RunCommand, RunKind, RunOrigin, RunRequest, RunSoFar, RunStatus,
 };
 use crate::runs::types::{CommandPlanner, JobGroupBuild, PastRuns};
 use crate::snapshots::main::write_sets::held_write_set::held_write_set;
+use crate::snapshots::models::CachedPublication;
 use crate::store::errors::ControlError;
 use crate::store::main::query::query;
 use crate::store::models::{ControlTransaction, Parameter};
@@ -51,7 +52,7 @@ pub(crate) async fn frozen_adhoc_request(
     };
     let command = request.command.clone();
     let grouped = off_worker(&publication.prepared, move |prepared| {
-        prepared.grouped_build(&command)
+        prepared.grouped_build(&command, &PastRuns::new())
     })
     .await?;
     if let Ok(Some(grouped)) = grouped {
@@ -295,18 +296,20 @@ async fn named_runs(
     Ok((transaction, (beyond, running)))
 }
 
-/// `command` planned over one publication's nodes and its jobs, or why the planner refuses it.
+/// `command` planned over one publication's nodes and its jobs, with the past runs its selectors name, or why the planner refuses it.
 pub(crate) async fn publication_plan(
     transaction: ControlTransaction,
     (planner, scope, snapshot_id): (&dyn CommandPlanner, (Uuid, &str), Uuid),
     command: &[String],
-) -> Result<(ControlTransaction, Result<CommandPlan, String>), ControlError> {
+) -> Result<(ControlTransaction, Result<(CommandPlan, PastRuns), String>), ControlError> {
     let (transaction, publication) =
         cached_publication(transaction, planner, (scope, snapshot_id)).await?;
     let ids = publication.prepared.run_selector_ids(command);
     let (transaction, past) = read_past_runs(transaction, scope, &ids).await?;
     let planned = match past {
-        Ok(past) => plan_off_worker(&publication.prepared, command, past).await?,
+        Ok(past) => plan_off_worker(&publication.prepared, command, past.clone())
+            .await?
+            .map(|plan| (plan, past)),
         Err(refusal) => Err(refusal),
     };
     Ok((transaction, planned))

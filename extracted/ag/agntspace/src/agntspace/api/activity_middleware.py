@@ -621,6 +621,7 @@ _CLASSIFICATION: list[tuple[str, str, str, str, str, str]] = [
     ("POST",   "/api/finance/duplicates/resolve-batch",     "user_override","duplicate_batch_resolved","User batch-resolved every confirmed duplicate-transaction group","high"),
     ("POST",   "/api/finance/duplicates/{group_id}/resolve","user_override","duplicate_group_resolved","User resolved a duplicate-transaction group (kept one, archived the rest)","medium"),
     ("POST",   "/api/finance/duplicates/{group_id}/suppress","user_override","duplicate_group_suppressed","User marked a flagged transaction group as not a duplicate","medium"),
+    ("POST",   "/api/finance/duplicates/{group_id}/read-images","user","duplicate_group_images_read","User asked for the receipt images in a duplicate group to be compared","low"),
     ("DELETE", "/api/finance/duplicates/{group_id}/suppress","user_override","duplicate_suppression_removed","User reopened a group previously marked not a duplicate","low"),
     ("POST",   "/api/finance/ingest/upload",                "user",       "receipt_uploaded",  "User uploaded a receipt",            "medium"),
     ("POST",   "/api/finance/ingest",                       "user",       "receipt_ingested",  "User triggered receipt ingest",      "medium"),
@@ -944,6 +945,8 @@ _CLASSIFICATION: list[tuple[str, str, str, str, str, str]] = [
     # toggle (enabling sends mic audio to OpenAI), surfaced so the agent knows the
     # voice path changed without needing to read config.toml.
     ("PUT",    "/api/settings/voice-realtime",         "user",          "voice_realtime_toggled","User enabled or disabled cloud realtime voice","medium"),
+    ("PUT",    "/api/settings/developer-tools",        "user",          "developer_tools_toggled","User showed or hid the developer tools (Copy prompt for coding agent)","low"),
+    ("POST",   "/api/coding-prompt",                   "user",          "coding_prompt_generated","User generated a coding-agent prompt for a code remedy","low"),
     # Process mode (Phase 2 of the process split, Session 2 — 2026-05-15). HIGH
     # importance because it changes how the process boots next time — a
     # deployment-shape decision, not a routine setting tweak. The agent should

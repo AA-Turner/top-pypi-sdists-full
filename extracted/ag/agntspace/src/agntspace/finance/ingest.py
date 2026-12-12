@@ -57,6 +57,7 @@ from agntspace.finance.annotations import (
     reconcile_gap_for_sum as _reconcile_gap_for_sum,
 )
 from agntspace.finance.dates import txn_date_problem
+from agntspace.finance.duplicate_audit import strip_control_chars
 from agntspace.finance.extraction_model import (
     consensus_model,
     stamp_answered_model,
@@ -292,7 +293,9 @@ _FALLBACK_PROMPT = (
     '  "discount_total": "<decimal string, transaction-level discount; positive number; empty if none>",\n'
     '  "discount_description": "<free-form: \\"SUMMER25\\", \\"Loyalty 10%\\", \\"Employee\\"; empty if no discount>",\n'
     '  "payment_method": "<masked card last-4 or cash/transfer/Pix/UPI/GCash/etc.>",\n'
-    '  "receipt_number": "<receipt or invoice number; empty if absent>",\n'
+    '  "receipt_number": "<the receipt or invoice\'s OWN number, prefixed by the till/register'
+    ' when the number only counts within one till (e.g. \\"44-24526\\" for Kassa 44 Nr 24526);'
+    ' NEVER a cashier / served-by / customer / member number; empty if absent>",\n'
     '  "document_type": "<receipt | invoice | credit_note | refund | other>",\n'
     '  "vendor_tax_id": "<vendor VAT/Org/EIN/RFC/CNPJ/GSTIN/ABN/etc.; empty if absent>",\n'
     '  "vendor_address": "<billing address as printed; empty if absent>",\n'
@@ -3658,7 +3661,7 @@ class ReceiptIngest:
             if vendor_address is not None:
                 patch["vendor_address"] = vendor_address.strip()
             if receipt_number is not None:
-                patch["receipt_number"] = receipt_number.strip()
+                patch["receipt_number"] = strip_control_chars(receipt_number).strip()
             new_merchant_raw = (
                 merchant_raw.strip() if merchant_raw is not None else None
             )
@@ -6769,7 +6772,9 @@ class ReceiptIngest:
             correlation_id=current_correlation_id(),
             audit_flags=tuple(builder_flags),
             extracted_at=datetime.now(UTC).isoformat(timespec="seconds"),
-            receipt_number=str(extracted.get("receipt_number") or "").strip(),
+            # A reader can emit a control byte inside the number
+            # ("2402\x002808", measured 2026-12-11); it is never part of it.
+            receipt_number=strip_control_chars(str(extracted.get("receipt_number") or "")).strip(),
             document_type=str(extracted.get("document_type") or "").strip().lower(),
             subtotal=subtotal_str,
             vendor_tax_id=str(extracted.get("vendor_tax_id") or "").strip(),
@@ -7164,6 +7169,68 @@ class ReceiptIngest:
                 )
         return flags
 
+    async def recheck_duplicate_flags(self) -> dict:
+        """Re-run the current dedup rules on every row that carries one of
+        their labels, and keep only the labels the rules still produce.
+
+        The labels are this engine's own output, written once at arrival and
+        never revisited; a rule corrected later (receipt numbers, 2026-12-11)
+        would otherwise leave every old false label in place. Other flags on
+        the row are kept as they are. The markdown mirror of each changed
+        draft or verified row is rewritten with its new labels.
+        """
+        report = {"rows_checked": 0, "rows_changed": 0, "labels_removed": 0}
+        if self._ledger is None or not hasattr(self._ledger, "txn_ids_with_flag_prefixes"):
+            return report
+        rules = self._load_dedup_rules()
+        names = [str(r.get("name") or "") for r in rules if r.get("name")]
+        if not names:
+            return report
+        prefixes = tuple(f"{n}:" for n in names)
+        from agntspace.finance.storage import draft_from_transaction, write_draft, write_transaction
+        from agntspace.finance.types import TransactionStatus
+
+        for txn_id in await self._ledger.txn_ids_with_flag_prefixes(list(prefixes)):
+            txn = await self._ledger.get_transaction(txn_id)
+            if txn is None:
+                continue
+            report["rows_checked"] += 1
+            as_draft = draft_from_transaction(txn)
+            fresh: list[str] = []
+            for rule in rules:
+                try:
+                    hit = await self._apply_dedup_rule(as_draft, rule, self_id=txn.txn_id)
+                except Exception:
+                    log.exception("dedup re-check: rule %r crashed", rule.get("name", "?"))
+                    hit = None
+                    fresh.extend(f for f in txn.audit_flags if f.startswith(f"{rule.get('name')}:"))
+                if hit:
+                    fresh.append(hit)
+            kept = [f for f in txn.audit_flags if not f.startswith(prefixes)]
+            new_flags = tuple(dict.fromkeys([*kept, *fresh]))
+            if new_flags == tuple(txn.audit_flags):
+                continue
+            if not await self._ledger.set_audit_flags(txn_id, list(new_flags)):
+                continue
+            report["rows_changed"] += 1
+            report["labels_removed"] += sum(
+                1 for f in txn.audit_flags if f.startswith(prefixes) and f not in new_flags
+            )
+            if self._writer is None:
+                continue
+            updated = replace(txn, audit_flags=new_flags)
+            try:
+                with self._writer.trusted_scope("duplicate_flag_recheck"):
+                    if txn.status == TransactionStatus.DRAFT:
+                        await asyncio.to_thread(write_draft, self._writer, draft_from_transaction(updated))
+                    elif txn.status == TransactionStatus.VERIFIED:
+                        await asyncio.to_thread(write_transaction, self._writer, updated)
+            except Exception:
+                log.exception("dedup re-check: mirror rewrite failed for %s", txn_id)
+        if report["rows_changed"]:
+            log.info("dedup re-check: %s", report)
+        return report
+
     def _load_dedup_rules(self) -> list[dict]:
         """Read ``dedup_rules`` from the transaction-audit skill YAML.
 
@@ -7187,7 +7254,7 @@ class ReceiptIngest:
         return [r for r in rules if isinstance(r, dict)]
 
     async def _apply_dedup_rule(
-        self, draft: TransactionDraft, rule: dict,
+        self, draft: TransactionDraft, rule: dict, *, self_id: str = "",
     ) -> str | None:
         """Run a single dedup rule. Returns the audit-flag string on a
         hit, ``None`` otherwise.
@@ -7237,9 +7304,25 @@ class ReceiptIngest:
         )
 
         from decimal import Decimal
+
+        # Fields whose differing values clear a match (both sides must carry
+        # one): two receipts with their own, different numbers are two
+        # purchases whatever their date and amount say.
+        def _ident(value: object) -> str:
+            text = strip_control_chars(str(value or ""))
+            return "".join(ch for ch in text.casefold() if ch.isalnum())
+
+        distinct_fields = [str(f) for f in (rule.get("distinct_when_differ") or [])]
+        own_id = self_id or draft.draft_id
         for txn in candidates:
-            if txn.txn_id == draft.draft_id:
+            if txn.txn_id == own_id:
                 continue  # don't match against the draft itself
+            if any(
+                _ident(getattr(draft, f, "")) and _ident(getattr(txn, f, ""))
+                and _ident(getattr(draft, f, "")) != _ident(getattr(txn, f, ""))
+                for f in distinct_fields
+            ):
+                continue
             # Field-by-field exact match for non-empty match_fields
             ok = True
             for field_name in match_fields:

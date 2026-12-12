@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "skfolio"
-version = "1.15.15"
+version = "1.16.2"
 maintainers = [
     { name = "Hugo Delatte", email = "hugo.delatte@skfoliolabs.com" },
     { name = "Matteo Manzi", email = "matteomanzi09@gmail.com" },
@@ -216,7 +216,7 @@ exclude = ['\.__\w+__$']
 # that is already correct, add a line-level `# ty: ignore[<rule>]` rather than adding
 # checks or restructuring the code only to satisfy the checker.
 [tool.ty.src]
-include = ["src"]
+include = ["src", "tests/typecheck"]
 
 [tool.ty.terminal]
 # Rules that ty reports as warnings by default also fail the check.

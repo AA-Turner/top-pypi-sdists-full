@@ -114,6 +114,12 @@ def _open(facts: Facts, key: str) -> dict | None:
     return None
 
 
+def story_saved(facts: Facts) -> dict | None:
+    """The answer names the Story whose text was just saved (the preview of that text is the next thing a person looks at)."""
+    story = _story(facts)
+    return {"story": story["lineageId"]} if story else None
+
+
 def draft_step_open(facts: Facts) -> dict | None:
     return _open(facts, "draft")
 
@@ -154,8 +160,69 @@ def site_has_no_image_style(facts: Facts) -> bool:
     return isinstance(facts.result, dict) and "imageStyleVersion" in facts.result and facts.result["imageStyleVersion"] is None
 
 
+def _shown_design_system(facts: Facts) -> dict | None:
+    stored = facts.result.get("designSystem") if isinstance(facts.result, dict) else None
+    return stored if isinstance(stored, dict) and stored.get("version") is not None else None
+
+
+def design_system_shown(facts: Facts) -> bool:
+    """``figures design show`` printed a stored design system."""
+    return _shown_design_system(facts) is not None
+
+
+def design_guide_not_shown(facts: Facts) -> bool:
+    """The stored design system has a guide and this answer did not print it (no --guide)."""
+    stored = _shown_design_system(facts)
+    return bool(stored and stored.get("guide") and not stored.get("guideText"))
+
+
+def approval_waiting(facts: Facts) -> dict | None:
+    """The publish gate filed or found a review request for a person (publish_gate.py): the refusal's facts name it and what approving it does."""
+    found = facts.result if isinstance(facts.result, dict) else {}
+    if not found.get("reviewRequestId"):
+        return None
+    outcome = "takes the page down" if found.get("action") == "unpublish" else f"publishes version {found.get('versionNumber') or found.get('versionId')}"
+    return {"request": found["reviewRequestId"], "outcome": outcome}
+
+
+def leads_listed(facts: Facts) -> dict | None:
+    """``ideas leads list`` returned story leads: the first one's id, so the hint can name the lead to read."""
+    leads = facts.result.get("leads") if isinstance(facts.result, dict) else None
+    first = leads[0].get("leadId") if leads and isinstance(leads[0], dict) else None
+    return {"lead": first} if isinstance(first, str) and first else None
+
+
+def no_leads_found(facts: Facts) -> bool:
+    """``ideas leads list`` returned no story leads at all: nothing is detected yet, which is what curation (accepting References) changes."""
+    return isinstance(facts.result, dict) and facts.result.get("count") == 0 and not facts.result.get("leads")
+
+
+def uncovered_topic_shown(facts: Facts) -> dict | None:
+    """``topics show`` found a topic with no linked Story: its label, so the hint can start an idea from it."""
+    topic = facts.result.get("topic") if isinstance(facts.result, dict) else None
+    if isinstance(topic, dict) and topic.get("covered") is False and topic.get("label"):
+        first = (topic.get("representatives") or [{}])[0].get("lineageId")
+        return {"label": topic["label"], "reference": first} if first else None
+    return None
+
+
+def topic_has_new_evidence(facts: Facts) -> dict | None:
+    """``topics show`` found members that arrived after a linked Story's last version: the Story and the first such Reference, to link."""
+    topic = facts.result.get("topic") if isinstance(facts.result, dict) else None
+    evidence = (topic or {}).get("newEvidence") if isinstance(topic, dict) else None
+    return {"story": evidence[0]["storyLineageId"], "reference": evidence[0]["referenceLineageId"]} if evidence else None
+
+
 CONDITIONS: dict[str, Callable[[Facts], Any]] = {
+    "leads_listed": leads_listed,
+    "no_leads_found": no_leads_found,
+    "uncovered_topic_shown": uncovered_topic_shown,
+    "topic_has_new_evidence": topic_has_new_evidence,
+    "approval_waiting": approval_waiting,
+    "design_system_shown": design_system_shown,
+    "design_guide_not_shown": design_guide_not_shown,
     "site_has_no_image_style": site_has_no_image_style,
+    "story_saved": story_saved,
     "draft_step_open": draft_step_open,
     "rated_step_open": rated_step_open,
     "publish_step_open": publish_step_open,

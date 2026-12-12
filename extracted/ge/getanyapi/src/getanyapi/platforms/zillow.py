@@ -25,6 +25,8 @@ class ZillowAgentInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    preferQuality: NotRequired[Literal["best_value", "best_quality"]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
     url: Required[str]
@@ -40,6 +42,10 @@ class ZillowPropertyInput(TypedDict, total=False):
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    preferQuality: NotRequired[Literal["best_value", "best_quality"]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
+    requireFields: NotRequired[list[Literal["monthlyHoaFee"] | str]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `monthlyHoaFee`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be null on a property that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
     url: Required[str]
@@ -122,6 +128,8 @@ class ZillowSearchInput(TypedDict, total=False):
     """Listing type: buy (for sale), rent, or sold. Default: buy."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    preferQuality: NotRequired[Literal["best_value", "best_quality"]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
     requireFields: NotRequired[
         list[
             Literal[
@@ -228,8 +236,16 @@ class ZillowPropertyItem(BaseModel):
         alias="addressLine",
         description="Street address line of the property.",
     )
+    agent: ZillowPropertyAgent | None = Field(
+        default=None,
+        description="Listing agent. Both members are null when the listing names no agent.",
+    )
     baths: float | None = Field(default=None, description="Number of bathrooms.")
     beds: float | None = Field(default=None, description="Number of bedrooms.")
+    broker: ZillowPropertyBroker | None = Field(
+        default=None,
+        description="Listing brokerage. Both members are null when the listing names none.",
+    )
     city: str | None = Field(default=None, description="City the property is in.")
     country: str | None = Field(default=None, description="Country the property is in.")
     county: str | None = Field(default=None, description="County the property is in.")
@@ -243,6 +259,10 @@ class ZillowPropertyItem(BaseModel):
     )
     description: str | None = Field(
         default=None, description="Listing description text."
+    )
+    facts: ZillowPropertyFact | None = Field(
+        default=None,
+        description="Home facts and features from the listing. Each list is null when the listing does not state it.",
     )
     home_status: str | None = Field(
         default=None,
@@ -264,10 +284,30 @@ class ZillowPropertyItem(BaseModel):
     longitude: float | None = Field(
         default=None, description="Longitude of the property in decimal degrees."
     )
+    lot_size: float | None = Field(
+        default=None,
+        alias="lotSize",
+        description="Lot size as Zillow states it, in the unit named by lotSizeUnit, or null when the listing has no lot size.",
+    )
+    lot_size_unit: str | None = Field(
+        default=None,
+        alias="lotSizeUnit",
+        description="Unit of lotSize as the listing names it, such as sqft. Null when the listing names no unit.",
+    )
     mls_name: str | None = Field(
         default=None,
         alias="mlsName",
         description="Name of the multiple listing service the listing came from.",
+    )
+    monthly_hoa_fee: float | None = Field(
+        default=None,
+        alias="monthlyHoaFee",
+        description="Monthly homeowners association fee, or null when the listing shows none or the serving source does not report it.",
+    )
+    nearby_homes: list[ZillowPropertyNearbyHome] | None = Field(
+        default=None,
+        alias="nearbyHomes",
+        description="Homes near the property that Zillow shows on the listing.",
     )
     postal_code: str | None = Field(
         default=None,
@@ -276,6 +316,16 @@ class ZillowPropertyItem(BaseModel):
     )
     price: float | None = Field(
         default=None, description="Listed price in the listing currency."
+    )
+    price_history: list[ZillowPropertyPriceHistory] | None = Field(
+        default=None,
+        alias="priceHistory",
+        description="Listing and sale events, newest first.",
+    )
+    price_per_sqft: float | None = Field(
+        default=None,
+        alias="pricePerSqft",
+        description="Listed price per square foot of living area, or null when Zillow shows none.",
     )
     property_tax_rate: float | None = Field(
         default=None,
@@ -287,17 +337,40 @@ class ZillowPropertyItem(BaseModel):
         alias="rentZestimate",
         description="Zillow estimated monthly rent, or null when Zillow shows no rent Zestimate for the property.",
     )
+    schools: list[ZillowPropertySchool] | None = Field(
+        default=None, description="Schools near the property."
+    )
     sqft: float | None = Field(
         default=None, description="Interior living area in square feet."
     )
     state: str | None = Field(
         default=None, description="Two-letter state code the property is in."
     )
+    tax_annual_amount: float | None = Field(
+        default=None,
+        alias="taxAnnualAmount",
+        description="Annual property tax amount in the listing currency, or null when none is published.",
+    )
+    tax_assessed_value: float | None = Field(
+        default=None,
+        alias="taxAssessedValue",
+        description="Latest value the county tax authority assessed the property at, or null when none is published.",
+    )
+    tax_history: list[ZillowPropertyTaxHistory] | None = Field(
+        default=None,
+        alias="taxHistory",
+        description="Yearly property tax records, newest first.",
+    )
     title: str | None = Field(
         default=None, description="Street address line used as the property title."
     )
     url: str = Field(
         description="Canonical Zillow property detail page URL. Populated whenever the provider has data for the entity."
+    )
+    year_built: int | None = Field(
+        default=None,
+        alias="yearBuilt",
+        description="Year the home was built, or null when the listing does not state it.",
     )
     zestimate: float | None = Field(
         default=None,
@@ -308,10 +381,171 @@ class ZillowPropertyItem(BaseModel):
     )
 
 
+class ZillowPropertyAgent(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    name: str | None = Field(default=None, description="Listing agent's name.")
+    phone: str | None = Field(default=None, description="Listing agent's phone number.")
+
+
+class ZillowPropertyBroker(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    name: str | None = Field(default=None, description="Brokerage name.")
+    phone: str | None = Field(default=None, description="Brokerage phone number.")
+
+
+class ZillowPropertyFact(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    appliances: list[str] | None = Field(
+        default=None, description="Included appliances."
+    )
+    cooling: list[str] | None = Field(default=None, description="Cooling systems.")
+    exterior_features: list[str] | None = Field(
+        default=None, alias="exteriorFeatures", description="Exterior features."
+    )
+    flooring: list[str] | None = Field(default=None, description="Flooring types.")
+    garage_spaces: int | None = Field(
+        default=None,
+        alias="garageSpaces",
+        description="Number of garage parking spaces, or null when the listing does not state it.",
+    )
+    heating: list[str] | None = Field(default=None, description="Heating systems.")
+    interior_features: list[str] | None = Field(
+        default=None, alias="interiorFeatures", description="Interior features."
+    )
+    parking_features: list[str] | None = Field(
+        default=None,
+        alias="parkingFeatures",
+        description="Parking features, such as Attached or Driveway.",
+    )
+    stories: float | None = Field(
+        default=None,
+        description="Number of stories, or null when the listing does not state it.",
+    )
+
+
 class ZillowPropertyImage(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     url: str | None = Field(default=None, description="Photo URL.")
+
+
+class ZillowPropertyNearbyHome(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    address_line: str | None = Field(
+        default=None, alias="addressLine", description="Street address line."
+    )
+    baths: float | None = Field(default=None, description="Number of bathrooms.")
+    beds: float | None = Field(default=None, description="Number of bedrooms.")
+    city: str | None = Field(default=None, description="City.")
+    home_status: str | None = Field(
+        default=None,
+        alias="homeStatus",
+        description="Listing status (e.g. FOR_SALE, FOR_RENT, SOLD, OTHER).",
+    )
+    home_type: str | None = Field(
+        default=None,
+        alias="homeType",
+        description="Home type (e.g. SINGLE_FAMILY, CONDO).",
+    )
+    image: str | None = Field(default=None, description="Photo URL of the nearby home.")
+    postal_code: str | None = Field(
+        default=None, alias="postalCode", description="Postal (ZIP) code."
+    )
+    price: float | None = Field(
+        default=None,
+        description="Price Zillow shows for the home (list price, or an estimate when it is not listed).",
+    )
+    sqft: float | None = Field(
+        default=None, description="Interior living area in square feet."
+    )
+    state: str | None = Field(default=None, description="Two-letter state code.")
+    url: str | None = Field(
+        default=None,
+        description="Zillow property detail page URL of the nearby home, or null when the serving source does not give it.",
+    )
+    zpid: str | None = Field(
+        default=None, description="Zillow property id (zpid) of the nearby home."
+    )
+
+
+class ZillowPropertyPriceHistory(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    event: str | None = Field(
+        default=None,
+        description="What happened, such as Listed for sale, Price change or Sold.",
+    )
+    event_utc: float | None = Field(
+        default=None,
+        alias="eventUtc",
+        description="Date of the event. UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+    )
+    price: float | None = Field(
+        default=None, description="Price at the event in the listing currency."
+    )
+    price_change_rate: float | None = Field(
+        default=None,
+        alias="priceChangeRate",
+        description="Change from the previous price as a fraction (-0.05 is a 5% cut).",
+    )
+    price_per_sqft: float | None = Field(
+        default=None,
+        alias="pricePerSqft",
+        description="Price per square foot at the event.",
+    )
+    source: str | None = Field(
+        default=None,
+        description="Who reported the event, such as the listing's multiple listing service.",
+    )
+
+
+class ZillowPropertySchool(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    distance: float | None = Field(
+        default=None, description="Distance from the property in miles."
+    )
+    grades: str | None = Field(
+        default=None, description="Grades the school serves, such as PK-5."
+    )
+    link: str | None = Field(
+        default=None, description="URL of the school's rating page."
+    )
+    name: str | None = Field(default=None, description="School name.")
+    rating: float | None = Field(
+        default=None,
+        description="School rating out of 10, or null when the school is unrated.",
+    )
+
+
+class ZillowPropertyTaxHistory(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    assessed_utc: float | None = Field(
+        default=None,
+        alias="assessedUtc",
+        description="Date Zillow gives the tax record; its UTC year is the tax year. UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+    )
+    tax_increase_rate: float | None = Field(
+        default=None,
+        alias="taxIncreaseRate",
+        description="Change in tax paid from the year before as a fraction.",
+    )
+    tax_paid: float | None = Field(
+        default=None,
+        alias="taxPaid",
+        description="Property tax paid that year, or null when none is published.",
+    )
+    value: float | None = Field(default=None, description="Assessed value that year.")
+    value_increase_rate: float | None = Field(
+        default=None,
+        alias="valueIncreaseRate",
+        description="Change in assessed value from the year before as a fraction.",
+    )
 
 
 class ZillowSearchData(BaseModel):
@@ -443,8 +677,9 @@ class ZillowNamespace:
     ) -> RunResult[ZillowPropertyData]:
         """Zillow Property
 
-        Fetch full details for a single Zillow property listing by URL (price, facts
-        and features, photos, and price/tax history).
+        Fetch full details for a single Zillow property listing by URL: price, facts
+        and features, photos, price and tax history, schools, listing agent and
+        nearby homes.
 
         Example:
             res = client.zillow.property(url="https://www.zillow.com/homedetails/4510-Secure-Ln-Austin-TX-78725/83126034_zpid/")
@@ -510,8 +745,9 @@ class AsyncZillowNamespace:
     ) -> RunResult[ZillowPropertyData]:
         """Zillow Property
 
-        Fetch full details for a single Zillow property listing by URL (price, facts
-        and features, photos, and price/tax history).
+        Fetch full details for a single Zillow property listing by URL: price, facts
+        and features, photos, price and tax history, schools, listing agent and
+        nearby homes.
 
         Example:
             res = client.zillow.property(url="https://www.zillow.com/homedetails/4510-Secure-Ln-Austin-TX-78725/83126034_zpid/")

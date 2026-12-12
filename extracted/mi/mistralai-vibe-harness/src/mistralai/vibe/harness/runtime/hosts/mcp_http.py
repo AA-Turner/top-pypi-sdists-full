@@ -10,7 +10,6 @@ from contextlib import asynccontextmanager
 from http import HTTPStatus
 from typing import Annotated, Any, Literal, Protocol, cast
 
-from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.types import CallToolResult, InitializeResult
 from pydantic import AnyHttpUrl, Field, JsonValue, TypeAdapter, field_validator
@@ -20,10 +19,12 @@ from ..capabilities.mcp_credentials import HeaderCredentialProblem, read_header_
 from ..capabilities.models import (
     McpHttpSourceConfiguration,
     McpSourceConfiguration,
+    McpToolCallFailed,
     McpToolCallResult,
     McpToolCatalog,
 )
 from ..capabilities.plugins.mcp import (
+    McpAnswerRefusedError,
     McpCapabilityHost,
     McpCredentialRejectedError,
     McpCredentialUnavailableError,
@@ -35,15 +36,20 @@ from ..capabilities.plugins.mcp import (
 )
 from ..http import shown_origin
 from ..http_pool import HttpTransportPool
-from ..logging import get_logger
+from ..logging import bound_log_ids, get_logger
 from ..model import RuntimeModel
 from .mcp import (
     MCP_ERROR_NAMES,
     MCP_HTTP,
+    McpClientSession,
+    answer_refusal,
     build_mcp_remote_tool_definition,
     build_mcp_tool_call_result,
-    mcp_streamable_http_options,
+    capped_mcp_stream_options,
     mcp_timeout,
+    record_answer_refused,
+    refusal_reason,
+    refused_call_message,
 )
 
 logger = get_logger(__name__)
@@ -111,17 +117,23 @@ class StreamableHttpMcpClient(McpHttpClient):
         self,
         request: McpHttpListToolsRequest,
     ) -> McpToolCatalog:
-        async with _open_mcp_session(
-            request.endpoint,
-            startup_timeout_seconds=request.startup_timeout_seconds,
-            read_timeout_seconds=request.startup_timeout_seconds,
-            http_transport_pool=self._http_transport_pool,
-        ) as (session, initialized):
-            result = await session.list_tools()
-            return McpToolCatalog(
-                tools=[build_mcp_remote_tool_definition(tool) for tool in result.tools],
-                instructions=initialized.instructions,
-            )
+        try:
+            async with _open_mcp_session(
+                request.endpoint,
+                startup_timeout_seconds=request.startup_timeout_seconds,
+                read_timeout_seconds=request.startup_timeout_seconds,
+                http_transport_pool=self._http_transport_pool,
+            ) as (session, initialized):
+                result = await session.list_tools()
+                return McpToolCatalog(
+                    tools=[build_mcp_remote_tool_definition(tool) for tool in result.tools],
+                    instructions=initialized.instructions,
+                )
+        except McpAnswerRefusedError as error:
+            # No tool ran: the catalog listing comes before any call. Its caller does not retry
+            # it, since the same answer comes again.
+            record_answer_refused(phase="listing", refusal=error.refusal)
+            raise
 
     async def call_tool(
         self,
@@ -156,9 +168,36 @@ class StreamableHttpMcpClient(McpHttpClient):
                         raise
                     raise rejected from error
                 return build_mcp_tool_call_result(CallToolResult.model_validate(result))
+        except McpAnswerRefusedError as error:
+            return _refused_answer_failure(error, request, step)
         except McpSourceUnavailableError as error:
             # `_open_mcp_session` raises every error of this client as `McpSourceUnavailableError`.
             raise _at_step(error, step) from error.__cause__
+
+
+def _refused_answer_failure(
+    error: McpAnswerRefusedError, request: McpHttpToolCallRequest, step: "_McpCallStep"
+) -> McpToolCallFailed:
+    """The tool result of a call whose answer, or an answer before it, the cap refused.
+
+    A result, not an error, so that no caller retries it, as an activity's retry policy would: a
+    call whose answer was refused may have run the tool, and an answer before it comes again as
+    it was.
+    """
+    calling = step == "tools/call"
+    record_answer_refused(phase="call" if calling else "listing", refusal=error.refusal)
+    logger.warning(
+        "mcp_tool_call_failed",
+        server=shown_origin(request.endpoint.url),
+        tool=request.tool_name,
+        step=step,
+        reason=f"answer_{error.refusal}",
+        # Its own text, which says why: none of it comes from the server.
+        error=str(error),
+    )
+    if calling:
+        return McpToolCallFailed(message=refused_call_message(error.refusal))
+    return McpToolCallFailed(message=f"{error}. {before_call_note(step, retry_cannot_help=True)}")
 
 
 @asynccontextmanager
@@ -168,7 +207,7 @@ async def _open_mcp_session(
     startup_timeout_seconds: float,
     read_timeout_seconds: float,
     http_transport_pool: HttpTransportPool | None = None,
-) -> AsyncIterator[tuple[ClientSession, InitializeResult]]:
+) -> AsyncIterator[tuple[McpClientSession, InitializeResult]]:
     client_kwargs: dict[str, Any] = {
         # HTTPX strips Authorization across origins but forwards every other header, so a
         # redirect would hand a header credential to whatever host the server names.
@@ -193,11 +232,9 @@ async def _open_mcp_session(
                 ) as http_client,
                 # MCP 1 also yields a session-id getter; MCP 2 yields the two streams only.
                 streamable_http_client(
-                    endpoint.url,
-                    http_client=http_client,
-                    **mcp_streamable_http_options(),
+                    endpoint.url, **capped_mcp_stream_options(http_client)
                 ) as streams,
-                ClientSession(
+                McpClientSession(
                     streams[0],
                     streams[1],
                     read_timeout_seconds=mcp_timeout(startup_timeout_seconds),
@@ -209,11 +246,9 @@ async def _open_mcp_session(
             async with (
                 MCP_HTTP.AsyncClient(**client_kwargs) as http_client,
                 streamable_http_client(
-                    endpoint.url,
-                    http_client=http_client,
-                    **mcp_streamable_http_options(),
+                    endpoint.url, **capped_mcp_stream_options(http_client)
                 ) as streams,
-                ClientSession(
+                McpClientSession(
                     streams[0],
                     streams[1],
                     read_timeout_seconds=mcp_timeout(startup_timeout_seconds),
@@ -333,6 +368,10 @@ def _tool_call_rejection(error: Exception) -> _ToolCallRejectedError | None:
     message = getattr(data, "message", None)
     if not isinstance(code, int) or not isinstance(message, str) or not message:
         return None
+    if answer_refusal(error) is not None:
+        # Not the server's rejection: `_request_error` reads MCP's error for an SSE answer the
+        # cap refused as it is.
+        return None
     return _ToolCallRejectedError(code, message)
 
 
@@ -393,15 +432,18 @@ class McpHttpCapabilityHost(McpCapabilityHost):
     ) -> McpToolCallResult:
         source = _require_http_source(request.source)
         try:
-            return await self._client.call_tool(
-                McpHttpToolCallRequest(
-                    endpoint=_endpoint(source),
-                    tool_name=request.remote_tool_name,
-                    arguments=dict(request.arguments),
-                    startup_timeout_seconds=source.startup_timeout_seconds,
-                    tool_timeout_seconds=source.tool_timeout_seconds,
+            # The client logs a call whose answer the cap refused, and returns it as a result:
+            # these ids tell apart two sources on one server there too.
+            with bound_log_ids(source_id=source.id, source_name=source.name):
+                return await self._client.call_tool(
+                    McpHttpToolCallRequest(
+                        endpoint=_endpoint(source),
+                        tool_name=request.remote_tool_name,
+                        arguments=dict(request.arguments),
+                        startup_timeout_seconds=source.startup_timeout_seconds,
+                        tool_timeout_seconds=source.tool_timeout_seconds,
+                    )
                 )
-            )
         except McpSourceUnavailableError as error:
             # The model reads the failure in its tool result; operators see it only here, such
             # as a server that starts refusing the listing before each call. A call the server
@@ -472,6 +514,13 @@ def _request_error(
     group: ExceptionGroup[Exception], *, sent_credentials: bool
 ) -> McpSourceUnavailableError:
     leaves = _leaf_errors(group)
+    for leaf in leaves:
+        refusal = answer_refusal(leaf)
+        if refusal is not None:
+            # The rest, such as the closed stream, follows from the answer the cap refused.
+            return McpAnswerRefusedError(
+                f"MCP request failed: {refusal_reason(refusal)}", refusal=refusal
+            )
     message = "MCP request failed: " + "; ".join(_describe_error(error) for error in leaves)
     if not any(_requires_oauth(error) for error in leaves):
         return _request_error_type(leaves)(message)

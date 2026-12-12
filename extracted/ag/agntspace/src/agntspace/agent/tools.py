@@ -2601,7 +2601,9 @@ TOOL_DEFINITIONS = [
             "transactions that appear to record the same purchase more than once, "
             "each with a verdict (confirmed_duplicate | likely_duplicate | "
             "needs_review | likely_legit) and the evidence behind it (receipt "
-            "numbers, line-item identity, date corroboration). NEVER estimate "
+            "numbers, what the receipt images show, when imported rows were "
+            "typed into their source, line-item identity, date "
+            "corroboration). NEVER estimate "
             "duplicate counts or over-counted amounts from memory or by eyeballing "
             "list_transactions — call this; it runs the same engine as the "
             "/finance/duplicates review page. Resolution is the OWNER'S act on "
@@ -16571,8 +16573,7 @@ class ToolExecutor:
         if self._finance_ledger is None:
             return self._finance_unavailable("ledger")
         from agntspace.finance.duplicate_audit import (
-            find_duplicate_groups,
-            load_verified_transactions,
+            run_duplicate_audit,
             unresolved_summary,
         )
 
@@ -16588,8 +16589,7 @@ class ToolExecutor:
                 cfg = block if isinstance(block, dict) else {}
             except Exception:
                 cfg = {}
-        txns = await load_verified_transactions(self._finance_ledger)
-        result = find_duplicate_groups(txns, cfg)
+        result = await run_duplicate_audit(self._finance_ledger, cfg)
         suppressions = await self._finance_ledger.list_duplicate_suppressions()
         suppressed_keys = {s["group_key"] for s in suppressions}
         verdict = str(inp.get("verdict") or "")
@@ -16626,6 +16626,11 @@ class ToolExecutor:
                     "txn_ids": [m.txn_id for m in g.members],
                     "suggested_keep": g.suggested_keep,
                     "suppressed": g.group_id in suppressed_keys,
+                    # Evidence behind the verdict: what the receipt images
+                    # show ("" = not compared yet) and, for imported rows,
+                    # when each row was typed into its source.
+                    "images": g.images,
+                    "entered_at": [m.entered_at for m in g.members if m.entered_at],
                 }
                 for g in sliced
             ],
@@ -18297,9 +18302,14 @@ class ToolExecutor:
         """The exact provider-neutral target catalogue used by every picker."""
         if self._app_state is None:
             return {"error": "Model catalogue is not available here (no app state)."}
+        from types import SimpleNamespace
+
         from agntspace.api.routes.llm_status import model_catalog_snapshot
 
-        snapshot = await model_catalog_snapshot(self._app_state)
+        # The snapshot takes the APP and reads ``app.state.<service>``; this
+        # executor holds ``app.state`` itself. Passing it straight through
+        # raised "'State' object has no attribute 'state'" on every real call.
+        snapshot = await model_catalog_snapshot(SimpleNamespace(state=self._app_state))
         targets = list(snapshot.get("targets") or [])
         if bool(inp.get("ready_only")):
             targets = [

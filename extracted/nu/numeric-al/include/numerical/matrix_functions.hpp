@@ -1774,6 +1774,58 @@ namespace numerical {
     return detail::complex_square_root(t, &z);
   }
 
+  namespace detail {
+
+    /*!
+     * \brief The real principal square root of the real square \p a (\ref sqrtm's), or none where a real eigenvalue is
+     *        below 0; then, with \p complex_root, its complex root written there (\ref complex_sqrtm's), each to the
+     *        bit, from the eigensystem or the Schur form computed once.
+     * \throws dimension_error   If \p a is not square.
+     * \throws non_finite_error  If an entry is infinite or NaN.
+     * \throws convergence_error If the Schur form's iterations did not converge.
+     */
+    [[nodiscard]] inline std::optional<matrix<double>> real_matrix_root(const matrix<double>&         a,
+                                                                        matrix<std::complex<double>>* complex_root)
+    {
+      if (a.rows() != a.cols()) {
+        throw dimension_error("sqrtm requires a square matrix");
+      }
+      require_finite(a, "sqrtm");
+      if (exactly_hermitian(a)) {
+        const auto [values, vectors] {hermitian_system(a)};
+        if (std::all_of(values.begin(), values.end(), [](double v) { return v >= 0.0; })) {
+          std::vector<double> roots(values.size());
+          for (std::size_t k {0}; k < roots.size(); ++k) {
+            roots[k] = std::sqrt(values[k]);
+          }
+          return spectral<double>(vectors, roots, true);
+        }
+        if (complex_root != nullptr) { // hermitian_root's
+          std::vector<std::complex<double>> roots(values.size());
+          for (std::size_t k {0}; k < roots.size(); ++k) {
+            roots[k] = complex_sqrt(std::complex<double> {values[k]});
+          }
+          *complex_root = spectral<std::complex<double>>(vectors, roots, false);
+        }
+        return std::nullopt;
+      }
+      if (upper_triangular(a)) {
+        std::optional<matrix<double>> root {real_square_root(a, nullptr)};
+        if (!root && complex_root != nullptr) {
+          *complex_root = complex_square_root(complex_schur_form(a, a).first, nullptr);
+        }
+        return root;
+      }
+      const schur_decomposition<double> s    {a};
+      std::optional<matrix<double>>     root {real_square_root(s.t(), &s.z())};
+      if (!root && complex_root != nullptr) {
+        const auto [t, z] {complex_schur_form(s.t(), s.z())};
+        *complex_root = complex_square_root(t, &z);
+      }
+      return root;
+    }
+  } // namespace detail
+
   /*!
    * \brief The real principal square root of a real square matrix, as `scipy.linalg.sqrtm` answers one: in real
    *        arithmetic on its real Schur form (Higham, 1987), a complex pair's block by its own real root.
@@ -1785,29 +1837,7 @@ namespace numerical {
    */
   [[nodiscard]] inline matrix<double> sqrtm(const matrix<double>& a)
   {
-    if (a.rows() != a.cols()) {
-      throw dimension_error("sqrtm requires a square matrix");
-    }
-    detail::require_finite(a, "sqrtm");
-    std::optional<matrix<double>> root;
-    if (detail::exactly_hermitian(a)) {
-      const auto [values, vectors] {detail::hermitian_system(a)};
-      if (!std::all_of(values.begin(), values.end(), [](double v) { return v >= 0.0; })) {
-        throw no_real_root_error("sqrtm: a real eigenvalue below 0, whose principal square root is complex");
-      }
-      std::vector<double> roots(values.size());
-      for (std::size_t k {0}; k < roots.size(); ++k) {
-        roots[k] = std::sqrt(values[k]);
-      }
-      return detail::spectral<double>(vectors, roots, true);
-    }
-    if (detail::upper_triangular(a)) {
-      root = detail::real_square_root(a, nullptr);
-    }
-    else {
-      const schur_decomposition<double> s {a};
-      root = detail::real_square_root(s.t(), &s.z());
-    }
+    std::optional<matrix<double>> root {detail::real_matrix_root(a, nullptr)};
     if (!root) {
       throw no_real_root_error("sqrtm: a real eigenvalue below 0, whose principal square root is complex");
     }
@@ -2343,9 +2373,12 @@ namespace numerical {
       return true;
     }
 
-    //! \brief The elements of one batch of \ref add_circle_terms's points (their `p × p` inverses, and as many of their
-    //!        shifted blocks): 2²⁰, 16 MiB each, and at least one point.
-    inline constexpr std::size_t funm_batch_elements {std::size_t {1} << 20};
+    //! \brief The points \ref add_circle_terms takes together down a column of their resolvents, their real and
+    //!        imaginary parts apart: each of `T`'s entries serves this many, in sixteen chains of multiply-adds on
+    //!        arm64 (eight held one chain each to half the units' rate). Half of \ref contour_points, so every call's
+    //!        points (every other point of a grid of `contour_points · 2ᵏ`) fill whole groups.
+    inline constexpr std::size_t circle_lanes {32};
+    static_assert((contour_points / 2) % circle_lanes == 0, "a circle's calls take whole groups of points");
 
     /*!
      * \brief Adds to \p sum, for the points `k = from, from + step, … < count` of the grid of \p count points on the
@@ -2366,43 +2399,69 @@ namespace numerical {
                                  buffer<double>&                     moduli)
     {
       using C = std::complex<double>;
-      // The points' inverses in batches on the threads (each point's own buffers), then their terms added in the
-      // points' order: the same bits on any number of threads. Only the upper triangle: an upper triangular matrix's
-      // inverse is upper triangular, and the sum's lower part stays the zero it starts as.
-      const std::size_t terms {((count - from) + step - 1) / step}; // from < count: a grid of 64 points or more
-      const std::size_t batch {std::clamp<std::size_t>(funm_batch_elements / std::max<std::size_t>(1, p * p), 1, std::max<std::size_t>(1, terms))};
-      buffer<C>         inverses(batch * p * p);
-      buffer<C>         shifted(batch * p * p);
-      for (std::size_t done {0}; done < terms; done += batch) {
-        const std::size_t now {std::min(batch, terms - done)};
-        parallel_for(now, p * p * p, [&](std::size_t b) {
-                       const std::size_t k {from + ((done + b) * step)};
-                       const C           point {centre + std::polar(radius, 2.0 * std::numbers::pi * static_cast<double>(k) / static_cast<double>(count))};
-                       C* const          a {shifted.data() + (b * p * p)};
-                       C* const          x {inverses.data() + (b * p * p)};
-                       std::fill(x, x + (p * p), C {});
-                       for (std::size_t i {0}; i < p; ++i) {
-                         for (std::size_t j {i}; j < p; ++j) {
-                           a[(i * p) + j] = (i == j ? point : C {}) - t(first + i, first + j);
-                         }
-                         x[(i * p) + i] = C {1.0};
-                       }
-                       solve_triangular_in_place(a, p, false, triangular_op::none, false, x, p);
-                     });
-        for (std::size_t b {0}; b < now; ++b) {
-          const std::size_t k      {from + ((done + b) * step)};
-          const C           point  {centre + std::polar(radius, 2.0 * std::numbers::pi * static_cast<double>(k) / static_cast<double>(count))};
-          const C           weight {*images++ * (point - centre)};
-          const C* const    x      {inverses.data() + (b * p * p)};
-          for (std::size_t i {0}; i < p; ++i) {
-            for (std::size_t j {i}; j < p; ++j) {
-              const C term {weight * x[(i * p) + j]};
-              sum[(i * p) + j]    += term;
-              moduli[(i * p) + j] += std::abs(term.real()) + std::abs(term.imag());
-            }
-          }
+      // Each column j of the inverses, upper triangular as T_b, by back substitution, the points circle_lanes at a
+      // time: X(j, j) = 1 / (z − T(j, j)), X(i, j) = Σ_{l = i+1…j} T(i, l) X(l, j) / (z − T(i, i)), the sum from l =
+      // i + 1 up. Each column on one thread, its terms added in the points' order: the same bits on any number of
+      // threads. The sum's lower part stays the zero it starts as.
+      constexpr std::size_t                lanes  {circle_lanes};
+      const std::size_t                    terms  {((count - from) + step - 1) / step}; // every other point of a grid of 64 · 2ᵏ
+      const std::size_t                    groups {terms / lanes};                      // whole: circle_lanes divides contour_points / 2
+      std::vector<C>                       weights(terms);
+      std::vector<complex_divisor<double>> divisors(terms * p);                         // (group, i, lane)
+      for (std::size_t q {0}; q < terms; ++q) {
+        const std::size_t k     {from + (q * step)};
+        const C           point {centre + std::polar(radius, 2.0 * std::numbers::pi * static_cast<double>(k) / static_cast<double>(count))};
+        weights[q] = images[q] * (point - centre);
+        for (std::size_t i {0}; i < p; ++i) {
+          divisors[((((q / lanes) * p) + i) * lanes) + (q % lanes)] = pivot_divisor(point - t(first + i, first + i));
         }
       }
+      // Each row i of T_b as two rows of real factors over X's column held as its parts' rows in turn (Re X(l, ·),
+      // Im X(l, ·)): Re −= Σ (−Re T(i, l)) Re X(l) + Im T(i, l) Im X(l), Im −= Σ (−Im T(i, l)) Re X(l) + (−Re T(i, l))
+      // Im X(l), by subtract_products (fused where the decompositions' row updates are).
+      buffer<double> real_factors(2 * p * p);
+      buffer<double> imaginary_factors(2 * p * p);
+      for (std::size_t i {0}; i < p; ++i) {
+        for (std::size_t l {0}; l < p; ++l) {
+          const C entry {t(first + i, first + l)};
+          real_factors[(2 * ((i * p) + l))]          = -entry.real();
+          real_factors[(2 * ((i * p) + l)) + 1]      = entry.imag();
+          imaginary_factors[(2 * ((i * p) + l))]     = -entry.imag();
+          imaginary_factors[(2 * ((i * p) + l)) + 1] = -entry.real();
+        }
+      }
+      parallel_for(p, std::max<std::size_t>(1, (p * p * terms * 2) / 3), [&](std::size_t q) {
+                     const std::size_t j {p - 1 - q}; // the longest columns first
+                     buffer<double>    column(2 * (j + 1) * lanes);
+                     for (std::size_t g {0}; g < groups; ++g) {
+                       const complex_divisor<double>* const divisor {divisors.data() + (g * p * lanes)};
+                       for (std::size_t i {j + 1}; i-- > 0;) {
+                         std::array<double, lanes> re {};
+                         std::array<double, lanes> im {};
+                         if (i == j) {
+                           re.fill(1.0);
+                         }
+                         else {
+                           const std::size_t from_l {(2 * ((i * p) + i + 1))};
+                           const std::size_t rows   {2 * (j - i)};
+                           subtract_products(re.data(), real_factors.data() + from_l, column.data() + (2 * (i + 1) * lanes), lanes, rows, lanes);
+                           subtract_products(im.data(), imaginary_factors.data() + from_l, column.data() + (2 * (i + 1) * lanes), lanes, rows, lanes);
+                         }
+                         for (std::size_t k {0}; k < lanes; ++k) {
+                           const C x {over_pivot(C {re[k], im[k]}, divisor[(i * lanes) + k])};
+                           column[(2 * i * lanes) + k]         = x.real();
+                           column[(((2 * i) + 1) * lanes) + k] = x.imag();
+                         }
+                       }
+                       for (std::size_t i {0}; i <= j; ++i) {
+                         for (std::size_t k {0}; k < lanes; ++k) {
+                           const C term {weights[(g * lanes) + k] * C {column[(2 * i * lanes) + k], column[(((2 * i) + 1) * lanes) + k]}};
+                           sum[(i * p) + j]    += term;
+                           moduli[(i * p) + j] += std::abs(term.real()) + std::abs(term.imag());
+                         }
+                       }
+                     }
+                   });
     }
 
     //! \brief The points `k = from, from + step, … < count` of the grid of \p count points on the circle (\p centre,

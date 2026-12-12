@@ -560,6 +560,25 @@ class AnswerRequest(BaseModel):
     answer: str
 
 
+class EntryAt(BaseModel):
+    """An entry of a chat's record: its run's id and its place in that run's
+    entries (``Segment.entries``). It never names another entry: runs are
+    only appended, and a rewind cuts a run's tail. ``openChat(id, { entry })``
+    on the page takes one."""
+
+    run: str
+    index: int
+
+
+class MessageAt(BaseModel):
+    """The entries of its run a message is made of, ``first`` to ``last``
+    inclusive (an answer holds its reasoning, text and calls)."""
+
+    run: str
+    first: int
+    last: int
+
+
 class ToolImageOut(BaseModel):
     """Stub for one image carried by a tool result.
 
@@ -579,6 +598,9 @@ class MessageOut(BaseModel):
     # A user message's stable id (see api/serialization.py user_turn_refs);
     # None until its run has finished.
     ref: str | None = None
+    # The entries it is made of, so an EntryAt finds its message; None until
+    # its run has finished, and on a compaction card.
+    at: MessageAt | None = None
     # Who produced a user message (InputEntry.origin): "subagent" for a
     # task's report, say. None when its record names none.
     origin: str | None = None
@@ -762,6 +784,8 @@ class ChatSessionInfo(BaseModel):
     # A search result only: set when what was said in the chat matched, not
     # its title — a piece of that text around the match.
     snippet: str | None = None
+    # With a snippet: the entry it is in, where opening the chat lands.
+    entry: EntryAt | None = None
 
 
 class WaitsOn(BaseModel):
@@ -769,6 +793,10 @@ class WaitsOn(BaseModel):
 
     kind: Literal["approval", "question", "call"]
     id: str
+    # The call's tool and its arguments (JSON text; null when too long, as in
+    # ApprovalOut): what a page says the run waits on, without the chat.
+    name: str
+    arguments: str | None = None
 
 
 class StepInfo(BaseModel):
@@ -829,6 +857,8 @@ class RunRecordInfo(BaseModel):
     history — the durable "did that run succeed?" that outlives the process."""
 
     run_id: str
+    # None for a schedule's fire that started no run, and for a run whose
+    # chat was deleted: that record keeps its usage, times and model only.
     session_id: str | None = None
     agent: str | None = None
     # What started the run: "user" | "schedule:<id>".
@@ -839,8 +869,13 @@ class RunRecordInfo(BaseModel):
     error: RunErrorOut | None = None
     started_at: float
     finished_at: float | None = None
-    # Token spend, when known: {input_tokens, output_tokens, total_tokens}.
+    # Token spend, when known — the ``sse.usage_dict`` shape: input_tokens,
+    # output_tokens, cache_read_tokens, cache_write_tokens, total_tokens and,
+    # when known, last_input_tokens and context_window.
     usage: dict[str, int] | None = None
+    # The name of the model the run's latest leg ran on (``AgentInfo.model``'s
+    # value); None when it can't be named, and for a run from before.
+    model: str | None = None
 
 
 class ScheduleSpec(BaseModel):

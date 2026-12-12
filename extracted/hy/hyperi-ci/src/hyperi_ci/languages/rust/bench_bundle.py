@@ -16,17 +16,22 @@ gungraun-runner each lockfile resolves, the fixtures, a manifest and MD5SUMS.
 Where the two lockfiles resolve different gungraun versions, the older side
 builds with a bench-only overlay that moves only the gungraun crates to the
 newer version. ``--build-floor`` builds the BEFORE revision twice more, in two
-other paths, so ``--reuse`` can measure what a rebuild alone moves.
+other paths, so ``--reuse`` can measure what a rebuild alone moves. ``--recheck``
+builds both revisions once more, in turn in one fresh path, for a row whose
+delta is near its build floor.
 """
 
 import hashlib
 import json
 import os
+import re
 import shutil
 import tarfile
 import tomllib
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -43,14 +48,26 @@ from hyperi_ci.languages.rust.bench_config import (
 SIDES = ("before", "after")
 # Rebuilds of the BEFORE revision in other paths, for the build floor.
 FLOOR_SIDES = ("floor-2", "floor-3")
+# Both revisions rebuilt in one fresh path, to settle a delta near the build floor.
+RECHECK_SIDES = ("recheck-before", "recheck-after")
 SRC_DIR = ".bench-src"
 # The overlay moves the crates whose names start with this, and nothing else.
 GUNGRAUN_FAMILY = "gungraun"
-OVERLAY_LOCK = "Cargo.overlay.lock"
+LOCK = "Cargo.lock"
+# The committed or generated lockfile before the overlay, kept for audit.
+ORIGINAL_LOCK = "Cargo.original.lock"
 MANIFEST = "manifest.json"
 SUMS = "MD5SUMS"
 # The committed baseline, one row an arm a revision (bench standard section 7).
 BASELINE_TSV = "docs/performance.tsv"
+# The harness whose `proof` bench reads the instruction counter's floor.
+HARNESS = "grippo-bench-harness"
+PROOF = "proof"
+# A package's version in `cargo tree` output, the mark on a repeated subtree,
+# and a path or git source, which differs between checkouts of one commit.
+_VERSION = re.compile(r" v\d+\.\d+\.\d+\S*")
+_REPEAT_MARK = re.compile(r" \(\*\)$")
+_SOURCE = re.compile(r" \([^()]*[/\\][^()]*\)")
 
 
 class BundleError(RuntimeError):
@@ -62,10 +79,12 @@ class Side:
     """One revision of the comparison.
 
     Attributes:
-        name: ``before``, ``after`` or a floor rebuild.
+        name: ``before``, ``after``, a floor rebuild or a recheck rebuild.
         rev: The git revision.
         src_dir: Where the revision is extracted and built, under the repo.
         overlay_to: The gungraun version the overlay moves this side to.
+        generated_lock: The lockfile generated for a revision that commits
+            none, empty when it commits one or isn't a cargo tree.
 
     """
 
@@ -73,6 +92,7 @@ class Side:
     rev: str
     src_dir: str = SRC_DIR
     overlay_to: str = ""
+    generated_lock: str = ""
 
 
 def lock_packages(text: str) -> set[tuple[str, str, str]]:
@@ -165,11 +185,40 @@ def apply_overlay(tree: Path, version: str) -> str:
     return overlaid
 
 
-def _committed_lock(repo: Path, rev: str) -> str:
+def _committed(repo: Path, rev: str, name: str) -> str | None:
     shown = run_cmd(
-        ["git", "show", f"{rev}:Cargo.lock"], check=False, capture=True, cwd=repo
+        ["git", "show", f"{rev}:{name}"], check=False, capture=True, cwd=repo
     )
-    return (shown.stdout or "") if shown.returncode == 0 else ""
+    return (shown.stdout or "") if shown.returncode == 0 else None
+
+
+def generate_lock(repo: Path, rev: str) -> str:
+    """Return the lockfile cargo generates for ``rev``, empty when it commits one.
+
+    A revision with no Cargo.toml at its root isn't a cargo tree and gets none.
+
+    Raises:
+        BundleError: Cargo can't generate one.
+
+    """
+    if _committed(repo, rev, LOCK) is not None:
+        return ""
+    if _committed(repo, rev, "Cargo.toml") is None:
+        return ""
+    tree = repo / f"{SRC_DIR}-lock"
+    try:
+        extract(repo, rev, tree)
+        result = run_cmd(
+            ["cargo", "generate-lockfile"], check=False, capture=True, cwd=tree
+        )
+        if result.returncode != 0:
+            raise BundleError(
+                f"{rev} commits no {LOCK} and cargo can't generate one\n"
+                f"{(result.stderr or '')[-1000:]}"
+            )
+        return (tree / LOCK).read_text(encoding="utf-8")
+    finally:
+        shutil.rmtree(tree, ignore_errors=True)
 
 
 def extract(repo: Path, rev: str, dest: Path) -> str:
@@ -202,6 +251,8 @@ def extract(repo: Path, rev: str, dest: Path) -> str:
         raise BundleError(f"git archive {rev} failed")
     shutil.rmtree(dest, ignore_errors=True)
     dest.mkdir(parents=True)
+    # The "data" filter refuses absolute paths, ".." and links out.
+    # nosemgrep: trailofbits.python.tarfile-extractall-traversal.tarfile-extractall-traversal
     with tarfile.open(tar_path) as tar:
         tar.extractall(dest, filter="data")
     tar_path.unlink()
@@ -267,6 +318,52 @@ def build_gungraun(tree: Path, source: Source, profile: str, dest: Path) -> None
     shutil.copy2(_executable(result.stdout or "", source.target), dest / source.name)
 
 
+def harness_version(lock_text: str) -> str:
+    """Return the grippo-bench-harness version a Cargo.lock resolves, empty when none.
+
+    Raises:
+        BundleError: The lockfile resolves more than one.
+
+    """
+    versions = {v for name, v, _ in lock_packages(lock_text) if name == HARNESS}
+    if len(versions) > 1:
+        raise BundleError(
+            f"the lockfile resolves several {HARNESS}: {sorted(versions)}"
+        )
+    return versions.pop() if versions else ""
+
+
+def build_proof(tree: Path, profile: str, dest: Path) -> tuple[str, str]:
+    """Build the harness's ``proof`` bench into ``dest/proof`` if the lockfile has it.
+
+    The proof gets its own runner when the side built none for its sources. A
+    failed proof never fails the bundle.
+
+    Returns:
+        The harness version, empty when the tree isn't on the harness, and why
+        the proof didn't build, empty when it did.
+
+    """
+    lock = tree / LOCK
+    if not lock.is_file():
+        return "", ""
+    version = ""
+    try:
+        version = harness_version(lock.read_text(encoding="utf-8"))
+        if not version:
+            return "", ""
+        proof = Source(kind="gungraun", name=PROOF, package=HARNESS, target=PROOF)
+        build_gungraun(tree, proof, profile, dest / PROOF)
+        if not (
+            dest / "runner" / gungraun.RUNNER
+        ).is_file() and gungraun.install_runner(tree, copy_to=dest / PROOF):
+            raise BundleError(f"no gungraun-runner for {HARNESS}'s proof bench")
+    except (BundleError, OSError) as exc:
+        shutil.rmtree(dest / PROOF, ignore_errors=True)
+        return version or HARNESS, f"the proof didn't build: {exc}"
+    return version, ""
+
+
 def build_command(tree: Path, source: Source, dest: Path) -> None:
     """Run a command source's build with BENCH_OUT pointing at ``dest``."""
     dest.mkdir(parents=True, exist_ok=True)
@@ -315,23 +412,51 @@ def check_sums(directory: Path) -> list[str]:
     return bad
 
 
+def missing_lock(directory: Path) -> bool:
+    """Say whether a side built from a cargo tree lacks its effective lockfile."""
+    manifest = json.loads((directory / MANIFEST).read_text(encoding="utf-8"))
+    cargo = manifest.get("lockfile") or manifest.get("feature_digests")
+    return bool(cargo) and not (directory / LOCK).is_file()
+
+
 def _provenance(tree: Path, profile: str) -> dict[str, str]:
     rustc = run_cmd(["rustc", "-vV"], check=False, capture=True, cwd=tree)
+    lock = tree / LOCK
     return {
         "rustc": (rustc.stdout or "").strip(),
         "rustflags": os.environ.get("RUSTFLAGS", ""),
         "profile": profile,
+        "cargo_lock": hashlib.sha256(lock.read_bytes()).hexdigest()
+        if lock.is_file()
+        else "",
     }
 
 
+def feature_set_digest(tree_text: str) -> str:
+    """Return a sha256 of each package name's resolved features, versions left out.
+
+    ``tree_text`` is ``cargo tree -e features --prefix none`` output, so a
+    version-only ``cargo update`` doesn't move the digest, and neither does
+    a path or git source.
+    """
+    entries = {
+        _SOURCE.sub("", _VERSION.sub("", _REPEAT_MARK.sub("", line))).strip()
+        for line in tree_text.splitlines()
+    }
+    entries.discard("")
+    return hashlib.sha256("\n".join(sorted(entries)).encode()).hexdigest()
+
+
 def _feature_digest(tree: Path, source: Source) -> str:
-    """Return a sha256 of the source's resolved feature graph, empty if cargo can't."""
+    """Return the source's feature set digest, empty if cargo can't resolve it."""
     graph = run_cmd(
         [
             "cargo",
             "tree",
             "-e",
             "features",
+            "--prefix",
+            "none",
             "-p",
             source.package,
             *_features(source),
@@ -343,7 +468,74 @@ def _feature_digest(tree: Path, source: Source) -> str:
     )
     if graph.returncode != 0:
         return ""
-    return hashlib.sha256((graph.stdout or "").encode()).hexdigest()
+    return feature_set_digest(graph.stdout or "")
+
+
+def selection_dir(
+    packages: Sequence[Mapping[str, Any]], root: Path, source: Source
+) -> Path | None:
+    """Return the path, relative to ``root``, holding a source's bench target.
+
+    A member crate's whole directory. For a package at the root it is the
+    target alone, ``benches/<target>`` or its single file, because the root
+    package's other bench targets share ``benches``. None when cargo's metadata
+    lists no such target inside ``root``.
+    """
+    for package in packages:
+        if package["name"] != source.package:
+            continue
+        crate = Path(package["manifest_path"]).parent.resolve()
+        for target in package["targets"]:
+            if target["name"] != source.target or "bench" not in target["kind"]:
+                continue
+            src = Path(target["src_path"])
+            where = crate if crate != root else src
+            if where == src and src.name == "main.rs":
+                where = src.parent
+            try:
+                return where.resolve().relative_to(root)
+            except ValueError:
+                return None
+    return None
+
+
+def selection_trees(
+    repo: Path, commit: str, tree: Path, sources: Sequence[Source]
+) -> dict[str, str | None]:
+    """Return each source's git tree id of its bench target's directory.
+
+    The reader compares the two sides' ids to tell whether the code that selects
+    the fixture records changed. A command source, or one cargo or git can't
+    resolve, gets None.
+    """
+    trees: dict[str, str | None] = {s.name: None for s in sources}
+    if not any(s.kind == "gungraun" for s in sources):
+        return trees
+    metadata = run_cmd(
+        ["cargo", "metadata", "--no-deps", "--format-version", "1"],
+        check=False,
+        capture=True,
+        cwd=tree,
+    )
+    if metadata.returncode != 0:
+        return trees
+    packages = json.loads(metadata.stdout)["packages"]
+    for source in sources:
+        if source.kind != "gungraun":
+            continue
+        where = selection_dir(packages, tree.resolve(), source)
+        if where is None:
+            continue
+        path = "" if where == Path() else where.as_posix()
+        tree_id = run_cmd(
+            ["git", "rev-parse", "--verify", f"{commit}:{path}"],
+            check=False,
+            capture=True,
+            cwd=repo,
+        )
+        if tree_id.returncode == 0:
+            trees[source.name] = tree_id.stdout.strip()
+    return trees
 
 
 def build_side(repo: Path, side: Side, out: Path) -> None:
@@ -354,19 +546,26 @@ def build_side(repo: Path, side: Side, out: Path) -> None:
     dest = out / side.name
     shutil.rmtree(dest, ignore_errors=True)
     dest.mkdir(parents=True)
-    for saved in ("Cargo.lock", ".hyperi-ci.yaml", BASELINE_TSV):
+    for saved in (".hyperi-ci.yaml", BASELINE_TSV):
         if (tree / saved).is_file():
             (dest / saved).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(tree / saved, dest / saved)
-    lock = tree / "Cargo.lock"
+    lock = tree / LOCK
+    if side.generated_lock:
+        lock.write_text(side.generated_lock, encoding="utf-8", newline="\n")
+    origin = "generated" if side.generated_lock else "committed"
     overlay = ""
-    if side.overlay_to:
-        old = gungraun_version(lock.read_text(encoding="utf-8"))
-        (dest / OVERLAY_LOCK).write_text(
-            apply_overlay(tree, side.overlay_to), encoding="utf-8", newline="\n"
-        )
-        overlay = f"gungraun {old} -> {side.overlay_to}"
-        info(f"  bench table: {side.name} builds with the overlay {overlay}")
+    if lock.is_file():
+        shutil.copy2(lock, dest / ORIGINAL_LOCK)
+        if side.overlay_to:
+            old = gungraun_version(lock.read_text(encoding="utf-8"))
+            apply_overlay(tree, side.overlay_to)
+            overlay = f"gungraun {old} -> {side.overlay_to}"
+            info(f"  bench table: {side.name} builds with the overlay {overlay}")
+        # Written after generation and the overlay: what every build below locks to.
+        shutil.copy2(lock, dest / LOCK)
+    else:
+        origin = ""
     resolved = (
         gungraun_version(lock.read_text(encoding="utf-8")) if lock.is_file() else ""
     )
@@ -389,19 +588,27 @@ def build_side(repo: Path, side: Side, out: Path) -> None:
                 )
         else:
             build_command(tree, source, dest / "cmd" / source.name)
+    proof, proof_error = (
+        build_proof(tree, block.profile, dest) if side.name == "after" else ("", "")
+    )
     fixtures = ""
     if block.fixtures and (tree / block.fixtures).is_dir():
         shutil.copytree(tree / block.fixtures, dest / "fixtures")
         fixtures = fingerprint(dest / "fixtures")
     manifest = {
         "side": side.name,
+        "repo": repo.name,
+        "proof": proof,
+        "proof_error": proof_error,
         "rev": side.rev,
         "commit": commit,
         "runner": runner,
         "gungraun": resolved,
+        "lockfile": origin,
         "overlay": overlay,
         "feature_digests": feature_digests,
         "fixtures": fixtures,
+        "selection_trees": selection_trees(repo, commit, tree, block.sources),
         "sources": [s.name for s in block.sources],
         "provenance": _provenance(tree, block.profile),
     }
@@ -412,50 +619,99 @@ def build_side(repo: Path, side: Side, out: Path) -> None:
 
 
 def plan_sides(
-    repo: Path, before: str, after: str, *, build_floor: bool = False
+    repo: Path,
+    before: str,
+    after: str,
+    *,
+    build_floor: bool = False,
+    recheck: bool = False,
 ) -> list[Side]:
     """Return the sides to build, with the overlay on the older gungraun side.
 
+    A revision that commits no lockfile gets one generated here, so every side
+    built from it resolves the same versions. Each recheck side builds like the
+    side it rechecks, in one path the others don't use.
+
     Raises:
-        BundleError: A committed lockfile doesn't parse or is ambiguous.
+        BundleError: A lockfile doesn't parse, is ambiguous, or can't be generated.
 
     """
+    generated = {rev: generate_lock(repo, rev) for rev in {before, after}}
+    locks = [
+        generated[rev] or _committed(repo, rev, LOCK) or "" for rev in (before, after)
+    ]
     try:
-        needs, version = overlay_target(
-            gungraun_version(_committed_lock(repo, before)),
-            gungraun_version(_committed_lock(repo, after)),
-        )
+        needs, version = overlay_target(*(gungraun_version(lock) for lock in locks))
     except tomllib.TOMLDecodeError as exc:
-        raise BundleError(f"a committed Cargo.lock doesn't parse: {exc}") from exc
+        raise BundleError(f"a Cargo.lock doesn't parse: {exc}") from exc
     sides = [
-        Side("before", before, overlay_to=version if needs == "before" else ""),
-        Side("after", after, overlay_to=version if needs == "after" else ""),
+        Side(
+            name,
+            rev,
+            overlay_to=version if needs == name else "",
+            generated_lock=generated[rev],
+        )
+        for name, rev in zip(SIDES, (before, after), strict=True)
     ]
     if build_floor:
         sides += [
-            Side(name, before, f"{SRC_DIR}-{name}", sides[0].overlay_to)
+            Side(
+                name,
+                before,
+                f"{SRC_DIR}-{name}",
+                sides[0].overlay_to,
+                sides[0].generated_lock,
+            )
             for name in FLOOR_SIDES
+        ]
+    if recheck:
+        sides += [
+            Side(
+                name,
+                side.rev,
+                f"{SRC_DIR}-recheck",
+                side.overlay_to,
+                side.generated_lock,
+            )
+            for name, side in zip(RECHECK_SIDES, sides[:2], strict=True)
         ]
     return sides
 
 
 def build_only(
-    repo: Path, before: str, after: str, out: Path, *, build_floor: bool = False
+    repo: Path,
+    before: str,
+    after: str,
+    out: Path,
+    *,
+    build_floor: bool = False,
+    recheck: bool = False,
 ) -> int:
-    """Build both revisions, and the floor rebuilds when asked, into ``out``."""
+    """Build both revisions, and the floor and recheck rebuilds asked for, into ``out``.
+
+    A recheck reads the build floor, so it needs the floor rebuilds.
+    """
+    if recheck and not build_floor:
+        error(
+            "  bench table: --recheck needs --build-floor, its label reads that floor"
+        )
+        return 1
     sides: list[Side] = []
     try:
-        sides = plan_sides(repo, before, after, build_floor=build_floor)
+        sides = plan_sides(
+            repo, before, after, build_floor=build_floor, recheck=recheck
+        )
         for side in sides:
             build_side(repo, side, out)
     except BundleError as exc:
         error(f"  bench table: {exc}")
         return 1
     finally:
-        for src_dir in {SRC_DIR, *(side.src_dir for side in sides)}:
+        for src_dir in {SRC_DIR, f"{SRC_DIR}-lock", *(side.src_dir for side in sides)}:
             shutil.rmtree(repo / src_dir, ignore_errors=True)
-    # A floor left by an earlier --build-floor run would be read as this one's.
-    for name in () if build_floor else FLOOR_SIDES:
+    # Rebuilds left by an earlier run would be read as this one's.
+    stale = (() if build_floor else FLOOR_SIDES) + (() if recheck else RECHECK_SIDES)
+    for name in stale:
         shutil.rmtree(out / name, ignore_errors=True)
     success(f"  bench table: {len(sides)} side(s) built into {out}")
     return 0

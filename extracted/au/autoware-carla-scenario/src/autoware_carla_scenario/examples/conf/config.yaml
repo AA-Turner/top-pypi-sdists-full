@@ -84,6 +84,9 @@ t4:
   # Threads writing the files (and encoding the frames of the recorder's own
   # cameras) while the run goes on.
   workers: 4
+  # Also write the key frames as a ROS 2 bag in MCAP, in the dataset's
+  # input_bag/ (docs/t4_dataset.md, "MCAP").
+  mcap: false
 
 # The heavy CommonRoad metrics (CriMe's TTR, seconds a frame): off, a metric
 # condition on one is not judged (docs/metrics.md, "CommonRoad metrics").
@@ -240,6 +243,10 @@ autoware:
     gpus: all
     user: null
     docker_args: []
+    # The Docker CLI (podman, say), and what the stack's container names
+    # start with.
+    docker: docker
+    container_prefix: acs-autoware
     # command: the command line, with {bridge_address}, {index}, {name} and
     # {scenario_bridge} (a shell command running the bridge node; run it beside
     # the launch: "source ... && ({scenario_bridge} &) && exec ros2 launch ...").

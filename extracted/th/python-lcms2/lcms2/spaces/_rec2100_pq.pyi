@@ -8,5 +8,9 @@ def pq_encode(y: np.ndarray) -> np.ndarray: ...
 
 class Rec2100PQSpace(RGBSpace):
     name: str
+    @staticmethod
+    def decode(e: np.ndarray) -> np.ndarray: ...
+    @staticmethod
+    def encode(y: np.ndarray) -> np.ndarray: ...
 
 rec2100_pq: Rec2100PQSpace

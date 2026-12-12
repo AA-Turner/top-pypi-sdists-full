@@ -58,7 +58,7 @@ def list_interpreters(
     users: Final[dict[str, list[PipxMetadata]]] = _standalone_interpreter_users(venv_container)
     output: Final[list[str]] = [f"Standalone interpreters are in {CTX.standalone_python_cachedir}"]
     listed: Final[list[_Interpreter]] = []
-    for interpreter in _installed_standalone_interpreters():
+    for interpreter in sorted(_installed_standalone_interpreters(), key=lambda path: path.name):
         output.append(f"Python {interpreter.name}")
         if used_in := users.get(interpreter.name, []):
             output.append("    Used in:")
@@ -135,22 +135,40 @@ def prune_interpreters(
     """Remove the standalone Python interpreters that no environment uses.
 
     :param venv_container: the container of the environments, to find which interpreters are in use.
-    :returns: the result listing the removed interpreters.
+    :returns: the result listing the removed interpreters and any failures.
     """
     users: Final[dict[str, list[PipxMetadata]]] = _standalone_interpreter_users(venv_container)
     removed: Final[list[str]] = []
+    errors: Final[list[OperationError]] = []
     for interpreter in _installed_standalone_interpreters():
         if interpreter.name in users:
             continue
-        rmdir(interpreter, safe_rm=True)
-        removed.append(interpreter.name)
-    report: Final[str] = (
-        "\n".join(["Removed:", *(f" - Python {name}" for name in removed)]) if removed else "Nothing to remove"
+        rmdir(interpreter)
+        if interpreter.is_dir():
+            errors.append(
+                OperationError(
+                    code="interpreter_prune_failed",
+                    message=f"Failed to remove standalone interpreter {interpreter}.",
+                ),
+            )
+        else:
+            removed.append(interpreter.name)
+
+    messages: Final[list[OutputMessage]] = []
+    if removed:
+        messages.append(OutputMessage(text="\n".join(["Removed:", *(f" - Python {name}" for name in removed)])))
+    elif not errors:
+        messages.append(OutputMessage(text="Nothing to remove"))
+    messages.extend(
+        OutputMessage(text=error.message, stream=OutputStream.STDERR, level=OutputLevel.ERROR) for error in errors
     )
     return OperationResult(
         command=("interpreter", "prune"),
         data=InterpreterData(interpreters=(), removed=tuple(removed), upgraded=()),
-        messages=(OutputMessage(text=report),),
+        messages=tuple(messages),
+        exit_code=ExitCode(1 if errors else 0),
+        errors=tuple(errors),
+        succeeded=bool(removed),
     )
 
 

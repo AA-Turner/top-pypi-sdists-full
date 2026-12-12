@@ -158,6 +158,20 @@ def image_source_uri(block: core_protocol.ImageContentBlock) -> str | None:
     return uri if isinstance(uri, str) and uri.strip() else None
 
 
+def image_reference(
+    uri: str, media_type: str, *, alt_text: str | None = None
+) -> session_content.ImageContentBlock:
+    """The Session image that shows the model the image the reference ``uri`` names.
+
+    Raises ``ValueError`` when ``uri`` is not a well-formed image reference or ``media_type`` is
+    not an image type every model reads. A Turn reads it only from a trusted caller that passes its
+    scheme, such as the Agents SDK's own resource tools.
+    """
+
+    resolved = check_image_reference(uri, media_type)
+    return session_content.ImageContentBlock(uri=uri, media_type=resolved, alt_text=alt_text)
+
+
 def core_source_image(
     uri: str, mime_type: str, *, meta: Mapping[str, JsonValue] | None = None
 ) -> core_protocol.ImageContentBlock:
@@ -211,6 +225,7 @@ __all__ = [
     "MODEL_IMAGE_MEDIA_TYPES",
     "check_image_reference",
     "core_source_image",
+    "image_reference",
     "image_reference_scheme",
     "image_source_uri",
     "is_image_reference_uri",

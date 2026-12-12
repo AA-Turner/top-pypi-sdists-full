@@ -246,7 +246,9 @@ _HAVE_FIELD_GALERKIN_ACCEL = (
 )
 # crossing_cheb's crossing serves, by what took them: "table" (the C++ table
 # route), else why it did not (`_crossing_cheb_serve`): "small" for one under
-# the size scope (`ni_eval::crossing_cheb_in_scope`).
+# the size scope (`ni_eval::crossing_cheb_in_scope`). A restricted fill's
+# serve (the sector routes' `rows=`, momwire#2320) is counted apart, its key
+# suffixed "_rows": "table_rows", "small_rows", ...
 _CROSSING_CHEB_ROUTE = {}
 # The BLAS the C++ serve calls where numpy does (the self completions'
 # matmuls, the far blocks' ACA), as `bspline_crossing_cheb` takes them: numpy's
@@ -1233,6 +1235,14 @@ def _pair_extents_below(x, y, d_b, rows=256, *, r1_cap=None, floor=None):
     return r1_max, _pair_extents_below_numpy(x, y, d_b, rows, r1_cap)[1]
 
 
+def _plan_pair_extents(x, y, d_b, **kw):
+    """`_pair_extents_below` looked up at call time, so a test that
+    monkeypatches it here reaches the buried plan's grazing probe too
+    (`_below_interface.grazing_certain`, momwire#2318) as it reaches the
+    serve plan."""
+    return _pair_extents_below(x, y, d_b, **kw)
+
+
 # The AVX2 lanes of the accelerated walk (perf item 9): bit-identical to its
 # scalar loop, which `False` selects (tests/test_pair_extents_lanes_1290.py).
 _PAIR_EXTENTS_LANES = True
@@ -1407,6 +1417,20 @@ def _offset_reuse_fill(method):
             return method(self, *args, **kwargs)
 
     return wrapper
+
+
+def _crossing_cheb_unready(port_ends):
+    """Why bs2's crossing serve cannot take the table route whatever the
+    deck's size (`_crossing_cheb_serve`'s first three answers), or "" when
+    it can: a junction port's member ends, an accelerator without the bs2
+    table, or a numpy without the BLAS the C++ serve replays."""
+    if port_ends:
+        return "port-ends"
+    if not hasattr(_acc, "crossing_cheb_bs2"):
+        return "no-kernel"
+    if _aca.numpy_cblas(_CROSSING_CHEB_BLAS) is None:
+        return "no-blas"
+    return ""
 
 
 class BSplineSolver(
@@ -3314,7 +3338,7 @@ class BSplineSolver(
             self._stand_off_floor,
         )
 
-    def _crossing_cheb_serve(self, ctx, a_idx, b_idx, Z):
+    def _crossing_cheb_serve(self, ctx, a_idx, b_idx, Z, z_rows=None):
         """`BuriedFills.crossing_cheb` (`crossing_cheb`, on by default): the whole
         crossing serve -- cross blocks and self completions -- by the C++
         serve's table route (`bspline_crossing_cheb`), folded into Z in place,
@@ -3328,14 +3352,17 @@ class BSplineSolver(
         which. What the C++ serve counted of `_crossing_fill._ROUTES` /
         `_TRIPLE_KEY_STATS` (the keyed cross family, the two-radius share,
         the far blocks) is added there, as the Python serve would have
-        counted it."""
-        if ctx.port_ends:
-            why = "port-ends"
-        elif not hasattr(_acc, "crossing_cheb_bs2"):
-            why = "no-kernel"
-        elif _aca.numpy_cblas(_CROSSING_CHEB_BLAS) is None:
-            why = "no-blas"
-        else:
+        counted it.
+
+        `z_rows` (momwire#2320): a restricted fill's row map, per basis row
+        its row of Z or -1 off the kept rows. The kept rows are the UNKEYED
+        square serve's bit for bit, and the serve contracts only the kernel
+        pairs they read. A restricted fill takes the unkeyed table under
+        `pair_reuse` too (momwire#2322): a keyed class map's representatives
+        depend on the rows asked, so the binding refuses one ("keyed").
+        Counted under the reason suffixed "_rows"."""
+        why = _crossing_cheb_unready(bool(ctx.port_ends))
+        if not why:
             blas = _aca.numpy_cblas(_CROSSING_CHEB_BLAS)
             tri = _acc.bspline_cross_triple_routes()
             two = _acc.bspline_two_radius_routes()
@@ -3362,9 +3389,13 @@ class BSplineSolver(
                 0.0 if ctx.a_below is None else float(ctx.a_below),
                 [] if ctx.wire_radius is None else [float(r) for r in ctx.wire_radius],
                 list(blas),
-                bool(ctx.cross_keyed),
+                # a restricted fill reads no class map (momwire#2322)
+                bool(ctx.cross_keyed) and z_rows is None,
                 bool(_near_interface._FACTORED_COLUMNS.get()),
                 int(self._cancel_flag),
+                z_rows=None
+                if z_rows is None
+                else np.ascontiguousarray(z_rows, dtype=np.int64),
             )
             if not why:
                 tri2 = _acc.bspline_cross_triple_routes()
@@ -3384,7 +3415,8 @@ class BSplineSolver(
                     if k in tri2:
                         stats[k] += tri2[k] - tri[k]
         route = why or "table"
-        _CROSSING_CHEB_ROUTE[route] = _CROSSING_CHEB_ROUTE.get(route, 0) + 1
+        key = route if z_rows is None else route + "_rows"
+        _CROSSING_CHEB_ROUTE[key] = _CROSSING_CHEB_ROUTE.get(key, 0) + 1
         return route == "table"
 
     def _crossing_context(self, geom, supp_seg, polys):
@@ -3832,7 +3864,7 @@ class BSplineSolver(
             ratio=_REMAINDER_LOWER_RATIO,
         )
 
-    def _remainder_qp_pairs(self, seg_l, seg_r, gz, cap=None, c=None):
+    def _remainder_qp_pairs(self, seg_l, seg_r, gz, cap=None, c=None, obs=None):
         """The segment pairs whose remainder order is above the base.
 
         momwire#1189: `_remainder_qp` per pair — the same observers (each
@@ -3854,6 +3886,16 @@ class BSplineSolver(
         listed pairs are filled at their keyed order, `_REMAINDER_GRADED_C`
         when they go on graded panels (momwire#1201), where Q only decides
         which pairs are listed.
+
+        `obs` (momwire#2318, a restricted fill's observers: sorted local
+        indices, None for all) lists only the pairs observed there, and they
+        are the full list's pairs with those observers, orders and order
+        alike. A listed pair's observer is a segment touching the observer of
+        a symmetrised reading (the one-ring below moves the observer side
+        first, then only the source side), so the readings whose observer
+        touches `obs` carry every order those pairs take; the rest, the bulk
+        of a sector route's list, are dropped before the dilation's
+        `unique`, which was most of this call.
         """
         cap = _REMAINDER_QP_CAP if cap is None else cap
         if c is None:
@@ -3871,6 +3913,15 @@ class BSplineSolver(
         n = int(seg_l.shape[0])
         I, J = np.concatenate([I, J]), np.concatenate([J, I])
         Q = np.concatenate([Q, Q])
+        ptr = idx = None
+        if obs is not None:
+            obs = np.asarray(obs, dtype=np.int64)
+            reach = obs
+            if _REMAINDER_PAIR_DILATE:
+                ptr, idx = _segment_touch_lists(seg_l, seg_r)
+                reach = np.unique(_csr_expand(ptr, idx, obs)[1])
+            on = np.isin(I, reach)
+            I, J, Q = I[on], J[on], Q[on]
         if _REMAINDER_PAIR_DILATE:
             # A pair's ridge does not stop at a segment boundary: the
             # near-image ridge of pair (i, j) runs on into the pairs whose
@@ -3888,12 +3939,17 @@ class BSplineSolver(
             # |touch(i)|·|touch(j)| entries per listed pair, 49 x 49 at a
             # 48-radial hub, and its unique() was seconds. The set and the
             # per-pair maximum are the same either way.
-            ptr, idx = _segment_touch_lists(seg_l, seg_r)
+            if ptr is None:
+                ptr, idx = _segment_touch_lists(seg_l, seg_r)
             k1, ii = _csr_expand(ptr, idx, I)
             I, J, Q = _pair_max(ii, J[k1], Q[k1], n)
             k2, jj = _csr_expand(ptr, idx, J)
             I, J, Q = I[k2], jj, Q[k2]
-        return _pair_max(I, J, Q, n)
+        I, J, Q = _pair_max(I, J, Q, n)
+        if obs is not None:
+            on = np.isin(I, obs)
+            I, J, Q = I[on], J[on], Q[on]
+        return I, J, Q
 
     def _below_remainder_pairs(self, seg_l, seg_r, gz, base):
         """The below/below segment pairs whose remainder needs more than the
@@ -9404,6 +9460,7 @@ class BSplineSolver(
                 below_pairs_fn=self._below_remainder_pairs,
                 ground_z=self.ground_z,
                 remainder_nodes=self._buried_remainder_nodes,
+                pair_extents=_plan_pair_extents,
             )
         except (ValueError, NotImplementedError) as exc:
             return str(exc)
@@ -9488,6 +9545,7 @@ class BSplineSolver(
                 apply_loading=self._apply_loading,
                 compact_ok=_HAVE_WINDOWED_ROW_OF and _HAVE_FIELD_GALERKIN_ROW_OF,
                 below_remainder_pairs=self._below_remainder_pairs,
+                pair_extents=_plan_pair_extents,
                 remainder_nodes=self._buried_remainder_nodes,
                 transmitted_anchors=self._transmitted_anchors,
                 crossing_above_rule=(
@@ -9521,7 +9579,7 @@ class BSplineSolver(
             compact=compact,
         )
 
-    def _crossing_above_remainder_rule(self, geom, a_idx):
+    def _crossing_above_remainder_rule(self, geom, a_idx, obs_idx=None):
         """`BuriedFills.crossing_above_rule` (momwire#1860 B1): the above
         segments' remainder rule as `_remainder_prep` takes it for the whole
         of an all-above deck -- the base order `n_qp_sommerfeld` and
@@ -9542,13 +9600,20 @@ class BSplineSolver(
         0.009 ohm (1.3e-4) with the node's own segment alone; with both
         segments each is the shipped route's Zin again. The band is raised
         against the segments within `_B1_NODE_REACH` band lengths of the
-        node only; against every segment it cost the Beverage its saving."""
+        node only; against every segment it cost the Beverage its saving.
+
+        `obs_idx` (momwire#2318, a restricted fill's above observers, global
+        and inside `a_idx`; None for all) lists only the pairs observed on
+        them, each at the full rule's order, so `reads` names the points
+        those pairs read: every node holds the whole grid's value, so the
+        census reads the same floats for the rows kept."""
         gz = self.ground_z
         seg_l, seg_r = geom["seg_l"][a_idx], geom["seg_r"][a_idx]
+        obs = None if obs_idx is None else np.searchsorted(a_idx, obs_idx)
         I = J = Qp = np.zeros(0, dtype=np.int64)
         if _REMAINDER_PER_PAIR:
             q = int(self.n_qp_sommerfeld)
-            I, J, Qp = self._remainder_qp_pairs(seg_l, seg_r, gz)
+            I, J, Qp = self._remainder_qp_pairs(seg_l, seg_r, gz, obs=obs)
         else:
             q = self._remainder_qp(seg_l, seg_r, gz)
         q_node = int(self._n_qp_buried_field())
@@ -9586,6 +9651,9 @@ class BSplineSolver(
             first = np.ones(I.size, dtype=bool)
             first[1:] = (I[1:] != I[:-1]) | (J[1:] != J[:-1])
             I, J, Qp = I[first], J[first], Qp[first]
+            if obs is not None:
+                on = np.isin(I, obs)
+                I, J, Qp = I[on], J[on], Qp[on]
         pairs = (a_idx[I], a_idx[J], Qp) if I.size else None
         tang_a = geom["tangents"][a_idx]
         pts, tang, u, w = _below_interface.field_nodes(seg_l, seg_r, tang_a, h_a, q)

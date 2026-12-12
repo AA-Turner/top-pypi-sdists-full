@@ -34,19 +34,26 @@ inbox, so they should say what changed without copying private content.
 from __future__ import annotations
 
 import base64
+import json
 import re
-from typing import Protocol
+from collections.abc import Collection, Iterable
+from hashlib import sha256
+from typing import Any, Protocol
 from urllib.parse import quote, unquote
 
 from pydantic import BaseModel, ConfigDict
 
 from cayu.knowledge.records import KnowledgeRevisionRef
+from cayu.knowledge.scopes import KnowledgeAccessScope
 from cayu.notices import (
     MAX_NOTICE_KEY_PREFIXES,
+    NOTICE_RECORD_MAX_BYTES,
+    NOTICE_TEXT_AUDIENCE_UNKNOWN,
     Notice,
     NoticeSeverity,
     NoticeStatus,
     NoticeStore,
+    notice_text_audience,
 )
 
 #: Every flag's notice key starts with this.
@@ -59,6 +66,7 @@ _QUOTED_MAX = 256
 # Notices read per page while listing flags.
 _PAGE = 200
 _REASON = re.compile(r"[a-z0-9][a-z0-9_.-]*\Z")
+_DIGEST = re.compile(r"[0-9a-f]{64}")
 _KEY = re.compile(r"knowledge-flag:([^@:]+)@([1-9][0-9]*):([a-z0-9][a-z0-9_.-]*)\Z")
 
 
@@ -101,6 +109,7 @@ class NoticeWriter(Protocol):
         text: str | None = None,
         severity: NoticeSeverity = "warning",
         reopen: int | None = None,
+        text_audience: str | None = None,
     ) -> Notice: ...
 
     async def resolve_notice(self, key: str) -> Notice | None: ...
@@ -180,17 +189,185 @@ async def raise_knowledge_flag(
     text: str | None = None,
     severity: NoticeSeverity = "warning",
     reopen: int | None = None,
+    audience: str | None = None,
 ) -> KnowledgeFlag:
     """Flag ``ref`` for ``reason``. Idempotent: an open or acknowledged flag is updated.
 
     ``reopen`` names an acknowledged occurrence to ask about again: while the flag is
     still that occurrence, it opens as a new one (``NoticeStore.raise_notice``).
+    ``audience`` (:func:`knowledge_evidence_audience`) says who the text may be shown to;
+    it is written with the text every time, so raising again replaces both.
     """
 
-    notice = await notices.raise_notice(
-        knowledge_flag_key(ref, reason), title, text=text, severity=severity, reopen=reopen
-    )
+    key = knowledge_flag_key(ref, reason)
+    if audience is None:
+        notice = await notices.raise_notice(key, title, text=text, severity=severity, reopen=reopen)
+    else:
+        notice = await notices.raise_notice(
+            key,
+            title,
+            text=text,
+            severity=severity,
+            reopen=reopen,
+            text_audience=audience,
+        )
     return KnowledgeFlag(ref=ref, reason=reason, notice=notice)
+
+
+_AUDIENCE_VERSION = 1
+#: Each recorded scope keeps a digest of each resource predicate, never the predicate: a
+#: reader covers the scope only if every one of its own predicates' digests is there.
+_PREDICATE_DIGESTS = "resource_constraint_sha256"
+
+
+def _recorded_scope(scope: KnowledgeAccessScope) -> str:
+    dumped = scope.model_dump(mode="json")
+    predicates = dumped.pop("resource_constraints", ())
+    if predicates:
+        dumped[_PREDICATE_DIGESTS] = sorted(
+            {sha256(predicate.encode("utf-8")).hexdigest() for predicate in predicates}
+        )
+    return json.dumps(dumped, sort_keys=True, separators=(",", ":"))
+
+
+def _audience_of(recorded: Iterable[str]) -> str:
+    audience = json.dumps(
+        {
+            "version": _AUDIENCE_VERSION,
+            "scopes": [json.loads(scope) for scope in sorted(set(recorded))],
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    if len(audience.encode("utf-8")) > NOTICE_RECORD_MAX_BYTES:
+        # Past what a notice keeps beside its record: as if what was read can't be told.
+        return knowledge_evidence_audience(None)
+    return audience
+
+
+def knowledge_evidence_audience(scopes: Iterable[KnowledgeAccessScope] | None) -> str:
+    """Who evidence found with knowledge reads made in ``scopes`` may be shown to: a
+    reader whose scope covers every one of them. A scope's resource predicates are kept
+    only as digests, which a reader's own predicates' digests must all be among. ``None``
+    when what was read can't be told, which only a reader of all knowledge covers."""
+
+    listed = [KnowledgeAccessScope.privileged()] if scopes is None else list(scopes)
+    return _audience_of(_recorded_scope(scope) for scope in listed)
+
+
+def _recorded_scopes(audience: object) -> list[str] | None:
+    """The scopes ``audience`` records, canonical, or ``None`` when it isn't an audience."""
+
+    if type(audience) is not str or len(audience.encode("utf-8")) > NOTICE_RECORD_MAX_BYTES:
+        return None
+    try:
+        recorded = json.loads(audience)
+        if set(recorded) != {"version", "scopes"} or recorded["version"] != _AUDIENCE_VERSION:
+            return None
+        scopes = []
+        for item in recorded["scopes"]:
+            digests = sorted(set(item.pop(_PREDICATE_DIGESTS, [])))
+            if not all(_DIGEST.fullmatch(digest) for digest in digests):
+                return None
+            scope = json.loads(_recorded_scope(KnowledgeAccessScope.model_validate(item)))
+            scope |= {_PREDICATE_DIGESTS: digests} if digests else {}
+            scopes.append(json.dumps(scope, sort_keys=True, separators=(",", ":")))
+    except (TypeError, ValueError, KeyError, AttributeError, RecursionError):
+        return None
+    return scopes
+
+
+def _shareable_audience(audience: str) -> str:
+    """``audience`` for a place more readers see than a flag's hidden column, such as a
+    proposal's metadata: unsalted predicate digests are never written there, so one that
+    holds any becomes the audience of what can't be told."""
+
+    scopes = _recorded_scopes(audience)
+    if scopes is None or any(_PREDICATE_DIGESTS in json.loads(scope) for scope in scopes):
+        return knowledge_evidence_audience(None)
+    return audience
+
+
+def _checked_knowledge_evidence_audience(value: object) -> str:
+    """``value`` when it is an audience :func:`knowledge_evidence_audience` would give;
+    otherwise the audience of what can't be told, so a malformed or oversized one never
+    stops a flag from being raised."""
+
+    scopes = _recorded_scopes(value)
+    return knowledge_evidence_audience(None) if scopes is None else _audience_of(scopes)
+
+
+def _covers(reader: dict[str, Any], recorded: dict[str, Any]) -> bool:
+    """Whether a reader of ``reader`` can read all that a read in ``recorded`` could, as
+    far as can be shown field by field (both as ``_recorded_scope`` writes them): an entry
+    must pass every field of a scope, so ``reader`` covers ``recorded`` when each of its
+    fields admits all that ``recorded``'s does. Resource predicates are compared by
+    digest: every one the reader is held to must hold the recorded read too."""
+
+    if not reader.get("allow_all_namespaces") and (
+        recorded.get("allow_all_namespaces")
+        or not set(recorded.get("allowed_namespaces", ())) <= set(reader["allowed_namespaces"])
+    ):
+        return False
+    required = recorded.get("required_labels", {})
+    if any(required.get(key) != value for key, value in reader["required_labels"].items()):
+        return False
+    for field in ("allowed_source_types", "allowed_source_ids"):
+        mine, theirs = reader.get(field), recorded.get(field)
+        if mine is not None and (theirs is None or not set(theirs) <= set(mine)):
+            return False
+    return (
+        set(recorded["allowed_visibilities"]) <= set(reader["allowed_visibilities"])
+        and set(recorded["allowed_statuses"]) <= set(reader["allowed_statuses"])
+        and (reader["include_expired"] or not recorded["include_expired"])
+        and set(reader.get(_PREDICATE_DIGESTS, ())) <= set(recorded.get(_PREDICATE_DIGESTS, ()))
+    )
+
+
+def knowledge_evidence_shown(
+    audience: str | None, reader: KnowledgeAccessScope | None, *, agent_owned: bool
+) -> bool:
+    """Whether evidence recorded for ``audience`` may be shown to a reader whose knowledge
+    reads are made with ``reader`` (``None``: a reader whose scope can't be told): only
+    when ``reader`` covers every scope the audience records. Evidence with no audience is
+    shown, unless an agent's recheck owns it (``agent_owned``): it was found before
+    audiences were recorded, so only a reader of all knowledge sees it."""
+
+    if audience is None:
+        if not agent_owned:
+            return True
+        audience = knowledge_evidence_audience(None)
+    scopes = _recorded_scopes(audience)
+    if reader is None or scopes is None:
+        return False
+    mine = json.loads(_recorded_scope(reader))
+    return all(_covers(mine, json.loads(scope)) for scope in scopes)
+
+
+def knowledge_flag_for_reader(
+    flag: KnowledgeFlag, reader: KnowledgeAccessScope | None, agent_reasons: Collection[str]
+) -> KnowledgeFlag:
+    """``flag`` as a reader of ``reader`` is shown it: whole, or its title and reason
+    without its text when its evidence isn't for that reader (``knowledge_evidence_shown``
+    with ``knowledge_flag_audience``). ``agent_reasons`` are the reasons agents' rechecks
+    own (``KnowledgeChecks.agent_reasons``)."""
+
+    if flag.notice.text is None or knowledge_evidence_shown(
+        knowledge_flag_audience(flag), reader, agent_owned=flag.reason in agent_reasons
+    ):
+        return flag
+    return flag.model_copy(update={"notice": flag.notice.model_copy(update={"text": None})})
+
+
+def knowledge_flag_audience(flag: KnowledgeFlag) -> str | None:
+    """Who ``flag``'s text may be shown to (``knowledge_evidence_audience``): ``None`` when
+    none was recorded, and the audience of what can't be told when the one recorded is for
+    other text than the flag now has (``notice_text_audience``)."""
+
+    audience = notice_text_audience(flag.notice)
+    if audience == NOTICE_TEXT_AUDIENCE_UNKNOWN:
+        return knowledge_evidence_audience(None)
+    return audience
 
 
 async def resolve_knowledge_flag(
@@ -282,7 +459,11 @@ __all__ = [
     "KnowledgeFlag",
     "NoticeWriter",
     "current_knowledge_flags",
+    "knowledge_evidence_audience",
+    "knowledge_evidence_shown",
     "knowledge_flag",
+    "knowledge_flag_audience",
+    "knowledge_flag_for_reader",
     "knowledge_flag_key",
     "knowledge_flag_reason",
     "list_knowledge_flags",

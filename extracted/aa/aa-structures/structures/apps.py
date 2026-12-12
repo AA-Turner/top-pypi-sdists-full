@@ -1,12 +1,17 @@
-from django.apps import AppConfig
+"""Django app definition."""
 
-from structures import __version__
+from typing_extensions import override
+
+from django.apps import AppConfig
 
 
 class StructuresConfig(AppConfig):
+    """App config for Structures."""
+
     name = "structures"
     label = "structures"
-    verbose_name = f"Structures v{__version__}"
+    verbose_name = "Structures"
 
+    @override
     def ready(self) -> None:
-        from structures import checks  # noqa: F401 pylint: disable=unused-import
+        from structures import checks  # noqa: F401

@@ -12,6 +12,16 @@ from tkv._config_parsers import (
     _spec,
 )
 
+
+def _parse_ring_policy(raw: str | None, default: str) -> str:
+    if raw is None or not raw.strip():
+        return default
+    val = raw.strip().lower()
+    if val not in ("fifo", "comb"):
+        raise ValueError(f"TKV_RECENT_RING_POLICY must be 'fifo' or 'comb', got {raw!r}")
+    return val
+
+
 RING_FLAG_SPECS: dict[str, FlagSpec] = {
     "recent_ring": _spec(
         "TKV_RECENT_RING",
@@ -54,5 +64,14 @@ RING_FLAG_SPECS: dict[str, FlagSpec] = {
         "past its lanes from the codes: on MiniCPM5-2B at 32 sequences that "
         "cost 1 - TVD 0.11 at K2V2 and 0.018 at K4V4.",
         _parse_float,
+    ),
+    "recent_ring_policy": _spec(
+        "TKV_RECENT_RING_POLICY",
+        "fifo",
+        "str",
+        "Retention policy for the s8 ring: 'fifo' (newest W positions, default) or "
+        "'comb' (importance-driven 16-chunk s8 tier: newest W/4 window plus 3W/4 "
+        "SnapKV-seeded, running-mean attention-mass retained pool at equal bytes).",
+        _parse_ring_policy,
     ),
 }

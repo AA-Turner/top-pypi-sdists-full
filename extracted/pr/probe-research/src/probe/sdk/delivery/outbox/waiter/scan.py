@@ -29,7 +29,7 @@ class RunView:
     retry_after_until: float | None = None
     error_kinds: set = field(default_factory=set)
     last_error: str | None = None
-    #: Writes of other runs the workers send before this run's ("N writes ahead of yours").
+    #: Other writes the workers send before this run's, run-less ones included ("N other writes ahead of yours").
     ahead: int = 0
     #: Queue dir -> the record's worker pid, and whether that worker said it exited.
     workers: dict = field(default_factory=dict)
@@ -76,7 +76,7 @@ def read_records(queues: list, run_ref: str) -> RunView:
         if run.last_error_kind:
             view.error_kinds.add(run.last_error_kind)
             view.last_error = run.last_error or view.last_error
-        view.ahead += _writes_ahead(record, run_ref, run.pending)
+        view.ahead += _writes_ahead(record, run_ref, run.pending + run.best_effort)
         if run.server_storing_at is not None and (view.server_storing_at or 0.0) < run.server_storing_at:
             view.server_storing_at, view.server_pending_points = run.server_storing_at, run.server_pending_points
     return view
@@ -122,9 +122,11 @@ def queues_holding(queues: list, run_ref: str, *, min_epoch: int | None = None) 
 
 
 def _writes_ahead(record: Any, run_ref: str, mine: int) -> int:
+    """Writes the workers send before this run's: the waited-for runs ahead of it, or, with the run not among them,
+    every write queued but ``mine`` (the run's own, best-effort ones included: `queue_pending` counts them)."""
     if run_ref in record.priority:
         before = record.priority[: record.priority.index(run_ref)]
-        return sum((record.run(ref).pending if record.run(ref) else 0) for ref in before)
+        return sum((record.run(ref).pending + record.run(ref).best_effort if record.run(ref) else 0) for ref in before)
     return max(0, record.queue_pending - mine)
 
 

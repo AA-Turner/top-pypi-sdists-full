@@ -63,6 +63,7 @@ _HOMES = {
     "stage": "probe.sdk.artifact.storage_handlers.multipart.staging",
     "gc_staging": "probe.sdk.artifact.storage_handlers.multipart.staging",
     "release_staged": "probe.sdk.artifact.storage_handlers.multipart.staging",
+    "release_discarded": "probe.sdk.artifact.storage_handlers.multipart.staging",
     "_check_staged": "probe.sdk.artifact.storage_handlers.multipart.staging",
     "StagedChanged": "probe.sdk.artifact.storage_handlers.multipart.staging",
     "get_staged_identity": "probe.sdk.artifact.storage_handlers.multipart.staging",

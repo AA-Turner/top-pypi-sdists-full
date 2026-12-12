@@ -154,6 +154,8 @@ class RendererDataBuilder:
         ego_pose: Pose,
         lidar: Sequence[carla_driver_pb2.LidarSweep] = (),
         t4_scene: bytes = b"",
+        velocity_limit_mps: Optional[float] = None,
+        lateral_offset_m: float = 0.0,
     ) -> bytes:
         """Return the serialized payload for this instant.
 
@@ -164,20 +166,33 @@ class RendererDataBuilder:
             lidar: This step's LiDAR sweeps, already in the rig frame.
             t4_scene: The rollout so far as a serialized T4Scene
                 (``driver.t4_scene``), or empty.
+            velocity_limit_mps: The highest speed the scenario lets the ego
+                drive (``velocity_limit_mps``), or ``None`` for none.
+            lateral_offset_m: How far the scenario asks the ego to drive off
+                its route, positive to the left (``lateral_offset_m``).
 
         Returns:
             The serialized ``CarlaRendererData``.  If collecting the ground truth
-            failed -- a hiccup that must not abort a scenario -- only the sweeps, or
-            ``b""`` without any.
+            failed -- a hiccup that must not abort a scenario -- only the snapshot
+            time, the sweeps, the T4Scene and the scenario's requests, or ``b""``
+            when there is none of those to send (no sweeps, no T4Scene, no
+            velocity limit and a zero lateral offset).
         """
         try:
             data = self._build(timestamp_us, ego_pose)
         except (RuntimeError, AttributeError, TypeError, ValueError):
             # Best-effort by design: the payload is an optional extension, and a
             # CARLA hiccup here must not take the scenario down with it -- nor
-            # cost the policy its sweep, which is sensor data, not ground truth.
+            # cost the policy its sweep, which is sensor data, not ground truth,
+            # or the scenario's requests (#3378).
             logger.warning("Failed to collect CARLA ground truth", exc_info=True)
-            if not lidar and not t4_scene:
+            # Anything to send?  Keep in step with the requests added below.
+            if (
+                not lidar
+                and not t4_scene
+                and velocity_limit_mps is None
+                and lateral_offset_m == 0.0
+            ):
                 return b""
             data = carla_driver_pb2.CarlaRendererData(
                 snapshot_timestamp_us=timestamp_us
@@ -185,6 +200,11 @@ class RendererDataBuilder:
         data.lidar.extend(lidar)
         if t4_scene:
             data.t4_scene = t4_scene
+        # The scenario's requests, which are not ground truth: sent even when
+        # collecting that failed.
+        if velocity_limit_mps is not None:
+            data.velocity_limit_mps = float(velocity_limit_mps)
+        data.lateral_offset_m = float(lateral_offset_m)
         return data.SerializeToString()
 
     def _build(

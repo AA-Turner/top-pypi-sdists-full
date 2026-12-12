@@ -280,7 +280,7 @@ def open_external_editor(filename: str | None = None, sql: str | None = None) ->
     the query.
     """
 
-    filename = filename.strip().split(" ", 1)[0] if filename else None
+    filename = os.path.expanduser(filename.strip().split(" ", 1)[0]) if filename else None
     sql = sql or ""
     MARKER = "# Type your query above this line.\n"
 
@@ -878,7 +878,10 @@ def execute_system_command(arg: str, **_) -> list[SQLResult]:
             except subprocess.TimeoutExpired:
                 process.kill()
                 output, error = process.communicate()
-            response = output if not error else error
+            if process.returncode == 0:
+                response = output + error
+            else:
+                response = error or output
             encoding = locale.getpreferredencoding(False)
             response_str = response.decode(encoding, errors='replace')
             if process.returncode:

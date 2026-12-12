@@ -16,7 +16,20 @@ from dspy.adapters.utils import get_annotation_name
 # declares its TypedDict from typing_extensions, as this test does.
 from typing_extensions import TypedDict
 
+import cmpnd
 from cmpnd import field_types
+
+
+def test_durable_output_schema():
+    class Result(dspy.Signature):
+        page: Annotated[str, cmpnd.Durable, pydantic.Field(json_schema_extra={"contentMediaType": "text/html"})] = (
+            dspy.OutputField()
+        )
+        scratch: str = dspy.OutputField()
+
+    fields = Result.output_fields
+    assert field_types.output_metadata(fields["page"]) == {"x-cmpnd-durable": True, "contentMediaType": "text/html"}
+    assert field_types.output_metadata(fields["scratch"]) == {}
 
 
 class Finding(pydantic.BaseModel):

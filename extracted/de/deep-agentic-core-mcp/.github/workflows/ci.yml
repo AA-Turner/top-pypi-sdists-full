@@ -145,6 +145,8 @@ jobs:
         run: |
           uv run --no-sync python scripts/smoke_oauth_browser.py --provider chatgpt
           uv run --no-sync python scripts/smoke_oauth_browser.py --provider claude
+          uv run --no-sync python scripts/smoke_oauth_browser.py --provider perplexity
+          uv run --no-sync python scripts/smoke_oauth_browser.py --provider perplexity-enterprise
 
   package:
     runs-on: ubuntu-latest

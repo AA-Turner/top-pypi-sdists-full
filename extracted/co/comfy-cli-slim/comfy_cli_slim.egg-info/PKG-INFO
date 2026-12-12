@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: comfy-cli-slim
-Version: 1.29.0.post6
+Version: 1.29.0.post11
 Summary: comfy-cli for the local Comfy agent: the same CLI without ruff, uv and imageio-ffmpeg.
 Maintainer-email: Yoland Yan <yoland@drip.art>, James Kwon <hongilkwon316@gmail.com>, Robin Huang <robin@drip.art>, "Dr.Lt.Data" <dr.lt.data@gmail.com>
 License: GPL-3.0-only
@@ -53,7 +53,7 @@ Dynamic: license-file
 # comfy-cli-slim
 
 This is a modified version of comfy-cli (https://github.com/Comfy-Org/comfy-cli),
-built from commit a159a13f868a535cd246990208d77299b4e69467 by services/agent/packaging/cli-slim/build.py in
+built from commit 36673f0f4a1e87b082022feba41406fe39b03452 by services/agent/packaging/cli-slim/build.py in
 Comfy-Org/cloud. It is licensed under the GNU General Public License version 3
 only, the same as comfy-cli; see LICENSE. This source distribution is the
 complete corresponding source of the comfy-cli-slim wheel of the same version.
@@ -85,4 +85,4 @@ Changes from comfy-cli (made 2026-10-23 and later, as recorded in build.py):
   because mixpanel 5.0 to 5.4.0 depend on pydantic; those stay excluded.
 - The PyPI update hint and `comfy update`'s self-upgrade are switched off: the
   package is updated with comfy-agent-go.
-- The version is reported as 1.29.0.post6.
+- The version is reported as 1.29.0.post11.

@@ -49,6 +49,7 @@ from pivot import (
     ast_utils,
     display,
     exceptions,
+    gc_guard,
     import_origin,
     installed_distributions,
     loaded_source,
@@ -139,7 +140,15 @@ _PYTHON_VERSION = f"{sys.version_info.major}.{sys.version_info.minor}"
 # `str`s and the count of all of them, none included), which a hit lists again, so an entry
 # written before a function gained or lost a default misses, also inside one
 # `fingerprint_pass()`. The version keys each cached AST hash too, so each is computed once more.
-_CACHE_SCHEMA_VERSION = 47
+# Version 48 leaves the empty `__annotations__` dict CPython writes on a class's first read of
+# `cls.__annotations__`, and the `__slotnames__` list a copy or a pickle writes where it is the
+# canonical list `copyreg._slotnames` computes, out of the class's identity and of the hash of a
+# class with no source, so such a class's hash changes once.
+# Version 49 takes as the globals of the code nested in a function only the names its instructions
+# read as globals (`_collect_nested_code_globals`), not every name its `co_names` holds, so a cached
+# manifest that recorded the same-named global of an attribute that code reads, or of a name it
+# only assigns or deletes, misses once.
+_CACHE_SCHEMA_VERSION = 49
 
 _SCALAR_TYPES = (bool, int, float, str, bytes, type(None))
 # The ids of those exact types: a memo compares a default of one by its value (`_expect_default`),
@@ -819,9 +828,10 @@ _identity_active: contextvars.ContextVar[tuple[int, ...]] = contextvars.ContextV
 # type-hint classes (`_hint_parts`), user-class members (`_user_methods`), mark decisions
 # (`_mark_decision`), class identities (`_class_identity`), the parts of classes with no source
 # (`_sourceless_parts`), the library part of a loaded module (`_held_module`), and the parsed
-# source of a function's code object, a wrapper's code or any other object (`_source_tree`) and
-# a function's definition (`_function_ast`), each in a kind of its own; and by file name for
-# source file digests (`_source_digest`).
+# source of a function's code object, a wrapper's code or any other object (`_source_tree`),
+# a function's definition (`_function_ast`) and its nested code's global reads
+# (`_collect_nested_code_globals`), each in a kind of its own; and by file name for source file
+# digests (`_source_digest`).
 # Set only inside `fingerprint_pass()`; a reload, a mutated cell or an edit is seen by the next
 # pass.
 _pass_memo: contextvars.ContextVar[dict[tuple[str, int | str], Any] | None] = (
@@ -2297,36 +2307,48 @@ def _cached_stage_manifest(stage_name: str, func: Callable[..., Any]) -> dict[st
             metrics.end("fingerprint.get_stage_fingerprint_cached", _t)
 
 
-def _collect_nested_code_globals(code: types.CodeType) -> set[str]:
-    """Collect global names referenced by nested code objects in co_consts.
+# The instructions that read a global by its name: `LOAD_GLOBAL` in a function, a lambda or a
+# generator expression, `LOAD_NAME` in a class body, and `LOAD_FROM_DICT_OR_GLOBALS` in an
+# annotation scope inside a class body (a `type` alias, a generic method's annotations).
+_GLOBAL_READ_OPNAMES = frozenset(("LOAD_GLOBAL", "LOAD_NAME", "LOAD_FROM_DICT_OR_GLOBALS"))
 
-    Recursively walks co_consts to find nested code objects (from nested
-    functions, lambdas, comprehensions, etc.) and returns the set of global
-    names they reference via co_names.
 
-    Notes:
-        co_names is a superset of actual LOAD_GLOBAL names — it also includes
-        attribute access names. The caller filters via func.__globals__ and
-        _process_closure_values, making false positives benign (over-invalidation
-        is safe; under-invalidation is catastrophic).
+def _collect_nested_code_globals(code: types.CodeType) -> frozenset[str]:
+    """The names that the code nested in `code` reads as globals: in each code object that
+    `code`'s constants hold (a nested function or class body, a lambda, a generator expression,
+    an annotation scope), and in each one those hold, the names of its instructions that read a
+    global by name (`_GLOBAL_READ_OPNAMES`), memoized per code object within `fingerprint_pass()`.
 
-        On Python 3.12+ (PEP 709), list/dict/set comprehensions are inlined and
-        no longer produce code objects in co_consts. Their globals appear in the
-        parent function's co_names and are handled by getclosurevars() instead.
-        Generator expressions still produce code objects and are walked here.
+    A name `co_names` holds for any other instruction is no global read: an attribute (`split` in
+    `w.split()` names no module-level `split`), a global the code only assigns or deletes, and a
+    module it imports, which the walk tracks from the function's source (`_process_body_imports`).
+    A class body's `LOAD_NAME` can name a variable of the class itself; the caller looks it up in
+    the module's namespace all the same.
+
+    List, dict and set comprehensions are inlined into the code that holds them (PEP 709), so
+    they have no code object of their own: their reads are that code's.
     """
+    return _memoized("nested-globals", code, lambda: _nested_code_global_reads(code))
+
+
+def _nested_code_global_reads(code: types.CodeType) -> frozenset[str]:
     nested_globals = set[str]()
     for const in code.co_consts:
         if isinstance(const, types.CodeType):
-            nested_globals.update(const.co_names)
+            if const.co_names:
+                nested_globals.update(
+                    instruction.argval
+                    for instruction in dis.get_instructions(const)
+                    if instruction.opname in _GLOBAL_READ_OPNAMES
+                )
             nested_globals.update(_collect_nested_code_globals(const))
-    return nested_globals
+    return frozenset(nested_globals)
 
 
 def _nested_globals(
     code: types.CodeType, namespace: dict[str, Any], read: Collection[str]
 ) -> dict[str, Any]:
-    """The globals the code nested in `code` names (`_collect_nested_code_globals`), but the names
+    """The globals the code nested in `code` reads (`_collect_nested_code_globals`), but the names
     `read`, which the caller took from `code`'s own: each in sorted order, with the value the
     namespace `namespace` holds under it, or `_UNREAD` when it holds none. What the walk
     (`_expand_function`) and the scan of a `@no_fingerprint` stage (`submodule_entries`) read
@@ -2953,7 +2975,10 @@ def _user_methods(cls: type) -> list[tuple[str, Any]]:
         found = list[tuple[str, Any]]()
         if not is_user_code(cls):
             return found
-        for name, raw in _class_namespace(cls).items():
+        # A snapshot, which `tuple` builds in C under the GIL: another thread (a pickle writes
+        # `__slotnames__`) or a read the loop makes (`cls.__annotations__`) can add an entry
+        # meanwhile.
+        for name, raw in tuple(_class_namespace(cls).items()):
             for label, member in _class_member_parts(name, raw):
                 if member is None:
                     continue
@@ -3772,7 +3797,8 @@ def _is_user_class(cls: type[Any]) -> bool:
     for klass in _class_mro(cls):
         if klass is object:
             continue
-        for label, raw in _class_namespace(klass).items():
+        # A snapshot, as in `_user_methods`: another thread can add an entry meanwhile.
+        for label, raw in tuple(_class_namespace(klass).items()):
             # `_class_member_parts` returns a member of an exact type in the table unchanged, and
             # none of the forms tested below takes it, so skipping it keeps every verdict.
             raw_type: type[Any] = type(raw)  # pyright: ignore[reportUnknownVariableType] - any class
@@ -3973,15 +3999,17 @@ def _all_loader_members(
     found = list[tuple[str, Any]]()
     seen = set[str]()
     for klass in loader_type.__mro__:
-        names = [name for name in vars(klass) if name not in seen]
-        seen.update(names)
+        # A snapshot, as in `_user_methods`, so each name keeps the value read with it: another
+        # thread can add or delete an entry meanwhile.
+        members = [(name, raw) for name, raw in tuple(vars(klass).items()) if name not in seen]
+        seen.update(name for name, _ in members)
         if not _is_user_loader_class(klass, user_classes):
             continue
         owner_ref = _definition_ref(klass)
-        for name in names:
+        for name, raw in members:
             if name in _LOADER_METHODS or name in fields or name == "_abc_impl":
                 continue
-            for label, value in _member_values(name, vars(klass)[name]):
+            for label, value in _member_values(name, raw):
                 if name.startswith("__") and name.endswith("__") and not callable(value):
                     continue
                 found.append((f"{owner_ref}.{label}", value))
@@ -4998,7 +5026,8 @@ def _literal_value(expression: ast.expr | None) -> object:
     if expression is None:
         return _NOT_A_LITERAL
     try:
-        return ast.literal_eval(expression)
+        with gc_guard.pause_gc():
+            return ast.literal_eval(expression)
     except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
         return _NOT_A_LITERAL
 
@@ -5058,9 +5087,10 @@ def _equals_literal_set(value: set[object], literal: set[object]) -> bool:
     # which iteration scans whole, can be far larger than its size after removals.
     members = tuple(value)
     try:
-        if not all(any(equals_literal(member, item) for member in members) for item in literal):
-            return False
-        return all(any(equals_literal(member, item) for item in literal) for member in members)
+        with gc_guard.pause_gc():
+            if not all(any(equals_literal(member, item) for member in members) for item in literal):
+                return False
+            return all(any(equals_literal(member, item) for item in literal) for member in members)
     except RecursionError:
         return False
 
@@ -5105,7 +5135,8 @@ def _resolve_annotations_individually(func: Callable[..., Any]) -> dict[str, Any
             resolved[name] = annotation
         elif isinstance(annotation, str):
             try:
-                result = eval(annotation, globalns)
+                with gc_guard.pause_gc():
+                    result = eval(annotation, globalns)
             except Exception:
                 continue
             if isinstance(result, str):
@@ -5145,7 +5176,8 @@ def _resolved_type_hints(func: Callable[..., Any]) -> dict[str, Any]:
                     globalns = getattr(unwrap(func), "__globals__", {})
                 else:
                     globalns = None
-                hints = typing.get_type_hints(func, globalns=globalns)
+                with gc_guard.pause_gc():
+                    hints = typing.get_type_hints(func, globalns=globalns)
             except Exception:
                 hints = _resolve_annotations_individually(func)
         # Cache result if function is weakly referenceable
@@ -6800,7 +6832,8 @@ def _read_layout(cls: type[Any]) -> _Layout:
     for index, klass in enumerate(mro):
         if klass is solid:
             break
-        for name, raw in _class_namespace(klass).items():
+        # A snapshot, as in `_user_methods`: another thread can add an entry meanwhile.
+        for name, raw in tuple(_class_namespace(klass).items()):
             if type(raw) is _MEMBER_DESCRIPTOR and name not in ("__dict__", "__weakref__"):
                 slots.append((f"{index}:{_class_qualname(klass)}.{name}", raw))
     size = _class_basicsize(solid) + _POINTER_SIZE * len(slots)
@@ -6907,7 +6940,8 @@ def _exception_fields(cls: type[Any], value: BaseException) -> list[tuple[str, A
     for klass in _class_mro(cls):
         if klass is object or _class_module(klass) != "builtins":
             continue
-        for name, raw in _class_namespace(klass).items():
+        # A snapshot, as in `_user_methods`: a read the loop makes can add an entry meanwhile.
+        for name, raw in tuple(_class_namespace(klass).items()):
             if name in seen or name in _EXCEPTION_NONVALUE_ATTRIBUTES:
                 continue
             if type(raw) is not _GETSET_DESCRIPTOR and type(raw) is not _MEMBER_DESCRIPTOR:
@@ -7025,6 +7059,109 @@ module_namespace = _module_namespace
 _CLASS_NAMESPACE_NOISE = frozenset(("__dict__", "__weakref__", "__doc__", "_abc_impl"))
 
 
+def _is_lazy_class_cache(cls: type[Any], name: str, value: object) -> bool:
+    """Whether a namespace entry of `cls` is a cache CPython writes there on its own, which says
+    nothing of what defines the class: the empty dict CPython 3.13 stores under `__annotations__`
+    the first time `cls.__annotations__` is read on a class that has none, or the list of slot
+    names `copyreg._slotnames` stores under `__slotnames__` the first time an instance is copied or
+    pickled, where it equals the list `_canonical_slot_names` computes from the `__slots__` the
+    class's MRO declares. A non-`str` name, a dict subclass, a non-empty dict and any other
+    `__slotnames__` value stay entries: `copyreg._slotnames` returns a `__slotnames__` value
+    without a check, so one set by hand changes which slots a copy or a pickle keeps. Only exact
+    types are compared, so no `__eq__` of a subclass runs."""
+    if type(name) is not str:
+        return False
+    if name == "__annotations__":
+        return type(value) is dict and not value
+    if name != "__slotnames__" or type(value) is not list:
+        return False
+    # A snapshot, so the items checked are the items compared.
+    names = tuple(cast("list[object]", value))
+    if any(type(item) is not str for item in names):
+        return False
+    canonical = _canonical_slot_names(cls)
+    return canonical is not None and names == canonical
+
+
+# The names whose entry in a metaclass changes what `copyreg._slotnames` reads of a class (its
+# MRO, a namespace, a name, whether it has `__slots__`) or what its store `cls.__slotnames__ =
+# names` keeps.
+_SLOTNAMES_HOOKS = frozenset(
+    (
+        "__name__",
+        "__mro__",
+        "__dict__",
+        "__slots__",
+        "__slotnames__",
+        "__getattribute__",
+        "__getattr__",
+        "__setattr__",
+    )
+)
+# The exact types of a `__slots__` value whose iteration runs no user code; a `str` is one name.
+_SLOTS_CONTAINERS = (tuple, list, set, frozenset, dict)
+
+
+def _canonical_slot_names(cls: type[Any]) -> tuple[str, ...] | None:
+    """The slot names `copyreg._slotnames` computes for `cls`: the names in the `__slots__` of each
+    class on its MRO, in MRO order, without `__dict__` and `__weakref__`, a private name mangled
+    with the declaring class's name stripped of leading underscores (unchanged where that leaves
+    nothing); none where no class declares `__slots__`. The MRO, namespaces and names are read
+    through `type`'s own descriptors, so no code of a class or a metaclass runs.
+
+    None where copyreg could compute another list than these static reads give, as it reads
+    through attribute lookups, keyed lookups and a store a class or a metaclass can answer: a
+    metaclass of a class on the MRO (but `type` and `object`) holds a name of `_SLOTNAMES_HOOKS`; a
+    class that declares `__slots__` has a name that is not an exact `str` (copyreg calls its
+    `lstrip`); a `__slots__` is not an exact `str` or one of `_SLOTS_CONTAINERS` of exact `str`
+    items; or a namespace read holds a key that is not an exact `str`, whose `__eq__` a keyed
+    lookup would run. Each namespace is read from one snapshot and looked up by no key."""
+    names = list[str]()
+    for klass in _class_mro(cls):
+        for meta in _class_mro(type(klass)):
+            if meta is type or meta is object:
+                continue
+            entries = _exact_str_entries(meta)
+            if entries is None or any(key in _SLOTNAMES_HOOKS for key, _ in entries):
+                return None
+        entries = _exact_str_entries(klass)
+        if entries is None:
+            return None
+        declared = [slots for key, slots in entries if key == "__slots__"]
+        if not declared:
+            continue
+        slots: object = declared[0]
+        class_name = _class_name(klass)
+        if type(class_name) is not str:
+            return None
+        if type(slots) is str:
+            items: tuple[object, ...] = (slots,)
+        elif any(type(slots) is container for container in _SLOTS_CONTAINERS):
+            items = tuple(cast("Iterable[object]", slots))
+        else:
+            return None
+        stripped = class_name.lstrip("_")
+        for item in items:
+            if type(item) is not str:
+                return None
+            if item in ("__dict__", "__weakref__"):
+                continue
+            if item.startswith("__") and not item.endswith("__") and stripped:
+                names.append(f"_{stripped}{item}")
+            else:
+                names.append(item)
+    return tuple(names)
+
+
+def _exact_str_entries(klass: type[Any]) -> tuple[tuple[str, Any], ...] | None:
+    """The entries of `klass`'s own namespace, from one snapshot, or None when a key is not an
+    exact `str`."""
+    entries = tuple(_class_namespace(klass).items())
+    if any(type(key) is not str for key, _ in entries):
+        return None
+    return entries
+
+
 def _class_key(cls: type[Any], *, in_value: bool = False) -> str:
     """The key a class node's entries take, and the label a form gives the class: its definition
     name (`_definition_ref`).
@@ -7126,10 +7263,17 @@ def _computed_class_identity(cls: type[Any]) -> str:
             _class_key(base, in_value=True) if is_user_code(base) else _definition_ref(base)
             for base in _class_bases(cls)
         ]
+        # A snapshot, as in `_user_methods`, so each name keeps the value read with it: a form
+        # below or another thread can add or delete an entry meanwhile.
+        items = sorted(
+            ((name, value) for name, value in tuple(namespace.items()) if type(name) is str),
+            key=operator.itemgetter(0),
+        )
         entries = [
-            [name, _form(namespace[name]).text]
-            for name in sorted(name for name in namespace if type(name) is str)
+            [name, _form(value).text]
+            for name, value in items
             if name not in _IDENTITY_NOISE
+            and not _is_lazy_class_cache(cls, name, value)
             and not (pydantic and name.startswith("__pydantic_") and name != "__pydantic_fields__")
         ]
         parts = [_definition_ref(cls), hash_function_ast(cls), bases, entries]
@@ -7795,8 +7939,9 @@ def _sourceless_parts(cls: type) -> list[Any]:
         parts.extend(_pydantic_model_parts(cls, builder))
     else:
         for name in sorted(namespace):
-            if name not in _CLASS_NAMESPACE_NOISE:
-                parts.append([name, _sourceless_form(namespace[name], builder)])
+            value = namespace[name]
+            if name not in _CLASS_NAMESPACE_NOISE and not _is_lazy_class_cache(cls, name, value):
+                parts.append([name, _sourceless_form(value, builder)])
     return parts
 
 
@@ -7815,6 +7960,7 @@ def _process_sourceless_namespace(cls: type) -> None:
         value = namespace[name]
         if (
             name in _IDENTITY_NOISE
+            or _is_lazy_class_cache(cls, name, value)
             or (pydantic and (name in _PYDANTIC_GENERATED or name.startswith("__pydantic_")))
             or inspect.isfunction(value)
             or any(type(value) is wrapper for wrapper in _FUNCTION_WRAPPERS)
@@ -7871,13 +8017,14 @@ def _pydantic_model_parts(cls: type, builder: _FormBuilder) -> list[Any]:
         for name, attr in private.items()
     ]
     rest = [
-        [name, _sourceless_form(namespace[name], builder)]
+        [name, _sourceless_form(value, builder)]
         for name in sorted(namespace)
         if name not in _CLASS_NAMESPACE_NOISE
         and name not in _PYDANTIC_GENERATED
         and not name.startswith("__pydantic_")
         and name not in decorator_names
         and name not in private
+        and not _is_lazy_class_cache(cls, name, value := namespace[name])
     ]
     return [
         ["fields", field_forms],

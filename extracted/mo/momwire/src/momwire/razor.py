@@ -379,6 +379,8 @@ from . import (
     _near_surface,
     _potential_ground,
     _razor_class,
+    _razor_sector,
+    _rotational_symmetry,
     _razor_exact_plan,
     _schedule,
     _sommerfeld,
@@ -1102,15 +1104,39 @@ def _remainder_qp(obs_pts, src_l, src_r, ground_z, base, cap=None):
     )
 
 
+# `_remainder_qp_per_source`'s last answer and what it was asked: a fill asks
+# it twice with the same arguments (`_below_remainder_pairs`, then the below
+# remainder's windows), and on a 64-radial field one ask is ~45 ms.
+_QP_PER_SOURCE_LAST = []
+_QP_PER_SOURCE_LOCK = threading.Lock()
+
+
 def _remainder_qp_per_source(obs_pts, src_l, src_r, ground_z, base, cap=None):
     """`_remainder_qp` per source segment (momwire#1688): one order each,
     whose maximum is `_remainder_qp`. The below remainder fills at these
     orders, so four hub segments of a shallow screen no longer set the order
-    of the whole fill. Same cap and constant, read at call time."""
+    of the whole fill. Same cap and constant, read at call time.
+
+    The answer is a function of the arguments alone, so a repeat of the last
+    call (every array equal, element for element) is answered from it."""
     cap = _REMAINDER_QP_CAP if cap is None else cap
-    return _quadrature.remainder_qp_per_source(
-        obs_pts, src_l, src_r, ground_z, base, cap, _REMAINDER_QP_C
-    )
+    arrays = tuple(np.array(a, dtype=float, copy=True) for a in (obs_pts, src_l, src_r))
+    scalars = (float(ground_z), int(base), int(cap), float(_REMAINDER_QP_C))
+    with _QP_PER_SOURCE_LOCK:
+        last = _QP_PER_SOURCE_LAST[0] if _QP_PER_SOURCE_LAST else None
+    if (
+        last is not None
+        and last[0] == scalars
+        and all(
+            a.shape == b.shape and np.array_equal(a, b)
+            for a, b in zip(last[1], arrays, strict=True)
+        )
+    ):
+        return last[2].copy()
+    out = _quadrature.remainder_qp_per_source(*arrays, *scalars)
+    with _QP_PER_SOURCE_LOCK:
+        _QP_PER_SOURCE_LAST[:] = [(scalars, arrays, out.copy())]
+    return out
 
 
 def _path_segments(s_a, s_b, n_obs):
@@ -1317,6 +1343,11 @@ _CXX_FRONT_ROUTE = {}
 # table route), else why it did not (`_crossing_cheb_terms`): "small" for one
 # under the size scope (`ni_eval::crossing_cheb_in_scope`).
 _CROSSING_CHEB_ROUTE = {}
+
+# The sector routes' cost rule (`RazorSolver._sector_route_slower`,
+# momwire#2323): under this many segments a deck whose crossing terms the
+# table serves is filled faster whole than through one sector.
+_SECTOR_MIN_TABLE_SEGMENTS = 160
 
 # Fill-pair reuse (momwire#1971, `_razor_pair_reuse_core.h`): the binding of
 # the C++ core the solve core runs too, and which fill each solve with
@@ -1981,7 +2012,7 @@ class RazorSolver(
             "charge_support": ("basis-implied",),
             "kernel": ("reduced", "extended"),
             "quadrature": ("converged", "nec5"),
-            "solve_strategy": ("dense",),
+            "solve_strategy": ("dense", "sector"),
             "feed_model": ("node-port",),
         },
         grounds=frozenset({"pec", "refl-coef", "sommerfeld"}),
@@ -2102,6 +2133,8 @@ class RazorSolver(
         crossing_anchors=None,
         crossing_cheb=None,
         mixed_lu=None,
+        rotational_symmetry=None,
+        partial_rotational_symmetry=None,
         cancel=None,
         wire_labels=None,
         **unsupported,
@@ -2199,6 +2232,14 @@ class RazorSolver(
             crossing_cheb=crossing_cheb,
             pair_reuse=None if pair_reuse is None else bool(pair_reuse),
             mixed_lu=mixed_lu,
+            rotational_symmetry=(
+                None if rotational_symmetry is None else bool(rotational_symmetry)
+            ),
+            partial_rotational_symmetry=(
+                None
+                if partial_rotational_symmetry is None
+                else bool(partial_rotational_symmetry)
+            ),
         )
         # momwire#1860 L1: the near-interface columns' factored route. None
         # defers to MOMWIRE_X_FACTORED_COLUMNS (`_features`, reach 1, native);
@@ -2498,6 +2539,14 @@ class RazorSolver(
         # not about a basis.  Validated here rather than at first solve so a
         # malformed gap is a constructor error like every sibling's.
         groups = self._find_junctions()
+        # The ungrounded junctions as the other families spell them (each a
+        # list of `(wire, end)`), which the sector routes' deck rule reads
+        # (`_rotational_symmetry.sector_map`, momwire#2323).
+        self.junctions = [
+            [(int(w), str(e)) for w, e in g["ends"]]
+            for g in groups
+            if not g["grounded"]
+        ]
 
         # ---- the one-segment wire (momwire#608) --------------------------
         # A one-segment wire used to be refused outright, on the grounds that
@@ -2695,6 +2744,163 @@ class RazorSolver(
                 RuntimeWarning,
                 stacklevel=2,
             )
+        # momwire#2323: the sector routes (`_razor_sector`), the harmonic
+        # reading and the mirror group, as on the point-matched sinusoidal
+        # solver. LAST: the check reads the junctions, ports and loading
+        # above, and refuses (keyword) or declines (variable) here. None is
+        # the whole of the default path: no attribute the dense fill or
+        # solve reads changes, and no route code runs.
+        self._rotational_map = None
+        self._rotational_copy_spread = None
+        self.rotational_symmetry, self._rotational_map = _rotational_symmetry.resolve(
+            self,
+            rotational_symmetry,
+            bound["rotational_symmetry"],
+            self._rotational_check,
+            extra_refusal=(
+                "rotational symmetry: the exact kernel does not serve the sector"
+                " route's restricted rows (momwire#1408)."
+                if self.exact_kernel
+                else None
+            ),
+            partial=(
+                None
+                if partial_rotational_symmetry is None
+                else bool(partial_rotational_symmetry)
+            ),
+            partial_bound=bound["partial_rotational_symmetry"],
+            # The split is bs2's alone (momwire#2238 step 2).
+            readings=("harmonic", "mirror"),
+            slower=self._sector_route_slower,
+        )
+        if self._rotational_map is not None and self._rotational_map.symmetric:
+            # The idealised polylines `_adopt` swapped in are the deck the
+            # C++ routes must build too (the crossing table checks its
+            # front's segments against the fill's).
+            self._cxx_kwargs["wires"] = list(self.wires_polylines)
+
+    # -- the sector routes (momwire#2323, `_razor_sector`) -------------------
+
+    def _rotational_ground_kind(self):
+        """The ground's name for the rotational-symmetry rule, as the other
+        families answer it: every ground razor fills is invariant under a
+        rotation about a vertical axis."""
+        if self.ground_z is None:
+            return "free"
+        if self.ground_eps is None:
+            return "pec"
+        return self.ground_model
+
+    def _rotational_check(self):
+        """The deck rule (`_rotational_symmetry.sector_map`) and razor's own:
+        its tents carried onto tents by the reading (`_razor_sector.reading`).
+        Reads the deck's geometry without caching it: `_adopt` may yet swap
+        in the idealised polylines."""
+        smap = _rotational_symmetry.sector_map(self)
+        held = self._cached_geometry
+        try:
+            _razor_sector.reading(self, smap, self._build_geometry())
+        finally:
+            self._cached_geometry = held
+        return smap
+
+    def _sector_route_slower(self):
+        """The sentence a sector route TRIED under its variable declines with
+        when it would be slower than the dense fill, or None
+        (`_rotational_symmetry.resolve`). Asked before the deck is read for
+        sectors, so a deck that would not qualify either is declined with
+        this sentence.
+
+        The one such deck: a small crossing deck whose fill the crossing
+        table serves (`_crossing_table_serves`). A sector's rows read the
+        same boxes of the table as the whole deck's (by the symmetry), so
+        building them does not shrink with the rows, and under ~160 segments
+        what the rows save does not pay for that and the route's own work.
+        Measured (Rocketlake avx2, 8 threads, the NEC-5 drop-in, median of
+        5 under 16 radials and of 3 from 16, the route marking its own rows;
+        scratch/2323-razor-sym/rzrep t2b_small, t2b_after): 3 buried radials (78 segments) 0.97x, 6 under
+        a flat head (148) 0.98x and 0.87x under partial_rotational_symmetry;
+        8 (168) 1.12x, 10 1.14x, 12 1.16x, 16 1.43x, 32 2.22x, 64 3.64x.
+        Before the remainder's pairs and the table's marks shrank
+        (momwire#2323 follow-up) the curve crossed at the same place: 0.95x,
+        0.93x / 0.85x, then 1.07x at 8 radials, 1.64x at 64. A deck under the
+        table's size scope (2 radials, 60 segments: 1.03x) or with no
+        crossing (16 elevated radials, 248 segments: 1.14x) keeps the
+        route."""
+        if not self._crossing_table_serves():
+            return None
+        if self._total_segments() >= _SECTOR_MIN_TABLE_SEGMENTS:
+            return None
+        # one printout line: the served note cuts at `_served.WIDTH` (132)
+        return (
+            "rotational symmetry: the crossing table fills this small a deck "
+            "faster whole than one sector (momwire#2323)."
+        )
+
+    def _total_segments(self):
+        """The deck's segment count, its geometry read and left uncached."""
+        held = self._cached_geometry
+        try:
+            return int(self._build_geometry()["n_segs_total"])
+        finally:
+            self._cached_geometry = held
+
+    def _crossing_table_serves(self):
+        """Whether the dense fill's cross terms would come from the
+        `crossing_cheb` table (`_crossing_cheb_terms`): the feature on, the
+        NEC-5 path rule, the kernel built, no jacket, a deck with a tent
+        across the plane, inside the table's size scope (asked of the C++
+        route's own measure, `razor_crossing_cheb_in_scope`). A table that
+        declines inside the fill cannot be known here. Reads the deck's own
+        geometry and leaves none cached: the sector route may yet swap in
+        its idealised polylines."""
+        if not getattr(self, "_crossing_cheb", False) or not self.nec5_quadrature:
+            return False
+        if not hasattr(_acc, "crossing_cheb_1173") or not hasattr(
+            _acc, "razor_crossing_cheb_in_scope"
+        ):
+            return False
+        if self.insulation_radius is not None and np.any(
+            np.isfinite(self.insulation_radius)
+        ):
+            return False
+        if self.ground_z is None:
+            return False
+        try:
+            media = self._wire_media()
+        except (ValueError, NotImplementedError):
+            return False  # refused there, in its own words
+        if _medium_spec.BELOW not in media:
+            return False
+        held = self._cached_geometry
+        try:
+            geom = self._build_geometry()
+            if not self._crossing_tents(geom):
+                return False
+        finally:
+            self._cached_geometry = held
+        off = np.asarray(geom["seg_offsets"], dtype=np.int64)
+        per_wire = np.diff(off)
+        below = np.repeat(
+            np.array([m == _medium_spec.BELOW for m in media], dtype=np.int64),
+            per_wire,
+        )
+        radius = np.repeat(
+            np.asarray(self._radius_per_wire, dtype=np.float64), per_wire
+        )
+        p0 = np.asarray(geom["seg_p0"], dtype=np.float64)
+        h = np.asarray(geom["seg_h"], dtype=np.float64)
+        t = np.asarray(geom["seg_t"], dtype=np.float64)
+        return bool(
+            _acc.razor_crossing_cheb_in_scope(
+                np.ascontiguousarray(p0[:, 2]),
+                np.ascontiguousarray(p0[:, 2] + h * t[:, 2]),
+                np.ascontiguousarray(h),
+                radius,
+                below,
+                float(self.ground_z),
+            )
+        )
 
     # -- the exact-kernel option's hooks (`_exact_kernel_seam`, momwire#1433)
     # Razor's feeds are knots: no gap of fixed width to offer.
@@ -6393,16 +6599,25 @@ class RazorSolver(
         from the C++ fill's table route (`razor_crossing_cheb`), added into Z
         in place, so this fill's matrix is the nec5-razor2p executable's bit
         for bit. False, and Z untouched, for this route's own cross terms under
-        its own levers: off, a restricted fill (`z_of`), the Gauss path rule
+        its own levers: off, a restricted fill (`z_of`) on an accelerator
+        without the restricted serve, the Gauss path rule
         ("path-rule": the table route tests on NEC-5's), a front the C++ route
         does not build as this fill's or refuses ("front-refused": a bundle,
         say), a jacketed wire ("insulated": the C++ front carries no
         jacket), a fill under the size scope ("small", decided in the C++
         route, `ni_eval::crossing_cheb_in_scope`), or a deck that declines
-        the table ("declined"). `_CROSSING_CHEB_ROUTE` counts which."""
+        the table ("declined"). `_CROSSING_CHEB_ROUTE` counts which.
+
+        A restricted fill (`z_of`, a sector route's rows, momwire#2323) is
+        served by the same table: every table call the square fill makes is
+        made, and only the points a kept row reads are read, so each kept
+        row is the square fill's bit for bit -- unless the fill asked for no
+        replay (`_table_replay_kw`, the sector routes' own rows), when only
+        the kept rows' points are marked. It counts under its reason
+        suffixed "_rows" ("table_rows" where it served)."""
         if not getattr(self, "_crossing_cheb", False):
             return False
-        if z_of is not None:
+        if z_of is not None and not hasattr(_acc, "razor_crossing_cheb_rows_2323"):
             why = "restricted"
         elif not self.nec5_quadrature:
             # The C++ route tests on NEC-5's two-point path rule (its
@@ -6432,10 +6647,39 @@ class RazorSolver(
                 bool(_near_interface._FACTORED_COLUMNS.get()),
                 _CHUNK_ELEMS,
                 self._cancel_flag,
+                **(
+                    {}
+                    if z_of is None
+                    else {
+                        "z_rows": np.ascontiguousarray(z_of, dtype=np.int64),
+                        **self._table_replay_kw(),
+                    }
+                ),
             )
-        route = why or "table"
+        # "restricted" names the restricted fill itself: no suffix
+        rows = z_of is not None and why != "restricted"
+        route = (why or "table") + ("_rows" if rows else "")
         _CROSSING_CHEB_ROUTE[route] = _CROSSING_CHEB_ROUTE.get(route, 0) + 1
-        return route == "table"
+        return not why
+
+    # Whether a restricted table serve replays the square fill's marks (the
+    # default) or marks its kept rows alone: the sector routes set it False
+    # for their one fill (`_razor_sector._fill`), see `_table_replay_kw`.
+    _table_replay = True
+
+    def _table_replay_kw(self):
+        """The restricted serve's `replay` argument: `{}` (replay, the
+        exact default) unless a sector route's fill asked for none and the
+        accelerator takes it. A sector's rows (or a mirror group's
+        representatives') ask the table for the same boxes, in the same
+        calls, as the whole deck's by the symmetry itself, so on those rows
+        the replay is redundant: kept rows the square fill's bit for bit on
+        every deck measured (momwire#2323 follow-up). Rows that are no
+        sector keep the replay, which is what makes them exact
+        (`test_the_check_reads_the_replays_bits`)."""
+        if self._table_replay or not hasattr(_acc, "razor_crossing_cheb_rows_noreplay"):
+            return {}
+        return {"replay": False}
 
     def _crossing_anchors_now(self, geom, tents, k, Z, restrict, rows_a, rows_b):
         """The opt-in `crossing_anchors` (`_razor_crossing_core.h`): when it
@@ -7661,6 +7905,8 @@ class RazorSolver(
         into that end.
         """
         refuse_undriven(self._port_voltages())  # momwire#1164
+        if self._rotational_map is not None:
+            return _razor_sector.compute_impedance(self)
         geom = self._build_geometry()
         self._checkpoint()
         Z = self._assemble_Z(geom, self.k)
@@ -7763,6 +8009,16 @@ class RazorSolver(
         `basis` is an opaque `_RazorBasis` handle, stable across the ports
         of this one solution and NOT across solves.
         """
+        if self._rotational_map is not None:
+            # The sector routes (momwire#2323) fill one sector's rows; a
+            # sweep's prepared square stencils are not theirs to read.
+            Y, X, geom = _razor_sector.compute_port_solution(self)
+            return PortSolution(
+                y=Y,
+                coeffs=X,
+                port_currents=Y,
+                basis=_RazorBasis(geom=geom, k=self.k),
+            )
         if prepared is None and _CXX_FRONT and _razor_cxx_wanted():
             solution = self._cxx_front_port_solution()
             if solution is not None:
@@ -8500,6 +8756,17 @@ class RazorSolver(
         """
         k_array = np.asarray(k_array, dtype=np.float64)
         refuse_undriven(self._port_voltages())  # momwire#1164, before any fill
+        if self._rotational_map is not None:
+            # The sector routes (momwire#2323): one sector fill and solve per
+            # k, as `_rotational_symmetry.compute_impedance_swept` loops.
+            n_p = self._port_count()
+            out = np.empty((k_array.shape[0], n_p), dtype=np.complex128)
+            with self._k_restored():
+                for i, kk in enumerate(k_array):
+                    self._checkpoint()
+                    self._set_k(float(kk))
+                    out[i] = np.atleast_1d(_razor_sector.compute_impedance(self)[0])
+            return out[:, 0] if len(self.feeds) == 1 else out
         geom = self._build_geometry()
         self._refuse_coincident_segments(geom)
         self._checkpoint()
@@ -8552,7 +8819,10 @@ class RazorSolver(
         geom = self._build_geometry()
         self._refuse_coincident_segments(geom)
         self._checkpoint()
-        prepared = self._assemble_Z_prepare(geom)
+        # The sector routes read no square stencils (momwire#2323).
+        prepared = (
+            None if self._rotational_map is not None else self._assemble_Z_prepare(geom)
+        )
         with self._k_restored():
             for kk in k_array:
                 self._checkpoint()

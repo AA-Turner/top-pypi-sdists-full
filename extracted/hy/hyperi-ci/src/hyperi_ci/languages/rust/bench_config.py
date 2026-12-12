@@ -86,7 +86,7 @@ ROW_SCHEMA: dict[str, Any] = {
     },
 }
 
-# The harness's static arm list, one line an arm in instr-inventory.jsonl. No metric.
+# The harness's static arm list, one line an arm in <target>-inventory.jsonl.
 INVENTORY_SCHEMA: dict[str, Any] = {
     "type": "object",
     "required": ["id", "kind", "tool", "build_class", "n", "b", "unit", "workload"],
@@ -100,10 +100,44 @@ INVENTORY_SCHEMA: dict[str, Any] = {
         "control": {"type": "boolean"},
         # The workload's sink-only arm, for an arm whose output the sink drops.
         "sink_arm": _TEXT,
+        # gungraun's ``module_path::id`` for this arm, so its count takes this id.
+        "bench_key": _TEXT,
     },
 }
 
-# What teardown saw, one line an arm. No metric.
+_TICKS = {"type": "integer", "minimum": 0}
+
+# One entry a pinned CPU: its ticks across the counted interval and its SMT
+# sibling's busy ticks, both sibling fields null with no SMT.
+CPUS_SCHEMA: dict[str, Any] = {
+    "type": "array",
+    "minItems": 1,
+    "items": {
+        "type": "object",
+        "required": ["cpu", "sibling_cpu", "interval_ticks", "sibling_busy_ticks"],
+        "properties": {
+            "cpu": _TICKS,
+            "sibling_cpu": {"type": ["integer", "null"], "minimum": 0},
+            "interval_ticks": _TICKS,
+            "sibling_busy_ticks": {"type": ["integer", "null"], "minimum": 0},
+        },
+        "if": {"properties": {"sibling_cpu": {"type": "null"}}},
+        "then": {"properties": {"sibling_busy_ticks": {"type": "null"}}},
+        "else": {"properties": {"sibling_busy_ticks": {"type": "integer"}}},
+    },
+}
+
+_HOST_FIELDS = ("hostname", "cpu_model", "kernel")
+
+# The host the read ran on. Sides from different hosts are incomparable, and
+# an empty part, one the harness couldn't read, makes the row inconclusive.
+HOST_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": list(_HOST_FIELDS),
+    "properties": {key: {"type": "string"} for key in _HOST_FIELDS},
+}
+
+# What teardown saw, one line an arm a read. No metric.
 OBSERVED_SCHEMA: dict[str, Any] = {
     "type": "object",
     "required": ["id", "fingerprint"],
@@ -111,8 +145,13 @@ OBSERVED_SCHEMA: dict[str, Any] = {
         "id": _TEXT,
         "fingerprint": {"type": ["string", "integer"]},
         "count": {"type": "integer", "minimum": 0},
+        "n": {"type": "integer", "minimum": 1},
+        # The run's sum, and the fixture's expected digest, null when it has none.
         "digest": {"type": ["string", "integer"]},
+        "expect": {"type": ["integer", "null"], "minimum": 0},
         "allocator": {"type": "string"},
+        "cpus": CPUS_SCHEMA,
+        "host": HOST_SCHEMA,
     },
 }
 

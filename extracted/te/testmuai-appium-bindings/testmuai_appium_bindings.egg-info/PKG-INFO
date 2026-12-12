@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: testmuai-appium-bindings
-Version: 0.4.17
+Version: 0.4.18
 Summary: Testmu binding for Appium Python — thin mobile test runtime for LambdaTest exports
 Author-email: LambdaTest <engineering@lambdatest.com>
 License-Expression: LicenseRef-Proprietary
@@ -164,7 +164,9 @@ other value leaves the capability out.
 
 Generated artifacts should use `network_capture_query(driver, contract=...)` with
 `network.capture.v1`: exactly `schema_version`, a selector (`method`, `url`,
-zero-based `occurrence`, `flow_id`), and millisecond `wait` values. The provider is
+zero-based `occurrence`, `flow_id`, optional `url_pattern`), and millisecond `wait`
+values. A `url_pattern` of `/regex/` is searched in each call's URL; anything else is
+the whole URL with each `*` standing for one part (it stops at `/ ? & #`). The provider is
 runtime configuration only: `TESTMU_NETWORK_CAPTURE_URL` selects the stable
 `GET /v1/network/capture/flows`, `/flows/{id}`, and `/capabilities` contract;
 `TESTMU_NETWORK_CAPTURE_PROVIDER=lambda-har` adapts a legacy `/har` provider.

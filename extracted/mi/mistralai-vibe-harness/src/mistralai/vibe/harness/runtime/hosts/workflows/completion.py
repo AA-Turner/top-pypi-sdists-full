@@ -262,7 +262,8 @@ class WorkflowCompletionActivityRequest(RuntimeModel):
     ) -> object:
         # The Host resolves the stream idle limit before the activity and sends it as
         # `stream_idle_timeout_seconds`; workers that predate the policy's stream fields
-        # forbid them, so a custom default or ceiling stays off the activity payload.
+        # forbid them, so a custom default or ceiling stays off the activity payload. The
+        # sleep limit is read by the local Host only.
         data = handler(policy)
         if isinstance(data, dict):
             for name in _HOST_ONLY_POLICY_FIELDS:
@@ -270,7 +271,12 @@ class WorkflowCompletionActivityRequest(RuntimeModel):
         return data
 
 
-_HOST_ONLY_POLICY_FIELDS = ("stream_idle_timeout_seconds", "max_stream_idle_timeout_seconds")
+_HOST_ONLY_POLICY_FIELDS = (
+    "stream_idle_timeout_seconds",
+    "max_stream_idle_timeout_seconds",
+    "max_time_with_sleep_seconds",
+    "retry_seconds_after_sleep",
+)
 
 # Temporal fails a Workflow task whose command carries more than 2 MiB of payloads and
 # retries the task without end, so a model request above that would hang its Turn. The
@@ -656,8 +662,10 @@ def _log_ids(activity_request: WorkflowCompletionActivityRequest) -> dict[str, s
 def _session_id(activity_request: WorkflowCompletionActivityRequest) -> str | None:
     target = activity_request.event_target
     context = activity_request.observation_context
-    return (target.session_id if target is not None else None) or (
-        context.attributes.get("session_id") if context is not None else None
+    return (
+        activity_request.session_id
+        or (target.session_id if target is not None else None)
+        or (context.attributes.get("session_id") if context is not None else None)
     )
 
 
@@ -917,7 +925,12 @@ async def _model_completion(
             call_deadline_seconds=_COMPLETION_DEADLINE_SECONDS,
             showed_live_output=stall_ends_call,
             genai_parent=activity_request.genai_parent,
-            policy=activity_request.completion_policy,
+            # Temporal retries the activity itself: the sleep limits are the local Host's, and the
+            # wire carries neither (see `_HOST_ONLY_POLICY_FIELDS`), so a worker never gives
+            # retries back for a sleep, whatever its Host configured.
+            policy=activity_request.completion_policy.model_copy(
+                update={"max_time_with_sleep_seconds": 0.0}
+            ),
             retry_reporter=delta_publisher,
             # Authorization must use the explicit Session id, never optional telemetry.
             session_id=activity_request.session_id

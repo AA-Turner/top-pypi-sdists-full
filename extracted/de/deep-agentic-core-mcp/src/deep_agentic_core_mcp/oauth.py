@@ -11,6 +11,7 @@ import base64
 import hashlib
 import html
 import json
+import logging
 import os
 import re
 import secrets
@@ -33,6 +34,7 @@ SCOPE = "mcp:tools"
 TOKEN_PREFIX = "dal_oauth_"
 REFRESH_PREFIX = "dal_refresh_"
 COOKIE = "__Host-dal-oauth"
+_LOGGER = logging.getLogger(__name__)
 _HEADERS = {
     "Cache-Control": "no-store",
     "Pragma": "no-cache",
@@ -239,6 +241,7 @@ class OAuthServer:
         if not 1 <= len(data.get("state", "")) <= 1024:
             return self.error("invalid_request")
         pending, browser = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        cookie_name = COOKIE + "-" + key_digest(pending)[:16]
         await asyncio.to_thread(
             self.records.put,
             "pending",
@@ -251,12 +254,13 @@ class OAuthServer:
                 "state": data["state"],
                 "code_challenge": challenge,
                 "browser_hash": key_digest(browser),
+                "cookie_name": cookie_name,
             },
             600,
         )
         response = self.consent_response(data["client_id"], pending)
         response.set_cookie(
-            COOKIE, browser, max_age=600, secure=True, httponly=True, samesite="lax"
+            cookie_name, browser, max_age=600, secure=True, httponly=True, samesite="lax"
         )
         return response
 
@@ -297,7 +301,12 @@ class OAuthServer:
         headers = {**_HEADERS, "Referrer-Policy": "same-origin"}
         # Chromium also checks form redirects against form-action. Permit only
         # the registered client's callback origins; exact redirects are validated separately.
-        callbacks = sorted({"https://" + urlsplit(uri).netloc for uri in client["redirect_uris"]})
+        callback_origins = {"https://" + urlsplit(uri).netloc for uri in client["redirect_uris"]}
+        if "https://chatgpt.com" in callback_origins:
+            # The ChatGPT callback relays submission logins back to the developer
+            # portal. Chromium checks every hop of a form's redirect chain.
+            callback_origins.add("https://platform.openai.com")
+        callbacks = sorted(callback_origins)
         headers["Content-Security-Policy"] += (
             " " + " ".join(callbacks) + "; style-src 'self'; img-src 'self'"
         )
@@ -336,24 +345,43 @@ class OAuthServer:
         response = RedirectResponse(
             pending["redirect_uri"] + separator + urlencode(query), 303, headers=_HEADERS
         )
-        response.delete_cookie(COOKIE, secure=True, httponly=True, samesite="lax")
+        response.delete_cookie(
+            pending.get("cookie_name", COOKIE), secure=True, httponly=True, samesite="lax"
+        )
         return response
+
+    def consent_error(self, reason: str, status: int = 403) -> JSONResponse:
+        descriptions = {
+            "origin_mismatch": "The browser did not send the expected sign-in origin.",
+            "invalid_form": "The consent form submission was incomplete or malformed.",
+            "pending_missing": "This consent attempt expired or was already completed.",
+            "cookie_missing": "The browser did not send the cookie for this consent attempt.",
+            "cookie_mismatch": "The browser cookie does not match this consent attempt.",
+            "already_completed": "Another submission already completed this consent attempt.",
+        }
+        _LOGGER.warning("OAuth consent rejected: %s", reason)
+        return JSONResponse(
+            {"error": "invalid_request", "error_description": descriptions[reason]},
+            status_code=status,
+            headers=_HEADERS,
+        )
 
     async def approve(self, request: Request) -> Response:
         if request.headers.get("origin") != self.config.origin:
-            return self.error("invalid_request", 403)
+            return self.consent_error("origin_mismatch")
         form = await self._form(request)
         if not form or form.get("decision") not in {"allow", "deny"}:
-            return self.error("invalid_request")
+            return self.consent_error("invalid_form", 400)
         secret = form.get("pending", "")
         pending = await asyncio.to_thread(self.records.get, "pending", secret)
-        browser = request.cookies.get(COOKIE, "")
-        if (
-            not pending
-            or not browser
-            or not secrets.compare_digest(pending["browser_hash"], key_digest(browser))
-        ):
-            return self.error("invalid_request", 403)
+        if pending is None:
+            return self.consent_error("pending_missing")
+        cookie_name = pending.get("cookie_name", COOKIE)
+        browser = request.cookies.get(cookie_name, "")
+        if not browser:
+            return self.consent_error("cookie_missing")
+        if not secrets.compare_digest(pending["browser_hash"], key_digest(browser)):
+            return self.consent_error("cookie_mismatch")
         principal = None
         key = form.get("api_key", "")
         if form["decision"] == "allow":
@@ -374,7 +402,7 @@ class OAuthServer:
                 )
         pending = await asyncio.to_thread(self.records.take, "pending", secret)
         if pending is None:
-            return self.error("invalid_request")
+            return self.consent_error("already_completed", 400)
         if form["decision"] == "deny":
             return self._redirect(pending, error="access_denied")
         assert principal is not None
@@ -621,10 +649,14 @@ def config_from_environment(public_url: str, raw_clients: str) -> OAuthConfig:
     """Validate opt-in operator settings; no implicit or wildcard callback registration."""
     clients = json.loads(raw_clients)
     directory = json.loads(os.environ.get("DEEP_AGENTIC_CORE_MCP_OAUTH_DIRECTORY_CLIENTS", "{}"))
-    if not isinstance(clients, dict) or not isinstance(directory, dict):
+    additional = json.loads(os.environ.get("DEEP_AGENTIC_CORE_MCP_OAUTH_ADDITIONAL_CLIENTS", "{}"))
+    if not all(isinstance(value, dict) for value in (clients, directory, additional)):
         raise ValueError("OAuth client registrations must be objects")
     if clients.keys() & directory.keys():
         raise ValueError("Directory OAuth clients cannot overwrite existing clients")
+    if (clients.keys() | directory.keys()) & additional.keys():
+        raise ValueError("Additional OAuth clients cannot overwrite existing clients")
+    directory = {**directory, **additional}
     if any(
         not isinstance(entry, dict) or "client_secret_sha256" not in entry
         for entry in directory.values()

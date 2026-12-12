@@ -4,7 +4,6 @@ import base64
 import binascii
 import io
 import json
-import locale
 import posixpath
 import shlex
 from typing import Protocol
@@ -21,6 +20,7 @@ from ....sandbox_helpers.results import (
     build_sandbox_tool_failure,
     build_sandbox_tool_response,
 )
+from ... import file_reads
 from ...model import RuntimeModel
 
 _DEFAULT_WORKSPACE = "/workspace"
@@ -290,82 +290,22 @@ async def _read_file(
             raise images.image_too_large(path, len(raw))
         output, content = images.image_read(path, raw, mime_type)
         return build_sandbox_tool_response(output=output, content=content)
-    encodings = _candidate_encodings(raw[:_SNIFF_BYTES])
     if images.is_binary(raw[:_SNIFF_BYTES]):
         raise images.binary_file(path)
-    for encoding in encodings:
-        try:
-            text = raw.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-        content, was_truncated = _read_content(text, offset=offset, limit=limit)
-        return {
-            "path": path,
-            "content": content,
-            "file_size_bytes": len(raw),
-            "returned_bytes": len(content.encode("utf-8")),
-            "offset": offset,
-            "lines_read": len(content.splitlines()),
-            "was_truncated": was_truncated,
-        }
-    raise ValueError(f"Could not decode text file with supported encodings: {path}")
-
-
-def _candidate_encodings(raw: bytes) -> list[str]:
-    bom_encoding = (
-        "utf-8-sig"
-        if raw.startswith(b"\xef\xbb\xbf")
-        else "utf-32"
-        if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff"))
-        else "utf-16"
-        if raw.startswith((b"\xff\xfe", b"\xfe\xff"))
-        else None
-    )
-    return list(
-        dict.fromkeys(
-            encoding
-            for encoding in (
-                bom_encoding,
-                "utf-8",
-                locale.getpreferredencoding(False),
-                "cp1252",
-                "latin-1",
-            )
-            if encoding
-        )
-    )
-
-
-def _read_content(
-    text: str,
-    *,
-    offset: int,
-    limit: int | None,
-) -> tuple[str, bool]:
-    parts: list[str] = []
-    bytes_written = 0
-    seen = 0
-    yielded = 0
-    # newline="" splits lines as reading the file did, and keeps each line ending unchanged.
-    for line in io.StringIO(text, newline=""):
-        if seen < offset:
-            seen += 1
-            continue
-        if limit is not None and yielded >= limit:
-            break
-        line_bytes = len(line.encode("utf-8"))
-        if bytes_written + line_bytes <= _MAX_FILE_BYTES:
-            parts.append(line)
-            bytes_written += line_bytes
-            yielded += 1
-            continue
-        truncated = line.encode("utf-8")[: _MAX_FILE_BYTES - bytes_written].decode(
-            "utf-8", errors="ignore"
-        )
-        if truncated:
-            parts.append(truncated)
-        return "".join(parts), True
-    return "".join(parts), False
+    try:
+        text = file_reads.decode_text(raw)
+    except ValueError as error:
+        raise ValueError(f"Could not decode text file with supported encodings: {path}") from error
+    page = file_reads.page_text(text, offset=offset, limit=limit, max_bytes=_MAX_FILE_BYTES)
+    return {
+        "path": path,
+        "content": page.content,
+        "file_size_bytes": len(raw),
+        "returned_bytes": page.returned_bytes,
+        "offset": offset,
+        "lines_read": page.lines_read,
+        "was_truncated": page.was_truncated,
+    }
 
 
 async def _write_file(

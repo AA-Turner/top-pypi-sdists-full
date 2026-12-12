@@ -16,6 +16,13 @@
 #include "optimaru/settings.hpp"
 #include "optimaru/solver_config.hpp"
 
+// A build's own moves (docs/extending.md, "A build's own moves"): its header
+// registers a MoveExtension for this use case's solution type, which every engine
+// below adds before it solves. This repository has none.
+#if __has_include("ks/ext/moves.hpp")
+#include "ks/ext/moves.hpp"
+#endif
+
 namespace ks {
 
 namespace {
@@ -42,8 +49,8 @@ optimaru::Settings engineConfigOf(const Solver::Config& config, const KnapsackPr
     engineConfig.moves.swap_weight = config.swap_weight;
     engineConfig.strategies.descent_weight = config.descent_weight;
     // CoreRepackMove costs a pass over the items and a table per draw, so a
-    // step may draw it only this often; on those steps the adaptive selector
-    // chooses between it and the move mix. (With the move off no operator is
+    // step may draw it only this often: it and the small moves divide this
+    // share in equal parts. (With the move off no operator is
     // registered and the share has nothing to go to.)
     engineConfig.custom_moves.share = 0.001;
 
@@ -71,8 +78,9 @@ bool construct(KnapsackProblem& problem) {
     return seeded;
 }
 
-// The use case's own moves (in Python: config.custom_moves), one entry of the
-// step's move table beside the built-in strategies (optimaru::Solver::choose_move). To add a move:
+// The use case's own moves (in Python: config.custom_moves), each an entry of the
+// step's move table beside the small moves and the built-in strategies
+// (core/optimaru/search/move_table.hpp). To add a move:
 // write it in search/moves/ and register it here, behind a switch of the Config.
 void registerMoves(optimaru::Solver<KnapsackProblem>& engine, const Solver::Config& config,
                    const KnapsackProblem& problem) {

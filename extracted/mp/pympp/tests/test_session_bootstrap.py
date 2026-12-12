@@ -453,6 +453,20 @@ def problem(response: Response) -> dict[str, Any]:
 
 
 class TestBootstrapPreflight:
+    @pytest.fixture(autouse=True)
+    def commitment(self, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+        """The proof source's config commitment: zero unless a test sets it."""
+        reads: list[Any] = ["0x" + "00" * 32]
+
+        async def get_config_commitment(rpc_url: str, account: str, **_: Any) -> str:
+            reads.append((rpc_url, account))
+            if isinstance(reads[0], Exception):
+                raise reads[0]
+            return reads[0]
+
+        monkeypatch.setattr(chain, "get_config_commitment", get_config_commitment)
+        return reads
+
     async def test_head_without_a_credential_gets_a_zero_amount_charge_challenge(self) -> None:
         boot = Bootstrap()
         result = await boot.handler(Request("HEAD", URL))
@@ -483,6 +497,31 @@ class TestBootstrapPreflight:
         assert response.headers["payment-session"] == CHANNEL_ID
         assert deserialize_snapshot(response.headers["payment-session-snapshot"]) == snapshot()
         assert boot.sources == [SOURCE]
+
+    async def test_reads_the_source_config_commitment(self, commitment: list[Any]) -> None:
+        assert (await Bootstrap().prove()).status == 204
+        [(_, account)] = commitment[1:]
+        assert account.lower() == PAYER.address.lower()
+
+    async def test_rejects_proofs_from_a_retired_root_key(self, commitment: list[Any]) -> None:
+        # An account with a config commitment has retired the key that signed the proof.
+        commitment[0] = "0x" + "00" * 31 + "01"
+        boot = Bootstrap()
+        await boot.seed()
+        response = await boot.prove()
+        assert response.status == 402
+        assert "payment-session" not in response.headers
+        assert "does not match source" in problem(response)["detail"]
+
+    async def test_a_failed_commitment_read_is_an_internal_error(
+        self, commitment: list[Any]
+    ) -> None:
+        commitment[0] = httpx.ConnectError("down")
+        boot = Bootstrap()
+        await boot.seed()
+        response = await boot.prove()
+        assert response.status == 500
+        assert "payment-session" not in response.headers
 
     async def test_accepts_proofs_for_challenges_issued_before_a_rotation(self) -> None:
         issued = await Bootstrap().challenge()
@@ -812,7 +851,7 @@ class TestHydrate:
                 {},
                 "signature is invalid",
             ),
-            (PAYER, {"required_cumulative": 2000}, {}, "exceeds on-chain channel deposit"),
+            (PAYER, {}, {"deposit": 200}, "exceeds on-chain channel deposit"),
             (PAYEE, {}, {}, "payer does not match"),
             (
                 PAYER,
@@ -845,6 +884,15 @@ class TestHydrate:
         on_chain(monkeypatch, **state)
         with pytest.raises(ValueError, match=message):
             await hydrate_session_snapshot(account, snapshot(**change), rpc_url=RPC)
+
+    async def test_caches_the_signed_amount_not_required_cumulative(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        on_chain(monkeypatch)
+        entry, _ = await hydrate_session_snapshot(
+            PAYER, snapshot(required_cumulative=900), rpc_url=RPC
+        )
+        assert entry.cumulative_amount == 300
 
 
 class FakeServer:

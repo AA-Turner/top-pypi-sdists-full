@@ -1,8 +1,13 @@
 Metadata-Version: 2.4
 Name: rustmy
-Version: 1.6.3
+Version: 1.6.4
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Framework :: AsyncIO
+Classifier: Framework :: Django
+Classifier: Framework :: Django :: 5.2
+Classifier: Framework :: Django :: 6.1
+Classifier: Framework :: FastAPI
+Classifier: Framework :: Flask
 Classifier: Intended Audience :: Developers
 Classifier: Operating System :: MacOS
 Classifier: Operating System :: Microsoft :: Windows
@@ -31,7 +36,7 @@ License-File: LICENSE-APACHE
 License-File: NOTICE
 License-File: THIRD-PARTY-LICENSES
 Summary: Fast DB-API 2.0 and asyncio driver for MySQL/MariaDB written in Rust, no system libraries required
-Keywords: mysql,mariadb,dbapi,pep249,asyncio,database,driver,sqlalchemy,rust,free-threading
+Keywords: mysql,mariadb,dbapi,pep249,asyncio,database,driver,sqlalchemy,sqlmodel,django,fastapi,flask,rust,free-threading
 Author-email: M4RC0Sx <contact@marcosalonso.dev>
 Maintainer-email: M4RC0Sx <contact@marcosalonso.dev>
 License-Expression: MIT OR Apache-2.0
@@ -811,6 +816,16 @@ URL query arguments use rustmy's names (`charset`, `collation`, `ssl_mode`,
 `ssl_ca`, `connect_timeout`…). The dialect does not send `SET NAMES` on every
 new connection (the handshake already sets the character set), and
 `stream_results=True` / `yield_per` use the streaming cursor.
+
+[SQLModel](https://sqlmodel.tiangolo.com) runs on these dialects with the
+same URLs, blocking and asyncio (`mysql+rustmy_async` with its
+`AsyncSession`); the documentation's
+[FastAPI page](https://m4rc0sx.github.io/rustmy/integrations/fastapi/#sqlmodel)
+shows both.
+
+Flask-SQLAlchemy takes the same URL in `SQLALCHEMY_DATABASE_URI`; the
+[Flask page](https://m4rc0sx.github.io/rustmy/integrations/flask/) also shows
+a `rustmy.Pool` for plain queries.
 
 ### Django
 

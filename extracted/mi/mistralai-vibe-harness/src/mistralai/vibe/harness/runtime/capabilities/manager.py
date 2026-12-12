@@ -154,6 +154,9 @@ class CapabilityManager:
         known_mcp_listings: Mapping[str, McpSourceListing] | None = None,
         known_connector_listing: MistralConnectorListing | None = None,
     ) -> PreparedCapabilities:
+        if base_config.plugins:
+            # Skill reads and hooks see only the plugins prepared here: they would miss these.
+            raise ValueError("plugins come from the capability configuration, not the base config")
         if self._plugin_mount is None and (configuration.plugins or configuration.plugin_sources):
             # Plugins are experimental: only a Host that mounts them (the Agents SDK's) takes them.
             raise ValueError("this Host runs no plugins")
@@ -242,9 +245,7 @@ class CapabilityManager:
             configuration,
             {group.name: group for group in all_core_tools if group.name in plugin_names},
         )
-        catalog_skills = core_protocol.catalog_skills(
-            core_skills, [*base_config.plugins, *core_plugins]
-        )
+        catalog_skills = core_protocol.catalog_skills(core_skills, core_plugins)
         skill_fingerprint = (
             core_protocol.skill_catalog_fingerprint(catalog_skills) if catalog_skills else None
         )

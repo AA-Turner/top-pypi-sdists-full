@@ -594,6 +594,10 @@ class WorkflowSessionEventPublisher(SessionEventPublisher):
         self._session_id = session_id
         self._batcher: _LiveUpdateBatcher | None = None
 
+    @property
+    def session_id(self) -> str | None:
+        return self._session_id
+
     @classmethod
     def for_completion_target(
         cls,

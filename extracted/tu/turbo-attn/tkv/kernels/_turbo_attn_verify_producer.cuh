@@ -51,7 +51,7 @@ struct TqSkvCodecProducer {
     __device__ __forceinline__ static int ring_window(const Tensors& lt, int first_causal)
     {
 #if TQ_RING
-        return lt.ring_q != nullptr ? first_causal - lt.ring_w : 0x7fffffff;
+        return lt.ring_q != nullptr ? (lt.ring_w < 0 ? 0 : first_causal - lt.ring_w) : 0x7fffffff;
 #else
         return 0x7fffffff;
 #endif
@@ -100,8 +100,15 @@ struct TqSkvCodecProducer {
             if (t >= split_start && t < split_end) {
                 int pidx, entry;
                 tq_compute_page_entry(t, p_start, page_size, page_indices, pidx, entry);
-                if (t >= ring_win)
-                    ri = (int)Loader::ring_entry(lt, (int64_t)pidx * page_size + entry);
+                if (t >= ring_win) {
+                    if (lt.ring_w < 0 && (page_size & 15) == 0) {
+                        const int base = Loader::ring_chunk_base(
+                            lt, (int64_t)pidx * page_size + (entry & ~15));
+                        ri = base >= 0 ? (base + (entry & 15)) : -1;
+                    } else {
+                        ri = (int)Loader::ring_entry(lt, (int64_t)pidx * page_size + entry);
+                    }
+                }
                 if (ri >= 0) {
                     const int64_t rk = (int64_t)ri * num_kv_heads + kvh;
                     for (int i = part; i < kC + 1; i += parts) {
@@ -194,6 +201,106 @@ struct TqSkvCodecProducer {
     };
 
 #if TQ_RING
+    // Unified 1-item comb_c16_s producer (ring_w < 0, page_size % 16 == 0):
+    // Issues archival cp.async unconditionally (ZERO stall on ring_map for the 95%
+    // pure-code tiles!), while a single thread (row == 0 && part == 0) probes
+    // ring_chunk_base in parallel and records base in ri_k[0].
+    __device__ __forceinline__ static void issue_comb_row(
+        const Tensors& lt, const uint8_t* cache, const int32_t* page_indices,
+        int page_size, int64_t page_stride, int64_t token_stride,
+        int p_start, int t, int split_start, int split_end,
+        int kvh, int num_kv_heads, int head_dim, int part, int parts,
+        uint8_t* dst, int* ri_k, int row)
+    {
+        (void)num_kv_heads;
+        (void)head_dim;
+        int base = -1;
+        if (t >= split_start && t < split_end) {
+            int pidx, entry;
+            tq_compute_page_entry(t, p_start, page_size, page_indices, pidx, entry);
+            Loader::template issue_async_row<K_BIT_WIDTH, V_BIT_WIDTH, VEC_SIZE>(
+                dst, cache + tq_slot_offset(pidx, page_stride, entry, token_stride), entry,
+                kvh, part, parts, lt);
+            if (row == 0 && part == 0)
+                base = Loader::ring_chunk_base(lt, (int64_t)pidx * page_size + (entry & ~15));
+        }
+        if (row == 0 && part == 0) ri_k[0] = base;
+    }
+
+    // Pure-s8 16-chunk tile for comb_c16_s hits (~5% of tiles): reads K and V
+    // directly from contiguous ring_q/ring_s via vectorized LDG, so archival tiles
+    // never wait on ring_map before issuing cp.async.
+    struct CombS8Tile {
+        static constexpr int kVWords = (2 * Sh::kNJ) / 4;
+        const int8_t* rka;
+        const int8_t* rkb;
+        float nk0, nk1;
+        const int8_t* vptr[4];
+        uint32_t vreg[4][kVWords];
+        float nv[4];
+
+        __device__ __forceinline__ void load(
+            const uint8_t*, int base, const Tensors& lt,
+            int kvh, int num_kv_heads, int head_dim,
+            int g, int qd, int sl, float tsc_k, float tsc_v)
+        {
+            const int64_t rka_idx = (int64_t)(base + g) * num_kv_heads + kvh;
+            const int64_t rkb_idx = (int64_t)(base + g + 8) * num_kv_heads + kvh;
+            nk0 = Ar::ring_factor(__ldg(lt.ring_s + rka_idx), tsc_k);
+            nk1 = Ar::ring_factor(__ldg(lt.ring_s + rkb_idx), tsc_k);
+            rka = lt.ring_q + rka_idx * head_dim + sl * Sh::kSlice;
+            rkb = lt.ring_q + rkb_idx * head_dim + sl * Sh::kSlice;
+            const int vdim = 2 * (g * Sh::kMB + sl * Sh::kNJ);
+            const int64_t rows = lt.ring_entries;
+            #pragma unroll
+            for (int k = 0; k < 4; ++k) {
+                const int64_t rv = (rows + base + v_row(qd, k)) * num_kv_heads + kvh;
+                vptr[k] = lt.ring_q + rv * head_dim + vdim;
+                nv[k] = Ar::ring_factor(__ldg(lt.ring_s + rv), tsc_v);
+            }
+        }
+
+        __device__ __forceinline__ void load_late(float, int)
+        {
+            #pragma unroll
+            for (int k = 0; k < 4; ++k) {
+                const uint32_t* p32 = reinterpret_cast<const uint32_t*>(vptr[k]);
+                if constexpr (kVWords == 4) {
+                    const uint4 v = __ldg(reinterpret_cast<const uint4*>(p32));
+                    vreg[k][0] = v.x;
+                    vreg[k][1] = v.y;
+                    vreg[k][2] = v.z;
+                    vreg[k][3] = v.w;
+                } else {
+                    #pragma unroll
+                    for (int w = 0; w < kVWords; ++w) vreg[k][w] = __ldg(p32 + w);
+                }
+            }
+        }
+
+        __device__ __forceinline__ void k_fragment(
+            int j, int qd, const Word*, typename Ar::KFragment& f) const
+        {
+            f[0] = Ar::template k_ring_word<0>(rka, j, qd);
+            f[1] = Ar::template k_ring_word<0>(rkb, j, qd);
+            f[2] = Ar::template k_ring_word<1>(rka, j, qd);
+            f[3] = Ar::template k_ring_word<1>(rkb, j, qd);
+        }
+
+        __device__ __forceinline__ void v_fragment(
+            int jj, int, const Word*, typename Ar::VFragment& va) const
+        {
+            Word e[4];
+            #pragma unroll
+            for (int k = 0; k < 4; ++k) {
+                const uint32_t w = vreg[k][jj >> 1];
+                const uint16_t h16 = (uint16_t)(w >> ((jj & 1) * 16));
+                e[k] = Ar::pack_ring_pair(reinterpret_cast<const int8_t*>(&h16));
+            }
+            Ar::v_fragment(e, va);
+        }
+    };
+
     // Per-lane handles for one ring-zone tile (issue_zone_row's two slots).
     // A row is a ring row or an archival row; the fragments select per row,
     // so the consumer sees the same fragment and factor interface.

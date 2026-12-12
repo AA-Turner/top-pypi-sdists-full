@@ -268,7 +268,8 @@ class StatusFileMixin:
             if self.ops_dir.exists()
             else []
         )
-        failed_count, _ = self._count_dir(self.failed_dir)
+        # A big file's dead letter waits in its own `multipart/failed/` (`settle`): a dead letter all the same.
+        failed_count = sum(self._count_dir(folder)[0] for folder in (self.failed_dir, self.multipart_failed_dir))
         pending_bytes = 0
         oldest = None
         for index, name in enumerate(names):

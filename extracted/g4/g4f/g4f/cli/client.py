@@ -9,9 +9,7 @@ import traceback
 
 
 from pathlib import Path
-from typing import Optional, List, Dict
-from pathlib import Path
-from typing import Optional, List, Dict
+from typing import TYPE_CHECKING, Optional, List, Dict
 
 try:
     import aiohttp
@@ -21,8 +19,9 @@ except ImportError:
 from g4f.config import CONFIG_DIR, COOKIES_DIR
 from g4f import debug
 
-from g4f.config import CONFIG_DIR, COOKIES_DIR
-from g4f import debug
+if TYPE_CHECKING:
+    from g4f.client import AsyncClient
+    from g4f.providers.response import JsonConversation, MediaResponse
 
 CONVERSATION_FILE = CONFIG_DIR / "conversation.json"
 
@@ -238,13 +237,13 @@ def get_parser(exit_on_error=True):
         "-c",
         "--cookies-dir",
         type=Path,
-        default=COOKIES_DIR,
+        default=str(COOKIES_DIR),
         help="Cookies/HAR directory",
     )
     parser.add_argument(
         "--conversation-file",
         type=Path,
-        default=CONVERSATION_FILE,
+        default=str(CONVERSATION_FILE),
         help="Conversation JSON",
     )
     parser.add_argument(
@@ -272,6 +271,12 @@ def get_parser(exit_on_error=True):
 
 
 async def run_args(input_val, args):
+    if args.output is not None:
+        args.output = Path(args.output)
+    if args.conversation_file is not None:
+        args.conversation_file = Path(args.conversation_file)
+    args.cookies_dir = Path(args.cookies_dir)
+
     try:
         # ensure dirs
         if args.output:
@@ -298,7 +303,7 @@ async def run_args(input_val, args):
         set_cookies_dir(str(args.cookies_dir))
         read_cookie_files()
 
-        from g4f.client import ClientFactory
+        from g4f.client.factory import ClientFactory
 
         client = ClientFactory.create_async_client(provider=conv.provider)
 

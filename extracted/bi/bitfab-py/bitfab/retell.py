@@ -22,7 +22,8 @@ import inspect
 import json
 import os
 import re
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
@@ -116,6 +117,11 @@ _PLAYGROUND_FIELDS_BY_ROLE: dict[str, tuple[str, ...]] = {
 def call_fixture_name(trace_function_key: str) -> str:
     """The name the call state a turn replays from is recorded under."""
     return f"retell-call:{trace_function_key}"
+
+
+def whole_call_fixture_name(trace_function_key: str) -> str:
+    """The name the state a whole-call replay starts from is recorded under."""
+    return f"retell-whole-call:{trace_function_key}"
 
 
 def call_trace_function_key(trace_function_key: str) -> str:
@@ -866,6 +872,48 @@ def _tool_calls_after_caller(
     return later, results
 
 
+def _turn_bounds(
+    messages: list[dict[str, Any]], ended_on_error: bool
+) -> list[tuple[int, int, int]]:
+    bounds: list[tuple[int, int, int]] = []
+    answered_through = -1
+    i = 0
+    while i < len(messages):
+        if messages[i]["role"] not in _AGENT_SIDE_ROLES:
+            i += 1
+            continue
+        start = i
+        while i < len(messages) and messages[i]["role"] not in _CALLER_SIDE_ROLES:
+            i += 1
+        produced = messages[start:i]
+        if not any(m["role"] in ("agent", "tool_call_invocation") for m in produced):
+            continue
+        caller_index = _last_caller_index(messages, start)
+        if caller_index is None:
+            continue
+        bounds.append((start, i, caller_index))
+        answered_through = i
+    if ended_on_error:
+        unanswered = _last_caller_index(messages, len(messages))
+        if unanswered is not None and unanswered >= answered_through:
+            bounds.append((len(messages), len(messages), unanswered))
+    return bounds
+
+
+def _call_messages(
+    data: Mapping[str, Any],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    pairs = [
+        (entry, message)
+        for entry, message in (
+            (e, _to_playground_message(e))
+            for e in _readable_entries(transcript_of(data))
+        )
+        if message is not None
+    ]
+    return [entry for entry, _ in pairs], [message for _, message in pairs]
+
+
 def call_to_turns(call: Any) -> list[dict[str, Any]]:
     """Split a finished Retell call into the agent's turns.
 
@@ -904,19 +952,10 @@ def call_to_turns(call: Any) -> list[dict[str, Any]]:
     takes neither.
     """
     data = _unwrap_call(call)
-    raw_entries = transcript_of(data)
     before_the_call = _playground_messages(
         _stored_or_scrubbed(data, "pre_session_transcript_with_tool_calls")
     )
-    pairs = [
-        (entry, message)
-        for entry, message in (
-            (e, _to_playground_message(e)) for e in _readable_entries(raw_entries)
-        )
-        if message is not None
-    ]
-    entries = [entry for entry, _ in pairs]
-    messages = [message for _, message in pairs]
+    entries, messages = _call_messages(data)
     tool_results = _recorded_tool_results(messages)
     dynamic_variables = {
         **_retell_filled_variables(data),
@@ -969,32 +1008,10 @@ def call_to_turns(call: Any) -> list[dict[str, Any]]:
             turn["call_ended"] = True
         return turn
 
-    turns: list[dict[str, Any]] = []
-    answered_through = -1
-    i = 0
-    while i < len(messages):
-        if messages[i]["role"] not in _AGENT_SIDE_ROLES:
-            i += 1
-            continue
-        start = i
-        while i < len(messages) and messages[i]["role"] not in _CALLER_SIDE_ROLES:
-            i += 1
-        produced = messages[start:i]
-        if not any(m["role"] in ("agent", "tool_call_invocation") for m in produced):
-            continue
-        caller_index = _last_caller_index(messages, start)
-        if caller_index is None:
-            continue
-        turns.append(turn_at(start, i, caller_index))
-        answered_through = i
-
     error = _ended_on_error(data)
-    if error is not None:
-        unanswered = _last_caller_index(messages, len(messages))
-        if unanswered is not None and unanswered >= answered_through:
-            turns.append(turn_at(len(messages), len(messages), unanswered))
-        if turns:
-            turns[-1]["failure"] = f"The call ended with {error}"
+    turns = [turn_at(*bounds) for bounds in _turn_bounds(messages, error is not None)]
+    if error is not None and turns:
+        turns[-1]["failure"] = f"The call ended with {error}"
     for index, turn in enumerate(turns):
         turn["index"] = index
         turn["state"]["turn_index"] = index
@@ -1041,6 +1058,65 @@ def call_record(call: Any) -> dict[str, Any]:
     if data.get("call_analysis"):
         output["call_analysis"] = data["call_analysis"]
     return {"input": call_input, "output": output}
+
+
+def whole_call_state(call: Any) -> dict[str, Any]:
+    """What a whole-call replay needs to run the call again from its start.
+
+    ``opening`` is the conversation before the caller first spoke (tool calls
+    before the session, then the greeting and any node moves), sent as
+    recorded. ``caller_turns`` holds, for each turn :func:`call_to_turns`
+    finds, the caller lines recorded since the agent last acted (``messages``)
+    and when the last of them finished (``timestamp``, in milliseconds, when
+    Retell gives the call's start time). The agent id and version, the
+    dynamic variables the call started with, every tool result the call
+    recorded, and the variables the finished call collected
+    (``collected_dynamic_variables``, when Retell gives them) come with them.
+    """
+    data = _unwrap_call(call)
+    entries, messages = _call_messages(data)
+    bounds = _turn_bounds(messages, _ended_on_error(data) is not None)
+    first_caller = next(
+        (i for i, m in enumerate(messages) if m["role"] in _CALLER_SIDE_ROLES),
+        len(messages),
+    )
+    opening = [
+        *_playground_messages(
+            _stored_or_scrubbed(data, "pre_session_transcript_with_tool_calls")
+        ),
+        *messages[:first_caller],
+    ]
+    caller_turns: list[dict[str, Any]] = []
+    heard_through = -1
+    for _start, _end, caller_index in bounds:
+        caller_turn: dict[str, Any] = {
+            "messages": [
+                m
+                for m in messages[heard_through + 1 : caller_index + 1]
+                if m["role"] in _CALLER_SIDE_ROLES
+            ]
+        }
+        spoke_at = _spoke_at(data, entries[caller_index])
+        if spoke_at is not None:
+            caller_turn["timestamp"] = spoke_at
+        caller_turns.append(caller_turn)
+        heard_through = caller_index
+    state: dict[str, Any] = {
+        "call_id": data.get("call_id"),
+        "agent_id": data.get("agent_id"),
+        "agent_version": data.get("agent_version"),
+        "dynamic_variables": {
+            **_retell_filled_variables(data),
+            **_string_variables(data.get("retell_llm_dynamic_variables")),
+        },
+        "opening": opening,
+        "caller_turns": caller_turns,
+        "tool_results": _recorded_tool_results(messages),
+    }
+    collected = _string_variables(data.get("collected_dynamic_variables"))
+    if collected:
+        state["collected_dynamic_variables"] = collected
+    return state
 
 
 def tool_mocks_for(
@@ -1146,6 +1222,24 @@ def _label_replay_trace(
         trace.set_session_id(call_id)
         if has_index:
             trace.set_name(turn_trace_name("Retell call", call_id, turn_index))
+        metadata["retell.call_id"] = call_id
+    if version is not None:
+        metadata["retell.agent_version"] = str(version)
+    direction = (state.get("dynamic_variables") or {}).get("direction")
+    if direction:
+        metadata["retell.direction"] = direction
+    trace.set_metadata(metadata)
+
+
+def _label_replay_call_trace(
+    state: Mapping[str, Any], agent_id: str, version: int | str | None
+) -> None:
+    trace = get_current_trace()
+    metadata: dict[str, Any] = {"retell.agent_id": agent_id}
+    call_id = state.get("call_id")
+    if isinstance(call_id, str) and call_id:
+        trace.set_session_id(call_id)
+        trace.set_name(f"Retell call {call_id}")
         metadata["retell.call_id"] = call_id
     if version is not None:
         metadata["retell.agent_version"] = str(version)
@@ -1296,6 +1390,68 @@ class _AgentSettings(NamedTuple):
 _UNREAD_AGENT = _AgentSettings(DEFAULT_TIME_ZONE, [], {}, {})
 
 
+def _mocked_results(
+    state: Mapping[str, Any], settings: _AgentSettings
+) -> list[dict[str, Any]]:
+    return with_left_out_fields_filled(
+        state.get("tool_results") or [],
+        settings.response_variables,
+        settings.argument_variables,
+        state.get("collected_dynamic_variables"),
+    )
+
+
+def _replay_metadata(
+    other_arguments: set[str], placeholders: set[str], call_ended: bool
+) -> dict[str, Any]:
+    metadata: dict[str, Any] = {}
+    if other_arguments:
+        metadata[MOCKED_WITH_OTHER_ARGUMENTS_KEY] = ", ".join(sorted(other_arguments))
+    if placeholders:
+        metadata[UNRECORDED_TOOLS_KEY] = ", ".join(sorted(placeholders))
+    if call_ended:
+        metadata[CALL_ENDED_KEY] = True
+    return metadata
+
+
+def _replay_target(
+    state: Mapping[str, Any],
+    key: str,
+    agent_version: int | str | None,
+    agent_id: str | None,
+) -> tuple[str, int | str | None]:
+    target = agent_id or state.get("agent_id")
+    if not target:
+        raise ValueError(
+            f'The recorded "{key}" trace has no agent_id, so Bitfab cannot '
+            "tell Retell which agent to run."
+        )
+    version = (
+        agent_version
+        if agent_version is not None or agent_id is not None
+        else state.get("agent_version")
+    )
+    return str(target), version
+
+
+@contextmanager
+def _span_mocks_off() -> Iterator[None]:
+    replay_context = _replay_context.get()
+    if replay_context is None:
+        yield
+        return
+    unmocked = {
+        k: v
+        for k, v in replay_context.items()
+        if k not in ("mock_tree", "mock_overrides")
+    }
+    token = _replay_context.set(unmocked)
+    try:
+        yield
+    finally:
+        _replay_context.reset(token)
+
+
 async def _settled(value: Any) -> Any:
     if inspect.isawaitable(value):
         return await value
@@ -1441,11 +1597,29 @@ class BitfabRetellIntegration:
         )
         def whole_call(_started_with: dict[str, Any]) -> dict[str, Any]:
             _label_call_trace(data, record, turns)
+            self._record_whole_call_state(data)
             for turn in turns:
                 self._record_turn_span(key, turn)
             return record["output"]
 
         whole_call(record["input"])
+
+    def _record_whole_call_state(self, data: dict[str, Any]) -> None:
+        state = whole_call_state(data)
+        if serialized_bytes(state) > HISTORY_BUDGET_BYTES:
+            warn_once(
+                f"retell-whole-call-too-large:{self._trace_function_key}",
+                f'A Retell call recorded under "{self.call_trace_function_key}" is '
+                "more than one span can carry, so Bitfab did not record what a "
+                "whole-call replay needs and it cannot replay as a whole call. "
+                "Its turns still replay one at a time.",
+            )
+            return
+        get_current_span().add_context(
+            create_integration_fixture_context(
+                whole_call_fixture_name(self._trace_function_key), state
+            )
+        )
 
     def _record_turn_span(self, key: str, turn: dict[str, Any]) -> None:
         @self._client._integration_span(
@@ -1525,9 +1699,11 @@ class BitfabRetellIntegration:
 
         recorded_tool_call(tool_call.get("arguments"))
 
-    def _record_knowledge_base(self, user_input: str, retrieved: list[Any]) -> None:
+    def _record_knowledge_base(
+        self, user_input: str, retrieved: list[Any], key: str | None = None
+    ) -> None:
         @self._client._integration_span(
-            self._trace_function_key,
+            key or self._trace_function_key,
             name=KNOWLEDGE_BASE_SPAN,
             type="custom",
             capture_when="nested",
@@ -1659,15 +1835,35 @@ class BitfabRetellIntegration:
             return True
         return self._mock_tools_on_replay
 
-    def _recorded_state(self) -> dict[str, Any]:
+    def _fixture(self, method: str, replayed_key: str, fixture: str) -> Any:
         replay_context = _replay_context.get()
         if replay_context is None:
             raise RuntimeError(
-                "The function run_turn() returns only runs inside a replay: pass "
-                f'it to client.replay("{self._trace_function_key}", ...).'
+                f"The function {method}() returns only runs inside a replay: pass "
+                f'it to client.replay("{replayed_key}", ...).'
             )
-        fixtures = replay_context.get(INTEGRATION_FIXTURES_KEY) or {}
-        state = fixtures.get(call_fixture_name(self._trace_function_key))
+        return (replay_context.get(INTEGRATION_FIXTURES_KEY) or {}).get(fixture)
+
+    def _recorded_whole_call(self) -> dict[str, Any]:
+        key = self.call_trace_function_key
+        state = self._fixture(
+            "run_call", key, whole_call_fixture_name(self._trace_function_key)
+        )
+        if not isinstance(state, dict):
+            raise RuntimeError(
+                f'This "{key}" trace has no recorded state for a whole-call '
+                "replay: record_call did not record it, recorded it with an SDK "
+                "version before whole-call replay, or the call was too large. "
+                "Recording the call again updates the same trace."
+            )
+        return state
+
+    def _recorded_state(self) -> dict[str, Any]:
+        state = self._fixture(
+            "run_turn",
+            self._trace_function_key,
+            call_fixture_name(self._trace_function_key),
+        )
         if not isinstance(state, dict):
             raise RuntimeError(
                 f'This "{self._trace_function_key}" trace has no recorded Retell '
@@ -1685,31 +1881,59 @@ class BitfabRetellIntegration:
 
     def _playground_request(
         self,
-        state: dict[str, Any],
-        user_input: str,
+        messages: list[dict[str, Any]],
+        position: Mapping[str, Any],
+        tool_results: list[dict[str, Any]],
         agent_version: int | str | None,
-        settings: _AgentSettings,
+        dynamic_variables: dict[str, str],
     ) -> dict[str, Any]:
-        caller = {"role": state.get("caller_role") or "user", "content": user_input}
         request: dict[str, Any] = {
-            "messages": [*(state.get("messages") or []), caller],
-            "dynamic_variables": self._replayed_variables(state, settings),
+            "messages": messages,
+            "dynamic_variables": dynamic_variables,
         }
-        tool_results = with_left_out_fields_filled(
-            state.get("tool_results") or [],
-            settings.response_variables,
-            settings.argument_variables,
-            state.get("collected_dynamic_variables"),
-        )
         mocks = tool_mocks_for(tool_results, self._mock_tools())
         if mocks:
             request["tool_mocks"] = mocks
         if agent_version is not None:
             request["version"] = agent_version
-        for position in ("current_node_id", "current_state"):
-            if state.get(position):
-                request[position] = state[position]
+        for field in ("current_node_id", "current_state"):
+            if position.get(field):
+                request[field] = position[field]
         return request
+
+    async def _completion(
+        self, agent_id: str, request: dict[str, Any]
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        response = await _settled(
+            self._retell().playground.completion(agent_id, **request)
+        )
+        answer = _as_dict(response)
+        return [_as_dict(m) for m in answer.get("messages") or []], answer
+
+    def _record_replayed_reply(
+        self,
+        user_input: str,
+        produced: list[dict[str, Any]],
+        answer: Mapping[str, Any],
+        recorded_tools: list[dict[str, Any]],
+        key: str | None = None,
+    ) -> tuple[set[str], list[str]]:
+        retrieved = answer.get("knowledge_base_retrieved_contents")
+        if retrieved:
+            self._record_knowledge_base(user_input, list(retrieved), key)
+        mock_tools = self._mock_tools()
+        placeholders: set[str] = set()
+        for tool_call in _recorded_tool_results(produced):
+            placeholder = _answered_by_placeholder(
+                tool_call, recorded_tools, mock_tools
+            )
+            if placeholder:
+                placeholders.add(str(tool_call.get("name")))
+            self._record_tool_call(tool_call, key, placeholder=placeholder)
+        _refuse_unrecorded_tool_calls(produced)
+        return placeholders, tools_mocked_with_other_arguments(
+            produced, recorded_tools, mock_tools
+        )
 
     def run_turn(
         self,
@@ -1780,17 +2004,7 @@ class BitfabRetellIntegration:
 
         async def replay_turn(user_input: str) -> dict[str, Any]:
             state = integration._recorded_state()
-            target = agent_id or state.get("agent_id")
-            if not target:
-                raise ValueError(
-                    f'The recorded "{key}" turn has no agent_id, so Bitfab cannot '
-                    "tell Retell which agent to run."
-                )
-            version = (
-                agent_version
-                if agent_version is not None or agent_id is not None
-                else state.get("agent_version")
-            )
+            target, version = _replay_target(state, key, agent_version, agent_id)
             _label_replay_trace(state, target, version)
             get_current_span().add_context(
                 transcript_context(
@@ -1798,38 +2012,25 @@ class BitfabRetellIntegration:
                 )
             )
             settings = await integration._settings_for(state, target, version)
-            request = integration._playground_request(
-                state, user_input, version, settings
-            )
-            response = await _settled(
-                integration._retell().playground.completion(target, **request)
-            )
-            answer = _as_dict(response)
-            produced = [_as_dict(m) for m in answer.get("messages") or []]
-            retrieved = answer.get("knowledge_base_retrieved_contents")
-            if retrieved:
-                integration._record_knowledge_base(user_input, list(retrieved))
-            mock_tools = integration._mock_tools()
+            caller = {
+                "role": state.get("caller_role") or "user",
+                "content": user_input,
+            }
             recorded_tools = state.get("tool_results") or []
-            placeholders: set[str] = set()
-            for tool_call in _recorded_tool_results(produced):
-                placeholder = _answered_by_placeholder(
-                    tool_call, recorded_tools, mock_tools
-                )
-                if placeholder:
-                    placeholders.add(str(tool_call.get("name")))
-                integration._record_tool_call(tool_call, placeholder=placeholder)
-            _refuse_unrecorded_tool_calls(produced)
-            other_arguments = tools_mocked_with_other_arguments(
-                produced, recorded_tools, mock_tools
+            request = integration._playground_request(
+                [*(state.get("messages") or []), caller],
+                state,
+                _mocked_results(state, settings),
+                version,
+                integration._replayed_variables(state, settings),
             )
-            metadata: dict[str, Any] = {}
-            if other_arguments:
-                metadata[MOCKED_WITH_OTHER_ARGUMENTS_KEY] = ", ".join(other_arguments)
-            if placeholders:
-                metadata[UNRECORDED_TOOLS_KEY] = ", ".join(sorted(placeholders))
-            if answer.get("call_ended"):
-                metadata[CALL_ENDED_KEY] = True
+            produced, answer = await integration._completion(target, request)
+            placeholders, other_arguments = integration._record_replayed_reply(
+                user_input, produced, answer, recorded_tools
+            )
+            metadata = _replay_metadata(
+                set(other_arguments), placeholders, bool(answer.get("call_ended"))
+            )
             if metadata:
                 get_current_trace().set_metadata(metadata)
             return _output_of(produced)
@@ -1837,3 +2038,158 @@ class BitfabRetellIntegration:
         replay_turn.__name__ = "run_turn"
         replay_turn._bitfab_trace_function_key = key  # type: ignore[attr-defined]
         return replay_turn
+
+    def run_call(
+        self,
+        *,
+        agent_version: int | str | None = None,
+        agent_id: str | None = None,
+    ) -> Callable[[Any], Awaitable[dict[str, Any]]]:
+        """Build the function that replays a whole recorded call, turn by turn.
+
+        Pass what it returns to ``client.replay(integration.call_trace_function_key,
+        ...)`` with the ids of whole-call traces, or register it in a
+        ``ReplayRegistry``. The caller is the recording: the call starts from
+        the recorded opening (tool calls before the session, then whatever
+        the agent did before the caller first spoke), and each recorded turn
+        sends the caller's recorded words after everything the replay itself
+        said and did in the turns before, through Retell's playground
+        completion. Each turn starts from the node or state the replay left
+        the agent on, at the time the caller spoke then, with the variables
+        the call started with plus those the replay's own tool results and
+        extractions set. Tool calls are answered from every tool result the
+        call recorded, as for :meth:`run_turn`, and an unrecorded one fails
+        the replay at that turn unless ``mock_tools_on_replay`` is
+        ``"recorded-or-placeholder"``.
+
+        When the replay ends or transfers the call before the recorded
+        caller is done, it stops there and the replay trace's
+        ``retell.unplayed_turns`` metadata counts the caller turns left
+        unsent. When the recorded call ended and the replay did not, it stops
+        once the recorded caller turns run out. The caller's words never
+        change to fit what the replay said.
+
+        Each turn is a ``turn <n>`` span under the root with its tool calls
+        and knowledge base passages beneath it. The replay trace has the call
+        id as its session id, the name "Retell call <call id>", and the
+        ``retell.call_id``, ``retell.agent_id``, ``retell.agent_version``,
+        ``retell.direction``, ``retell.turn_count`` (turns played),
+        ``retell.call_ended``, ``retell.mocked_with_other_arguments``, and
+        ``bitfab.unrecorded_tools`` metadata. Only calls recorded by this SDK
+        version or later can replay; recording an older call again makes it
+        replayable.
+
+        Args:
+            agent_version: The agent version to run, as for :meth:`run_turn`.
+                Omitted, the call runs at the version that took it.
+            agent_id: The agent to run, as for :meth:`run_turn`. Omitted, the
+                call runs on the agent that took it.
+
+        Returns:
+            An async function taking the recorded whole-call input and
+            returning ``messages`` (the whole replayed conversation),
+            ``tool_calls`` (each tool call with its result), ``call_ended``,
+            and ``final_node_id`` when the replay ended on a node.
+        """
+        integration = self
+        key = self.call_trace_function_key
+
+        async def replay_call(_started_with: Any) -> dict[str, Any]:
+            state = integration._recorded_whole_call()
+            target, version = _replay_target(state, key, agent_version, agent_id)
+            caller_turns = list(state.get("caller_turns") or [])
+            conversation: list[dict[str, Any]] = list(state.get("opening") or [])
+            other_arguments: set[str] = set()
+            placeholders: set[str] = set()
+            played = 0
+            call_ended = False
+            _label_replay_call_trace(state, target, version)
+            try:
+                for caller_turn in caller_turns:
+                    if call_ended:
+                        break
+                    conversation.extend(caller_turn.get("messages") or [])
+                    turn = await integration._replay_call_turn(
+                        played, caller_turn, conversation, state, target, version
+                    )
+                    placeholders |= turn["placeholders"]
+                    other_arguments |= set(turn["other_arguments"])
+                    conversation.extend(turn["replied"])
+                    played += 1
+                    call_ended = turn["call_ended"] or _ended_the_call(turn["replied"])
+            finally:
+                metadata = _replay_metadata(other_arguments, placeholders, call_ended)
+                metadata["retell.turn_count"] = played
+                if played < len(caller_turns):
+                    metadata["retell.unplayed_turns"] = len(caller_turns) - played
+                get_current_trace().set_metadata(metadata)
+            output: dict[str, Any] = {
+                "messages": conversation,
+                "tool_calls": _recorded_tool_results(conversation),
+                "call_ended": call_ended,
+            }
+            final_node = _where_the_agent_was(conversation).get("current_node_id")
+            if final_node:
+                output["final_node_id"] = final_node
+            return output
+
+        replay_call.__name__ = "run_call"
+        replay_call._bitfab_trace_function_key = key  # type: ignore[attr-defined]
+        return replay_call
+
+    async def _replay_call_turn(
+        self,
+        index: int,
+        caller_turn: Mapping[str, Any],
+        conversation: list[dict[str, Any]],
+        state: Mapping[str, Any],
+        target: str,
+        version: int | str | None,
+    ) -> dict[str, Any]:
+        recorded_tools = state.get("tool_results") or []
+        turn_state: dict[str, Any] = {
+            "messages": conversation,
+            "dynamic_variables": state.get("dynamic_variables") or {},
+            "tool_results": recorded_tools,
+        }
+        if isinstance(caller_turn.get("timestamp"), int):
+            turn_state["timestamp"] = caller_turn["timestamp"]
+        settings = await self._settings_for(turn_state, target, version)
+        request = self._playground_request(
+            list(conversation),
+            _where_the_agent_was(conversation),
+            _mocked_results(state, settings),
+            version,
+            self._replayed_variables(turn_state, settings),
+        )
+        produced, answer = await self._completion(target, request)
+        caller_words = " ".join(
+            str(m.get("content") or "") for m in caller_turn.get("messages") or []
+        )
+        key = self.call_trace_function_key
+        recorded: list[tuple[set[str], list[str]]] = []
+
+        @self._client._integration_span(
+            key,
+            name=f"turn {index}",
+            type="agent",
+            capture_when="nested",
+            instrumentation=INSTRUMENTATION,
+        )
+        def replayed_turn(_user_input: str) -> dict[str, Any]:
+            recorded.append(
+                self._record_replayed_reply(
+                    caller_words, produced, answer, recorded_tools, key
+                )
+            )
+            return _output_of(produced)
+
+        with _span_mocks_off():
+            replayed_turn(caller_words)
+        placeholders, other_arguments = recorded[0]
+        return {
+            "replied": _playground_messages(produced),
+            "call_ended": bool(answer.get("call_ended")),
+            "placeholders": placeholders,
+            "other_arguments": other_arguments,
+        }

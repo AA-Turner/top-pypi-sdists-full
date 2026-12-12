@@ -28,7 +28,7 @@ __contact__ = __email__
 __copyright__ = "Copyright (c) 2017 Daniel Andersson"
 __license__ = "MIT"
 __url__ = "https://github.com/Penlect/rectangle-packer"
-__version__ = "2.1.1"
+__version__ = "2.2.0"
 
 # Built-in
 from typing import Iterable, List, Tuple
@@ -116,6 +116,13 @@ def pack(
     The algorithm will sort the input in different ways internally so
     there is no need to sort ``sizes`` in advance.
 
+    If packing fails with a ``"Partial result"`` error, the second
+    exception argument contains positions for an input prefix. Pair
+    those positions with ``sizes[:len(positions)]``. To retain that
+    prefix when using an iterator, materialize it before calling
+    ``pack``. The prefix may be empty and is not guaranteed to be the
+    longest prefix that could fit.
+
     The GIL is released when C-intensive code is running.  Execution
     time increases by the number *and* size of input rectangles.  If
     this becomes a problem, you might need to implement your own
@@ -166,8 +173,8 @@ def pack(
         raise TypeError("max_width must be an integer")
     if max_height is not None and not isinstance(max_height, int):
         raise TypeError("max_height must be an integer")
-    if not isinstance(sizes, list):
-        sizes = list(sizes)
+    # Keep the native path and any bigint retry on the same outer snapshot.
+    sizes = tuple(sizes)
     mw = -1 if max_width is None else max_width
     mh = -1 if max_height is None else max_height
     try:

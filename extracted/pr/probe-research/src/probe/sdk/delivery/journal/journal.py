@@ -93,6 +93,8 @@ class Journal(_JournalParts):
         self.dir = Path(directory).expanduser() if directory else default_dir()
         self.ops_dir = self.dir / "ops"
         self.failed_dir = self.dir / "failed"
+        #: A big file's dead letters (`settle`), never the shared failed/, where an older release's retry would requeue one.
+        self.multipart_failed_dir = self.dir / "multipart" / "failed"
         self.blobs_dir = self.dir / "blobs"
         #: Uploads queued before their credential scan (see `promote_waiting`). No earlier
         #: release reads it, so an older drainer sharing this journal never picks up

@@ -75,6 +75,7 @@ from .model_bootstrap import (
 )
 from .one_shot import run_one_shot_payload as _run_one_shot_payload
 from .request_builders import resolve_default_instruction
+from .runner import consume_runner_ctrl_c_cancel
 from .session_resume import (
     find_last_assistant_text as _find_last_assistant_text,
 )
@@ -96,6 +97,7 @@ if TYPE_CHECKING:
 
     from mcp_types import ContentBlock
 
+    from fast_agent.config import Settings
     from fast_agent.core.agent_app import AgentApp
     from fast_agent.core.harness import HarnessSession
     from fast_agent.mcp.failures import MCPFailure
@@ -441,7 +443,7 @@ def _live_atif_session_id(
     if harness_session is not None:
         return harness_session.id
     if session_manager is not None and session_manager.current_session is not None:
-        return session_manager.current_session.info.name
+        return session_manager.current_session.session_id
     return f"run_{uuid.uuid4().hex}"
 
 
@@ -891,22 +893,30 @@ async def _run_interactive_with_interrupt_recovery(
     while True:
         try:
             write_interactive_trace("cli.interactive.enter", agent=request.target_agent_name)
+            live_kwargs: dict[str, Any] = {}
+            if request.live is not None:
+                live_kwargs["live"] = request.live
+            if request.live_mode is not None:
+                live_kwargs["live_mode"] = request.live_mode
             await agent_app.interactive(
                 agent_name=request.target_agent_name,
                 session_manager=session_manager,
                 harness_session=harness_session,
+                **live_kwargs,
             )
+            task = asyncio.current_task()
+            if task is not None and task.cancelling() > 0:
+                raise asyncio.CancelledError
             write_interactive_trace("cli.interactive.return", agent=request.target_agent_name)
             return
         except asyncio.CancelledError:
+            task = asyncio.current_task()
+            if not consume_runner_ctrl_c_cancel(task):
+                raise
             write_interactive_trace(
                 "cli.interactive.cancelled_error",
                 agent=request.target_agent_name,
             )
-            task = asyncio.current_task()
-            if task is not None:
-                while task.uncancel() > 0:
-                    pass
             await asyncio.sleep(0)
         except KeyboardInterrupt:
             now = time.monotonic()
@@ -951,6 +961,28 @@ def _transient_result_messages_if_needed(
     return {agent_obj.name: _build_transient_result_messages(prompt_payload, response)}
 
 
+async def _pick_startup_model(request: AgentRunRequest, settings: Settings) -> str:
+    from fast_agent.ui.model_picker_state import StartupSession
+
+    initial = _resolve_model_picker_initial_selection(settings=settings)
+    choice = await _select_model_from_picker(
+        request,
+        config_payload=settings.model_dump(),
+        initial_provider=initial.provider,
+        initial_model_spec=initial.model_spec,
+    )
+    if isinstance(choice, StartupSession):
+        # Resume exactly what was shown, even if a newer session has appeared.
+        request.force_model_picker = False
+        request.resume = choice.session_id
+        request.model = _resume_bootstrap_model(request)
+        return "session resumption"
+
+    request.model = choice
+    _persist_model_picker_last_used_selection(request, settings=settings, model_spec=choice)
+    return "model picker"
+
+
 async def _select_startup_model_if_needed(request: AgentRunRequest) -> str | None:
     if request.force_model_picker:
         settings = _load_request_settings(request)
@@ -964,19 +996,7 @@ async def _select_startup_model_if_needed(request: AgentRunRequest) -> str | Non
                 "Interactive model picker requires a terminal.",
                 "Pass an explicit model with --model <model> when running non-interactively.",
             )
-        initial_selection = _resolve_model_picker_initial_selection(settings=settings)
-        request.model = await _select_model_from_picker(
-            request,
-            config_payload=settings.model_dump(),
-            initial_provider=initial_selection.provider,
-            initial_model_spec=initial_selection.model_spec,
-        )
-        _persist_model_picker_last_used_selection(
-            request,
-            settings=settings,
-            model_spec=request.model,
-        )
-        return "model picker"
+        return await _pick_startup_model(request, settings)
 
     if request.model is not None:
         return None
@@ -1037,37 +1057,13 @@ async def _select_startup_model_if_needed(request: AgentRunRequest) -> str | Non
         return await _resolve_hc_child_fallback_model(request, settings=settings)
 
     if can_prompt_for_model and needs_unpinned_default:
-        initial_selection = _resolve_model_picker_initial_selection(settings=settings)
-        request.model = await _select_model_from_picker(
-            request,
-            config_payload=settings.model_dump(),
-            initial_provider=initial_selection.provider,
-            initial_model_spec=initial_selection.model_spec,
-        )
-        _persist_model_picker_last_used_selection(
-            request,
-            settings=settings,
-            model_spec=request.model,
-        )
-        return "model picker"
+        return await _pick_startup_model(request, settings)
 
     if resolved_model.source is not None or startup_model_defined_by_card:
         return None
 
     if can_prompt_for_model:
-        initial_selection = _resolve_model_picker_initial_selection(settings=settings)
-        request.model = await _select_model_from_picker(
-            request,
-            config_payload=settings.model_dump(),
-            initial_provider=initial_selection.provider,
-            initial_model_spec=initial_selection.model_spec,
-        )
-        _persist_model_picker_last_used_selection(
-            request,
-            settings=settings,
-            model_spec=request.model,
-        )
-        return "model picker"
+        return await _pick_startup_model(request, settings)
 
     return None
 
@@ -1521,6 +1517,8 @@ async def _run_parallel_cli_flow(
             pretty_print_parallel=True,
             session_manager=session_manager,
             harness_session=harness_session,
+            live=request.live,
+            live_mode=request.live_mode,
         )
 
     await _export_result_histories(
@@ -1736,6 +1734,20 @@ async def run_agent_request(request: AgentRunRequest) -> None:
         clear_program_resume,
         configure_program_resume,
     )
+
+    if request.live is True:
+        import os
+        import sys
+
+        if (
+            not (sys.stdin.isatty() and sys.stdout.isatty())
+            or os.environ.get("TERM", "").lower() == "dumb"
+        ):
+            typer.echo(
+                "--live requires an interactive TTY (non-dumb TERM with TTY stdin/stdout).",
+                err=True,
+            )
+            raise SystemExit(1)
 
     if request.mode == "interactive" and request.is_repl and not request.no_home:
         configure_program_resume(lambda session_id: build_cli_resume_command(request, session_id))

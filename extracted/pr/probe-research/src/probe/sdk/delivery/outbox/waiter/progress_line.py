@@ -34,14 +34,17 @@ class ProgressLine:
             self._samples.popleft()
         first_at, first_count = self._samples[0]
         rate = (view.delivered_total - first_count) / (now - first_at) if now > first_at else 0.0
-        parts = [f"probe: run {self.run_ref}: {view.pending:,} write(s)"]
+        # Its best-effort writes (the exit span, captured output) are waited for too: left, never someone else's.
+        left = view.pending + view.best_effort
+        parts = [f"probe: run {self.run_ref}: {left:,} write(s)"]
         if view.pending_bytes:
             parts[0] += f" ({_size(view.pending_bytes)})"
         parts[0] += " left"
         if rate > 0:
-            parts.append(f"{rate:,.1f}/s, about {_duration(view.pending / rate)} to go")
+            parts.append(f"{rate:,.1f}/s, about {_duration(left / rate)} to go")
         if view.ahead:
-            parts.append(f"{view.ahead:,} write(s) of other runs ahead of yours")
+            # Not only other runs': a project's or an experiment's write has no run.
+            parts.append(f"{view.ahead:,} other write(s) ahead of yours")
         parts.append("Ctrl-C to stop waiting (the worker keeps sending)")
         return "; ".join(parts)
 

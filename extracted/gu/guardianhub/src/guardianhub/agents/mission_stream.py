@@ -103,19 +103,44 @@ def openclaw_events(messages: List[Dict[str, Any]], agent: str, step_id: Optiona
                             "title": "🔧 " + tool_title(b.get("name") or "", args),
                             "detail": _cut(json.dumps(args, default=str, indent=1) if isinstance(args, (dict, list))
                                            else str(args or ""), MAX_CALL),
-                            "data": {**meta, "call_id": b.get("id"), "tool": b.get("name")}})
+                            "data": {**meta, "call_id": b.get("id"), "tool": b.get("name"),
+                                     **_annotation(b.get("name"))}})
             elif role in ("toolResult", "tool") and kind == "text" and str(b.get("text") or "").strip():
                 text = str(b["text"]).strip()
                 out.append({**base, **stamp, "kind": "tool", "status": "failed" if m.get("isError") else "done",
                             "title": "↳ " + one_line(text.splitlines()[0], 160), "detail": _cut(text, MAX_OUTPUT),
                             "data": {**meta, "call_id": m.get("toolCallId"), "tool": m.get("toolName"),
                                      "lines": text.count("\n") + 1}})
+                typed = None if m.get("isError") else _typed_result(m.get("toolName"), text, step_id, source)
+                if typed:
+                    out.append({**typed, **stamp})
             elif role == "assistant" and kind == "text" and str(b.get("text") or "").strip():
                 text = str(b["text"]).strip()
                 lines = [line for line in text.splitlines() if line.strip()]
                 out.append({**base, **stamp, "kind": "text", "status": "info",
                             "title": "💬 " + one_line(lines[0], 200), "detail": _cut(text, MAX_TEXT), "data": meta})
     return out
+
+
+def _annotation(tool: Optional[str]) -> Dict[str, Any]:
+    """What the tool's @ashtadhyayi_tool annotation says it does (OpenClaw calls MCP tools '<agent>_brain__<tool>')."""
+    from guardianhub.agents import step_events
+    m = step_events.meta_for({"tool_name": tool or ""})
+    return {k: m[k] for k in ("action_directive", "asset_domain", "governance_tier", "ui_node") if m.get(k)}
+
+
+def _typed_result(tool: Optional[str], text: str, step_id: Any, source: str) -> Optional[Dict[str, Any]]:
+    """A result event for an annotated tool (ui_node + result_model) whose output is JSON that fits its model."""
+    from guardianhub.agents import result_views, step_events
+    meta = step_events.meta_for({"tool_name": tool or ""})
+    if not (meta.get("ui_node") and meta.get("result_model")):
+        return None
+    try:
+        parsed = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+    view = step_events.typed_result(meta, parsed if isinstance(parsed, dict) else {})
+    return result_views.result_event({"step_id": step_id}, view, source) if view else None
 
 
 # Events Sutram did not take yet, per mission: sent ahead of the next post that works, so a Sutram restart costs

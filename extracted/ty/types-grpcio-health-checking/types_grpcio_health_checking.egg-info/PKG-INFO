@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: types-grpcio-health-checking
-Version: 1.85.0.20261126
+Version: 1.86.0.20261212
 Summary: Typing stubs for grpcio-health-checking
 License-Expression: Apache-2.0
 Project-URL: Homepage, https://github.com/python/typeshed
@@ -23,7 +23,7 @@ This is a [type stub package](https://typing.python.org/en/latest/tutorials/exte
 for the [`grpcio-health-checking`](https://github.com/grpc/grpc) package. It can be used by type checkers
 to check code that uses `grpcio-health-checking`. This version of
 `types-grpcio-health-checking` aims to provide accurate annotations for
-`grpcio-health-checking==1.85.*`.
+`grpcio-health-checking==1.86.*`.
 
 This package is part of the [typeshed project](https://github.com/python/typeshed).
 All fixes for types and metadata should be contributed there.
@@ -34,9 +34,9 @@ directory.
 
 This package was tested with the following type checkers:
 * [mypy](https://www.mypy-lang.org/) 2.4.1
-* [pyrefly](https://pyrefly.org/) 1.5.0
+* [pyrefly](https://pyrefly.org/) 1.5.2
 * [pyright](https://microsoft.github.io/pyright/) 1.1.414
-* [ty](https://docs.astral.sh/ty/) 0.0.105
+* [ty](https://docs.astral.sh/ty/) 1.1.0
 
 It was generated from typeshed commit
-[`70ee240799d3b2636e2a919be077adf0f979c82f`](https://github.com/python/typeshed/commit/70ee240799d3b2636e2a919be077adf0f979c82f).
+[`31b7fdb7031b86c3889e0f99f3218aa563eadd3e`](https://github.com/python/typeshed/commit/31b7fdb7031b86c3889e0f99f3218aa563eadd3e).

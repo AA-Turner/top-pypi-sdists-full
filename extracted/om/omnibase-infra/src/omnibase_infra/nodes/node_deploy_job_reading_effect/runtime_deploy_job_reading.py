@@ -29,7 +29,7 @@ import subprocess
 import sys
 import time
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import UTC, datetime, timedelta
 from operator import attrgetter
 from pathlib import Path
@@ -233,6 +233,7 @@ def check_pin(*, force: bool = False) -> BaseModel | None:
     check_routed_commands(force=force)
     check_overdue_dev_merges(force=force)
     check_dev_container(force=force)
+    check_broker_recover()
     try:
         tick = time.monotonic()
         interval = (
@@ -483,6 +484,59 @@ def check_dev_container(*, force: bool = False) -> None:
             "dev container observation could not run "
             "friction_type=dev_event_publish_failed"
         )
+
+
+_BROKER_RECOVER_MODULES = (
+    "models/model_dev_broker_recover_request.py",
+    "models/model_dev_broker_recover_result.py",
+    "handlers/handler_dev_broker_recover.py",
+)
+
+
+def check_broker_recover() -> BaseModel | None:
+    """Run the dev broker recovery once when its local trigger file is waiting (OMN-27398).
+
+    Called from the idle tick (through ``check_pin``), so a saturated broker is recovered with no
+    bus publish: the trigger is a file in the agent's state directory, consumed here. The
+    outcome (``recovered``, ``refused`` for a lane but dev, or ``not_healthy``) is written to the
+    result file beside it. Never raises; returns the handler's result, or ``None`` when no
+    trigger waits or the recovery did not complete.
+    """
+    try:
+        settings = _idle_settings()
+        state_dir = Path(_agent().STATE_DIR)
+        trigger = state_dir / str(settings["broker_recover_trigger_file"])
+        if not trigger.is_file():
+            return None
+        raw = trigger.read_text(encoding="utf-8")
+        trigger.unlink(missing_ok=True)
+        request_mod, _, handler_mod = (_load(m) for m in _BROKER_RECOVER_MODULES)
+        record: dict[str, object] = {"at": datetime.now(UTC).isoformat()}
+        result: BaseModel | None = None
+        try:
+            request = request_mod.ModelDevBrokerRecoverRequest.model_validate_json(raw)
+            record.update(
+                runtime_lane=request.runtime_lane, requested_by=request.requested_by
+            )
+            handler = handler_mod.HandlerDevBrokerRecover(settings=settings)
+            result = handler.handle(request)
+            record.update(outcome="recovered", **result.model_dump(mode="json"))
+            logger.info("broker recover: %s healthy", record["container"])
+        except ValidationError as exc:
+            record.update(outcome="unreadable_trigger", detail=str(exc)[:160])
+        except handler_mod.DevBrokerRecoverRefusedError as exc:
+            record.update(outcome="refused", detail=str(exc))
+            logger.warning("broker recover refused: %s", exc)
+        except handler_mod.DevBrokerRecoverNotHealthyError as exc:
+            record.update(outcome="not_healthy", detail=str(exc))
+            logger.exception("broker recover did not read healthy")
+        (state_dir / str(settings["broker_recover_result_file"])).write_text(
+            json.dumps(record), encoding="utf-8"
+        )
+        return result
+    except (KeyError, TypeError, ValueError, RuntimeError, OSError):
+        logger.exception("broker recover could not run")
+        return None
 
 
 def check_routed_commands(*, force: bool = False) -> BaseModel | None:
@@ -1175,6 +1229,17 @@ def _request_overdue_builds(
         )
 
 
+def _dev_lane_pinned() -> bool:
+    """Whether the agent's declared fence pins the dev lane (OMN-27238); an undeclared fence pins nothing."""
+    try:
+        policy = importlib.import_module("deploy_agent.lane_policy")
+        return _dev_lane_pinned_for(policy.load_allowed_lanes_from_env())
+    except RuntimeError:
+        return (
+            False  # the agent refuses to start with no fence, so this is a bare caller
+        )
+
+
 def check_overdue_dev_merges(*, force: bool = False) -> tuple[BaseModel, ...] | None:
     """Run ``request_overdue_dev_merge_build`` once over the checkout's recent dev merges (OMN-26316).
 
@@ -1189,6 +1254,10 @@ def check_overdue_dev_merges(*, force: bool = False) -> tuple[BaseModel, ...] | 
     throttled or not runnable.
     """
     try:
+        if _dev_lane_pinned():
+            return (
+                None  # OMN-27238: the dev lane is pinned; no merge requests its build
+            )
         settings = _idle_settings()
         if not _due(
             _overdue_last, settings, "dev_merge_build_check_interval_seconds", force
@@ -1584,6 +1653,23 @@ def runtime_unchanged(repository: str, head: str, running: str) -> bool:
     return _idle_class(_agent(), repository, head, running) == "NON_RUNTIME"
 
 
+def _dev_lane_pinned_for(allowed_lanes: Collection[str]) -> bool:
+    *_, rule = (_load(relative) for relative in _POST_FAILURE_MODULES)
+    return bool(rule.dev_lane_is_pinned(allowed_lanes))
+
+
+def integration_running_ref(repository: str) -> str | None:
+    """The ``repository`` commit the integration lane's runtime image carries (OMN-27238).
+
+    A pinned dev lane follows no merge, so its lag is judged on the lane that does.
+    """
+    agent = _agent()
+    lane = agent.EnumRuntimeLane.STABILITY_TEST
+    container = agent.lane_config_for(lane).main_runtime_container
+    ref: str | None = agent.read_running_ref(container, repository)
+    return ref
+
+
 def lag_refs_reader(
     host: ProtocolPostFailureHost,
 ) -> Callable[[str, bool], tuple[str | None, str | None]]:
@@ -1596,7 +1682,10 @@ def lag_refs_reader(
     """
 
     def read(repository: str, routed_elsewhere: bool) -> tuple[str | None, str | None]:
-        running = host._idle_read_running_ref(repository)
+        pinned = _dev_lane_pinned_for(host._allowed_lanes)
+        running = (integration_running_ref if pinned else host._idle_read_running_ref)(
+            repository
+        )
         head = host._idle_read_head_ref(repository)
         if routed_elsewhere or head is None or running is None or head == running:
             return running, head

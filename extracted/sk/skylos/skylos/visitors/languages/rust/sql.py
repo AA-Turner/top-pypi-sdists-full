@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from ._security_bindings import REQUEST_TEXT, Value, joined
+from ._security_bindings import REQUEST_TEXT, SYMBOLIC, Value, joined
 from .permissions import trait_in_scope
 from .sensitive import password_write
 
@@ -17,6 +17,10 @@ REMOTE_SOURCES = frozenset({REMOTE_SOURCE})
 TEXT_KINDS = {TEXT, REMOTE_TEXT}
 BUILDER = "sqlx::QueryBuilder"
 SQLX_EXECUTOR = "sqlx::Executor"
+DIESEL_QUERY = "diesel::query_builder::SqlQuery"
+_DIESEL_EXEC_METHODS = frozenset(
+    {"execute", "load", "get_result", "get_results", "first", "optional"}
+)
 # A pending cursor or future carries only the sources in the SQL text. Bound
 # arguments and the data returned by the database never become SQL sources.
 FUTURE = "sql_query_future:"
@@ -128,10 +132,94 @@ _MYSQL_SYNC_ARITY = _MYSQL_QUERY_ARITY | {
 _MYSQL_ASYNC_ARITY = _MYSQL_QUERY_ARITY | {"query_stream": 1, "exec_stream": 2}
 _BUILDER_CTORS = {BUILDER + "::new": 1, BUILDER + "::with_arguments": 2}
 
+POSTGRES_TYPES = {
+    "tokio_postgres::Client",
+    "tokio_postgres::Transaction",
+    "tokio_postgres::GenericClient",
+    "postgres::Client",
+    "postgres::Transaction",
+    "postgres::GenericClient",
+    "deadpool_postgres::Client",
+    "deadpool_postgres::Object",
+    "deadpool_postgres::Transaction",
+    "deadpool_postgres::Pool",
+}
+_POSTGRES_QUERY_ARITY = {
+    "query": 2,
+    "query_one": 2,
+    "query_opt": 2,
+    "query_raw": 2,
+    "query_typed": 2,
+    "query_typed_raw": 2,
+    "execute": 2,
+    "execute_raw": 2,
+    "batch_execute": 1,
+    "simple_query": 1,
+}
+_POSTGRES_PREPARE_ARITY = {"prepare": 1, "prepare_typed": 2}
+_POSTGRES_ASYNC_CRATES = frozenset({"tokio_postgres", "deadpool_postgres"})
+_POSTGRES_STATEMENTS = frozenset(
+    f"{crate}::Statement" for crate in ("postgres", *_POSTGRES_ASYNC_CRATES)
+)
+_POSTGRES_TRANSACTION_BUILDERS = frozenset(
+    f"{crate}::TransactionBuilder" for crate in ("postgres", *_POSTGRES_ASYNC_CRATES)
+)
+_POSTGRES_START_TRANSACTION = frozenset(
+    {
+        ("Client", "transaction", 0),
+        ("Object", "transaction", 0),
+        ("Transaction", "transaction", 0),
+        ("TransactionBuilder", "start", 0),
+    }
+)
+_POSTGRES_BUILD_TRANSACTION = frozenset(
+    {("Client", "build_transaction", 0), ("Object", "build_transaction", 0)}
+)
+_POSTGRES_TRANSACTION_OPTIONS = frozenset({"deferrable", "isolation_level", "read_only"})
+POSTGRES_CONNECTION_PAIR = "postgres_connection_pair"
 
-def pending_value(kind, sources=frozenset()):
+
+def pending_value(kind, sources=frozenset(), *, items=()):
+    result = Value(kind="result_" + kind, sources=sources, items=items)
+    return Value(kind=VALUE_FUTURE, awaited=result)
+
+
+def _pg_tx_or_pool_method(crate: str, ty: str, name: str, arity: int):
+    operation = (ty, name, arity)
+    if operation == ("Pool", "get", 0):
+        return pending_value("deadpool_postgres::Object")
+    if operation in _POSTGRES_BUILD_TRANSACTION or (
+        arity == 1 and ty == "TransactionBuilder" and name in _POSTGRES_TRANSACTION_OPTIONS
+    ):
+        return Value(kind=f"{crate}::TransactionBuilder")
+    if operation in _POSTGRES_START_TRANSACTION:
+        tx_kind = f"{crate}::Transaction"
+        return pending_value(tx_kind) if crate in _POSTGRES_ASYNC_CRATES else Value(kind="result_" + tx_kind)
+    return None
+
+
+def postgres_method(receiver, name, args):
+    crate, _, ty = receiver.kind.partition("::")
+    asynchronous = crate in _POSTGRES_ASYNC_CRATES
+    arity = len(args)
+    lifecycle = _pg_tx_or_pool_method(crate, ty, name, arity)
+    if lifecycle is not None or ty in {"Pool", "TransactionBuilder"}:
+        return lifecycle
+    if _POSTGRES_PREPARE_ARITY.get(name) == arity:
+        sources = sql_sources(args[0])
+        stmt_kind = f"{crate}::Statement"
+        if asynchronous:
+            return pending_value(stmt_kind, sources)
+        return Value(kind="result_" + stmt_kind, sources=sources)
+    if _POSTGRES_QUERY_ARITY.get(name) != arity:
+        return None
+    query = args[0]
+    sources = sql_sources(query)
+    if query.kind in _POSTGRES_STATEMENTS and not query.items:
+        sources = query.sources
     return Value(
-        kind=VALUE_FUTURE, awaited=Value(kind="result_" + kind, sources=sources)
+        kind=(FUTURE if asynchronous else EXECUTED) + receiver.kind + "::" + name,
+        sources=sources,
     )
 
 
@@ -198,16 +286,27 @@ def mutable_sql_value(value):
             "mysql::Statement",
             "mysql_async::Statement",
         }
+        or kind in _POSTGRES_STATEMENTS
         or kind.startswith((FUTURE, STREAM))
         or value.password_write is not None
     )
 
 
+def _symbolic_sources(value):
+    return frozenset(s for s in value.sources if s.startswith(SYMBOLIC))
+
+
 def sql_sources(value):
-    if not value.items and value.kind in TEXT_KINDS:
-        return value.request_sources | (
-            REMOTE_SOURCES if value.kind == REMOTE_TEXT else frozenset()
+    if value.items or "SKY-D211" in value.cleared:
+        return frozenset()
+    if value.kind in TEXT_KINDS:
+        return (
+            value.request_sources
+            | _symbolic_sources(value)
+            | (REMOTE_SOURCES if value.kind == REMOTE_TEXT else frozenset())
         )
+    if value.kind == "string" and not value.request_sources:
+        return _symbolic_sources(value)
     return frozenset()
 
 
@@ -269,6 +368,19 @@ def sqlx_execution(owner, name, sources, write=None):
     return None
 
 
+def _postgres_connection(api, args):
+    if len(args) != 2:
+        return None
+    if api == "postgres::Client::connect":
+        return Value(kind="result_postgres::Client")
+    if api == "tokio_postgres::connect":
+        return pending_value(
+            POSTGRES_CONNECTION_PAIR,
+            items=(Value(kind="tokio_postgres::Client"), Value()),
+        )
+    return None
+
+
 def function(api, args, state):
     if not api:
         return None
@@ -287,6 +399,10 @@ def function(api, args, state):
             return Value(kind="mysql_async::Pool")
         if api == "mysql_async::Conn::new":
             return pending_value("mysql_async::Conn")
+    if connection := _postgres_connection(api, args):
+        return connection
+    if api in {"diesel::sql_query", "diesel::query_builder::sql_query"} and len(args) == 1:
+        return Value(kind=DIESEL_QUERY, sources=sql_sources(args[0]))
     if not api.startswith("sqlx::"):
         return None
     if api == "sqlx::AssertSqlSafe" and len(args) == 1:
@@ -333,6 +449,16 @@ def method(receiver, name, args, state):
     kind, arity = receiver.kind, len(args)
     if not kind or receiver.items:
         return None
+    if kind == DIESEL_QUERY:
+        if name == "bind" and arity == 1:
+            return receiver
+        if name == "sql" and arity == 1:
+            return replace(receiver, sources=receiver.sources | sql_sources(args[0]))
+        if name in _DIESEL_EXEC_METHODS and arity == 1:
+            prefix = FUTURE if trait_in_scope(state, "diesel_async::RunQueryDsl") else EXECUTED
+            return Value(kind=prefix + DIESEL_QUERY + "::" + name, sources=receiver.sources)
+    if kind in POSTGRES_TYPES or kind in _POSTGRES_TRANSACTION_BUILDERS:
+        return postgres_method(receiver, name, args)
     if kind in MYSQL_TYPES:
         return mysql_method(receiver, name, args, state)
     if (
@@ -354,7 +480,7 @@ def method(receiver, name, args, state):
     if kind == BUILDER:
         if name == "push" and arity == 1:
             return replace(
-                receiver, sources=receiver.real_sources | sql_sources(args[0])
+                receiver, sources=receiver.sources | sql_sources(args[0])
             )
         if name == "push_bind" and arity == 1:
             return receiver
@@ -366,7 +492,7 @@ def method(receiver, name, args, state):
             "build_query_scalar": "sqlx::query_scalar",
         }
         if name in builds and arity == 0:
-            return Value(kind=_QUERY_TYPES[builds[name]], sources=receiver.real_sources)
+            return Value(kind=_QUERY_TYPES[builds[name]], sources=receiver.sources)
     if kind == CONNECTION:
         if name in {"prepare", "prepare_cached"} and arity == 1:
             return Value(kind="result_" + STATEMENT, sources=sql_sources(args[0]))
@@ -377,7 +503,7 @@ def method(receiver, name, args, state):
     elif kind == STATEMENT:
         if _STATEMENT_EXECUTES.get(name) == arity:
             return Value(
-                kind=EXECUTED + kind + "::" + name, sources=receiver.real_sources
+                kind=EXECUTED + kind + "::" + name, sources=receiver.sources
             )
         if name == "query" and arity == 1:
             return replace(receiver, kind="result_" + ROWS)
@@ -409,7 +535,7 @@ def method(receiver, name, args, state):
                 )
             return receiver
         return sqlx_execution(
-            kind, name, receiver.real_sources, checked_password_write(args[0], receiver)
+            kind, name, receiver.sources, checked_password_write(args[0], receiver)
         )
     elif (
         kind in EXECUTOR_TYPES
@@ -444,10 +570,18 @@ def format_argument(value, tokens):
 def formatted_kind(parts, inserted):
     if any(value.kind == REMOTE_TEXT and not value.items for _, value in parts):
         return REMOTE_TEXT
-    sources = {
+    if inserted.request_sources:
+        req_sources = {
+            source
+            for _, value in parts
+            if value.kind == TEXT
+            for source in value.request_sources
+        }
+        return TEXT if req_sources and req_sources == inserted.request_sources else "string"
+    sym_sources = {
         source
         for _, value in parts
-        if value.kind == TEXT
-        for source in value.request_sources
+        if value.kind in {TEXT, "string", None}
+        for source in _symbolic_sources(value)
     }
-    return TEXT if sources and sources == inserted.request_sources else "string"
+    return TEXT if sym_sources and sym_sources == _symbolic_sources(inserted) else "string"

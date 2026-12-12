@@ -67,6 +67,8 @@ from testmu_appium._v4._helpers.vision_query import vision_query
 from testmu_appium._v4._helpers.execute_api import execute_api
 from testmu_appium._v4._helpers.execute_js import execute_js
 from testmu_appium._v4._helpers.execute_db import execute_db
+from testmu_appium._v4._helpers.execute_custom_script import execute_custom_script
+from testmu_appium._v4._helpers.custom_execution_query import custom_execution_query
 from testmu_appium._v4._helpers.textual_analyzer import (
     textual_analyzer,
     textual_analyzer_authoring,

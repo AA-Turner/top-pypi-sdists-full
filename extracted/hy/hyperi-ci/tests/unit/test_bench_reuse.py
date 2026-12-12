@@ -10,14 +10,18 @@
 import csv
 import io
 import json
+import re
+import socket
 import sys
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
+from hyperi_ci import common
 from hyperi_ci.cli import app
 from hyperi_ci.languages.rust import bench_bundle as bb
+from hyperi_ci.languages.rust import bench_load as bl
 from hyperi_ci.languages.rust import bench_reuse as br
 from hyperi_ci.languages.rust import bench_tsv as bt
 from hyperi_ci.languages.rust.bench_config import BenchConfigError
@@ -34,8 +38,9 @@ _ROW = {
     "metric": "instructions",
 }
 
-# The build copies rows.py into BENCH_OUT. It prints one BENCH_ROW per arm in arms.json.
-_RUNNER = "import json, pathlib; [print('BENCH_ROW ' + json.dumps(r)) for r in json.loads(pathlib.Path('arms.json').read_text())]"
+# The build copies rows.py into BENCH_OUT. It prints one BENCH_ROW per arm in
+# arms.json, and adds one byte to runs.log a run.
+_RUNNER = "import json, pathlib; [print('BENCH_ROW ' + json.dumps(r)) for r in json.loads(pathlib.Path('arms.json').read_text())]; pathlib.Path('runs.log').open('a').write('x')"
 _BUILD = (
     "import os, pathlib, shutil; out = pathlib.Path(os.environ['BENCH_OUT']); "
     "shutil.copy('arms.json', out); (out / 'rows.py').write_text("
@@ -49,6 +54,11 @@ _CONFIG = (
 )
 
 
+# A command source reports no observed record, so no read carries ticks.
+_NO_TICKS = " (tick rules not applied on before and after: no observed row)"
+_NO_AFTER_TICKS = " (tick rules not applied on after: no observed row)"
+
+
 def _commit(
     repo: Path,
     values: dict[str, float],
@@ -57,8 +67,11 @@ def _commit(
     extra: dict[str, dict] | None = None,
     dropped: dict[str, str] | None = None,
     inventory: list[str] | None = None,
+    floors: dict[str, str] | None = None,
+    observed: dict[str, list | None] | None = None,
 ) -> str:
     prints = prints or {}
+    floors = floors or {}
     arms: list[dict] = [{**_INVENTORY, "id": arm} for arm in inventory or []]
     for arm, value in values.items():
         row = {**_ROW, "id": arm, "value": value, "record": "result"}
@@ -67,13 +80,19 @@ def _commit(
         if fingerprint is not None:
             row["fingerprint"] = fingerprint
         arms.append(row)
+    # An observed row per arm, with no cpus or host where its value is None.
+    for arm, cpus in (observed or {}).items():
+        record = {"record": "observed", "id": arm, "fingerprint": f"fp-{arm}"}
+        arms.append(record if cpus is None else {**record, "cpus": cpus, "host": _HOST})
     (repo / "arms.json").write_text(json.dumps(arms), encoding="utf-8")
     (repo / ".hyperi-ci.yaml").write_text(_CONFIG, encoding="utf-8")
     if required is not None:
         (repo / "docs").mkdir(exist_ok=True)
-        lines = ["id\tunit\trequired\tdropped_reason"]
-        lines += [f"{arm}\trecord\ttrue\t" for arm in required]
-        lines += [f"{arm}\trecord\ttrue\t{why}" for arm, why in (dropped or {}).items()]
+        lines = ["id\tunit\trequired\tnoise_floor\tdropped_reason"]
+        lines += [f"{arm}\trecord\ttrue\t{floors.get(arm, '')}\t" for arm in required]
+        lines += [
+            f"{arm}\trecord\ttrue\t\t{why}" for arm, why in (dropped or {}).items()
+        ]
         (repo / "docs" / "performance.tsv").write_text(
             "\n".join(lines) + "\n", encoding="utf-8"
         )
@@ -82,8 +101,14 @@ def _commit(
     return git(repo, "rev-parse", "HEAD")
 
 
-def _table(text: str) -> dict[str, dict[str, str]]:
-    return {row["id"]: row for row in csv.DictReader(io.StringIO(text), delimiter="\t")}
+def _table(text: str, kind: str = "") -> dict[str, dict[str, str]]:
+    """Key the table's rows by id: whole and sink rows, or those of ``kind``."""
+    rows = csv.DictReader(io.StringIO(text), delimiter="\t")
+    return {
+        r["id"]: r
+        for r in rows
+        if (r["row_kind"] == kind if kind else r["row_kind"] != "net")
+    }
 
 
 @pytest.fixture
@@ -91,17 +116,41 @@ def repo(tmp_path: Path) -> Path:
     return init_repo(tmp_path / "repo")
 
 
+def _build(repo: Path, before: str, after: str, out: Path, **kwargs: bool) -> int:
+    """Build the bundle, then save a quiet load reading as --wait-load does."""
+    rc = bb.build_only(repo, before, after, out, **kwargs)
+    if rc == 0:
+        (out / bl.LOAD_FILE).write_text('{"load_1m": 0.05}', encoding="utf-8")
+    return rc
+
+
+def test_reuse_records_the_saved_reading_and_fails_without_one(
+    repo: Path, tmp_path: Path
+) -> None:
+    rev = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
+    out = tmp_path / "bundle"
+    assert _build(repo, rev, rev, out) == 0
+    assert br.reuse(out, repeats=1)[0] == 0
+    (reads,) = (out / br.READS_DIR).glob("*.json")
+    assert json.loads(reads.read_text(encoding="utf-8"))["load_1m"] == 0.05
+    (out / bl.LOAD_FILE).unlink()
+    assert br.reuse(out, repeats=1) == (1, "")
+
+
 def test_every_required_arm_compares(repo: Path, tmp_path: Path) -> None:
     before = _commit(repo, {"W1/a": 100.0, "W2/b": 200.0}, ["W1/a", "W2/b"])
     after = _commit(
-        repo, {"W1/a": 110.0, "W2/b": 200.0, "W3/new": 5.0}, ["W1/a", "W2/b"]
+        repo,
+        {"W1/a": 110.0, "W2/b": 200.0, "W3/new": 5.0, "W3/sink": 2.0},
+        ["W1/a", "W2/b"],
+        extra={"W3/new": {"sink_arm": "W3/sink"}},
     )
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out) == 0
+    assert _build(repo, before, after, out) == 0
     rc, text = br.reuse(out, repeats=2)
     assert rc == 0
     rows = _table(text)
-    assert rows["W1/a"]["status"] == "ok"
+    assert rows["W1/a"]["status"] == f"ok{_NO_TICKS}"
     assert (
         rows["W1/a"]["before"],
         rows["W1/a"]["after"],
@@ -114,6 +163,10 @@ def test_every_required_arm_compares(repo: Path, tmp_path: Path) -> None:
     assert rows["W1/a"]["pairs"] == "10.000,10.000,10.000,10.000"
     assert rows["W1/a"]["fingerprint"] == "fp-W1/a"
     assert rows["W3/new"]["status"] == "new arm (not in the baseline)"
+    assert (rows["W3/sink"]["status"], rows["W3/sink"]["row_kind"]) == (
+        "new arm (not in the baseline)",
+        "sink",
+    )
     assert rows["W1/a"]["before_revision"] == before[:12]
 
 
@@ -135,7 +188,7 @@ def test_a_dropped_arm_fails_unless_the_owner_approved_it(
     before = _commit(repo, {"W1/a": 100.0, "W2/b": 200.0}, ["W1/a", "W2/b"])
     after = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out) == 0
+    assert _build(repo, before, after, out) == 0
     got_rc, text = br.reuse(out, repeats=1, drops=drops)
     assert got_rc == rc
     assert _table(text)["W2/b"]["status"] == status
@@ -144,33 +197,50 @@ def test_a_dropped_arm_fails_unless_the_owner_approved_it(
         assert written["W2/b"]["dropped_reason"] == "merged into W1/a"
 
 
+@pytest.mark.parametrize("flag", ["--drop", "--equivalent"])
 @pytest.mark.parametrize(
     "item",
     ["W2/b", "W2/b=", "=merged", "W2/b=  "],
-    ids=["no-sep", "no-reason", "no-id", "blank"],
+    ids=["no-sep", "no-value", "no-id", "blank"],
 )
-def test_the_drop_flag_needs_an_id_and_a_reason(tmp_path: Path, item: str) -> None:
+def test_an_approval_flag_needs_an_id_and_a_value(
+    tmp_path: Path, flag: str, item: str
+) -> None:
     result = CliRunner().invoke(
-        app, ["bench", "table", "--reuse", str(tmp_path), "--drop", item]
+        app, ["bench", "table", "--reuse", str(tmp_path), flag, item]
     )
     assert result.exit_code == 2
-    assert "--drop needs ID=REASON" in result.output
+    assert f"{flag} needs ID=VALUE" in result.output
 
 
 @pytest.mark.parametrize(
-    "drops",
+    "approval",
     [
-        pytest.param({"W9/typo": "gone"}, id="not-required"),
-        pytest.param({"W1/a": " "}, id="no-reason"),
+        pytest.param({"drops": {"W9/typo": "gone"}}, id="drop-not-required"),
+        pytest.param({"drops": {"W1/a": " "}}, id="drop-no-reason"),
+        pytest.param({"equivalents": {"W9/typo": "t.rs"}}, id="test-not-required"),
+        pytest.param({"equivalents": {"W1/a": " "}}, id="test-no-path"),
+        pytest.param({"equivalents": {"W1/sink": "t.rs"}}, id="test-on-a-sink"),
     ],
 )
-def test_an_approved_drop_must_name_a_required_arm_and_a_reason(
-    repo: Path, tmp_path: Path, drops: dict[str, str]
+def test_an_approval_must_name_a_required_arm_and_its_value(
+    repo: Path, tmp_path: Path, approval: dict
 ) -> None:
+    arms = ["W1/a", "W1/sink"]
+    extra = {"W1/a": {"sink_arm": "W1/sink"}}
+    rev = _commit(repo, {"W1/a": 300.0, "W1/sink": 200.0}, arms, extra=extra)
+    out = tmp_path / "bundle"
+    assert _build(repo, rev, rev, out) == 0
+    assert br.reuse(out, repeats=1, **approval) == (1, "")
+
+
+def test_a_first_baseline_takes_no_decode_test(repo: Path, tmp_path: Path) -> None:
     rev = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, rev, rev, out) == 0
-    assert br.reuse(out, repeats=1, drops=drops) == (1, "")
+    assert _build(repo, rev, rev, out) == 0
+    (out / "before" / bb.BASELINE_TSV).unlink()
+    got = br.reuse(out, first_baseline=True, equivalents={"W1/a": "t.rs"})
+    assert got == (1, "")
 
 
 @pytest.mark.parametrize(
@@ -180,7 +250,10 @@ def test_an_approved_drop_must_name_a_required_arm_and_a_reason(
             ["W1/a", "W2/b"],
             {"W1/a": 90.0, "W2/b": 20.0},
             0,
-            {"W1/a": "ok (first baseline)", "W2/b": "ok (first baseline)"},
+            {
+                "W1/a": f"ok (first baseline){_NO_AFTER_TICKS}",
+                "W2/b": f"ok (first baseline){_NO_AFTER_TICKS}",
+            },
             id="agrees",
         ),
         pytest.param(
@@ -188,7 +261,7 @@ def test_an_approved_drop_must_name_a_required_arm_and_a_reason(
             {"W1/a": 90.0, "W3/stray": 1.0},
             1,
             {
-                "W1/a": "ok (first baseline)",
+                "W1/a": f"ok (first baseline){_NO_AFTER_TICKS}",
                 "W2/gone": "in the static inventory, never observed",
                 "W3/stray": "observed, not in the static inventory",
             },
@@ -208,7 +281,7 @@ def test_a_first_baseline_requires_the_static_inventory(
     before = _commit(repo, {"W1/a": 100.0}, None)
     after = _commit(repo, values, None, inventory=inventory)
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out) == 0
+    assert _build(repo, before, after, out) == 0
     got_rc, text = br.reuse(out, repeats=1, first_baseline=True)
     assert got_rc == rc
     rows = _table(text)
@@ -227,7 +300,7 @@ def test_a_first_baseline_refuses_a_revision_with_a_baseline(
 ) -> None:
     rev = _commit(repo, {"W1/a": 100.0}, ["W1/a"], inventory=["W1/a"])
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, rev, rev, out) == 0
+    assert _build(repo, rev, rev, out) == 0
     assert br.reuse(out, repeats=1, first_baseline=True) == (1, "")
 
 
@@ -283,8 +356,25 @@ def test_abba_deltas(
     deltas = br.abba_deltas(before, after, noise=noise)
     assert (round(deltas.median, 3), deltas.split) == (median, split)
     assert len(deltas.pairs) == 6
-    columns = br._delta_columns({"before": before, "after": after}, None, noise, 0.1)
+    columns = br._delta_columns({"before": before, "after": after}, noise, 0.1)
     assert columns["verdict"] == verdict
+
+
+@pytest.mark.parametrize(
+    ("noise", "floor", "verdict"),
+    [
+        pytest.param(None, "noise floor", "inconclusive (noise floor missing)"),
+        pytest.param(None, "net floor", "inconclusive (net floor missing)"),
+        pytest.param(0.0, "noise floor", "win", id="a-measured-zero-is-judged"),
+    ],
+)
+def test_a_missing_floor_is_inconclusive_never_zero(
+    noise: float | None, floor: str, verdict: str
+) -> None:
+    got = {"before": [100.0] * 4, "after": [98.0] * 4}
+    columns = br._delta_columns(got, noise, 0.1, floor)
+    assert columns["verdict"] == verdict
+    assert columns["delta_pct"] == "-2.000"
 
 
 @pytest.mark.parametrize(
@@ -302,28 +392,40 @@ def test_abba_deltas_rejects_unpaired_reads(
         br.abba_deltas(before, after, noise=0.0)
 
 
+_DIFFER = "fingerprint differs (before 7, after 8)"
+_RESCHEDULED = "schedule changed: new baseline"
+
+
 @pytest.mark.parametrize(
-    ("before_print", "after_print", "allow", "rc", "status"),
+    ("before_print", "after_print", "allow", "trees", "rc", "status", "verdict"),
     [
-        pytest.param("7", "7", False, 0, "ok", id="same"),
+        pytest.param("7", "7", False, None, 0, f"ok{_NO_TICKS}", "pass", id="same"),
         pytest.param(
-            "7", "8", False, 1, "fingerprint differs (before 7, after 8)", id="differ"
+            "7", "8", False, ("t1", "t1"), 1, _DIFFER, "pass", id="differ-same-schedule"
         ),
         pytest.param(
-            "7",
-            "8",
-            True,
-            1,
-            "fingerprint differs (before 7, after 8)",
-            id="differ-allowed",
+            "7", "8", True, ("t1", "t1"), 1, _DIFFER, "pass", id="differ-allowed"
         ),
-        pytest.param("7", None, False, 1, "no fingerprint on after", id="missing"),
+        pytest.param(
+            "7", "8", False, ("t1", "t2"), 0, _DIFFER, _RESCHEDULED, id="tree-moved"
+        ),
+        pytest.param(
+            "7", "8", False, (None, None), 0, _DIFFER, _RESCHEDULED, id="null-tree"
+        ),
+        pytest.param(
+            "7", "8", False, None, 0, _DIFFER, _RESCHEDULED, id="command-source"
+        ),
+        pytest.param(
+            "7", None, False, None, 1, "no fingerprint on after", "pass", id="missing"
+        ),
         pytest.param(
             None,
             None,
             True,
+            None,
             0,
-            "ok (no fingerprint on before and after)",
+            f"ok (no fingerprint on before and after){_NO_TICKS}",
+            "pass",
             id="missing-allowed",
         ),
     ],
@@ -334,16 +436,920 @@ def test_both_sides_must_read_the_same_input(
     before_print: str | None,
     after_print: str | None,
     allow: bool,
+    trees: tuple[str | None, str | None] | None,
     rc: int,
     status: str,
+    verdict: str,
 ) -> None:
     before = _commit(repo, {"W1/a": 100.0}, ["W1/a"], {"W1/a": before_print})
-    after = _commit(repo, {"W1/a": 90.0}, ["W1/a"], {"W1/a": after_print})
+    after = _commit(repo, {"W1/a": 101.0}, ["W1/a"], {"W1/a": after_print})
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out) == 0
+    assert _build(repo, before, after, out) == 0
+    for side, tree in zip(br.SIDES, trees or (), strict=False):
+        manifest = out / side / bb.MANIFEST
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        data["selection_trees"] = {"rows": tree}
+        manifest.write_text(json.dumps(data), encoding="utf-8")
+        bb.write_sums(out / side)
     got_rc, text = br.reuse(out, repeats=1, allow_no_fingerprint=allow)
     assert got_rc == rc
-    assert _table(text)["W1/a"]["status"] == status
+    row = _table(text)["W1/a"]
+    assert (row["status"], row["verdict"]) == (status, verdict)
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "steady"),
+    [
+        pytest.param(
+            {"fixtures": "f", "selection_trees": {"a": "t", "b": "t"}},
+            {"fixtures": "f", "selection_trees": {"a": "t", "b": "u"}},
+            {"a"},
+            id="per-source",
+        ),
+        pytest.param(
+            {"fixtures": "f", "selection_trees": {"a": "t"}},
+            {"fixtures": "g", "selection_trees": {"a": "t"}},
+            set(),
+            id="fixtures-moved",
+        ),
+        pytest.param(
+            {"fixtures": "f"},
+            {"fixtures": "f", "selection_trees": {"a": "t"}},
+            set(),
+            id="before-predates-trees",
+        ),
+    ],
+)
+def test_a_steady_source_needs_equal_fixtures_and_trees(
+    before: dict, after: dict, steady: set[str]
+) -> None:
+    assert br.steady_sources({"before": before, "after": after}) == steady
+
+
+_NEW = "new baseline, owner's disposition"
+_VIEWS = "view ids differ, owner's disposition"
+_HOST = {"hostname": "bench", "cpu_model": "i7-1255U", "kernel": "7.0.0"}
+
+
+@pytest.mark.parametrize(
+    ("before_extra", "after_extra", "verdict", "views"),
+    [
+        pytest.param(
+            {"digest": "d1"}, {"digest": "d1"}, "pass", ("none", "none"), id="equal"
+        ),
+        pytest.param(
+            {"expect": 1},
+            {"expect": 2},
+            f"incomparable (expected digest differs): {_NEW}",
+            ("none", "none"),
+            id="expect-differs",
+        ),
+        pytest.param(
+            {"digest": "d1", "expect": 1},
+            {"digest": "d2", "expect": 1},
+            "pass",
+            ("none", "none"),
+            id="run-sum-differs-is-no-difference",
+        ),
+        pytest.param(
+            {},
+            {"state_digest": "s1", "cold": True},
+            "pass",
+            ("none", "none"),
+            id="baseline-predates-the-fields",
+        ),
+        pytest.param(
+            {"end_state_digest": "e1", "cold": False},
+            {"end_state_digest": "e2", "cold": True},
+            f"incomparable (end state digest differs, cold flag differs): {_NEW}",
+            ("none", "none"),
+            id="end-state-and-cold",
+        ),
+        pytest.param(
+            {"expect": 1, "view_id": "v1"},
+            {"expect": 2, "view_id": "v2"},
+            f"incomparable (expected digest differs): {_NEW}",
+            ("v1", "v2"),
+            id="expect-outranks-view",
+        ),
+        pytest.param(
+            {"view_id": "v1"},
+            {"view_id": "v2"},
+            f"not judged ({_VIEWS})",
+            ("v1", "v2"),
+            id="whole-arm-views-differ",
+        ),
+        pytest.param(
+            {"sink_arm": "W1/sink", "view_id": "v1"},
+            {"sink_arm": "W1/sink", "view_id": "v2"},
+            f"pass ({_VIEWS})",
+            ("v1", "v2"),
+            id="net-row-views-differ",
+        ),
+        pytest.param(
+            {"view_id": "none"}, {}, "pass", ("none", "none"), id="none-is-no-view"
+        ),
+        pytest.param(
+            {"host": _HOST},
+            {"host": {**_HOST, "hostname": "mule"}},
+            f"incomparable (host differs): {_NEW}",
+            ("none", "none"),
+            id="host-differs",
+        ),
+        pytest.param(
+            {"schedule": "s1"},
+            {"schedule": "s2"},
+            f"incomparable (call schedule differs): {_NEW}",
+            ("none", "none"),
+            id="schedule-differs",
+        ),
+        pytest.param(
+            {}, {"schedule": "s2"}, "pass", ("none", "none"), id="schedule-one-side"
+        ),
+    ],
+)
+def test_an_arm_compares_only_when_its_sides_match(
+    repo: Path,
+    tmp_path: Path,
+    before_extra: dict,
+    after_extra: dict,
+    verdict: str,
+    views: tuple[str, str],
+) -> None:
+    values = {"W1/a": 300.0, "W1/sink": 200.0}
+    arms = list(values)
+    before = _commit(repo, values, arms, extra={"W1/a": before_extra})
+    # A sink path label change keeps the second commit distinct when the extras match.
+    after_sink = {"path_label": "after"}
+    after = _commit(
+        repo, values, arms, extra={"W1/a": after_extra, "W1/sink": after_sink}
+    )
+    out = tmp_path / "bundle"
+    assert _build(repo, before, after, out) == 0
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 0
+    whole = _table(text)["W1/a"]
+    row = _table(text, "net").get("W1/a", whole)
+    assert row["verdict"] == verdict
+    if row is not whole:
+        assert whole["verdict"] == f"not judged ({_VIEWS})"
+    assert (row["view_id_before"], row["view_id_after"]) == views
+    expected = (bt.expected_digest(before_extra), bt.expected_digest(after_extra))
+    assert (row["expect_before"], row["expect_after"]) == expected
+    written = _table((out / "performance.tsv").read_text(encoding="utf-8"))
+    assert written["W1/a"]["expect"] == expected[1]
+
+
+@pytest.mark.parametrize(
+    ("before_extra", "after_extra", "verdicts", "note", "test"),
+    [
+        pytest.param(
+            {"expect": 1},
+            {"expect": 2},
+            (f"{br.EQUIVALENT} (pass)", None),
+            "",
+            "tests/decode.rs",
+            id="expect-only",
+        ),
+        pytest.param(
+            {"expect": 1, "cold": False},
+            {"expect": 2, "cold": True},
+            (
+                f"incomparable (expected digest differs, cold flag differs): {_NEW}",
+                None,
+            ),
+            "equivalent not applied: cold flag differs",
+            "",
+            id="another-difference",
+        ),
+        pytest.param(
+            {"expect": 1},
+            {"expect": 1},
+            ("pass", None),
+            "equivalent not applied: expected digest matches",
+            "",
+            id="no-output-change",
+        ),
+        pytest.param(
+            {"expect": 1, "sink_arm": "W1/sink"},
+            {"expect": 2, "sink_arm": "W1/sink"},
+            (
+                f"{br.EQUIVALENT} (pass)",
+                f"incomparable (expected digest differs): {_NEW}",
+            ),
+            "",
+            "tests/decode.rs",
+            id="net-row-stays-incomparable",
+        ),
+    ],
+)
+def test_an_approved_decode_test_compares_only_the_whole_row(
+    repo: Path,
+    tmp_path: Path,
+    before_extra: dict,
+    after_extra: dict,
+    verdicts: tuple[str, str | None],
+    note: str,
+    test: str,
+) -> None:
+    values = {"W1/a": 300.0, "W1/sink": 200.0}
+    arms = list(values)
+    before = _commit(repo, values, arms, extra={"W1/a": before_extra})
+    after_sink = {"path_label": "after"}
+    after = _commit(
+        repo, values, arms, extra={"W1/a": after_extra, "W1/sink": after_sink}
+    )
+    out = tmp_path / "bundle"
+    assert _build(repo, before, after, out) == 0
+    rc, text = br.reuse(out, repeats=1, equivalents={"W1/a": "tests/decode.rs"})
+    assert rc == 0
+    whole, net = _table(text)["W1/a"], _table(text, "net").get("W1/a")
+    assert (whole["verdict"], net and net["verdict"]) == verdicts
+    assert whole["equivalent_test"] == test
+    if note:
+        assert f"({note})" in whole["status"]
+    else:
+        assert "equivalent not applied" not in whole["status"]
+    if net is not None:
+        assert "(equivalent not applied: a net row stays incomparable)" in net["status"]
+    written = _table((out / "performance.tsv").read_text(encoding="utf-8"))
+    assert written["W1/a"]["equivalent_test"] == test
+    written_net = _table((out / "performance.tsv").read_text(encoding="utf-8"), "net")
+    assert written_net.get("W1/a", {}).get("equivalent_test", "") == ""
+
+
+@pytest.mark.parametrize(
+    ("meta", "digest"),
+    [
+        pytest.param({"digest": 30, "expect": 3}, "3", id="expect-over-run-sum"),
+        pytest.param({"digest": 30, "expect": None}, "", id="extra-row-has-none"),
+        pytest.param({"digest": "d1"}, "", id="harness-predates-expect"),
+        pytest.param({}, "", id="neither"),
+    ],
+)
+def test_the_reported_digest_is_the_expected_one(meta: dict, digest: str) -> None:
+    assert bt.expected_digest(meta) == digest
+
+
+def test_an_older_baselines_run_sum_digest_is_dropped(tmp_path: Path) -> None:
+    baseline = tmp_path / "performance.tsv"
+    baseline.write_text(
+        "id\tdigest\tdropped_reason\nW0/old\t7\tmerged\n", encoding="utf-8"
+    )
+    written = _table(bt.render(bt.dropped_rows(baseline)))
+    assert (written["W0/old"]["expect"], "digest" in written["W0/old"]) == ("", False)
+    assert (written["W0/old"]["row_kind"], written["W0/old"]["net_sink"]) == (
+        "whole",
+        "",
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "metric", "sink", "error"),
+    [
+        pytest.param("whole", "instructions", "", None, id="whole"),
+        pytest.param("sink", "task-clock", "", None, id="sink"),
+        pytest.param("net", "instructions", "W1/s", None, id="net"),
+        pytest.param("gross", "instructions", "", "row kind 'gross'", id="unknown"),
+        pytest.param(
+            "net", "task-clock", "W1/s", "not an instruction metric", id="net-cpu-time"
+        ),
+        pytest.param("net", "instructions", "", "names no sink", id="net-no-sink"),
+        pytest.param(
+            "whole", "instructions", "W1/s", "names sink 'W1/s'", id="whole-with-sink"
+        ),
+    ],
+)
+def test_a_rows_kind_fits_its_metric_and_sink(
+    tmp_path: Path, kind: str, metric: str, sink: str, error: str | None
+) -> None:
+    baseline = tmp_path / bb.BASELINE_TSV
+    baseline.parent.mkdir()
+    baseline.write_text(
+        "id\tmetric\trow_kind\tnet_sink\tnoise_floor\n"
+        f"W1/a\t{metric}\t{kind}\t{sink}\t0.4\n",
+        encoding="utf-8",
+    )
+    arm = bt.Arm("W1/a", [1.0], {"metric": metric}, row_kind=kind, net_sink=sink)
+    if error is None:
+        assert bt.read_rows(baseline)[0]["row_kind"] == kind
+        assert bt.row(arm, {}, bt.Run())["net_sink"] == sink
+        floors = br.committed_floors(tmp_path)
+        assert floors == ({} if kind == "net" else {"W1/a": 0.4})
+        return
+    with pytest.raises(ValueError, match=error):
+        bt.read_rows(baseline)
+    with pytest.raises(ValueError, match=error):
+        bt.row(arm, {}, bt.Run())
+
+
+@pytest.mark.parametrize(
+    ("meta", "fallback", "added", "until"),
+    [
+        pytest.param(
+            {"interference_sensitive": False}, False, (), "", id="settled-instructions"
+        ),
+        pytest.param(
+            {"interference_sensitive": True}, False, (), "#1751", id="sensitive"
+        ),
+        pytest.param({}, False, (), "#1751", id="sensitivity-unknown"),
+        pytest.param(
+            {"interference_sensitive": False, "metric": "task-clock"},
+            False,
+            (),
+            "#1751",
+            id="cpu-time",
+        ),
+        pytest.param(
+            {"interference_sensitive": False}, True, (), "#1613", id="fallback-host"
+        ),
+        pytest.param(
+            {"interference_sensitive": False},
+            False,
+            ("owner",),
+            "owner",
+            id="short-replay-read",
+        ),
+        pytest.param({}, True, ("owner",), "#1751,#1613,owner", id="all-three"),
+    ],
+)
+def test_a_row_stays_provisional_until_each_condition_closes(
+    meta: dict, fallback: bool, added: tuple[str, ...], until: str
+) -> None:
+    arm = bt.Arm("W1/a", [1.0], {"metric": "instructions", **meta}, until=added)
+    got = bt.row(arm, {}, bt.Run(fallback_host=fallback))
+    assert (got["standing"], got["until"]) == (
+        "provisional" if until else "settled",
+        until,
+    )
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "verdict", "harness", "want_verdict", "want_status"),
+    [
+        # n 10, before 100, delta -10%: 100 instructions saved, so 5 is the limit.
+        pytest.param(
+            [1000] * 2,
+            [1006] * 2,
+            "win",
+            True,
+            "win (warm-count rise over 5% of the 100 saved, owner's disposition)",
+            "ok (warm-count rise +6)",
+            id="rise-over-5pct-holds-the-win",
+        ),
+        pytest.param(
+            [1000] * 2,
+            [1005] * 2,
+            "win",
+            True,
+            "win",
+            "ok (warm-count rise +5)",
+            id="rise-at-5pct-keeps-the-win",
+        ),
+        pytest.param(
+            [1000] * 2,
+            [990] * 2,
+            "win",
+            True,
+            "win",
+            "ok",
+            id="a-fall-prints-nothing",
+        ),
+        pytest.param(
+            [1000] * 2,
+            [1500] * 2,
+            "pass",
+            True,
+            "pass",
+            "ok (warm-count rise +500)",
+            id="a-non-win-only-prints-its-rise",
+        ),
+        pytest.param(
+            [1000, None],
+            [1000] * 2,
+            "win",
+            True,
+            "win (warm count unknown, owner's disposition)",
+            "ok",
+            id="a-gungraun-gap-holds-the-win",
+        ),
+        pytest.param(
+            [],
+            [],
+            "win",
+            False,
+            "win",
+            "ok",
+            id="a-command-row-with-none-keeps-its-win",
+        ),
+    ],
+)
+def test_a_warm_count_rise_over_5pct_of_saving_holds_a_win(
+    before: list[object],
+    after: list[object],
+    verdict: str,
+    harness: bool,
+    want_verdict: str,
+    want_status: str,
+) -> None:
+    line = {
+        "verdict": verdict,
+        "status": "ok",
+        "n": "10",
+        "before": "100.0",
+        "delta_pct": "-10.000",
+    }
+    br.warm_check(line, br.warm_rise(before, after), harness=harness)
+    assert (line["verdict"], line["status"]) == (want_verdict, want_status)
+
+
+@pytest.mark.parametrize(
+    ("counts", "cold", "expected"),
+    [
+        pytest.param((10, 12, 11), None, "11", id="median"),
+        pytest.param((10, 11), None, "10.5", id="even-count"),
+        pytest.param((10, None, 12), None, "", id="a-read-without-one"),
+        pytest.param((), None, "", id="none-reported"),
+        pytest.param((10, 12, 11), True, "", id="cold-row"),
+        pytest.param((True, 12, 11), None, "", id="a-bool-is-not-a-count"),
+    ],
+)
+def test_the_warm_count_is_the_reads_median(
+    counts: tuple, cold: bool | None, expected: str
+) -> None:
+    meta = {} if cold is None else {"cold": cold}
+    assert bt.warm_count(bt.Arm("W1/a", [1.0], meta, warm_counts=counts)) == expected
+
+
+@pytest.mark.parametrize(
+    ("meta", "gungraun", "expected"),
+    [
+        pytest.param({"view_id": "v1"}, True, "v1", id="observed"),
+        pytest.param({bt.STATIC_VIEW: "v2"}, True, "v2", id="static"),
+        pytest.param({"view_id": "none"}, True, "none", id="no-byte-view"),
+        pytest.param({}, True, "", id="harness-reported-none-unknown"),
+        pytest.param({}, False, "none", id="extra-row-has-no-view"),
+    ],
+)
+def test_a_view_id_is_none_or_unknown(
+    meta: dict, gungraun: bool, expected: str
+) -> None:
+    assert bt.view_id(meta, gungraun=gungraun) == expected
+
+
+_KNOWN = {
+    "expect": 1,
+    "state_digest": "s",
+    "end_state_digest": "e",
+    "cold": False,
+    "resettable": True,
+    "view_id": "none",
+}
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "reasons"),
+    [
+        pytest.param(_KNOWN, _KNOWN, [], id="all-known"),
+        pytest.param(
+            {k: v for k, v in _KNOWN.items() if k != "state_digest"},
+            {k: v for k, v in _KNOWN.items() if k != "state_digest"},
+            ["start state digest unknown on before and after"],
+            id="both-missing-is-never-equal",
+        ),
+        pytest.param(
+            _KNOWN,
+            {**_KNOWN, "view_id": None},
+            ["view id unknown on after"],
+            id="view-id",
+        ),
+        pytest.param(
+            {**_KNOWN, "cold": None, "expect": None},
+            _KNOWN,
+            ["expected digest unknown on before", "cold flag unknown on before"],
+            id="older-harness",
+        ),
+    ],
+)
+def test_an_unreported_field_is_unknown_on_its_side(
+    before: dict, after: dict, reasons: list[str]
+) -> None:
+    assert br.unknown(before, after) == reasons
+
+
+@pytest.mark.parametrize(
+    ("after_value", "resettable", "verdict"),
+    [
+        pytest.param(
+            303.3,
+            False,
+            "pass (non-resettable, median +1.100% at or over +1%, owner's disposition)",
+            id="non-resettable-over-1",
+        ),
+        pytest.param(302.7, False, "pass", id="non-resettable-under-1"),
+        pytest.param(303.3, True, "pass", id="resettable-over-1"),
+        pytest.param(303.3, None, "pass", id="flag-not-reported"),
+    ],
+)
+def test_a_non_resettable_arm_over_one_percent_goes_to_the_owner(
+    repo: Path,
+    tmp_path: Path,
+    after_value: float,
+    resettable: bool | None,
+    verdict: str,
+) -> None:
+    extra = {} if resettable is None else {"resettable": resettable}
+    before = _commit(repo, {"W1/a": 300.0}, ["W1/a"], extra={"W1/a": extra})
+    after = _commit(repo, {"W1/a": after_value}, ["W1/a"], extra={"W1/a": extra})
+    out = tmp_path / "bundle"
+    assert _build(repo, before, after, out) == 0
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 0
+    assert _table(text)["W1/a"]["verdict"] == verdict
+
+
+def _cpu(ticks: int, busy: int | None = 0, sibling: int | None = 1) -> dict:
+    return {
+        "cpu": 0,
+        "sibling_cpu": sibling,
+        "interval_ticks": ticks,
+        "sibling_busy_ticks": busy,
+    }
+
+
+_QUIET = [_cpu(412)]
+_SKIPPED = "sibling check skipped: no SMT sibling"
+_PROVISIONAL = (
+    " (provisional: a sink arm read under 200 ticks with its sibling busy,"
+    " rerun the arm once, then owner's disposition)"
+)
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "replay", "sink_only", "expected"),
+    [
+        pytest.param(
+            [None],
+            [None],
+            None,
+            False,
+            (None, "", ["tick rules not applied on before and after: no observed row"]),
+            id="no-observed-row",
+        ),
+        pytest.param(
+            [_QUIET, None],
+            [_QUIET, _QUIET],
+            None,
+            False,
+            (None, "", ["tick rules not applied on before: no observed row"]),
+            id="one-read-without-an-observed-row",
+        ),
+        pytest.param(
+            [_QUIET],
+            [_QUIET, []],
+            None,
+            False,
+            ("inconclusive (an observed row without cpus on after, rerun)", "", []),
+            id="observed-row-without-cpus",
+        ),
+        pytest.param(
+            [_QUIET],
+            [_QUIET],
+            {"before": [[]], "after": [_QUIET]},
+            False,
+            (
+                "inconclusive (a sink arm observed row without cpus on before, rerun)",
+                "",
+                [],
+            ),
+            id="replay-observed-row-without-cpus",
+        ),
+        pytest.param([_QUIET], [_QUIET], None, False, (None, "", []), id="quiet"),
+        pytest.param(
+            [_QUIET],
+            [[_cpu(199)]],
+            None,
+            False,
+            (
+                "inconclusive (a read under 200 ticks on after,"
+                " raise N to span 400, rerun)",
+                "",
+                [],
+            ),
+            id="short-read",
+        ),
+        pytest.param(
+            [[_cpu(200)]], [_QUIET], None, False, (None, "", []), id="200-is-enough"
+        ),
+        pytest.param(
+            [[_cpu(150)]],
+            [[_cpu(150)]],
+            None,
+            True,
+            (None, "", []),
+            id="sink-only-short",
+        ),
+        pytest.param(
+            [[_cpu(412, busy=5)]],
+            [_QUIET],
+            None,
+            False,
+            ("inconclusive (sibling busy on before, rerun)", "", []),
+            id="busy-past-1pct",
+        ),
+        pytest.param(
+            [[_cpu(412, busy=4)]],
+            [_QUIET],
+            None,
+            False,
+            (None, "", []),
+            id="busy-in-1pct",
+        ),
+        pytest.param(
+            [[_cpu(200, busy=2)]],
+            [[_cpu(200, busy=3)]],
+            None,
+            False,
+            ("inconclusive (sibling busy on after, rerun)", "", []),
+            id="2-tick-floor",
+        ),
+        pytest.param(
+            [[_cpu(150, busy=3)]],
+            [_QUIET],
+            None,
+            True,
+            ("inconclusive (sibling busy on before, rerun)", "", []),
+            id="sink-only-busy",
+        ),
+        pytest.param(
+            [[_cpu(412, busy=None, sibling=None)]],
+            [_QUIET],
+            None,
+            False,
+            (None, "", [_SKIPPED]),
+            id="no-smt-sibling",
+        ),
+        pytest.param(
+            [_QUIET],
+            [_QUIET],
+            {"before": [[_cpu(150, busy=1)]], "after": [[_cpu(150)]]},
+            False,
+            (None, _PROVISIONAL, []),
+            id="replay-short-and-lightly-busy",
+        ),
+        pytest.param(
+            [_QUIET],
+            [_QUIET],
+            {"before": [[_cpu(150)]], "after": [[_cpu(150)]]},
+            False,
+            (None, "", []),
+            id="replay-short-and-quiet",
+        ),
+        pytest.param(
+            [_QUIET],
+            [_QUIET],
+            {"before": [[_cpu(412, busy=1)]], "after": [_QUIET]},
+            False,
+            (None, "", []),
+            id="replay-long-and-lightly-busy",
+        ),
+        pytest.param(
+            [_QUIET],
+            [_QUIET],
+            {"before": [_QUIET], "after": [[_cpu(150, busy=3)]]},
+            False,
+            ("inconclusive (sink arm sibling busy on after, rerun)", "", []),
+            id="replay-busy",
+        ),
+        pytest.param(
+            [_QUIET],
+            [_QUIET],
+            {"before": [[_cpu(150, busy=None, sibling=None)]], "after": [_QUIET]},
+            False,
+            (None, "", [_SKIPPED]),
+            id="replay-no-smt-sibling",
+        ),
+    ],
+)
+def test_each_reads_ticks_set_the_verdict(
+    before: list,
+    after: list,
+    replay: dict | None,
+    sink_only: bool,
+    expected: tuple,
+) -> None:
+    own = br.check_ticks({"before": before, "after": after})
+    sink = None if replay is None else br.check_ticks(replay)
+    assert br.tick_rules(own, sink, sink_only=sink_only) == expected
+
+
+@pytest.mark.parametrize(
+    ("rows", "expected"),
+    [
+        pytest.param({}, False, id="no-rows"),
+        pytest.param({"a": [None, None]}, False, id="no-observed-row"),
+        pytest.param({"a": [[], []], "b": [None]}, True, id="none-with-cpus"),
+        pytest.param({"a": [[], _QUIET]}, False, id="one-read-with-cpus"),
+        pytest.param({"a": [[]], "b": [_QUIET]}, False, id="another-row-with-cpus"),
+    ],
+)
+def test_a_side_predates_cpus_only_when_no_observed_row_has_them(
+    rows: dict, expected: bool
+) -> None:
+    assert br.predates_cpus(rows) is expected
+
+
+_OLD_BEFORE = "ok (no tick data: harness predates cpus on before)"
+_OLD_AFTER = "the after harness predates cpus, update the harness"
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "rc", "rows"),
+    [
+        pytest.param(
+            {"W1/a": None, "W2/b": None},
+            {"W1/a": _QUIET, "W2/b": _QUIET},
+            0,
+            {
+                "W1/a": (_OLD_BEFORE, "pass"),
+                "W2/b": (
+                    _OLD_BEFORE,
+                    "not judged (no tick data: harness predates cpus)",
+                ),
+            },
+            id="before-predates",
+        ),
+        pytest.param(
+            {"W1/a": None, "W2/b": None},
+            {"W1/a": [_cpu(150)], "W2/b": _QUIET},
+            0,
+            {
+                "W1/a": (
+                    _OLD_BEFORE,
+                    "inconclusive (a read under 200 ticks on after,"
+                    " raise N to span 400, rerun)",
+                ),
+                "W2/b": (
+                    _OLD_BEFORE,
+                    "not judged (no tick data: harness predates cpus)",
+                ),
+            },
+            id="before-predates-after-still-checked",
+        ),
+        pytest.param(
+            {"W1/a": _QUIET, "W2/b": _QUIET},
+            {"W1/a": None, "W2/b": None},
+            1,
+            {arm: (_OLD_AFTER, "") for arm in ("W1/a", "W2/b")},
+            id="after-predates",
+        ),
+        pytest.param(
+            {"W1/a": None, "W2/b": None},
+            {"W1/a": None, "W2/b": None},
+            1,
+            {arm: (_OLD_AFTER, "") for arm in ("W1/a", "W2/b")},
+            id="both-predate",
+        ),
+        pytest.param(
+            {"W1/a": _QUIET, "W2/b": _QUIET},
+            {"W1/a": _QUIET, "W2/b": None},
+            0,
+            {
+                "W1/a": ("ok", "pass"),
+                "W2/b": (
+                    "ok",
+                    "inconclusive (an observed row without cpus on after, rerun)",
+                ),
+            },
+            id="one-row-missed",
+        ),
+    ],
+)
+def test_a_harness_older_than_cpus_never_asks_for_a_rerun(
+    repo: Path, tmp_path: Path, before: dict, after: dict, rc: int, rows: dict
+) -> None:
+    arms = {"W1/a": 100.0, "W2/b": 200.0}
+    # W2/b reads CPU time, which gets no verdict without tick data.
+    extra = {"W2/b": {"metric": "task-clock"}}
+    old = _commit(repo, arms, list(arms), extra=extra, observed=before)
+    (repo / "after.txt").write_text("after", encoding="utf-8")
+    new = _commit(repo, arms, list(arms), extra=extra, observed=after)
+    out = tmp_path / "bundle"
+    assert _build(repo, old, new, out) == 0
+    got_rc, text = br.reuse(out, repeats=1)
+    assert got_rc == rc
+    table = _table(text)
+    assert {
+        arm: (table[arm]["status"], table[arm]["verdict"] or "") for arm in arms
+    } == rows
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "reasons"),
+    [
+        pytest.param({}, {"state_digest": "s1"}, [], id="absent-present"),
+        pytest.param({"state_digest": "s1"}, {}, [], id="present-absent"),
+        pytest.param({"cold": True}, {"cold": True}, [], id="equal"),
+        pytest.param(
+            {"cold": False, "resettable": True},
+            {"cold": True, "resettable": True},
+            ["cold flag differs"],
+            id="differing",
+        ),
+        pytest.param({}, {}, [], id="absent-absent"),
+        pytest.param(
+            {"host": _HOST},
+            {"host": {**_HOST, "kernel": "6.9.0"}},
+            ["host differs"],
+            id="host-differs",
+        ),
+        pytest.param(
+            {"host": _HOST},
+            {"host": dict(reversed(_HOST.items()))},
+            [],
+            id="host-same-in-another-key-order",
+        ),
+        pytest.param({}, {"host": _HOST}, [], id="host-absent-takes-the-jobs"),
+        pytest.param(
+            {"host": {**_HOST, "cpu_model": ""}},
+            {"host": _HOST},
+            [],
+            id="unreadable-host-is-unreported",
+        ),
+    ],
+)
+def test_only_a_field_both_sides_report_can_differ(
+    before: dict, after: dict, reasons: list[str]
+) -> None:
+    assert br.incomparable(before, after) == reasons
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "reasons"),
+    [
+        pytest.param([(None, None)], [(None, None)], [], id="no-observed-row"),
+        pytest.param([([], None)], [([], None)], [], id="neither-takes-the-jobs"),
+        pytest.param([(_QUIET, _HOST)], [(_QUIET, _HOST)], [], id="both-written"),
+        pytest.param(
+            [(_QUIET, _HOST)],
+            [(_QUIET, _HOST), (_QUIET, None)],
+            ["an observed row with cpus but no host on after"],
+            id="cpus-without-host",
+        ),
+        pytest.param(
+            [(_QUIET, {**_HOST, "kernel": ""})],
+            [(_QUIET, _HOST)],
+            ["host unreadable (kernel) on before"],
+            id="empty-part",
+        ),
+        pytest.param(
+            [(_QUIET, {**_HOST, "kernel": ""}), (_QUIET, {**_HOST, "cpu_model": ""})],
+            [(_QUIET, {**_HOST, "hostname": ""})],
+            [
+                "host unreadable (hostname) on after",
+                "host unreadable (cpu_model, kernel) on before",
+            ],
+            id="each-side-names-its-parts",
+        ),
+        pytest.param(
+            [(_QUIET, {**_HOST, "hostname": ""})],
+            [(_QUIET, None)],
+            [
+                "host unreadable (hostname) on before",
+                "an observed row with cpus but no host on after",
+            ],
+            id="both-faults",
+        ),
+    ],
+)
+def test_an_unreadable_or_missing_host_makes_the_row_inconclusive(
+    before: list, after: list, reasons: list[str]
+) -> None:
+    assert br.host_rules({"before": before, "after": after}) == reasons
+
+
+def test_a_host_with_an_empty_part_is_a_valid_record() -> None:
+    line = {"id": "a", "record": "observed", "fingerprint": 1}
+    line["host"] = {**_HOST, "cpu_model": ""}
+    assert br.fingerprints("BENCH_ROW " + json.dumps(line)) == {"a": "1"}
+
+
+def test_an_observed_view_id_must_match_the_static_one(tmp_path: Path) -> None:
+    side = tmp_path / "after"
+    work = side / "cmd" / "rows"
+    work.mkdir(parents=True)
+    (side / ".hyperi-ci.yaml").write_text(_CONFIG, encoding="utf-8")
+    (work / "rows.py").write_text(_RUNNER, encoding="utf-8")
+    arms = [
+        {**_INVENTORY, "id": "W1/a", "view_id": "v1"},
+        {**_ROW, "id": "W1/a", "value": 1, "record": "result", "view_id": "v2"},
+    ]
+    (work / "arms.json").write_text(json.dumps(arms), encoding="utf-8")
+    with pytest.raises(br.ReuseError) as caught:
+        br.run_side(side, br._block(side))
+    assert str(caught.value) == (
+        "after: W1/a observed view id v2, its static inventory says v1"
+    )
 
 
 def test_fingerprint_changing_between_repeats_fails() -> None:
@@ -396,6 +1402,71 @@ def test_fingerprints_read_observed_and_result_rows_only() -> None:
             json.dumps({**_ROW, "id": "e", "value": 1, "sink_arm": 7}),
             id="result-sink-arm-not-text",
         ),
+        pytest.param(
+            '{"id": "f", "record": "observed", "fingerprint": 1, "cpus": []}',
+            id="observed-no-cpu",
+        ),
+        pytest.param(
+            json.dumps(
+                {
+                    "id": "g",
+                    "record": "observed",
+                    "fingerprint": 1,
+                    "cpus": [{"cpu": 0}],
+                }
+            ),
+            id="observed-cpu-without-ticks",
+        ),
+        pytest.param(
+            json.dumps(
+                {
+                    "id": "h",
+                    "record": "observed",
+                    "fingerprint": 1,
+                    "cpus": [{**_cpu(412), "interval_ticks": -1}],
+                }
+            ),
+            id="observed-negative-ticks",
+        ),
+        pytest.param(
+            json.dumps(
+                {
+                    "id": "i",
+                    "record": "observed",
+                    "fingerprint": 1,
+                    "cpus": [_cpu(412, busy=0, sibling=None)],
+                }
+            ),
+            id="observed-busy-without-a-sibling",
+        ),
+        pytest.param(
+            json.dumps(
+                {
+                    "id": "j",
+                    "record": "observed",
+                    "fingerprint": 1,
+                    "cpus": [_cpu(412, busy=None)],
+                }
+            ),
+            id="observed-sibling-without-busy",
+        ),
+        pytest.param(
+            json.dumps(
+                {
+                    "id": "k",
+                    "record": "observed",
+                    "fingerprint": 1,
+                    "host": {"hostname": "bench", "cpu_model": "i7"},
+                }
+            ),
+            id="observed-host-without-kernel",
+        ),
+        pytest.param(
+            json.dumps(
+                {"id": "l", "record": "observed", "fingerprint": 1, "host": "bench"}
+            ),
+            id="observed-host-not-an-object",
+        ),
     ],
 )
 def test_a_malformed_record_fails(line: str) -> None:
@@ -407,49 +1478,66 @@ _SINK = {"W1/a": {"sink_arm": "W1/sink"}}
 
 
 @pytest.mark.parametrize(
-    ("metric", "judged", "gross"),
+    ("metric", "net"),
     [
         pytest.param(
             "instructions",
-            ("100.0", "40.0", "-60.000"),
-            ("300.0", "250.0", "-16.667"),
-            id="instructions-less-the-sink",
+            ("100.0", "40.0", "-60.000", "0.000", "W1/sink"),
+            id="instructions-get-a-net-row",
         ),
-        pytest.param(
-            "task-clock",
-            ("300.0", "250.0", "-16.667"),
-            ("", "", ""),
-            id="cpu-time-judged-whole",
-        ),
+        pytest.param("task-clock", None, id="cpu-time-has-no-net-row"),
     ],
 )
-def test_a_sink_arm_is_taken_off_instruction_rows_only(
+@pytest.mark.parametrize("sink_required", [True, False], ids=["required", "unrequired"])
+def test_a_sink_arm_gives_whole_net_and_sink_rows(
     repo: Path,
     tmp_path: Path,
     metric: str,
-    judged: tuple[str, str, str],
-    gross: tuple[str, str, str],
+    net: tuple[str, ...] | None,
+    sink_required: bool,
 ) -> None:
-    arms = ["W1/a", "W1/sink"]
+    arms = ["W1/a", "W1/sink"] if sink_required else ["W1/a"]
     extra = {"W1/a": {"sink_arm": "W1/sink", "metric": metric}}
     before = _commit(repo, {"W1/a": 300.0, "W1/sink": 200.0}, arms, extra=extra)
     after = _commit(repo, {"W1/a": 250.0, "W1/sink": 210.0}, arms, extra=extra)
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out) == 0
+    assert _build(repo, before, after, out) == 0
     rc, text = br.reuse(out, repeats=1)
     assert rc == 0
-    row = _table(text)["W1/a"]
-    assert (row["before"], row["after"], row["delta_pct"]) == judged
-    assert (row["gross_before"], row["gross_after"], row["gross_delta_pct"]) == gross
-    assert row["net_floor"] == ("0.000" if metric == "instructions" else "")
-    assert (row["sink_arm"], row["sink_before"], row["sink_after"]) == (
-        "W1/sink",
+    whole, sink = _table(text)["W1/a"], _table(text)["W1/sink"]
+    assert (whole["row_kind"], whole["before"], whole["after"], whole["delta_pct"]) == (
+        "whole",
+        "300.0",
+        "250.0",
+        "-16.667",
+    )
+    assert (whole["sink_arm"], whole["net_floor"]) == ("", "")
+    assert (sink["row_kind"], sink["before"], sink["after"]) == (
+        "sink",
         "200.0",
         "210.0",
     )
-    assert _table(text)["W1/sink"]["sink_arm"] == ""
+    nets = _table(text, "net")
+    if net is None:
+        assert nets == {}
+    else:
+        row = nets["W1/a"]
+        columns = ("before", "after", "delta_pct", "net_floor", "sink_arm")
+        assert tuple(row[c] for c in columns) == net
     written = _table((out / "performance.tsv").read_text(encoding="utf-8"))
-    assert written["W1/a"]["median"] == "250.0"
+    assert (written["W1/a"]["median"], written["W1/a"]["net_sink"]) == ("250.0", "")
+    assert (written["W1/sink"]["row_kind"], written["W1/sink"]["required"]) == (
+        "sink",
+        str(sink_required).lower(),
+    )
+    written_net = _table((out / "performance.tsv").read_text(encoding="utf-8"), "net")
+    if net is None:
+        assert written_net == {}
+    else:
+        assert (written_net["W1/a"]["median"], written_net["W1/a"]["net_sink"]) == (
+            "40.0",
+            "W1/sink",
+        )
 
 
 @pytest.mark.parametrize(
@@ -490,7 +1578,7 @@ def test_a_sink_arm_that_cannot_be_taken_off_fails(
         extra={**_SINK, **after_extra},
     )
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out) == 0
+    assert _build(repo, before, after, out) == 0
     rc, text = br.reuse(out, repeats=1)
     assert rc == 1
     assert _table(text)["W1/a"]["status"] == status
@@ -520,6 +1608,89 @@ def test_an_arm_is_ungated_by_either_floor(
     noise: float | None, build: float | None, expected: str
 ) -> None:
     assert br.gate(noise, build) == expected
+
+
+@pytest.mark.parametrize(
+    ("committed", "rc", "noise", "gate"),
+    [
+        pytest.param("", 0, "0.000", "gated (no build floor)", id="none-committed"),
+        pytest.param("0.5", 0, "0.500", "gated (no build floor)", id="under"),
+        pytest.param(
+            "1.5", 0, "1.500", "ungated (noise floor 1.500% over 1%)", id="over"
+        ),
+        pytest.param("noisy", 1, "", "", id="not-a-number"),
+    ],
+)
+def test_an_arm_is_gated_on_the_larger_of_its_floor_and_the_baselines(
+    repo: Path, tmp_path: Path, committed: str, rc: int, noise: str, gate: str
+) -> None:
+    before = _commit(repo, {"W1/a": 100.0}, ["W1/a"], floors={"W1/a": committed})
+    after = _commit(repo, {"W1/a": 101.0}, ["W1/a"])
+    out = tmp_path / "bundle"
+    assert _build(repo, before, after, out) == 0
+    got_rc, text = br.reuse(out, repeats=1)
+    assert got_rc == rc
+    if rc:
+        assert text == ""
+        return
+    row = _table(text)["W1/a"]
+    assert (row["noise_floor"], row["before_noise_floor"], row["gate"]) == (
+        noise,
+        committed and f"{float(committed):.3f}",
+        gate,
+    )
+    written = _table((out / "performance.tsv").read_text(encoding="utf-8"))
+    assert written["W1/a"]["noise_floor"] == "0.000"
+
+
+@pytest.mark.parametrize(
+    ("own", "before", "expected"),
+    [
+        pytest.param(
+            1.5,
+            0.5,
+            "inconclusive (noise floor 1.500% over 1% against 0.500% at baseline, "
+            "owner's call)",
+            id="rose-past",
+        ),
+        pytest.param(
+            1.2,
+            1.0,
+            "inconclusive (noise floor 1.200% over 1% against 1.000% at baseline, "
+            "owner's call)",
+            id="baseline-at-the-gate",
+        ),
+        pytest.param(1.5, 1.2, None, id="baseline-over-too"),
+        pytest.param(1.0, 0.5, None, id="candidate-at-the-gate"),
+        pytest.param(0.8, 0.5, None, id="both-under"),
+        pytest.param(None, 0.5, None, id="no-candidate-floor"),
+        pytest.param(1.5, None, None, id="no-baseline-floor"),
+    ],
+)
+def test_a_candidate_floor_rising_past_the_gate_is_inconclusive(
+    own: float | None, before: float | None, expected: str | None
+) -> None:
+    assert br.floor_rise(own, before) == expected
+
+
+@pytest.mark.parametrize(
+    ("first", "runs"),
+    [
+        pytest.param(False, 6, id="compare-3-blocks"),
+        pytest.param(True, 12, id="first-baseline-6-blocks"),
+    ],
+)
+def test_the_block_count_defaults_to_the_standards_reads(
+    repo: Path, tmp_path: Path, first: bool, runs: int
+) -> None:
+    required = None if first else ["W1/a"]
+    before = _commit(repo, {"W1/a": 100.0}, required)
+    after = _commit(repo, {"W1/a": 100.0}, required, inventory=["W1/a"])
+    out = tmp_path / "bundle"
+    assert _build(repo, before, after, out) == 0
+    assert br.reuse(out, first_baseline=first)[0] == 0
+    log = out / "after" / "cmd" / "rows" / "runs.log"
+    assert len(log.read_text(encoding="utf-8")) == runs
 
 
 _COUNTS = (200.0, 100.0, 100.0)
@@ -564,22 +1735,31 @@ def test_a_net_row_is_gated_on_its_net_floor(
 
 
 def test_build_floor_overlay_free_bundle_writes_the_baseline(
-    repo: Path, tmp_path: Path
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv(br.JOB_ENV, "73e764ab")
     before = _commit(
         repo,
         {"W1/a": 100.0, "W1/ctl": 50.0},
         ["W1/a", "W1/ctl"],
+        extra={"W1/a": {"digest": "d1", "warm_count": 1000}},
         dropped={"W0/old": "merged into W1/a"},
     )
     after = _commit(
         repo,
         {"W1/a": 90.0, "W1/ctl": 50.0, "W2/new": 7.0},
         ["W1/a"],
-        extra={"W1/a": {"workload": "W1", "digest": "d1", "allocator": "mimalloc"}},
+        extra={
+            "W1/a": {
+                "workload": "W1",
+                "digest": "d1",
+                "allocator": "mimalloc",
+                "warm_count": 1006,
+            }
+        },
     )
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out, build_floor=True) == 0
+    assert _build(repo, before, after, out, build_floor=True) == 0
     assert all((out / side / bb.MANIFEST).is_file() for side in bb.FLOOR_SIDES)
     rc, text = br.reuse(out, repeats=2, host_class="x86_64 hybrid")
     assert rc == 0
@@ -589,11 +1769,41 @@ def test_build_floor_overlay_free_bundle_writes_the_baseline(
         "-10.000",
         "-10.000",
     )
-    assert (row["verdict"], row["gate"]) == ("win", "gated")
+    # 10 operations at 100 less 10% save 100, and the warm count rose 6 of them.
+    assert (row["verdict"], row["gate"]) == (
+        "win (warm-count rise over 5% of the 100 saved, owner's disposition)",
+        "gated",
+    )
+    assert row["status"].endswith("(warm-count rise +6)")
+    assert "warm-count" not in _table(text)["W1/ctl"]["status"]
     written = _table((out / "performance.tsv").read_text(encoding="utf-8"))
     assert list(next(iter(written.values()))) == list(bt.COLUMNS)
     assert set(written) == {"W1/a", "W1/ctl", "W2/new", "W0/old"}
     baseline = written["W1/a"]
+    assert baseline["job_id"] == "73e764ab"
+    assert re.fullmatch(r"\d{8}T\d{6}Z-[0-9a-f]{6}", baseline["run_id"])
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", baseline["started_at"])
+    assert {written[i]["run_id"] for i in ("W1/a", "W1/ctl", "W2/new")} == {
+        baseline["run_id"]
+    }
+    # A command row has no byte view and declares no interference sensitivity.
+    assert (baseline["view_id"], baseline["standing"], baseline["until"]) == (
+        "none",
+        "provisional",
+        "#1751",
+    )
+    log = json.loads(
+        (out / br.READS_DIR / f"{baseline['run_id']}.json").read_text(encoding="utf-8")
+    )
+    assert (log["job_id"], log["fallback_host"]) == ("73e764ab", False)
+    reads = [r for r in log["reads"] if r["id"] == "W1/a"]
+    # Two ABBA blocks, then each floor rebuild once a block, in run order.
+    assert [r["side"] for r in reads] == [
+        *("before", "after", "after", "before", *bb.FLOOR_SIDES) * 2
+    ]
+    assert [r["seq"] for r in reads] == sorted(r["seq"] for r in reads)
+    assert {r["revision"] for r in reads if r["side"] == "after"} == {after[:12]}
+    assert {r["value"] for r in reads if r["side"] == "after"} == {90.0}
     assert (baseline["median"], baseline["workload"], baseline["allocator"]) == (
         "90.0",
         "W1",
@@ -605,14 +1815,218 @@ def test_build_floor_overlay_free_bundle_writes_the_baseline(
     assert written["W0/old"]["dropped_reason"] == "merged into W1/a"
 
 
+def _set_value(out: Path, side: str, arm: str, value: float) -> None:
+    """Change one arm's value in a built side, and its sums to match."""
+    path = out / side / "cmd" / "rows" / "arms.json"
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    for row in rows:
+        if row["id"] == arm and "value" in row:
+            row["value"] = value
+    path.write_text(json.dumps(rows), encoding="utf-8")
+    bb.write_sums(out / side)
+
+
+@pytest.mark.parametrize(
+    ("recheck_after", "verdict", "recheck_delta"),
+    [
+        pytest.param(None, "near build floor: recheck (owner's call)", "", id="label"),
+        pytest.param(103.0, "owner's call", "3.000", id="agrees"),
+        pytest.param(101.0, br.RECHECK_NEUTRAL, "1.000", id="inside-the-floor"),
+        pytest.param(97.0, br.RECHECK_REVERSED, "-3.000", id="reversed"),
+    ],
+)
+def test_a_delta_near_the_build_floor_is_rechecked(
+    repo: Path,
+    tmp_path: Path,
+    recheck_after: float | None,
+    verdict: str,
+    recheck_delta: str,
+) -> None:
+    before = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
+    after = _commit(repo, {"W1/a": 103.0}, ["W1/a"])
+    out = tmp_path / "bundle"
+    recheck = recheck_after is not None
+    assert _build(repo, before, after, out, build_floor=True, recheck=recheck) == 0
+    assert all((out / side).is_dir() == recheck for side in bb.RECHECK_SIDES)
+    # A 2% build floor puts +3% past the larger floor and under twice the build floor.
+    _set_value(out, "floor-2", "W1/a", 102.0)
+    if recheck_after is not None:
+        _set_value(out, "recheck-after", "W1/a", recheck_after)
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 0
+    row = _table(text)["W1/a"]
+    assert (row["build_floor"], row["delta_pct"]) == ("2.000", "3.000")
+    assert (row["verdict"], row["recheck_delta_pct"]) == (verdict, recheck_delta)
+
+
+@pytest.mark.parametrize(
+    ("recheck_before", "floor", "note", "raises"),
+    [
+        pytest.param(
+            104.0,
+            "3.960",
+            "build floor of W1/a remeasured 3.960%, raised to 3.960%",
+            [
+                {
+                    "arm": "W1/a",
+                    "row_kind": "whole",
+                    "from": "2.000",
+                    "to": "3.960",
+                    "reason": br.FLOOR_RAISED,
+                }
+            ],
+            id="raised",
+        ),
+        pytest.param(
+            100.0,
+            "2.000",
+            "build floor of W1/a remeasured 2.000%, kept at 2.000%",
+            [],
+            id="kept",
+        ),
+    ],
+)
+def test_a_reversed_recheck_raises_the_build_floor_never_lowers_it(
+    repo: Path,
+    tmp_path: Path,
+    recheck_before: float,
+    floor: str,
+    note: str,
+    raises: list[dict[str, str]],
+) -> None:
+    before = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
+    after = _commit(repo, {"W1/a": 103.0}, ["W1/a"])
+    out = tmp_path / "bundle"
+    assert _build(repo, before, after, out, build_floor=True, recheck=True) == 0
+    _set_value(out, "floor-2", "W1/a", 102.0)
+    _set_value(out, "recheck-before", "W1/a", recheck_before)
+    _set_value(out, "recheck-after", "W1/a", 97.0)
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 0
+    row = _table(text)["W1/a"]
+    assert (row["verdict"], row["build_floor"]) == (br.RECHECK_REVERSED, "2.000")
+    assert row["status"].endswith(f"({note})")
+    written = _table((out / "performance.tsv").read_text(encoding="utf-8"))["W1/a"]
+    assert written["build_floor"] == floor
+    log = json.loads(
+        (out / br.READS_DIR / f"{written['run_id']}.json").read_text(encoding="utf-8")
+    )
+    assert log["floor_raises"] == raises
+
+
+@pytest.mark.parametrize(
+    ("line", "larger"),
+    [
+        pytest.param(
+            {"delta_pct": "3.0", "noise_floor": "0.5", "build_floor": "2.0"},
+            2.0,
+            id="near",
+        ),
+        pytest.param(
+            {"delta_pct": "-1.5", "noise_floor": "1.0", "build_floor": "0.8"},
+            1.0,
+            id="noise-is-the-larger-floor",
+        ),
+        pytest.param(
+            {"delta_pct": "1.5", "noise_floor": "0.5", "build_floor": "2.0"},
+            None,
+            id="inside-the-floor-stays-neutral",
+        ),
+        pytest.param(
+            {"delta_pct": "4.0", "noise_floor": "0.5", "build_floor": "2.0"},
+            None,
+            id="twice-the-build-floor-is-a-change",
+        ),
+        pytest.param(
+            {"delta_pct": "3.0", "noise_floor": "0.5", "build_floor": ""},
+            None,
+            id="no-build-floor",
+        ),
+        pytest.param(
+            {"delta_pct": "3.0", "noise_floor": "", "build_floor": "2.0"},
+            None,
+            id="no-noise-floor",
+        ),
+        pytest.param(
+            {
+                "delta_pct": "3.0",
+                "noise_floor": "0.5",
+                "build_floor": "2.0",
+                "verdict": br.SPLIT,
+            },
+            None,
+            id="inconclusive",
+        ),
+        pytest.param(
+            {
+                "row_kind": "net",
+                "delta_pct": "3.0",
+                "noise_floor": "0.1",
+                "build_floor": "0.1",
+                "net_floor": "2.0",
+            },
+            2.0,
+            id="net-row-reads-its-net-floor",
+        ),
+        pytest.param(
+            {
+                "row_kind": "net",
+                "delta_pct": "3.0",
+                "noise_floor": "0.1",
+                "build_floor": "0.1",
+                "net_floor": "",
+            },
+            None,
+            id="net-row-without-a-net-floor",
+        ),
+    ],
+)
+def test_a_row_is_near_the_build_floor_between_its_floors(
+    line: dict[str, str], larger: float | None
+) -> None:
+    assert br.near_floor({"verdict": "owner's call", **line}) == larger
+
+
+def test_a_net_row_is_rechecked_less_its_sink(repo: Path, tmp_path: Path) -> None:
+    arms = ["W1/a", "W1/sink"]
+    extra = {"W1/a": {"sink_arm": "W1/sink"}}
+    before = _commit(repo, {"W1/a": 300.0, "W1/sink": 200.0}, arms, extra=extra)
+    after = _commit(repo, {"W1/a": 303.0, "W1/sink": 200.0}, arms, extra=extra)
+    out = tmp_path / "bundle"
+    assert _build(repo, before, after, out, build_floor=True, recheck=True) == 0
+    # A 0.667% build floor on W1/a (303 after) gives the net of 103 a 1.961% floor.
+    _set_value(out, "floor-2", "W1/a", 302.0)
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 0
+    whole, net = _table(text)["W1/a"], _table(text, "net")["W1/a"]
+    assert (net["net_floor"], net["delta_pct"], net["recheck_delta_pct"]) == (
+        "1.961",
+        "3.000",
+        "3.000",
+    )
+    assert (net["verdict"], whole["verdict"], whole["recheck_delta_pct"]) == (
+        "owner's call",
+        "pass",
+        "1.000",
+    )
+
+
+def test_a_recheck_needs_the_build_floor(repo: Path, tmp_path: Path) -> None:
+    before = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
+    after = _commit(repo, {"W1/a": 103.0}, ["W1/a"])
+    out = tmp_path / "bundle"
+    assert _build(repo, before, after, out, recheck=True) == 1
+    assert not out.exists()
+
+
 def test_without_floor_rebuilds_a_win_stays_unproven(
     repo: Path, tmp_path: Path
 ) -> None:
     before = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
     after = _commit(repo, {"W1/a": 90.0}, ["W1/a"])
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out, build_floor=True) == 0
-    assert bb.build_only(repo, before, after, out) == 0
+    assert _build(repo, before, after, out, build_floor=True) == 0
+    assert _build(repo, before, after, out) == 0
     assert not any((out / side).exists() for side in bb.FLOOR_SIDES)
     rc, text = br.reuse(out, repeats=1)
     assert rc == 0
@@ -634,7 +2048,7 @@ def test_a_drifting_control_arm_makes_every_verdict_inconclusive(
         repo, {"W1/a": 100.0, "W1/ctl": 60.0}, ["W1/a", "W1/ctl"], extra=control
     )
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out) == 0
+    assert _build(repo, before, after, out) == 0
     rc, text = br.reuse(out, repeats=1)
     assert rc == 0
     assert _table(text)["W1/a"]["verdict"] == "inconclusive (control W1/ctl drifted)"
@@ -646,7 +2060,11 @@ def test_a_drifting_control_arm_makes_every_verdict_inconclusive(
         pytest.param([1.0, 1.9], 0.1, 0.1, "pass", id="under-2"),
         pytest.param([2.0, 4.0], 0.1, 0.1, "owner's call", id="2-to-5"),
         pytest.param([5.1, 9.0], 0.1, 0.1, "rework", id="over-5"),
+        pytest.param([5.0, 9.0], 0.1, 0.1, "rework", id="min-at-5"),
+        pytest.param([2.0, 6.0], 0.1, 0.1, "owner's call", id="min-2-max-over-5"),
+        pytest.param([4.99, 5.0], 0.1, 0.1, "owner's call", id="max-at-5"),
         pytest.param([1.0, 6.0], 0.1, 0.1, "inconclusive", id="crosses-thresholds"),
+        pytest.param([1.99, 2.0], 0.1, 0.1, "inconclusive", id="max-at-2"),
         pytest.param([-3.0, -2.0], 0.5, 1.0, "win", id="clears-both-floors"),
         pytest.param([-3.0, -0.8], 0.5, 1.0, "pass", id="inside-build-floor"),
         pytest.param([-3.0, 0.5], 0.1, 0.1, "pass", id="crosses-zero"),
@@ -659,22 +2077,36 @@ def test_verdict(pairs: list[float], noise: float, build: float, expected: str) 
 @pytest.mark.parametrize(
     ("required", "tamper"),
     [
-        pytest.param(None, False, id="no-baseline-tsv"),
-        pytest.param([], False, id="nothing-required"),
-        pytest.param(["W1/a"], True, id="tampered-bundle"),
+        pytest.param(None, "", id="no-baseline-tsv"),
+        pytest.param([], "", id="nothing-required"),
+        pytest.param(["W1/a"], "sums", id="tampered-bundle"),
+        pytest.param(["W1/a"], "lock", id="no-effective-lockfile"),
     ],
 )
 def test_a_bundle_that_cannot_compare_fails(
-    repo: Path, tmp_path: Path, required: list[str] | None, tamper: bool
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    required: list[str] | None,
+    tamper: str,
 ) -> None:
+    errors: list[str] = []
+    monkeypatch.setattr(br, "error", errors.append)
     rev = _commit(repo, {"W1/a": 100.0}, required)
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, rev, rev, out) == 0
-    if tamper:
+    assert _build(repo, rev, rev, out) == 0
+    if tamper == "sums":
         (out / "after" / "cmd" / "rows" / "rows.py").write_text(
             "print()", encoding="utf-8"
         )
+    if tamper == "lock":
+        manifest = out / "after" / bb.MANIFEST
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        manifest.write_text(json.dumps({**data, "lockfile": "generated"}), "utf-8")
+        bb.write_sums(out / "after")
     assert br.reuse(out, repeats=1) == (1, "")
+    if tamper == "lock":
+        assert any("no effective Cargo.lock in after" in e for e in errors)
 
 
 def test_gungraun_counts_sum_instruction_events_over_n() -> None:
@@ -711,6 +2143,256 @@ def test_gungraun_counts_sum_instruction_events_over_n() -> None:
     assert br.gungraun_counts(output, {"instr::loader::parse": 9}) == {
         "instr::loader::parse": 1000.0
     }
+    assert br.gungraun_counts(
+        output, {"W1/parse": 3}, {"instr::loader::parse": "W1/parse"}
+    ) == {"W1/parse": 3000.0}
+
+
+@pytest.mark.parametrize(
+    ("meta", "ids"),
+    [
+        pytest.param(
+            {"W1/a": {"bench_key": "g::f::a"}, "W1/b": {"n": 1}},
+            {"g::f::a": "W1/a"},
+            id="one-key",
+        ),
+        pytest.param({"W1/a": {"n": 1}}, {}, id="no-key"),
+        pytest.param(
+            {"W1/a": {"bench_key": "g::f::a"}, "W1/b": {"bench_key": "g::f::a"}},
+            None,
+            id="duplicate-key",
+        ),
+    ],
+)
+def test_key_ids_map_gungraun_keys_to_row_ids(
+    meta: dict, ids: dict[str, str] | None
+) -> None:
+    if ids is None:
+        with pytest.raises(br.ReuseError, match="both name bench_key g::f::a"):
+            br.key_ids(meta)
+        return
+    assert br.key_ids(meta) == ids
+
+
+_GUNGRAUN_CONFIG = (
+    "bench:\n  version: 1\n  sources:\n    - kind: gungraun\n      name: app\n"
+    "      package: p\n      target: app\n"
+)
+
+# Stands in for a gungraun bench binary: writes the inventory to its home, appends
+# an observed row to BENCH_ROWS_FILE and prints one perf summary.
+_BENCH_BIN = """
+import json, os, pathlib, sys
+home = pathlib.Path(sys.argv[sys.argv.index("--home") + 1])
+inventory = {"id": "W1/a", "kind": "w", "tool": "gungraun", "build_class": "bench",
+             "n": 4, "b": 1, "unit": "record", "workload": "W1",
+             "bench_key": "instr::app::f::a"}
+(home / "app-inventory.jsonl").write_text(json.dumps(inventory) + "\\n")
+observed = {"record": "observed", "id": "W1/a",
+            "fingerprint": os.environ.get("BENCH_FIXTURES", "none"),
+            "cpus": [{"cpu": 0, "sibling_cpu": 1, "interval_ticks": 412,
+                      "sibling_busy_ticks": 0}]}
+with open(os.environ["BENCH_ROWS_FILE"], "a", encoding="utf-8") as rows:
+    rows.write("BENCH_ROW " + json.dumps(observed) + "\\n")
+metrics = {"instructions:u": {"values": {"new": {"value": 400}}}}
+print(json.dumps({"module_path": "instr::app::f", "id": "a", "profiles": [
+    {"tool": "Perf", "data": {"parts": [{"metrics": metrics}]}}]}))
+"""
+
+
+@pytest.mark.parametrize("fixtures", [True, False], ids=["fixtures", "no-fixtures"])
+def test_a_gungraun_side_joins_by_bench_key_and_reads_the_rows_file(
+    tmp_path: Path, fixtures: bool
+) -> None:
+    side = tmp_path / "after"
+    (side / "bin").mkdir(parents=True)
+    (side / ".hyperi-ci.yaml").write_text(_GUNGRAUN_CONFIG, encoding="utf-8")
+    binary = side / "bin" / "app"
+    binary.write_text(f"#!{sys.executable}\n{_BENCH_BIN}", encoding="utf-8")
+    binary.chmod(0o755)
+    if fixtures:
+        (side / "fixtures").mkdir()
+    home = side / "gungraun-home" / "app"
+    home.mkdir(parents=True)
+    stale = {"record": "observed", "id": "stale", "fingerprint": 1}
+    (home / br.ROWS).write_text("BENCH_ROW " + json.dumps(stale) + "\n")
+    old_target = {**_INVENTORY, "id": "gone"}
+    (home / "instr-inventory.jsonl").write_text(json.dumps(old_target) + "\n")
+    run = br.run_side(side, br._block(side))
+    assert run.values == {"W1/a": 100.0}
+    assert (run.inventory, run.observed) == ({"W1/a"}, {"W1/a"})
+    expected = str(side / "fixtures") if fixtures else "none"
+    assert run.fingerprints == {"W1/a": expected}
+    assert run.ticks == {"W1/a": [_cpu(412)]}
+    assert "cpus" not in run.meta["W1/a"]
+
+
+@pytest.mark.parametrize("pattern", [None, "compile"], ids=["no-filter", "filtered"])
+def test_a_gungraun_source_with_no_summary_fails_only_unfiltered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pattern: str | None
+) -> None:
+    side = tmp_path / "after"
+    (side / "bin").mkdir(parents=True)
+    (side / ".hyperi-ci.yaml").write_text(_GUNGRAUN_CONFIG, encoding="utf-8")
+    binary = side / "bin" / "app"
+    binary.write_text(f"#!{sys.executable}\nprint('no summaries')\n", encoding="utf-8")
+    binary.chmod(0o755)
+    if pattern is None:
+        monkeypatch.delenv(br.FILTER_ENV, raising=False)
+        with pytest.raises(br.ReuseError) as caught:
+            br.run_side(side, br._block(side))
+        assert str(caught.value) == "after/app: gungraun reported no benchmark"
+    else:
+        monkeypatch.setenv(br.FILTER_ENV, pattern)
+        assert br.run_side(side, br._block(side)).values == {}
+
+
+@pytest.mark.parametrize(
+    ("pattern", "key", "matches"),
+    [
+        pytest.param("*::a", "instr::app::f::a", True, id="star"),
+        pytest.param("*::a", "instr::app::f::ab", False, id="whole-key"),
+        pytest.param("instr::app::f::?", "instr::app::f::b", True, id="one-char"),
+        pytest.param("instr::*::[ab]", "instr::app::f::b", True, id="class"),
+        pytest.param("instr::*::[!ab]", "instr::app::f::b", False, id="negated-class"),
+        pytest.param("Instr::*", "instr::app::f::a", False, id="case-sensitive"),
+        pytest.param(r"instr::f::a\*", "instr::f::a*", True, id="escaped-star"),
+        pytest.param(r"instr::f::a\*", "instr::f::ab", False, id="escape-is-literal"),
+        pytest.param(r"instr::f::a\!", "instr::f::a!", True, id="escaped-bang"),
+        pytest.param(r"instr::f::a\]", "instr::f::a]", True, id="escaped-bracket"),
+        pytest.param("", "instr::f::a", False, id="empty"),
+    ],
+)
+def test_filter_matches_like_gungraun(pattern: str, key: str, matches: bool) -> None:
+    assert br.filter_matches(pattern, key) is matches
+
+
+@pytest.mark.parametrize(
+    ("fields", "rejected"),
+    [
+        pytest.param(
+            {"interference_sensitive": False, "threads": ["worker"]},
+            True,
+            id="one-worker",
+        ),
+        pytest.param(
+            {"interference_sensitive": False, "threads": ["a", "b"]},
+            True,
+            id="two-workers",
+        ),
+        pytest.param(
+            {"interference_sensitive": False, "threads": []}, False, id="no-worker"
+        ),
+        pytest.param(
+            {"interference_sensitive": True, "threads": ["worker"]},
+            False,
+            id="sensitive",
+        ),
+        pytest.param({"threads": ["worker"]}, False, id="undeclared-reads-true"),
+        pytest.param({"interference_sensitive": False}, False, id="no-thread-key"),
+        pytest.param(
+            {"interference_sensitive": False, "threads": 2},
+            False,
+            id="count-not-a-list",
+        ),
+    ],
+)
+def test_an_insensitive_arm_declares_no_worker_thread(
+    fields: dict, rejected: bool
+) -> None:
+    if rejected:
+        with pytest.raises(br.ReuseError, match="W1/a declares worker threads"):
+            br.check_insensitive("W1/a", fields)
+    else:
+        br.check_insensitive("W1/a", fields)
+
+
+def test_an_inventory_line_rejects_an_insensitive_two_thread_arm() -> None:
+    line = {**_INVENTORY, "interference_sensitive": False, "threads": ["worker"]}
+    with pytest.raises(br.ReuseError):
+        br._collect(br.SideRun(), "app", ["BENCH_ROW " + json.dumps(line)])
+
+
+_OBSERVED = {"record": "observed", "id": "b", "fingerprint": 1}
+
+
+@pytest.mark.parametrize("record", [_INVENTORY, _OBSERVED], ids=["inventory", "row"])
+@pytest.mark.parametrize(
+    ("diagnosis", "shown"),
+    [
+        pytest.param({}, None, id="absent"),
+        pytest.param({"diagnosis_n": False}, None, id="false"),
+        pytest.param({"diagnosis_n": True}, "true", id="true"),
+        pytest.param({"diagnosis_n": "true"}, '"true"', id="string-true"),
+        pytest.param({"diagnosis_n": 1}, "1", id="one"),
+        pytest.param({"diagnosis_n": None}, "null", id="null"),
+    ],
+)
+def test_only_an_absent_or_false_diagnosis_n_is_a_gate_reading(
+    record: dict, diagnosis: dict, shown: str | None
+) -> None:
+    line = "BENCH_ROW " + json.dumps({**record, **diagnosis})
+    if shown is None:
+        br._collect(br.SideRun(), "app", [line])
+        return
+    with pytest.raises(br.ReuseError) as caught:
+        br._collect(br.SideRun(), "app", [line])
+    assert str(caught.value) == (
+        f"b has diagnosis_n {shown}: a diagnosis run (BENCH_N), not a gate reading"
+    )
+
+
+@pytest.mark.parametrize(
+    ("diagnosis", "reads"),
+    [
+        pytest.param(True, 0, id="diagnosis-run-fails-and-writes-no-reads"),
+        pytest.param(False, 1, id="false-is-a-gate-reading"),
+    ],
+)
+def test_a_diagnosis_run_fails_before_verdicts(
+    repo: Path, tmp_path: Path, diagnosis: bool, reads: int
+) -> None:
+    before = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
+    after = _commit(
+        repo, {"W1/a": 100.0}, ["W1/a"], extra={"W1/a": {"diagnosis_n": diagnosis}}
+    )
+    out = tmp_path / "bundle"
+    assert _build(repo, before, after, out) == 0
+    rc, text = br.reuse(out, repeats=1)
+    assert (rc, bool(text)) == (1 - reads, bool(reads))
+    assert len(list((out / br.READS_DIR).glob("*.json"))) == reads
+
+
+def test_a_filter_leaves_out_only_unmatched_gungraun_arms() -> None:
+    meta = {
+        "after": {
+            "W1/a": {"source": "app", "bench_key": "instr::app::f::a"},
+            "W1/b": {"source": "app", "bench_key": "instr::app::f::b"},
+            "instr::app::f::a2": {"source": "app"},
+            "W2/cmd": {"source": "rows"},
+        },
+        "before": {"W1/old": {"source": "app", "bench_key": "instr::app::f::old"}},
+    }
+    arms = [br.Arm(i, "record") for i in [*meta["after"], "W1/old", "W9/unseen"]]
+    got = br.unrequested(arms, meta, "*::f::a*", frozenset({"app"}))
+    assert got == {"W1/b", "W1/old"}
+
+
+def test_a_filtered_run_records_the_filter_and_writes_no_baseline(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rev = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
+    out = tmp_path / "bundle"
+    assert _build(repo, rev, rev, out) == 0
+    monkeypatch.setenv(br.FILTER_ENV, "*::a")
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 0
+    assert _table(text)["W1/a"]["status"] == f"ok{_NO_TICKS}"
+    assert not (out / "performance.tsv").exists()
+    (reads,) = (out / br.READS_DIR).glob("*.json")
+    assert json.loads(reads.read_text(encoding="utf-8"))["filter"] == "*::a"
+    (out / "before" / bb.BASELINE_TSV).unlink()
+    assert br.reuse(out, repeats=1, first_baseline=True) == (1, "")
 
 
 @pytest.mark.parametrize(
@@ -729,7 +2411,7 @@ def test_bench_key_joins_module_path_and_id(summary: dict, key: str) -> None:
 
 
 def test_inventory_lines_default_to_the_inventory_record(tmp_path: Path) -> None:
-    path = tmp_path / br.INVENTORY
+    path = tmp_path / f"instr{br.INVENTORY_SUFFIX}"
     bare = {k: v for k, v in _INVENTORY.items() if k != "record"}
     path.write_text(
         json.dumps(bare) + "\n\nBENCH_ROW " + json.dumps({**bare, "id": "c"}) + "\n",
@@ -743,7 +2425,511 @@ def test_inventory_lines_default_to_the_inventory_record(tmp_path: Path) -> None
 
 
 def test_an_inventory_line_that_is_not_json_fails(tmp_path: Path) -> None:
-    path = tmp_path / br.INVENTORY
+    path = tmp_path / f"instr{br.INVENTORY_SUFFIX}"
     path.write_text("not json\n", encoding="utf-8")
     with pytest.raises(BenchConfigError, match="not JSON"):
         br.inventory_lines(path)
+
+
+# A gungraun binary with warm arm `a` and cold arm `c`, driven by fake.json, that
+# logs each GUNGRAUN_FILTER and reports 100 + k on its k-th call.
+_COLD_BIN = """
+import json, os, pathlib, sys
+side = pathlib.Path(sys.argv[sys.argv.index("--workspace-root") + 1])
+home = pathlib.Path(sys.argv[sys.argv.index("--home") + 1])
+fake = json.loads((side / "fake.json").read_text())
+pattern = os.environ.get("GUNGRAUN_FILTER", "")
+with open(side / "calls.log", "a") as log:
+    log.write(pattern + "\\n")
+call = len((side / "calls.log").read_text().splitlines())
+keys = {"W1/a": "instr::app::f::a", "W1/c": "instr::app::f::c"}
+wanted = pattern.replace("\\\\", "")
+run = [i for i, k in keys.items() if not pattern or k == wanted]
+ns = {"W1/a": 4, "W1/c": fake.get("cold_n", 1)}
+inventory = [{"id": i, "kind": "w", "tool": "gungraun", "build_class": "bench",
+              "n": ns[i], "b": 1, "unit": "record", "workload": "W1", "bench_key": k}
+             for i, k in keys.items()]
+(home / "app-inventory.jsonl").write_text(
+    "".join(json.dumps(r) + "\\n" for r in inventory))
+for row_id in run:
+    cold = row_id == "W1/c" and call != fake.get("flip_at")
+    ticks = fake["ticks"] if row_id == "W1/c" else 412
+    observed = {"record": "observed", "id": row_id, "cold": cold,
+                "fingerprint": "f2" if call == fake.get("print_at") else "f1",
+                "cpus": [{"cpu": fake.get("cpus", {}).get(str(call), 0),
+                          "sibling_cpu": 1, "interval_ticks": ticks,
+                          "sibling_busy_ticks": 1}]}
+    with open(os.environ["BENCH_ROWS_FILE"], "a") as rows:
+        rows.write("BENCH_ROW " + json.dumps(observed) + "\\n")
+    module, _, bench_id = keys[row_id].rpartition("::")
+    metrics = {"instructions:u": {"values": {"new": {"value": ns[row_id] * (100 + call)}}}}
+    print(json.dumps({"module_path": module, "id": bench_id, "profiles": [
+        {"tool": "Perf", "data": {"parts": [{"metrics": metrics}]}}]}))
+"""
+
+
+def _cold_side(tmp_path: Path, **fake: object) -> Path:
+    side = tmp_path / "after"
+    (side / "bin").mkdir(parents=True)
+    (side / ".hyperi-ci.yaml").write_text(_GUNGRAUN_CONFIG, encoding="utf-8")
+    binary = side / "bin" / "app"
+    binary.write_text(f"#!{sys.executable}\n{_COLD_BIN}", encoding="utf-8")
+    binary.chmod(0o755)
+    (side / "fake.json").write_text(json.dumps(fake), encoding="utf-8")
+    return side
+
+
+def _calls(side: Path) -> list[str]:
+    return (side / "calls.log").read_text(encoding="utf-8").splitlines()
+
+
+_COLD_KEY = "instr::app::f::c"
+
+
+@pytest.mark.parametrize(
+    ("ticks", "processes", "unconfirmed"),
+    [
+        pytest.param(150, 3, False, id="grows-to-400-ticks"),
+        pytest.param(400, 1, False, id="one-process-spans"),
+        pytest.param(1, 3, True, id="stops-at-the-cap"),
+    ],
+)
+def test_a_cold_arm_calibrates_p_on_its_own_processes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ticks: int,
+    processes: int,
+    unconfirmed: bool,
+) -> None:
+    monkeypatch.setattr(br, "MAX_PROCESSES", 3)
+    side = _cold_side(tmp_path, ticks=ticks)
+    plan = br.ColdPlan()
+    run = br.run_side(side, br._block(side), plan)
+    assert _calls(side) == ["", *[_COLD_KEY] * processes]
+    assert plan.processes == {"W1/c": processes}
+    assert plan.unconfirmed == ({"W1/c"} if unconfirmed else set())
+    calls = range(2, processes + 2)
+    assert run.values["W1/c"] == sum(100 + k for k in calls) / processes
+    assert run.values["W1/a"] == 101
+    assert run.ticks["W1/c"] == [_cpu(ticks * processes, busy=processes)]
+    assert run.fingerprints["W1/c"] == "f1"
+
+
+@pytest.mark.parametrize(
+    ("meta", "shown"),
+    [
+        pytest.param({"n": 1}, None, id="one"),
+        pytest.param({"n": 2}, "2", id="two"),
+        pytest.param({"n": 4}, "4", id="four"),
+        pytest.param({"n": 0}, "0", id="zero"),
+        pytest.param({"n": True}, "true", id="bool-true"),
+        pytest.param({"n": 1.0}, "1.0", id="float-one"),
+        pytest.param({"n": "1"}, '"1"', id="string-one"),
+        pytest.param({"n": None}, "null", id="null"),
+        pytest.param({}, "null", id="missing"),
+    ],
+)
+def test_only_the_integer_1_is_a_cold_n(meta: dict, shown: str | None) -> None:
+    if shown is None:
+        br.check_cold_n("W1/c", meta)
+        return
+    with pytest.raises(br.ReuseError) as caught:
+        br.check_cold_n("W1/c", meta)
+    assert str(caught.value) == f"W1/c is cold with n {shown}: a cold arm runs n 1"
+
+
+def test_a_cold_arm_with_n_4_fails_before_any_read(tmp_path: Path) -> None:
+    side = _cold_side(tmp_path, ticks=400, cold_n=4)
+    with pytest.raises(br.ReuseError) as caught:
+        br.run_side(side, br._block(side), br.ColdPlan())
+    assert str(caught.value) == "W1/c is cold with n 4: a cold arm runs n 1"
+    assert _calls(side) == [""]
+
+
+@pytest.mark.parametrize(
+    ("arms", "cold", "proof_why", "expected"),
+    [
+        pytest.param(["a", "b"], set(), "", {}, id="neither"),
+        pytest.param(["a", "b"], {"b"}, "", {"b": br.COLD_SHORT}, id="cold-only"),
+        pytest.param(
+            ["a", "b"],
+            {"b"},
+            "no proof",
+            {"a": "no proof", "b": "no proof"},
+            id="proof",
+        ),
+        pytest.param([], {"c"}, "", {"c": br.COLD_SHORT}, id="cold-arm-not-listed"),
+        pytest.param([], set(), "no proof", {}, id="no-arms"),
+    ],
+)
+def test_an_arm_is_unconfirmed_without_a_proof_or_when_cold_stops(
+    arms: list[str], cold: set[str], proof_why: str, expected: dict[str, str]
+) -> None:
+    assert br.unconfirmed_arms(arms, cold, proof_why) == expected
+
+
+def test_a_cold_arm_reuses_the_recorded_p(tmp_path: Path) -> None:
+    side = _cold_side(tmp_path, ticks=1)
+    plan = br.ColdPlan({"W1/c": 2}, frozenset({"W1/c"}))
+    run = br.run_side(side, br._block(side), plan)
+    assert _calls(side) == ["", _COLD_KEY, _COLD_KEY]
+    assert run.ticks["W1/c"] == [_cpu(2, busy=2)]
+    assert plan.unconfirmed == set()
+
+
+@pytest.mark.parametrize(
+    ("fake", "plan", "message"),
+    [
+        pytest.param(
+            {"ticks": 150},
+            br.ColdPlan({}, frozenset({"W1/c"})),
+            "W1/c is cold and before's baseline records no process count",
+            id="required-arm-without-p",
+        ),
+        pytest.param(
+            {"ticks": 150, "flip_at": 3},
+            br.ColdPlan(),
+            "after: W1/c's cold flag changed by process",
+            id="cold-flag-flips",
+        ),
+        pytest.param(
+            {"ticks": 150, "print_at": 3},
+            br.ColdPlan(),
+            "after: W1/c's fingerprint changed by process",
+            id="fingerprint-changes",
+        ),
+        pytest.param(
+            {"ticks": 150, "cpus": {"3": 2}},
+            br.ColdPlan(),
+            "W1/c's processes ran on different CPUs",
+            id="cpus-change",
+        ),
+    ],
+)
+def test_a_cold_read_fails_on_a_disagreeing_process(
+    tmp_path: Path, fake: dict, plan: br.ColdPlan, message: str
+) -> None:
+    side = _cold_side(tmp_path, **fake)
+    with pytest.raises(br.ReuseError) as caught:
+        br.run_side(side, br._block(side), plan)
+    assert str(caught.value).startswith(message)
+
+
+def test_a_cold_read_with_an_unsampled_process_stays_unsampled() -> None:
+    assert br.sum_cpus("W1/c", [[_cpu(150)], []]) == []
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["instr::app::f::c", "instr::g::w[1]", "instr::g::a*b?", "instr::g::x!y", "a\\b"],
+)
+def test_an_escaped_key_matches_only_itself(key: str) -> None:
+    pattern = br.escape_key(key)
+    assert br.filter_matches(pattern, key)
+    assert not br.filter_matches(pattern, key + "x")
+
+
+# The harness proof bench's setup_only arms, driven by proof.json beside it.
+_PROOF_BIN = """
+import json, os, pathlib, sys
+here = pathlib.Path(sys.argv[0]).parent
+home = pathlib.Path(sys.argv[sys.argv.index("--home") + 1])
+fake = json.loads((here / "proof.json").read_text())
+(here / "filter.log").write_text(os.environ.get("GUNGRAUN_FILTER", ""))
+if fake.get("exit"):
+    sys.exit(fake["exit"])
+arms = {a: c for a, c in fake["counts"].items()}
+inventory = [{"id": f"P3/{a}", "kind": "w", "tool": "gungraun", "build_class": "bench",
+              "n": fake.get("n", 1),
+              "b": 1, "unit": "op", "workload": "P3",
+              "bench_key": f"proof::proof::setup_only::{a}"} for a in arms]
+(home / "proof-inventory.jsonl").write_text(
+    "".join(json.dumps(r) + "\\n" for r in inventory))
+for arm, count in arms.items():
+    observed = {"record": "observed", "id": f"P3/{arm}", "fingerprint": "f1",
+                "cpus": [{"cpu": 0, "sibling_cpu": 1, "interval_ticks": 412,
+                          "sibling_busy_ticks": 1}],
+                "host": {"hostname": fake.get("hostname", ""), "cpu_model": "x",
+                         "kernel": "7.0.0"}}
+    with open(os.environ["BENCH_ROWS_FILE"], "a") as rows:
+        rows.write("BENCH_ROW " + json.dumps(observed) + "\\n")
+    metric = fake.get("metric", {"values": {"new": {"value": count}}})
+    metrics = {"instructions:u": metric} if metric is not None else {}
+    print(json.dumps({"module_path": "proof::proof::setup_only", "id": arm,
+                      "profiles": [{"tool": "Perf", "data": {"parts": [
+                          {"metrics": metrics}]}}]}))
+"""
+
+
+def _proof_side(side: Path, **fake: object) -> None:
+    proof = side / bb.PROOF
+    proof.mkdir(parents=True, exist_ok=True)
+    binary = proof / bb.PROOF
+    binary.write_text(f"#!{sys.executable}\n{_PROOF_BIN}", encoding="utf-8")
+    binary.chmod(0o755)
+    (proof / "proof.json").write_text(json.dumps(fake), encoding="utf-8")
+
+
+_NO_READING = "no setup proof reading: "
+
+
+def _floors(host: str, bare: int, burnt: int) -> dict:
+    return {"counter_floor": {host: bare}, "burnt_floor": {host: burnt}}
+
+
+@pytest.mark.parametrize(
+    ("fake", "floor", "why"),
+    [
+        pytest.param(
+            {"counts": {"bare": 500, "burnt": 500}, "hostname": "bench"},
+            _floors("bench", 500, 500),
+            "",
+            id="burnt-equals-bare",
+        ),
+        pytest.param(
+            {"counts": {"bare": 500, "burnt": 900}, "hostname": "bench"},
+            _floors("bench", 500, 900),
+            "",
+            id="burnt-differs-still-reads",
+        ),
+        pytest.param(
+            {"counts": {"bare": 500, "burnt": 500}},
+            _floors(socket.gethostname(), 500, 500),
+            "",
+            id="no-hostname-takes-this-machine",
+        ),
+        pytest.param(
+            {"counts": {"bare": 500, "burnt": 500}, "n": 2},
+            {},
+            _NO_READING + "setup_only bare has n 2, needs 1",
+            id="n-not-one",
+        ),
+        pytest.param(
+            {"counts": {"bare": 500}},
+            {},
+            _NO_READING + "0 setup_only burnt rows",
+            id="burnt-missing",
+        ),
+        pytest.param(
+            {"counts": {"bare": 500, "burnt": 500}, "metric": None},
+            {},
+            _NO_READING + "setup_only bare counted 0.0",
+            id="no-instruction-metric",
+        ),
+        pytest.param(
+            {
+                "counts": {"bare": 500, "burnt": 500},
+                "metric": {"values": {"new": {"value": "x"}}},
+            },
+            {},
+            _NO_READING + "unsupported operand type(s) for +=: 'float' and 'str'",
+            id="invalid-instruction-metric",
+        ),
+        pytest.param(
+            {"counts": {}, "exit": 1},
+            {},
+            _NO_READING + "after/proof: gungraun exited 1",
+            id="proof-fails",
+        ),
+    ],
+)
+def test_the_setup_proof_reads_the_counter_floor(
+    tmp_path: Path, fake: dict, floor: dict, why: str
+) -> None:
+    side = tmp_path / "after"
+    _proof_side(side, **fake)
+    assert br.read_proof(side) == (floor, why)
+    filtered = (side / bb.PROOF / "filter.log").read_text(encoding="utf-8")
+    assert filtered == br.PROOF_FILTER
+
+
+def _harness_lock(*versions: str) -> str:
+    blocks = [
+        f'[[package]]\nname = "{bb.HARNESS}"\nversion = "{v}"\n' for v in versions
+    ]
+    return "version = 4\n\n" + "\n".join(blocks)
+
+
+@pytest.mark.parametrize(
+    ("fake", "verdict", "floor"),
+    [
+        pytest.param(
+            {"counts": {"bare": 500, "burnt": 500}},
+            None,
+            _floors("bench", 500, 500),
+            id="proof-holds",
+        ),
+        pytest.param(
+            {"counts": {"bare": 500, "burnt": 756}},
+            None,
+            _floors("bench", 500, 756),
+            id="gap-at-the-tolerance-holds",
+        ),
+        pytest.param(
+            {"counts": {"bare": 500, "burnt": 757}},
+            "inconclusive (unconfirmed: no setup proof reading:"
+            " burnt 757, bare 500 on bench, 257 apart, over 256)",
+            {},
+            id="gap-past-the-tolerance-voids-every-verdict-and-records-no-floor",
+        ),
+        pytest.param(
+            {"counts": {"bare": 500, "burnt": 500}, "n": 2},
+            "inconclusive (unconfirmed: no setup proof reading:"
+            " setup_only bare has n 2, needs 1)",
+            {},
+            id="no-reading-voids-every-verdict",
+        ),
+        pytest.param(
+            {"proof_error": "the proof didn't build: cargo failed"},
+            "inconclusive (unconfirmed: no setup proof reading:"
+            " the proof didn't build: cargo failed)",
+            {},
+            id="build-failure-voids-every-verdict",
+        ),
+        pytest.param(
+            {"counts": {"bare": 500, "burnt": 500}, "drop": True},
+            "inconclusive (unconfirmed: no setup proof reading:"
+            " the proof fails MD5SUMS: after/proof/proof)",
+            {},
+            id="missing-proof-executable-voids-every-verdict",
+        ),
+        pytest.param(
+            {"lock": _harness_lock("0.5.0")},
+            "inconclusive (unconfirmed: no setup proof reading:"
+            " the bundle has no proof executable)",
+            {},
+            id="harness-bundle-without-a-proof",
+        ),
+        pytest.param(
+            {"lock": _harness_lock("0.4.0", "0.5.0")},
+            "inconclusive (unconfirmed: no setup proof reading: the lockfile"
+            " resolves several grippo-bench-harness: ['0.4.0', '0.5.0'])",
+            {},
+            id="two-harness-versions",
+        ),
+        pytest.param(None, None, {}, id="off-the-harness"),
+    ],
+)
+def test_reuse_reads_the_setup_proof_once_on_after(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    fake: dict | None,
+    verdict: str | None,
+    floor: dict,
+) -> None:
+    before = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
+    after = _commit(repo, {"W1/a": 110.0}, ["W1/a"])
+    out = tmp_path / "bundle"
+    assert _build(repo, before, after, out) == 0
+    if fake is not None:
+        fake = dict(fake)
+        lock = fake.pop("lock", None)
+        drop = fake.pop("drop", False)
+        if lock is not None:
+            (out / "after" / bb.LOCK).write_text(lock, encoding="utf-8")
+        else:
+            built = {"proof": "0.5.0", "proof_error": fake.get("proof_error", "")}
+            if not built["proof_error"]:
+                _proof_side(out / "after", **fake, hostname="bench")
+            manifest_path = out / "after" / bb.MANIFEST
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest_path.write_text(
+                json.dumps({**manifest, **built}), encoding="utf-8"
+            )
+        bb.write_sums(out / "after")
+        if drop:
+            (out / "after" / bb.PROOF / bb.PROOF).unlink()
+    monkeypatch.setattr(common, "is_github_actions", lambda: True)
+    capsys.readouterr()
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 0
+    got = _table(text)["W1/a"]["verdict"]
+    assert got
+    assert (got == verdict) if verdict else not got.startswith("inconclusive")
+    (reads,) = (out / br.READS_DIR).glob("*.json")
+    log = json.loads(reads.read_text(encoding="utf-8"))
+    assert {k: log[k] for k in ("counter_floor", "burnt_floor") if k in log} == floor
+    assert (out / "performance.tsv").exists() == (verdict is None)
+    notes = [
+        line
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith("::warning title=hyperi-ci bench unconfirmed::")
+    ]
+    why = verdict.removeprefix("inconclusive (unconfirmed: ")[:-1] if verdict else ""
+    want = f"::warning title=hyperi-ci bench unconfirmed::W1/a is unconfirmed: {why}"
+    assert notes == ([want] if verdict else [])
+
+
+@pytest.mark.parametrize(
+    ("proof", "mismatch"),
+    [
+        pytest.param(_floors("bench", 500, 500), "", id="gap-0"),
+        pytest.param(_floors("bench", 500, 755), "", id="gap-255"),
+        pytest.param(_floors("bench", 500, 756), "", id="gap-256"),
+        pytest.param(
+            _floors("bench", 500, 757),
+            "no setup proof reading: burnt 757, bare 500 on bench, 257 apart, over 256",
+            id="gap-257",
+        ),
+        pytest.param(
+            _floors("bench", 757, 500),
+            "no setup proof reading: burnt 500, bare 757 on bench, 257 apart, over 256",
+            id="burnt-under-bare-by-257",
+        ),
+        pytest.param(
+            {"counter_floor": {"bench": 500}, "burnt_floor": {}},
+            "no setup proof reading: no burnt count on bench",
+            id="no-burnt-for-the-host",
+        ),
+        pytest.param({}, "", id="no-reading"),
+    ],
+)
+def test_the_proof_comparison(proof: dict, mismatch: str) -> None:
+    assert br.proof_mismatch(proof) == mismatch
+
+
+def _committed(side: Path, rows: list[dict], reads: dict[str, str]) -> None:
+    tsv = side / bb.BASELINE_TSV
+    tsv.parent.mkdir(parents=True, exist_ok=True)
+    buffer = io.StringIO()
+    writer = csv.DictWriter(
+        buffer, fieldnames=["id", "row_kind", "run_id"], delimiter="\t"
+    )
+    writer.writeheader()
+    writer.writerows(rows)
+    tsv.write_text(buffer.getvalue(), encoding="utf-8")
+    reads_dir = tsv.parent / br.READS_DIR
+    reads_dir.mkdir()
+    for run_id, text in reads.items():
+        (reads_dir / f"{run_id}.json").write_text(text, encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("reads", "expected"),
+    [
+        pytest.param(
+            {"r1": json.dumps({"processes": {"W1/c": 3}})}, {"W1/c": 3}, id="recorded"
+        ),
+        pytest.param({"r1": json.dumps({"reads": []})}, {}, id="none-recorded"),
+        pytest.param({}, {}, id="no-reads-file"),
+        pytest.param({"r1": "not json"}, None, id="unreadable"),
+        pytest.param(
+            {"r1": json.dumps({"processes": {"W1/c": "x"}})}, None, id="not-a-count"
+        ),
+        pytest.param(
+            {"r1": json.dumps({"processes": {"W1/c": 0}})}, None, id="zero-processes"
+        ),
+    ],
+)
+def test_committed_processes_reads_the_baselines_reads_file(
+    tmp_path: Path, reads: dict[str, str], expected: dict | None
+) -> None:
+    side = tmp_path / "before"
+    _committed(side, [{"id": "W1/c", "row_kind": "whole", "run_id": "r1"}], reads)
+    if expected is None:
+        with pytest.raises(br.ReuseError, match="process count"):
+            br.committed_processes(side)
+        return
+    assert br.committed_processes(side) == expected

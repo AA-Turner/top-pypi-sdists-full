@@ -8,5 +8,9 @@ def hlg_decode(e: np.ndarray) -> np.ndarray: ...
 
 class Rec2100HLGSpace(RGBSpace):
     name: str
+    @staticmethod
+    def decode(e: np.ndarray) -> np.ndarray: ...
+    @staticmethod
+    def encode(lin: np.ndarray) -> np.ndarray: ...
 
 rec2100_hlg: Rec2100HLGSpace

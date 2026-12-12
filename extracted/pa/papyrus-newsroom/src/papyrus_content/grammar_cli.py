@@ -150,7 +150,7 @@ def _site_for(verb: Verb, site: str | None):
         hosts = ", ".join(error.hosts)
         raise CommandLineError("site_required", f"You can work on {len(error.hosts)} sites; name one with --site: {hosts}.", f"{usage_line(verb, True)} --site <site>") from None
     except AuthError as error:
-        raise CommandLineError("unknown_site", str(error), "papyrus sites list") from None
+        raise CommandLineError("unknown_site", str(error), getattr(error, "usage", None) or "papyrus sites list") from None
 
 
 def _principal(verb: Verb, choice, arguments: dict[str, Any]):
@@ -158,11 +158,16 @@ def _principal(verb: Verb, choice, arguments: dict[str, Any]):
     from .command_runner import Principal
 
     operator = user_auth_mode.iam_requested()
+    if operator and verb.sign_in_only:
+        raise _failure("forbidden", f"papyrus {verb.words} is picture work, which runs on your sign-in and not with AWS credentials: the site's image door admits an editor's "
+                       "sign-in only. Sign in with papyrus login, then run the command again without --auth iam (and with PAPYRUS_GRAPHQL_AUTH unset).", verb,
+                       usage=f"papyrus login {_site_host(choice)}")
     # --- PPY-7f1d9e: a wrapped command that is given its own --auth (system content export-published --auth guest) chooses its own lane ---
     own_lane = bool(verb.cli_function) and "--auth" in (arguments.get("argv") or ())
     # --- end PPY-7f1d9e ---
     if verb.lane == OPERATOR_WRITE and not operator and not own_lane and not verb.runs_locally(arguments.get("argv")):
-        raise _failure("forbidden", f"papyrus {verb.words} is an operator command. Run it with AWS credentials: papyrus --auth iam {verb.words} …", verb)
+        raise _failure("forbidden", f"papyrus {verb.words} is an operator command. Run it with AWS credentials: papyrus --auth iam {verb.words} …", verb,
+                       usage="papyrus --auth iam " + usage_line(verb, True).removeprefix("papyrus "))
     subject = "operator" if operator else None
     if subject is None and choice is not None:
         from .cli_user_auth import enrolled_person
@@ -174,6 +179,15 @@ def _principal(verb: Verb, choice, arguments: dict[str, Any]):
     return Principal("staff", subject or "cli", is_operator=(operator and verb.lane != EDITORIAL) or uses_operator_flags)
 
 
+def _site_host(choice) -> str:
+    """The site to sign in to, for a refusal's usage line: the one chosen for this run, else the one named in the environment, else a placeholder."""
+    if choice is not None:
+        from .cli_user_auth import site_host
+
+        return site_host(choice.config)
+    return os.environ.get("PAPYRUS_SITE", "").strip() or "<site>"
+
+
 def _staff(client, verb: Verb):
     from .command_runner import StaffReads
 
@@ -182,7 +196,9 @@ def _staff(client, verb: Verb):
     from . import env, user_auth_mode
 
     signed_in = not user_auth_mode.iam_requested()
-    declared = signed_in and bool(getattr(client, "tenant_id", None)) and env.site_single_publication(getattr(client, "endpoint", None))
+    # The declaration is the site's own public file, found for the signed-in site, or on the IAM lane for the site the operator named (`--site`, PAPYRUS_SITE);
+    # an operator who named none gets False from the selection, never a borrowed site's declaration.
+    declared = bool(getattr(client, "tenant_id", None)) and env.site_single_publication(getattr(client, "endpoint", None))
     staff = StaffReads(client, single_publication=declared, decides_as_signed_in_person=signed_in)
     # --- PPY-9ee137, PPY-7f1d9e: whether the signed-in token puts the person in the site's admin group (guidelines are saved, and the system is read, by it) ---
     staff.site_admin = _signed_in_admin(client)
@@ -244,6 +260,13 @@ def _wrapped_help(verb: Verb) -> str:
     return "Usage: " + render_help(verb.path, cli_runnable, surface="cli")
 
 
+def _is_session_verb(verb: Verb) -> bool:
+    """login, logout, whoami, doctor and links: the session group, which touches no content."""
+    from .grammar.session import VERBS
+
+    return any(verb.noun == session.noun for session in VERBS)
+
+
 def _run_verb(parsed: Run, args: list[str], tokens: list[str], *, enforce_root_guard, client, as_json: bool, out: TextIO) -> int:
     from . import graphql_authoring, request_meter
     from .command_runner import ToolError, ToolForbidden, run_command
@@ -262,7 +285,12 @@ def _run_verb(parsed: Run, args: list[str], tokens: list[str], *, enforce_root_g
     try:
         actor = cli_declaration()
     except ValueError as error:
-        raise _failure("invalid_provenance", str(error), verb) from error
+        from .story_provenance import provenance_usage
+
+        # Signing in, signing out and reading who you are are not content writes: they need no declaration of authorship (a declaration that is present is still honoured).
+        if not _is_session_verb(verb):
+            raise _failure("invalid_provenance", str(error), verb, usage=provenance_usage("cli")) from error
+        actor = None
     if enforce_root_guard is not None and not verb.before_site_checks:
         enforce_root_guard(args)
     # --- end operator and session groups ---
@@ -272,14 +300,19 @@ def _run_verb(parsed: Run, args: list[str], tokens: list[str], *, enforce_root_g
     choice = None if (client is not None or verb.local or verb.before_site_checks) else _site_for(verb, parsed.site)
     # --- end PPY-7f1d9e ---
     principal = _principal(verb, choice, parsed.arguments)
-    if actor["actorKind"] == "agent":
+    if actor and actor["actorKind"] == "agent":
         from dataclasses import replace
 
         principal = replace(principal, is_agent=True)
     if verb.cli_function:
         with editing_as(actor):
             return _call_function(verb, parsed.arguments["argv"])
-    client = client or (None if verb.local else graphql_authoring.create_authoring_client()[0])   # a local verb runs with no site and no sign-in
+    try:
+        client = client or (None if verb.local else graphql_authoring.create_authoring_client()[0])   # a local verb runs with no site and no sign-in
+    except ValueError as error:   # no site selected and nothing to sign in through: the refusal says how to sign in
+        if "papyrus login" not in str(error):
+            raise
+        raise _failure("not_signed_in", str(error).splitlines()[0], verb, exit_code=2, usage="papyrus login <site>") from None
     try:
         with editing_as(actor), request_meter.run(f"cli:{verb.words}", units=request_meter.cli_units(tokens), emit="stderr"):
             staff = _staff(client, verb)
@@ -288,7 +321,7 @@ def _run_verb(parsed: Run, args: list[str], tokens: list[str], *, enforce_root_g
     except ToolForbidden as error:
         raise _failure("forbidden", str(error), verb) from None
     except ToolError as error:
-        failure = _failure(error.code, error.message, verb)
+        failure = _failure(error.code, error.message, verb, usage=getattr(error, "usage", None))   # a refusal that a person resolves says how (ApprovalRequired)
         if hasattr(error, "finding"):   # the guidance tripwire's refusal carries the hint that names what to read (PPY-c2747f)
             from .hints import Facts, select
 
@@ -313,8 +346,9 @@ class _Failure(Exception):
         self.hints: list[dict] = []
 
 
-def _failure(code: str, message: str, verb: Verb, *, exit_code: int = 1) -> _Failure:
-    return _Failure(CommandLineError(code, message, usage_line(verb, True)), exit_code)
+def _failure(code: str, message: str, verb: Verb, *, exit_code: int = 1, usage: str | None = None) -> _Failure:
+    """A refusal. ``usage`` is how to fix what was refused; it defaults to the command's own line, which fixes a call that is wrong in itself."""
+    return _Failure(CommandLineError(code, message, usage or usage_line(verb, True)), exit_code)
 
 
 def _print_result(verb: Verb, result: dict, arguments: dict, as_json: bool, out: TextIO, hints: list[dict] | None = None) -> None:

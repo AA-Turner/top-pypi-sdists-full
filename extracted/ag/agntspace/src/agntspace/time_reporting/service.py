@@ -538,6 +538,7 @@ class TimeReportingService:
                 "timer_break_minutes": policy["timer_break_minutes"],
                 "timer_align_clock": policy["timer_align_clock"],
                 "timer_presets": policy["timer_presets"],
+                "timer_stop_step_minutes": policy["timer_stop_step_minutes"],
                 "working_weekdays": policy["working_weekdays"],
                 "year_cover_kinds": policy["year_cover_kinds"],
                 "weekdays": list(WEEKDAYS),
@@ -591,6 +592,8 @@ class TimeReportingService:
             focus_minutes=int(rounds["focus_minutes"]),
             break_minutes=int(rounds["break_minutes"]),
             planned_end=_parse_stamp(row.get("planned_end_at")),
+            stop_step_minutes=int(rounds.get("stop_step_minutes") or 0),
+            zone=get_tz(),
         )
         return end.isoformat()
 
@@ -609,6 +612,7 @@ class TimeReportingService:
             "break_minutes": rest,
             "align_clock": aligned,
             "anchor_at": anchor.isoformat() if anchor is not None else None,
+            "stop_step_minutes": policy["timer_stop_step_minutes"],
         }
 
     async def _timer_labels(

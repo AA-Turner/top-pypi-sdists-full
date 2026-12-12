@@ -28,6 +28,7 @@ from fast_agent.commands.handlers._text_formatting import (
     format_display_path,
 )
 from fast_agent.commands.handlers.shared import (
+    SelectionOption,
     add_info_messages,
     prompt_selection_after_message,
     unique_selection_options,
@@ -280,6 +281,12 @@ def _format_install_result(
             "that the skill is safe",
             style="dim yellow",
         )
+        content.append("\n")
+        content.append(
+            "note: local copy installed (advanced · not recommended — MCP skills are usable live "
+            "at runtime without installing locally)",
+            style="dim yellow",
+        )
     return content
 
 
@@ -310,6 +317,12 @@ def _format_skill_source_list(
         )
     )
     if source.ref.kind == "mcp":
+        content.append(
+            "Note: MCP skills are usable live at runtime without installing. Installing a local "
+            "copy via `/skills add` is advanced and not recommended.",
+            style="dim yellow",
+        )
+        content.append("\n")
         content.append(
             "Integrity checks compare downloaded files with server-supplied digests. "
             "They do not verify the server or publisher; review skills and use only "
@@ -435,7 +448,10 @@ def _format_compact_skill_catalog(
         content.append(f"Next: {next_command}", style="dim")
         content.append("\n")
     content.append("\n")
-    content.append(f"Install: {_skills_install_command(registry)}", style="dim")
+    install_line = f"Install: {_skills_install_command(registry)}"
+    if source.ref.kind == "mcp":
+        install_line += " (advanced · local copy; not recommended — MCP skills are usable live without installing)"
+    content.append(install_line, style="dim")
     return content
 
 
@@ -594,6 +610,15 @@ async def _select_skill_for_add(
         prompt="Install skill by number or name (empty to cancel): ",
         options=unique_selection_options(source.selection_options(entries)),
         allow_cancel=True,
+        sheet_title="install skill",
+        sheet_options=[
+            SelectionOption(
+                value=entry.name,
+                label=entry.name,
+                meta=entry.description or "",
+            )
+            for entry in entries
+        ],
     )
 
 
@@ -707,6 +732,34 @@ async def handle_list_skills(
         right_info="skills",
         agent_name=agent_name,
     )
+
+    mcp_registries = []
+    try:
+        resolver = SkillSourceResolver(ctx, agent_name=agent_name)
+        mcp_registries = [
+            reg for reg in await resolver.mcp_registries() if getattr(reg, "skills", None)
+        ]
+    except Exception:
+        mcp_registries = []
+    if mcp_registries:
+        mcp_text = Text()
+        mcp_text.append("Live MCP skills (via read_mcp_skill):\n", style="bold")
+        for reg_idx, reg in enumerate(mcp_registries):
+            if reg_idx > 0:
+                mcp_text.append("\n")
+            mcp_text.append(f"  mcp:{reg.server_name}\n", style="bold cyan")
+            ordered = sorted(reg.skills, key=lambda s: (s.name.casefold(), s.uri))
+            for idx, skill in enumerate(ordered, 1):
+                mcp_text.append(f"    [{idx}] ", style="dim")
+                mcp_text.append(skill.name, style="bold")
+                if skill.description:
+                    mcp_text.append(f" — {skill.description}")
+                mcp_text.append(f"\n        {skill.uri}\n", style="dim")
+        outcome.add_message(
+            mcp_text,
+            right_info="skills",
+            agent_name=agent_name,
+        )
 
     agent_obj = cast("AgentProtocol", agent_obj)
     config = agent_obj.config
@@ -1066,6 +1119,15 @@ async def handle_remove_skill(
             prompt="Remove skill by number or name (empty to cancel): ",
             options=[manifest.name for manifest in manifests],
             allow_cancel=True,
+            sheet_title="remove skill",
+            sheet_options=[
+                SelectionOption(
+                    value=manifest.name,
+                    label=manifest.name,
+                    meta=manifest.description or "",
+                )
+                for manifest in manifests
+            ],
         )
         if selection is None:
             return outcome
@@ -1217,14 +1279,19 @@ async def _handle_skills_catalog_action(
     parsed = parse_skills_catalog_options(argument)
     query = strip_to_none(parsed.argument)
     error = parsed.error
+    is_live_sheet = bool(getattr(ctx.io, "has_sheet_host", False))
     if error is None and action == "available" and query is not None:
         error = (
-            "Usage: /skills available [--registry source] [--page N] [--limit N] "
+            "Usage: /skills available [--registry source]"
+            if is_live_sheet
+            else "Usage: /skills available [--registry source] [--page N] [--limit N] "
             "[--compact|--full|--json]"
         )
     elif error is None and action == "search" and query is None:
         error = (
-            "Usage: /skills search <query> [--registry source] [--page N] [--limit N] "
+            "Usage: /skills search <query> [--registry source]"
+            if is_live_sheet
+            else "Usage: /skills search <query> [--registry source] [--page N] [--limit N] "
             "[--compact|--full|--json]"
         )
     if error is not None:

@@ -76,7 +76,11 @@ ESTIMATED_EVENT_TYPES = frozenset({
 # (billed at a different rate from cache reads) and per-model-call rows in
 # `usage_turns`, so a report can price fresh / cached / written / output tokens
 # instead of multiplying one token ratio by a flat rate.
-SCHEMA_VERSION = 10
+# v11 adds `turn_inputs`: the composition of ONE request (tool schemas,
+# conversation history, tool results, output), which `usage_turns` cannot
+# express — it holds only the four billing buckets. Without it a 134k request
+# has no visible cause.
+SCHEMA_VERSION = 11
 
 # Lifetime rollup split columns (user_version 7). Pre-v7 rollup mass is
 # total_* minus these, i.e. legacy.
@@ -363,6 +367,98 @@ class MetricsTracker:
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_usage_turns_ts ON usage_turns(ts)")
 
     @staticmethod
+    def _ensure_turn_inputs_table(cursor) -> None:
+        """Creates the per-request composition ledger (user_version 11).
+
+        `usage_turns` answers "what did the provider bill" (fresh / cache read /
+        cache write / output) but not "what was in the request": a 134k prompt
+        with 92 % cache reads is cheap per token and still the whole weight, and
+        until now nothing recorded whether that weight was tool schemas,
+        conversation history or tool results. This table holds those parts for
+        one request, so the answer is measured rather than guessed.
+        """
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS turn_inputs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL,
+                turn_index INTEGER NOT NULL,
+                ts TEXT NOT NULL DEFAULT '',
+                total_tokens INTEGER NOT NULL DEFAULT 0,
+                schema_tokens INTEGER NOT NULL DEFAULT 0,
+                history_tokens INTEGER NOT NULL DEFAULT 0,
+                tool_result_tokens INTEGER NOT NULL DEFAULT 0,
+                output_tokens INTEGER NOT NULL DEFAULT 0,
+                source TEXT NOT NULL DEFAULT 'estimated',
+                UNIQUE(session_id, turn_index)
+            )
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_turn_inputs_ts ON turn_inputs(ts)")
+
+    def record_turn_inputs(self, session_id: str, rows: List[Dict[str, Any]]) -> None:
+        """Stores one composition row per model call (idempotent per turn)."""
+        if not rows:
+            return
+        payload = [
+            (
+                session_id,
+                int(row.get("turn_index") or 0),
+                str(row.get("ts") or ""),
+                int(row.get("total_tokens") or 0),
+                int(row.get("schema_tokens") or 0),
+                int(row.get("history_tokens") or 0),
+                int(row.get("tool_result_tokens") or 0),
+                int(row.get("output_tokens") or 0),
+                str(row.get("source") or "estimated"),
+            )
+            for row in rows
+        ]
+        with self._get_connection() as conn:
+            conn.executemany(
+                """
+                INSERT INTO turn_inputs (
+                    session_id, turn_index, ts, total_tokens, schema_tokens,
+                    history_tokens, tool_result_tokens, output_tokens, source
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(session_id, turn_index) DO UPDATE SET
+                    ts = excluded.ts,
+                    total_tokens = excluded.total_tokens,
+                    schema_tokens = excluded.schema_tokens,
+                    history_tokens = excluded.history_tokens,
+                    tool_result_tokens = excluded.tool_result_tokens,
+                    output_tokens = excluded.output_tokens,
+                    source = excluded.source
+                """,
+                payload,
+            )
+
+    def get_last_turn_inputs(self, session_id: str) -> Optional[Dict[str, Any]]:
+        """The most recent composition row for a session, or None when absent."""
+        if not session_id:
+            return None
+        try:
+            with self._get_connection() as conn:
+                row = conn.execute(
+                    "SELECT turn_index, ts, total_tokens, schema_tokens, history_tokens, "
+                    "tool_result_tokens, output_tokens, source FROM turn_inputs "
+                    "WHERE session_id = ? ORDER BY turn_index DESC LIMIT 1;",
+                    (session_id,),
+                ).fetchone()
+        except Exception:
+            return None
+        if not row:
+            return None
+        return {
+            "turn_index": int(row["turn_index"] or 0),
+            "ts": str(row["ts"] or ""),
+            "total_tokens": int(row["total_tokens"] or 0),
+            "schema_tokens": int(row["schema_tokens"] or 0),
+            "history_tokens": int(row["history_tokens"] or 0),
+            "tool_result_tokens": int(row["tool_result_tokens"] or 0),
+            "output_tokens": int(row["output_tokens"] or 0),
+            "source": str(row["source"] or "estimated"),
+        }
+
+    @staticmethod
     def _ensure_usage_context_columns(cursor) -> None:
         """Adds the user_version 6 context/cache columns to an existing table.
 
@@ -431,6 +527,12 @@ class MetricsTracker:
                 except Exception:
                     user_ver = 0
                 if user_ver >= SCHEMA_VERSION:
+                    # Tables of the current version are ensured even on an
+                    # up-to-date database. A bump and its table can land in
+                    # different runs: the live DB reached user_version 11 with no
+                    # `turn_inputs` table, and the version gate then short-
+                    # circuited every later init. CREATE IF NOT EXISTS is cheap.
+                    self._ensure_turn_inputs_table(cursor)
                     _INITIALIZED_METRICS_DBS.add(self.db_path)
                     return
                 if user_ver >= 2:
@@ -477,6 +579,8 @@ class MetricsTracker:
                         self._ensure_usage_context_columns(cursor)
                         # user_version 10: per-call spend ledger.
                         self._ensure_spend_tables(cursor)
+                        # user_version 11: what one request was made of.
+                        self._ensure_turn_inputs_table(cursor)
                         # user_version 7: measured/estimated lifetime split.
                         # New columns start at 0, so all pre-v7 rollup mass
                         # reads as legacy unclassified (total minus split).
@@ -655,6 +759,8 @@ class MetricsTracker:
                 self._ensure_usage_context_columns(cursor)
                 # Per-model-call spend ledger (user_version 10).
                 self._ensure_spend_tables(cursor)
+                # Per-request composition (user_version 11).
+                self._ensure_turn_inputs_table(cursor)
                 cursor.execute("""
                     CREATE TABLE IF NOT EXISTS quota_daily (
                         day_key TEXT PRIMARY KEY,
@@ -1264,12 +1370,22 @@ class MetricsTracker:
         `oumv_backed`/`oumv_informed`/`oumv_supported` flags exist only on
         5.5.0+ events; older rows are excluded from those denominators
         instead of being guessed.
+
+        The tool-call share divides by calls made where an adapter exists
+        (`oumv_stack`), because a workspace without one is told by the routing
+        brief not to call oumv at all: mixing those calls in reported a correct
+        verdict as a miss.
         """
         window = max(1, int(days or 30))
         cutoff = (datetime.now() - timedelta(days=window)).isoformat()
         tool_calls = 0
         oumv_calls = 0
         substantive_calls = 0
+        scoped_calls = 0
+        no_adapter_calls = 0
+        unknown_scope_calls = 0
+        scoped_oumv_calls = 0
+        scoped_substantive_calls = 0
         brief_sessions: set = set()
         understand_sessions: set = set()
         by_action: Dict[str, int] = {}
@@ -1314,6 +1430,17 @@ class MetricsTracker:
                 continue
             if row["event_type"] == "TOOL_CALL":
                 tool_calls += 1
+                # Which denominator this call belongs to. `oumv_stack` is the
+                # workspace verdict written by the MCP server (5.15.0+): a repo
+                # with no adapter is told by the routing brief not to call oumv,
+                # so its calls can never be missed adoption.
+                scope = details.get("oumv_stack")
+                if scope is True:
+                    scoped_calls += 1
+                elif scope is False:
+                    no_adapter_calls += 1
+                else:
+                    unknown_scope_calls += 1
                 tool = str(details.get("tool") or "")
                 if tool == "oumv" or tool.startswith("oumv_"):
                     oumv_calls += 1
@@ -1322,8 +1449,13 @@ class MetricsTracker:
                         or (tool[len("oumv_"):] if tool.startswith("oumv_") else "unknown")
                     )
                     by_action[action] = by_action.get(action, 0) + 1
-                    if action in ("brief", "observe", "understand", "mutate", "verify"):
+                    is_substantive = action in ("brief", "observe", "understand", "mutate", "verify")
+                    if is_substantive:
                         substantive_calls += 1
+                    if scope is True:
+                        scoped_oumv_calls += 1
+                        if is_substantive:
+                            scoped_substantive_calls += 1
                     sid_text = str(row["session_id"])
                     if action == "brief":
                         brief_sessions.add(sid_text)
@@ -1352,7 +1484,20 @@ class MetricsTracker:
             "oumv_substantive_share": _share(substantive_calls, tool_calls),
             "sessions_with_brief": len(brief_sessions),
             "sessions_with_understand": len(understand_sessions),
-            "oumv_call_share": _share(oumv_calls, tool_calls),
+            # The headline share: calls that used oumv over calls made in a
+            # workspace that has an adapter. Calls in a no-adapter workspace are
+            # counted separately — the brief told the agent not to call oumv
+            # there, so including them measures obedience as failure.
+            "tool_calls_in_oumv_scope": scoped_calls,
+            "tool_calls_no_adapter": no_adapter_calls,
+            "tool_calls_scope_unknown": unknown_scope_calls,
+            "oumv_calls_in_oumv_scope": scoped_oumv_calls,
+            "oumv_substantive_calls_in_oumv_scope": scoped_substantive_calls,
+            "oumv_call_share": _share(scoped_oumv_calls, scoped_calls),
+            "oumv_substantive_share_in_scope": _share(scoped_substantive_calls, scoped_calls),
+            # Kept for continuity with earlier dashboards: the same division over
+            # every recorded call, adapter or not.
+            "oumv_call_share_all_calls": _share(oumv_calls, tool_calls),
             "oumv_by_action": dict(sorted(by_action.items(), key=lambda kv: (-kv[1], kv[0]))),
             "edit_sessions": len(edit_sessions),
             "supported_edit_sessions": len(supported_edit_sessions),
@@ -1371,8 +1516,13 @@ class MetricsTracker:
             "basis": "event_details",
             "note": (
                 "TOOL_CALL is written by the MCP server; edit flags exist only on "
-                "5.5.0+ events. OUMV_DELEGATED counts automatic OUMV-first reads "
-                "on supported+live stacks. Session ids are per MCP connection, not per chat; "
+                "5.5.0+ events. `oumv_call_share` divides by calls recorded in a "
+                "workspace that has an OUMV adapter (`oumv_stack`); calls in "
+                "no-adapter workspaces are reported separately, and rows written "
+                "before the workspace verdict existed land in "
+                "`tool_calls_scope_unknown`. OUMV_DELEGATED "
+                "counts automatic OUMV-first reads on supported+live stacks. "
+                "Session ids are per MCP connection, not per chat; "
                 "details are kept for the retention window (30 days)."
             ),
         }
@@ -1556,6 +1706,7 @@ class MetricsTracker:
         try:
             with self._get_connection() as conn:
                 conn.execute("DELETE FROM usage_turns WHERE session_id = ?", (session_id,))
+                conn.execute("DELETE FROM turn_inputs WHERE session_id = ?", (session_id,))
         except Exception:
             pass
 
@@ -2070,7 +2221,7 @@ class MetricsTracker:
                     " COALESCE(SUM(CASE WHEN event_type IN ('COMMAND_FILTER','COMMAND_REPAIR') THEN 1 ELSE 0 END), 0) AS command_filters,"
                     " COALESCE(SUM(CASE WHEN measurement = 'measured' THEN 1 ELSE 0 END), 0) AS measured_events"
                     f" FROM events WHERE id > ? AND event_type NOT IN ('BUDGET_NUDGE','BUDGET_WARNING','FOOTER_MISSING',"
-                    "  'FOOTER_REMINDER','FOOTER_SERVED','NOTIFICATION_TURN','PRIOR_CONTEXT_INJECTED',"
+                    "  'FOOTER_PRINTED','FOOTER_REMINDER','FOOTER_SERVED','NOTIFICATION_TURN','PRIOR_CONTEXT_INJECTED',"
                     "  'PROTOCOL_REMINDER','TURN_END','TURN_START','TURN_SUPERSEDED')"
                     " AND NOT (event_type IN ('MCP_TOOL_USED','TOOL_CALL')"
                     "          AND details LIKE '%\"tool\": \"session_context\"%')"
@@ -2269,7 +2420,7 @@ class MetricsTracker:
                         " COALESCE(SUM(CASE WHEN measurement = 'measured' THEN 1 ELSE 0 END), 0) AS measured_events"
                         " FROM events WHERE id > ? AND measurement <> 'invalid'"
                         " AND event_type NOT IN ('BUDGET_NUDGE','BUDGET_WARNING','FOOTER_MISSING',"
-                        "  'FOOTER_REMINDER','FOOTER_SERVED','NOTIFICATION_TURN','PRIOR_CONTEXT_INJECTED',"
+                        "  'FOOTER_PRINTED','FOOTER_REMINDER','FOOTER_SERVED','NOTIFICATION_TURN','PRIOR_CONTEXT_INJECTED',"
                         "  'PROTOCOL_REMINDER','TURN_END','TURN_START','TURN_SUPERSEDED')"
                         " AND NOT (event_type IN ('MCP_TOOL_USED','TOOL_CALL')"
                         "          AND details LIKE '%\"tool\": \"session_context\"%')"
@@ -2423,6 +2574,14 @@ class MetricsTracker:
             from tokensafe.version_checker import CURRENT_VERSION as _server_version
         except Exception:
             _server_version = ""
+        # The version the SERVING process loaded, not whatever this module sees
+        # on import: a long-lived host can run an older engine than the file on
+        # disk (2026-12-11 audit: turn said 5.14.0 while the runtime was 5.14.1).
+        try:
+            from tokensafe.mcp_status import serving_version
+            _server_version = serving_version() or _server_version
+        except Exception:
+            pass
         mcp_shared = binding == "unknown"
         try:
             from tokensafe.host_session import live_conversations
@@ -2477,18 +2636,44 @@ class MetricsTracker:
             "footer": footer,
         }
 
-    def get_footer_compliance(self) -> Dict[str, int]:
-        """Lifetime footer audit counters for stats/doctor."""
+    def get_footer_compliance(self, days: int = 0) -> Dict[str, Any]:
+        """Footer audit counters: lifetime by default, or the last `days`.
+
+        `printed` is the only real numerator: it comes from the final answer's
+        text. A turn that called the footer tool while the audit could not read
+        the final text is reported as `served_without_proof`, not as a success.
+        """
+        window = ""
+        params: Tuple[Any, ...] = ()
+        if days and int(days) > 0:
+            window = " WHERE timestamp >= ?"
+            params = ((datetime.now() - timedelta(days=int(days))).isoformat(),)
         try:
             with self._get_connection() as conn:
                 row = conn.cursor().execute(
                     "SELECT "
+                    " COALESCE(SUM(CASE WHEN event_type = 'FOOTER_PRINTED' THEN 1 ELSE 0 END), 0) AS printed,"
                     " COALESCE(SUM(CASE WHEN event_type = 'FOOTER_MISSING' THEN 1 ELSE 0 END), 0) AS missing,"
-                    " COALESCE(SUM(CASE WHEN event_type = 'FOOTER_REMINDER' THEN 1 ELSE 0 END), 0) AS reminded"
-                    " FROM events"
+                    " COALESCE(SUM(CASE WHEN event_type = 'FOOTER_REMINDER' THEN 1 ELSE 0 END), 0) AS reminded,"
+                    " COALESCE(SUM(CASE WHEN event_type = 'FOOTER_SERVED' THEN 1 ELSE 0 END), 0) AS served"
+                    " FROM events" + window,
+                    params,
                 ).fetchone()
-                return {"missing": int(row["missing"] or 0), "reminded": int(row["reminded"] or 0)}
+            printed = int(row["printed"] or 0)
+            missing = int(row["missing"] or 0)
+            served = int(row["served"] or 0)
+            audited = printed + missing
+            return {
+                "printed": printed,
+                "missing": missing,
+                "reminded": int(row["reminded"] or 0),
+                "turns": audited,
+                "printed_share": round(printed / audited, 3) if audited else 0.0,
+                "served_without_proof": max(0, served - printed),
+            }
         except Exception:
+            return {"printed": 0, "missing": 0, "reminded": 0, "turns": 0,
+                    "printed_share": 0.0, "served_without_proof": 0}
             return {"missing": 0, "reminded": 0}
 
     def get_footer_audit(self, conversation_id: str) -> Dict[str, Any]:

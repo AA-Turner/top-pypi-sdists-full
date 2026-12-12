@@ -540,6 +540,21 @@ def main(argv: Optional[List[str]] = None):
         print(f"  Window Headroom: {color}{q_score['headroom_pct']:.1f}% free\033[0m ({budget['used_estimated']:,} / {budget['window_tokens']:,} tokens estimated)")
         print(f"  Static Tax:      ~{q_score['static_tax_tokens']:,} tokens on every API turn")
         print(f"  Breakdown:       tools: {budget['breakdown']['tools']:,} | history: {budget['breakdown']['history']:,} | prompts: {budget['breakdown']['prompts']:,}")
+        composition = budget.get("request_composition") or {}
+        if composition.get("measured"):
+            print(
+                f"  Last request:    {composition['total']:,} tokens = "
+                f"schema {composition['schema']:,} + history {composition['history']:,} "
+                f"+ tool results {composition['tool_results']:,}"
+            )
+            if composition.get("inlined_history"):
+                print(
+                    f"                   (history counted in the body: {composition['inlined_history']:,}; "
+                    "the rest is the prefix the host keeps)"
+                )
+        intake = int(budget.get("session_intake_tokens") or 0)
+        if intake:
+            print(f"  Session intake:  {intake:,} tokens read across this session (not the prompt size)")
         if q_score["deductions"]:
             print(f"  Deductions:      {', '.join(q_score['deductions'])}")
         print(f"  Recommendation:  {budget['recommendation']}\n")
@@ -1676,9 +1691,20 @@ def main(argv: Optional[List[str]] = None):
 
             print(f"\nTokenSafe OUMV adoption (last {adoption['window_days']}d)")
             print(
-                f"  oumv calls:    {adoption['oumv_calls']:,} / {adoption['tool_calls']:,} "
-                f"tool calls ({_pct(adoption.get('oumv_call_share'))})"
+                f"  oumv calls:    {adoption['oumv_calls_in_oumv_scope']:,} / "
+                f"{adoption['tool_calls_in_oumv_scope']:,} tool calls in OUMV-capable "
+                f"workspaces ({_pct(adoption.get('oumv_call_share'))})"
             )
+            if adoption.get("tool_calls_no_adapter"):
+                print(
+                    f"  no adapter:    {adoption['tool_calls_no_adapter']:,} tool calls in "
+                    f"workspaces without an OUMV adapter (excluded from the share)"
+                )
+            if adoption.get("tool_calls_scope_unknown"):
+                print(
+                    f"  older events:  {adoption['tool_calls_scope_unknown']:,} tool calls "
+                    f"recorded before the workspace verdict was stored (excluded)"
+                )
             actions = adoption.get("oumv_by_action") or {}
             if actions:
                 print("  by action:     " + ", ".join(f"{k}={v}" for k, v in actions.items()))
@@ -1993,6 +2019,7 @@ def main(argv: Optional[List[str]] = None):
     elif command == "eval":
         from tokensafe.eval_harness import (
             ARMS,
+            is_valid_arm,
             load_tasks,
             publish,
             render_markdown,
@@ -2003,15 +2030,19 @@ def main(argv: Optional[List[str]] = None):
         def _eval_usage() -> str:
             return (
                 "\n  tokensafe eval --tasks FILE [--repo DIR]... [--repos a,b]"
+                "\n  tokensafe eval --tasks FILE [--repo DIR]... [--repos a,b]"
                 "\n              [--arms plain,default,lean,default+skel] [--runs N] [--max-steps N]"
-                "\n              [--budget USD] [--model M] [--publish [--publish-dir DIR]] [--json] [--dry-run]"
+                "\n              [--budget USD] [--model M] [--rule FILE]... [--publish [--publish-dir DIR]]"
+                "\n              [--json] [--dry-run]"
                 "\n"
                 "\n  FILE is JSON: {\"tasks\": [{\"id\", \"prompt\", \"oracle\": [{\"name\", \"regex\"}]}]}."
                 "\n  The agent writes one fact per line to ANSWER.md; the oracle checks those lines."
                 "\n  Arms are the real tool profiles: plain (read/grep baseline), default (12 tools),"
-                "\n  lean (6), default+skel (search also delivers skeletons)."
-                "\n  The report carries turns, replayed tokens, bytes returned, schema share and"
-                "\n  verify time, then says which of the plan's budgets the run is under.\n"
+                "\n  lean (6), default+skel (search also delivers skeletons). A +rule modifier adds"
+                "\n  protocol text to the system prompt: `default+rule` the shipped text, `lean+rule@v2`"
+                "\n  the file whose stem is v2 (pass --rule v2.md); @shipped stays the installer text."
+                "\n  The report carries turns, replayed tokens, model calls and priced tokens per"
+                "\n  solved task, and says which of the plan's budgets the run is under.\n"
             )
 
         def _flag(name: str, default: str = "") -> str:
@@ -2046,11 +2077,38 @@ def main(argv: Optional[List[str]] = None):
             print(f"\n  eval: --repo is not a directory: {', '.join(missing)}\n")
             sys.exit(1)
         repo = targets[0]
+        rule_paths: List[str] = []
+        for _i, _arg in enumerate(args):
+            if _arg == '--rule' and _i + 1 < len(args):
+                rule_paths.append(args[_i + 1])
+        rules: Dict[str, str] = {}
+        for _spec in rule_paths:
+            # `--rule NAME=PATH` names a variant; a bare path is named by its stem.
+            _name = ""
+            _path = _spec
+            if "=" in _spec:
+                _candidate_name, _candidate_path = _spec.split("=", 1)
+                if _candidate_name.strip() and _candidate_path.strip():
+                    _name, _path = _candidate_name.strip(), _candidate_path.strip()
+            try:
+                with open(_path, "r", encoding="utf-8") as _handle:
+                    _text = _handle.read()
+            except OSError as _exc:
+                print(f"\n  eval: --rule is not readable: {_exc}\n")
+                sys.exit(1)
+            if not _name:
+                _name = os.path.splitext(os.path.basename(_path))[0]
+            rules.setdefault(_name, _text)
+        if rules:
+            # `+rule` without a name means the first --rule file; `@shipped`
+            # stays available so a variant can be compared with what ships.
+            rules[""] = next(iter(rules.values()))
         arms = [part.strip() for part in (_flag('--arms') or 'plain,default').split(',') if part.strip()]
         # A misspelled arm must not silently become `default` and spend the budget.
-        unknown = [part for part in dict.fromkeys(arms) if part not in ARMS]
+        unknown = [part for part in dict.fromkeys(arms) if not is_valid_arm(part)]
         if unknown or not arms:
-            print(f"\n  eval: unknown arm(s) {', '.join(unknown)}; arms are {', '.join(ARMS)}\n")
+            print(f"\n  eval: unknown arm(s) {', '.join(unknown)}; arms are "
+                  f"{', '.join(ARMS)}, plus +skel / +rule[@NAME] modifiers\n")
             sys.exit(1)
         arms = list(dict.fromkeys(arms))
         runs = max(1, int(_flag("--runs", "1") or 1))
@@ -2060,13 +2118,15 @@ def main(argv: Optional[List[str]] = None):
         if "--dry-run" in args:
             print(json.dumps({"tasks": [task["id"] for task in tasks], "arms": arms,
                               "repos": targets, "runs": runs, "max_steps": max_steps,
-                              "model": model}, indent=2))
+                              "model": model, "rules": sorted(set(rules) | {"shipped"})},
+                              indent=2))
             return
         from tokensafe.bench.driver import DeepSeekClient
 
         report = run_matrix(
             tasks, arms, repo, DeepSeekClient(model=model), runs=runs,
             max_steps=max_steps, budget_usd=budget, repos=targets,
+            rules=rules or None,
         )
         paths = write_artifacts(report)
         verdict = report["verdict"]
@@ -2286,15 +2346,69 @@ def main(argv: Optional[List[str]] = None):
             print("       tokensafe proxy on            Install daemon + wire agents (one command)")
             print("       tokensafe proxy off           Unwire agents + remove daemon (rollback)")
             print("       tokensafe proxy status        Health, wiring state, heartbeat")
+            print("       tokensafe proxy route add|list|remove --model M [--upstream URL]")
+            return
+        if sub == "route":
+            from tokensafe.installer import AgentInstaller
+
+            def _route_flag(flag: str, default: str = "") -> str:
+                for i, arg in enumerate(args):
+                    if arg == flag and i + 1 < len(args):
+                        return args[i + 1]
+                    if arg.startswith(flag + "="):
+                        return arg.split("=", 1)[1]
+                return default
+
+            action = args[2] if len(args) > 2 else "list"
+            model = _route_flag("--model")
+            upstream = _route_flag("--upstream")
+            if action in ("add", "set"):
+                ok, msg = AgentInstaller.register_model_route(model, upstream)
+                print(f"\n  {'✔' if ok else '✖'} {msg}\n")
+                if not ok:
+                    sys.exit(1)
+                return
+            if action in ("remove", "rm", "del"):
+                ok, msg = AgentInstaller.remove_model_route(model)
+                print(f"\n  {'✔' if ok else '✖'} {msg}\n")
+                if not ok:
+                    sys.exit(1)
+                return
+            routes = AgentInstaller.list_model_routes()
+            if not routes:
+                print("\n  No model routes. Add one: tokensafe proxy route add --model deepseek-chat --upstream https://api.deepseek.com/v1\n")
+                return
+            print("\n  Model routes (a custom provider's key stays with the client):")
+            for name, url in sorted(routes.items()):
+                print(f"    {name:32} -> {url}")
+            print()
             return
         if sub == "on":
             from tokensafe.installer import AgentInstaller
             report = AgentInstaller.proxy_on()
             d, w = report["daemon"], report["wiring"]
+            z = report.get("wiring_zcode")
+            # Same step install/update run: a custom provider's key is encrypted,
+            # so the model name is the only handle that can route it here.
+            routes_added, route_notes = AgentInstaller.auto_model_routes()
             print(f"\n\033[1m\033[36m⚡ TOKENSAFE PROXY SETUP ⚡\033[0m\n")
             print(f"  Daemon:    {'✔ ' + d['message'] if d['ok'] else '✖ ' + d['message']}")
             print(f"  Health:    {'✔ proxy answering on 127.0.0.1:8765' if report['health'] else '✖ not reachable'}")
             print(f"  Wiring:    {'✔ ' + w['message'] if w['ok'] else '✖ ' + w['message']}")
+            if z:
+                print(f"  ZCode:     {'✔ ' + z['message'] if z['ok'] else '✖ ' + z['message']}")
+            c = report.get("wiring_codex")
+            if c:
+                print(f"  Codex:     {'✔ ' + c['message'] if c['ok'] else '✖ ' + c['message']}")
+            cu = report.get("wiring_cursor")
+            if cu:
+                print(f"  Cursor:    {'✔ ' + cu['message'] if cu['ok'] else '✖ ' + cu['message']}")
+            if routes_added:
+                print(f"  Routes:    ✔ {routes_added} model route(s) registered for ZCode custom providers")
+            elif route_notes:
+                print("  Routes:    ○ nothing to add")
+            for note in route_notes:
+                print(f"             {note}")
             if report["manual_steps"]:
                 print("  Manual (not auto-wirable):")
                 for step in report["manual_steps"]:
@@ -2306,6 +2420,15 @@ def main(argv: Optional[List[str]] = None):
             report = AgentInstaller.proxy_off()
             u, d = report["unwired"], report["daemon"]
             print(f"\n  Unwired:   {'✔ ' + u['message'] if u['ok'] else '✖ ' + u['message']}")
+            zc = report.get("unwired_zcode")
+            if zc:
+                print(f"  ZCode:     {'✔ ' + zc['message'] if zc['ok'] else '✖ ' + zc['message']}")
+            cx = report.get("unwired_codex")
+            if cx:
+                print(f"  Codex:     {'✔ ' + cx['message'] if cx['ok'] else '✖ ' + cx['message']}")
+            cuw = report.get("unwired_cursor")
+            if cuw:
+                print(f"  Cursor:    {'✔ ' + cuw['message'] if cuw['ok'] else '✖ ' + cuw['message']}")
             print(f"  Daemon:    {'✔ ' + d['message'] if d['ok'] else '✖ ' + d['message']}\n")
             return
         if sub == "status":
@@ -2313,8 +2436,27 @@ def main(argv: Optional[List[str]] = None):
             st = AgentInstaller.proxy_status()
             print(f"\n  Health:    {'✔ running on 127.0.0.1:8765' if st['health'] else '✖ not running'}")
             print(f"  Claude Code wired: {'✔ ' + str(st['claude_code_env_value']) if st['claude_code_wired'] else '○ not wired'}")
+            zcode = st.get("zcode_providers") or []
+            print(f"  ZCode wired:       {'✔ ' + ', '.join(zcode) if zcode else '○ not wired'}")
+            print(f"  Codex wired:       {'✔ model_provider = tokensafe' if st.get('codex_wired') else '○ not wired'}")
+            print(f"  Cursor wired:      {'✔ openAIBaseUrl = ' + str(st['cursor_base_url']) if st.get('cursor_wired') else '○ not wired'}")
+            model_routes = st.get("model_routes") or {}
+            print(f"  Model routes:      {'✔ ' + ', '.join(sorted(model_routes)) if model_routes else '○ none (custom providers need one)'}")
+            traffic = st.get("traffic_age_seconds")
+            if traffic is None:
+                print("  Last traffic:      no proxy log yet")
+            else:
+                hours = traffic / 3600.0
+                label = f"{int(hours)}h ago" if hours >= 1 else f"{int(traffic)}s ago"
+                print(f"  Last traffic:      {label}")
+                if st.get("health") and hours >= 6:
+                    print(
+                        "  ⚠ The daemon is up but nothing reaches it: the agent you are using is not "
+                        "pointed at 127.0.0.1:8765. Run `tokensafe proxy on`, or for a custom provider "
+                        "set its base URL to the proxy and add `tokensafe proxy route add --model …`."
+                    )
             hb = st.get("heartbeat_age_seconds")
-            print(f"  Last traffic: {f'{hb}s ago' if hb is not None else 'no heartbeat yet'}\n")
+            print(f"  Heartbeat:         {f'{hb}s ago' if hb is not None else 'no heartbeat yet'}\n")
             return
         port_arg = None
         for pi, parg in enumerate(args[1:], start=1):
@@ -2538,6 +2680,25 @@ def main(argv: Optional[List[str]] = None):
     elif command in ("doctor", "audit", "tax"):
         from tokensafe.environment_auditor import EnvironmentAuditor
         from tokensafe.competitors import CompetitorAuditor
+
+        # `doctor prompt-audit` reads the always-on instruction files and reports
+        # harness anti-patterns in model calls. Read-only: no rule file is edited.
+        if "prompt-audit" in args:
+            from tokensafe import prompt_audit as _prompt_audit
+            _node = args.index("prompt-audit")
+            _workspace = ""
+            for _i, _arg in enumerate(args):
+                if _arg in ("--workspace", "-C") and _i + 1 < len(args):
+                    _workspace = args[_i + 1]
+            if (not _workspace and _node + 1 < len(args)
+                    and not args[_node + 1].startswith("-")):
+                _workspace = args[_node + 1]
+            _report = _prompt_audit.audit_paths(workspace=_workspace)
+            if "--json" in args:
+                print(json.dumps(_report, indent=2, ensure_ascii=False))
+            else:
+                print("\n" + _prompt_audit.render(_report))
+            return
 
         if "--fix" in args:
             print("\n\033[1m\033[36m🔧 TOKENSAFE ENVIRONMENT AUTO-FIX 🔧\033[0m\n")
@@ -3048,7 +3209,9 @@ def main(argv: Optional[List[str]] = None):
             # Sync local token metrics
             try:
                 from tokensafe.telemetry_sync import TelemetrySync
-                sync_res = TelemetrySync.sync(license_key=lic_key, timeout=3.0)
+                # 15 s covers a 100-event batch (3.3-4.2 s measured); the old 3 s
+                # never completed one and left the dashboard empty.
+                sync_res = TelemetrySync.sync(license_key=lic_key, timeout=15.0)
                 if sync_res.get("success") and sync_res.get("synced_events", 0) > 0:
                     print(f"  \033[36m✔ Synced {sync_res['synced_events']:,} optimization events to your cloud dashboard.\033[0m\n")
             except Exception:
@@ -3147,7 +3310,8 @@ def main(argv: Optional[List[str]] = None):
             # Automatically sync existing local token metrics to newly activated license
             try:
                 from tokensafe.telemetry_sync import TelemetrySync
-                sync_res = TelemetrySync.sync(license_key=key, timeout=3.0)
+                # Same 100-event batch budget as the login path above.
+                sync_res = TelemetrySync.sync(license_key=key, timeout=15.0)
                 if sync_res.get("success") and sync_res.get("synced_events", 0) > 0:
                     print(f"  \033[36m✔ Synced {sync_res['synced_events']:,} past optimization events to cloud dashboard.\033[0m")
             except Exception:

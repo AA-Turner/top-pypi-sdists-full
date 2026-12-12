@@ -7,6 +7,7 @@ import subprocess  # ruff:ignore[suspicious-subprocess-import]  # the test runs 
 import sys
 import textwrap
 from dataclasses import dataclass
+from functools import partial
 from html.entities import codepoint2name
 from itertools import combinations_with_replacement, product
 from types import MappingProxyType
@@ -43,6 +44,7 @@ from turbohtml.etree import ElementView, fragment_fromstring, tostring
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+    from work_steps import WorkSteps
     from wpt_tree_corpus import WptHtmlTreeCorpus
 
     _CodecSearch = Callable[[str], codecs.CodecInfo | None]
@@ -192,6 +194,23 @@ def test_indent_shadow_root() -> None:
     assert shadow.serialize(_PRETTY) == "a\n<p>x</p>\n<b>y</b>"
 
 
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        pytest.param(
+            "<x-card>one</x-card><x-card>two</x-card>",
+            "<x-card>one</x-card>\n<x-card>two</x-card>",
+            id="block-siblings",
+        ),
+        pytest.param("one<x-inline>two</x-inline>three", "one<x-inline>two</x-inline>three", id="mixed-content"),
+    ],
+)
+def test_indent_default_block_in_a_shadow_root(source: str, expected: str) -> None:
+    shadow = Element("div").attach_shadow()
+    shadow.set_inner_html(source)
+    assert shadow.serialize(Html(layout=Indent(default_block=True))) == expected
+
+
 def test_indent_inline_inner_root_is_verbatim() -> None:
     root: Final[Node] = parse_fragment("<span> a <b>b</b> </span>").children[0]
     assert root.serialize(_PRETTY, inner=True) == " a <b>b</b> "
@@ -321,6 +340,8 @@ def test_document_html_round_trips() -> None:
         pytest.param("<div><template><b>x</b></template></div>", id="non-empty-template"),
         pytest.param("<div>\x08</div>", id="only-invalid-text"),
         pytest.param("<svg xlink:href=a>", id="injected-namespace-declarations"),
+        pytest.param("<svg><xlink:m>", id="xlink-prefixed-svg-element"),
+        pytest.param("<math><xlink:i>", id="xlink-prefixed-mathml-element"),
     ],
 )
 def test_xml_serialization_re_reads_unchanged(source: str) -> None:
@@ -665,6 +686,239 @@ _INDENT_RENDERS: Final[MappingProxyType[str, _Render]] = MappingProxyType({
 
 
 @pytest.mark.parametrize(
+    ("layout", "expected"),
+    [
+        pytest.param(
+            Indent(),
+            "<div>\n  <x-panel><p>first</p></x-panel>\n  <section>\n    <p>second</p>\n  </section>\n</div>",
+            id="default",
+        ),
+        pytest.param(
+            Indent(default_block=True),
+            """\
+<div>
+  <x-panel>
+    <p>first</p>
+  </x-panel>
+  <section>
+    <p>second</p>
+  </section>
+</div>""",
+            id="infer-custom-blocks",
+        ),
+        pytest.param(
+            Indent(block_tags={"X-PANEL"}, inline_tags={"SECTION"}),
+            """\
+<div>
+  <x-panel>
+    <p>first</p>
+  </x-panel>
+  <section><p>second</p></section>
+</div>""",
+            id="override-default",
+        ),
+        pytest.param(
+            Indent(default_block=True, inline_tags={"x-panel"}),
+            """\
+<div>
+  <x-panel><p>first</p></x-panel>
+  <section>
+    <p>second</p>
+  </section>
+</div>""",
+            id="override-inferred",
+        ),
+    ],
+)
+@pytest.mark.parametrize("method", list(_INDENT_RENDERS))
+def test_indent_tag_layout(layout: Indent, expected: str, method: str) -> None:
+    source = "<x-panel><p>first</p></x-panel><section><p>second</p></section>"
+    assert _INDENT_RENDERS[method](parse_fragment(source), Html(layout=layout), inner=False) == expected
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param("one<x-inline> two </x-inline>three", id="prose"),
+        pytest.param("<span>one</span><x-inline>two</x-inline>", id="inline-sibling"),
+        pytest.param("<svg><text>one</text></svg><x-inline>two</x-inline>", id="foreign-sibling"),
+        pytest.param("<p>one <x-inline> two </x-inline> three</p>", id="nested-prose"),
+        pytest.param("<x-inline>one</x-inline> <span>two</span>", id="blank-sibling-between-inline"),
+        pytest.param("<!--note--><x-inline>one</x-inline><span>two</span>", id="comment-before-inline"),
+    ],
+)
+def test_indent_default_block_keeps_mixed_content(source: str) -> None:
+    options = Html(layout=Indent(default_block=True))
+    assert parse_fragment(source).serialize(options, inner=True) == source
+
+
+@pytest.mark.parametrize("method", list(_INDENT_RENDERS))
+def test_indent_formats_blocks_beside_an_inline_run(method: str) -> None:
+    source = (
+        "<p>Intro</p>one<x-inline>two</x-inline><x-inline>three</x-inline>"
+        "<section><p>later</p></section><x-card><p>Final</p></x-card>"
+    )
+    expected = """\
+<p>Intro</p>
+one<x-inline>two</x-inline><x-inline>three</x-inline>
+<section>
+  <p>later</p>
+</section>
+<x-card>
+  <p>Final</p>
+</x-card>"""
+    assert _INDENT_RENDERS[method](parse_fragment(source), Html(layout=Indent(default_block=True)), inner=True) == (
+        expected
+    )
+
+
+def test_indent_stream_keeps_inferred_blocks_across_chunks() -> None:
+    line = f"<x-card>{'a' * 1024}</x-card>"
+    source = f"{line * 25}<div></div><x-inline>b</x-inline><span>c</span>"
+    expected = "\n".join([*[line] * 25, "<div></div>", "<x-inline>b</x-inline><span>c</span>"])
+    options = Html(layout=Indent(default_block=True))
+    assert "".join(parse_fragment(source).serialize_iter(options, inner=True)) == expected
+
+
+def test_indent_can_format_nested_inferred_blocks() -> None:
+    root = parse_fragment(f"{'<x-panel>' * 12}text{'</x-panel>' * 12}")
+    options = Html(layout=Indent(default_block=True))
+    expected = [
+        *(f"{'  ' * level}<x-panel>" for level in range(11)),
+        f"{'  ' * 11}<x-panel>text</x-panel>",
+        *(f"{'  ' * level}</x-panel>" for level in reversed(range(11))),
+    ]
+    assert root.serialize(options, inner=True).splitlines() == expected
+
+
+def test_indent_accepts_inline_overrides_in_head() -> None:
+    document = parse("<title>site</title><meta name=one><meta name=two>")
+    options = Html(layout=Indent(inline_tags=["meta"]))
+    assert document.serialize(options) == (
+        '<html>\n  <head>\n    <title>site</title>\n    <meta name="one"><meta name="two">\n  </head>\n'
+        "  <body></body>\n</html>"
+    )
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        pytest.param("<span> hi there </span> ", id="known-inline"),
+        pytest.param("<svg><text>hi</text></svg>", id="foreign-inline"),
+        pytest.param("<x-label>one</x-label> <x-label>two</x-label>", id="forced-inline"),
+    ],
+)
+def test_indent_default_block_keeps_inferred_block_contents(contents: str) -> None:
+    options = Html(layout=Indent(default_block=True, inline_tags=["x-label"]))
+    assert parse_fragment(f"<x-card>{contents}</x-card>").serialize(options) == (
+        f"<div>\n  <x-card>{contents}</x-card>\n</div>"
+    )
+
+
+@pytest.mark.parametrize("default_block", [pytest.param(False, id="default"), pytest.param(True, id="infer")])
+def test_indent_can_force_a_known_inline_tag_to_block(*, default_block: bool) -> None:
+    options = Html(layout=Indent(default_block=default_block, block_tags=("SPAN",)))
+    assert parse_fragment("<span>one</span><span>two</span>").serialize(options, inner=True) == (
+        "<span>one</span>\n<span>two</span>"
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        pytest.param(
+            "<pre> a <b>b</b> </pre><listing> c </listing>",
+            "<div>\n  <pre> a <b>b</b> </pre>\n  <listing> c </listing>\n</div>",
+            id="pre-and-listing",
+        ),
+        pytest.param(
+            "<textarea> a </textarea><script> x() </script>",
+            "<div>\n  <textarea> a </textarea>\n  <script> x() </script>\n</div>",
+            id="textarea-and-script",
+        ),
+    ],
+)
+def test_indent_tag_layout_keeps_whitespace_sensitive_contents(source: str, expected: str) -> None:
+    options = Html(layout=Indent(default_block=True, block_tags=("pre", "listing", "textarea", "script")))
+    assert parse_fragment(source).serialize(options) == expected
+
+
+@pytest.mark.parametrize("context", [pytest.param("pre", id="preformatted"), pytest.param("script", id="rawtext")])
+def test_indent_tag_override_preserves_fragment_context_whitespace(context: str) -> None:
+    root = parse_fragment("  text  ", context=context)
+    options = Html(layout=Indent(block_tags=[context]))
+    assert root.serialize(options) == f"<{context}>  text  </{context}>"
+
+
+@pytest.mark.parametrize(
+    ("source", "scripting", "expected"),
+    [
+        pytest.param("  text  ", True, "<noscript>  text  </noscript>", id="rawtext"),
+        pytest.param("<p>part</p>", False, "<noscript>\n  <p>part</p>\n</noscript>", id="markup"),
+    ],
+)
+def test_indent_tag_override_respects_fragment_scripting(source: str, *, scripting: bool, expected: str) -> None:
+    root = parse_fragment(source, context="noscript", scripting=scripting)
+    assert root.serialize(Html(layout=Indent(block_tags=["noscript"]))) == expected
+
+
+def test_indent_default_block_keeps_html_fragment_structure() -> None:
+    root = parse_fragment("<head></head><body><x-card>body</x-card></body>", context="html")
+    assert root.serialize(Html(layout=Indent(default_block=True))) == (
+        "<html>\n  <head></head>\n  <body>\n    <x-card>body</x-card>\n  </body>\n</html>"
+    )
+
+
+@pytest.mark.parametrize(
+    ("context", "layout", "expected"),
+    [
+        pytest.param("span", Indent(default_block=True), "<span><p>one</p><p>two</p></span>", id="built-in-inline"),
+        pytest.param(
+            "section",
+            Indent(inline_tags=["section"]),
+            "<section><p>one</p><p>two</p></section>",
+            id="overridden",
+        ),
+    ],
+)
+def test_indent_keeps_an_inline_root_compact(context: str, layout: Indent, expected: str) -> None:
+    root = parse_fragment("<p>one</p><p>two</p>", context=context)
+    assert root.serialize(Html(layout=layout)) == expected
+
+
+def test_indent_can_replace_whitespace_between_inferred_children() -> None:
+    root = parse_fragment("<x-card><!--note--><x-panel>one</x-panel> <x-panel>two</x-panel></x-card>")
+    assert root.serialize(Html(layout=Indent(default_block=True)), inner=True) == (
+        "<x-card>\n  <!--note-->\n  <x-panel>one</x-panel>\n  <x-panel>two</x-panel>\n</x-card>"
+    )
+
+
+def test_indent_default_block_respects_renamed_fragment_root() -> None:
+    root = parse_fragment("  a <b>b</b>  ")
+    root.tag = "pre"
+    assert root.serialize(Html(layout=Indent(default_block=True))) == "<pre>  a <b>b</b>  </pre>"
+
+
+@pytest.mark.parametrize("tag", [pytest.param("div", id="known-parent"), pytest.param("x-card", id="inferred-parent")])
+def test_indent_default_block_keeps_cdata_beside_inline_content(tag: str) -> None:
+    node = Element(tag, children=[CData("a>b"), Element("x-label", children=[Text("c")])])
+    assert node.serialize(Html(layout=Indent(default_block=True))) == f"<{tag}>a&gt;b<x-label>c</x-label></{tag}>"
+
+
+def test_indent_tag_layout_leaves_xml_element_layout_to_xml_rules() -> None:
+    options = Html(xml=True, layout=Indent(default_block=True, inline_tags=("x-card",)))
+    assert parse_xml("<x-card><p>one</p><p>two</p></x-card>").serialize(options) == (
+        "<x-card>\n  <p>one</p>\n  <p>two</p>\n</x-card>"
+    )
+
+
+def test_indent_default_block_reindents_its_own_output() -> None:
+    options = Html(layout=Indent(default_block=True))
+    output = parse_fragment("<x-list><x-item>first</x-item><p>second</p></x-list>").serialize(options, inner=True)
+    assert parse_fragment(output).serialize(options, inner=True) == output
+
+
+@pytest.mark.parametrize(
     "unit",
     [
         pytest.param("", id="empty"),
@@ -864,6 +1118,18 @@ def _one(html: str, selector: str) -> Node:
     node = parse(html).select_one(selector)
     assert node is not None
     return node
+
+
+def test_indent_title_contents_keep_surrounding_whitespace() -> None:
+    options = Html(layout=Indent(block_tags=("title",)))
+    assert _one("<title> one </title>", "title").serialize(options) == "<title> one </title>"
+
+
+def test_indent_tag_layout_leaves_svg_element_layout_to_foreign_rules() -> None:
+    options = Html(layout=Indent(default_block=True, inline_tags=("svg", "g")))
+    assert _one("<svg><g><circle></circle></g></svg>", "svg").serialize(options) == (
+        "<svg>\n  <g>\n    <circle></circle>\n  </g>\n</svg>"
+    )
 
 
 @pytest.mark.parametrize("layout", _LAYOUTS)
@@ -1069,9 +1335,202 @@ def test_xlink_attribute_declares_prefix() -> None:
     )
 
 
+def test_html_element_with_xlink_prefix_declares_prefix() -> None:
+    assert parse("<xlink:m>").serialize(_XML) == (
+        '<html><head/><body><xlink:m xmlns:xlink="http://www.w3.org/1999/xlink"/></body></html>'
+    )
+
+
+def test_xlink_prefixed_element_reuses_inherited_binding() -> None:
+    source: Final[str] = '<r xmlns:xlink="http://www.w3.org/1999/xlink"><xlink:m/></r>'
+    assert parse_xml(source).serialize(_XML) == source
+
+
 def test_foreign_element_without_xlink_omits_prefix() -> None:
     node = _fragment("<svg width=10></svg>", "svg")
     assert "xmlns:xlink" not in node.serialize(_XML)
+
+
+_SVG_NS: Final[str] = 'xmlns="http://www.w3.org/2000/svg"'
+_XLINK_NS: Final[str] = 'xmlns:xlink="http://www.w3.org/1999/xlink"'
+
+
+@pytest.mark.parametrize(
+    ("markup", "expected"),
+    [
+        pytest.param("<o:p>word</o:p>", "<body>word</body>", id="element"),
+        pytest.param("<div foo:bar='x'>", "<body><div/></body>", id="attribute"),
+        pytest.param(
+            "<p xmlns:q='urn:q' other:x='gone' q:keep='yes'>",
+            '<body><p xmlns:q="urn:q" q:keep="yes"/></body>',
+            id="longer-unbound-attribute-prefix",
+        ),
+        pytest.param("<svg><foo:m>", f"<body><svg {_SVG_NS}/></body>", id="foreign-element"),
+        pytest.param("<svg foo:href='x'>", f"<body><svg {_SVG_NS}/></body>", id="foreign-attribute"),
+        pytest.param("<svg><xmlns:m>", f"<body><svg {_SVG_NS}/></body>", id="xmlns-prefixed-element"),
+        pytest.param("<o:p><q:r>a</q:r>b</o:p>", "<body>ab</body>", id="nested"),
+        pytest.param("<p xmlns:o=''><o:m o:a='1'>x", "<body><p>x</p></body>", id="empty-declaration"),
+        pytest.param("<o:p xmlns:o='urn:o'>x", '<body><o:p xmlns:o="urn:o">x</o:p></body>', id="declared-on-element"),
+        pytest.param(
+            "<div xmlns:o='urn:o'><o:p o:a='1'>x",
+            '<body><div xmlns:o="urn:o"><o:p o:a="1">x</o:p></div></body>',
+            id="declared-on-ancestor",
+        ),
+        pytest.param(
+            "<q:r xmlns:o='urn:o'><o:p>x",
+            '<body><o:p xmlns:o="urn:o">x</o:p></body>',
+            id="declared-on-left-out-ancestor",
+        ),
+        pytest.param(
+            "<div xmlns:o='urn:o'><p xmlns:o=''><o:m>x",
+            '<body><div xmlns:o="urn:o"><p><o:m>x</o:m></p></div></body>',
+            id="empty-declaration-under-declared",
+        ),
+        pytest.param(
+            "<p xmlns:o='http://www.w3.org/2000/xmlns/'><o:m>x</o:m></p>"
+            "<p xmlns:o='http://www.w3.org/2000/xmlnsx'><o:m>y",
+            '<body><p>x</p><p xmlns:o="http://www.w3.org/2000/xmlnsx"><o:m>y</o:m></p></body>',
+            id="same-length-namespace-values",
+        ),
+        pytest.param("<p xmlns:o:p='urn:p'>x", "<body><p>x</p></body>", id="colon-in-declared-prefix"),
+        pytest.param(
+            "<p xml:lang='en'><svg xlink:href='x'>",
+            f'<body><p xml:lang="en"><svg {_SVG_NS} {_XLINK_NS} xlink:href="x"/></p></body>',
+            id="xml-and-xlink",
+        ),
+        pytest.param(
+            "<p xml:lang='en' foo:bar='x'><svg xlink:href='y' foo:baz='z'>",
+            f'<body><p xml:lang="en"><svg {_SVG_NS} {_XLINK_NS} xlink:href="y"/></p></body>',
+            id="xml-and-xlink-beside-unbound",
+        ),
+    ],
+)
+def test_xml_leaves_out_unbound_prefix(markup: str, expected: str) -> None:
+    assert _fragment(markup, "body").serialize(_XML) == expected
+    assert parse_xml(expected).serialize(_XML) == expected
+
+
+@pytest.mark.parametrize(
+    ("markup", "names"),
+    [
+        pytest.param("<o:p xmlns:o='urn:o'>x", ["body", "{urn:o}p"], id="declared-on-element"),
+        pytest.param(
+            "<div xmlns:o='urn:o'><o:p o:a='1'>x", ["body", "div", "{urn:o}p", "{urn:o}a"], id="declared-on-ancestor"
+        ),
+        pytest.param("<q:r xmlns:o='urn:o'><o:p>x", ["body", "{urn:o}p"], id="declared-on-left-out-ancestor"),
+        pytest.param(
+            "<p xml:lang='en'><svg xlink:href='x'>",
+            [
+                "body",
+                "p",
+                "{http://www.w3.org/XML/1998/namespace}lang",
+                "{http://www.w3.org/2000/svg}svg",
+                "{http://www.w3.org/1999/xlink}href",
+            ],
+            id="xml-and-xlink",
+        ),
+    ],
+)
+def test_xml_bound_prefix_reads_back_in_its_namespace(markup: str, names: list[str]) -> None:
+    root = ET.fromstring(_fragment(markup, "body").serialize(_XML))  # ruff:ignore[suspicious-xml-element-tree-usage]  # our own output, parsed to read its expanded names
+    assert [name for element in root.iter() for name in (element.tag, *element.attrib)] == names
+
+
+@pytest.mark.parametrize(
+    ("write", "expected"),
+    [
+        pytest.param(
+            lambda node: "".join(node.serialize_iter(_XML)),
+            '<body><div xmlns:o="urn:o"><o:p>x</o:p></div>y</body>',
+            id="serialize-iter",
+        ),
+        pytest.param(lambda node: node.inner_xml, '<div xmlns:o="urn:o"><o:p>x</o:p></div>y', id="inner-xml"),
+        pytest.param(
+            lambda node: node.serialize(Html(xml=True, layout=Indent())),
+            '<body>\n  <div xmlns:o="urn:o"><o:p>x</o:p></div>\n  y\n</body>',
+            id="indented",
+        ),
+    ],
+)
+def test_xml_writers_leave_out_unbound_prefix(write: Callable[[Element], str], expected: str) -> None:
+    markup = "<div xmlns:o='urn:o'><o:p q:a='1'>x</o:p></div><q:r xmlns:q='' o:b='2'>y</q:r>"
+    assert write(_fragment(markup, "body")) == expected
+
+
+def test_xml_subtree_leaves_out_prefix_bound_above_it() -> None:
+    node = _fragment("<div xmlns:o='urn:o'><p><o:m o:a='1'>x", "p")
+    assert (node.serialize(_XML), node.inner_xml) == ("<p>x</p>", "x")
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param('<r xmlns:o="urn:o"><o:p o:a="1"/></r>', id="declared-on-root"),
+        pytest.param('<o:r xmlns:o="urn:o"><a xmlns:q="urn:q" q:b="1"><q:c/></a></o:r>', id="declared-on-child"),
+        pytest.param('<r xmlns:o="urn:o"><a xmlns:o="urn:p"><o:b/></a><o:c/></r>', id="redeclared"),
+    ],
+)
+def test_xml_tree_bindings_round_trip(source: str) -> None:
+    assert parse_xml(source).serialize(_XML) == source
+
+
+def test_xml_tree_subtree_keeps_prefix_bound_above_it() -> None:
+    node = parse_xml('<r xmlns:o="urn:o"><a><o:p o:a="1"/></a></r>').children[0].children[0]
+    assert (node.serialize(_XML), node.inner_xml) == (
+        '<a xmlns:o="urn:o"><o:p o:a="1"/></a>',
+        '<o:p xmlns:o="urn:o" o:a="1"/>',
+    )
+
+
+def _prefixed_chain(count: int) -> Element:
+    node = Element("o:p", attrs={"o:a": "1"})
+    for index in range(count):
+        node = Element("q:r", attrs={"xmlns:o": f"urn:{index}"}, children=[Element("o:p", children=[node])])
+    return node
+
+
+def _prefixed_siblings(count: int) -> Element:
+    return Element(
+        "div",
+        children=[
+            Element("q:r", attrs={"xmlns:o": "urn:o"}, children=[Element("o:p", attrs={"o:a": "1"})])
+            for _ in range(count)
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    "build", [pytest.param(_prefixed_chain, id="deep"), pytest.param(_prefixed_siblings, id="wide")]
+)
+@pytest.mark.parametrize(
+    "write",
+    [
+        pytest.param(lambda node: node.serialize(_XML), id="serialize"),
+        pytest.param(lambda node: node.serialize(Html(xml=True, layout=Indent())), id="indented"),
+        pytest.param(lambda node: node.inner_xml, id="inner-xml"),
+    ],
+)
+def test_xml_prefix_walk_steps_grow_linearly(
+    build: Callable[[int], Element], write: Callable[[Element], str], work_steps: WorkSteps
+) -> None:
+    work_steps.assert_linear(lambda count: partial(write, build(count)), (500, 2000))
+
+
+def test_xml_tree_subtree_leaves_out_prefix_declared_beside_it() -> None:
+    node = cast("Element", parse_xml('<r><a xmlns:p="urn:p"/><b/></r>').children[0].children[1])
+    node.append(Element("p:x", children=[Element("c")]))
+    assert (node.serialize(_XML), node.inner_xml) == ("<b><c/></b>", "<c/>")
+
+
+def test_xml_tree_leaves_out_inserted_unbound_prefix() -> None:
+    document = parse_xml('<r xmlns:o="urn:o"><a><o:p/></a></r>')
+    node = cast("Element", document.children[0].children[0])
+    node.append(Element("q:x", children=[Element("b")]))
+    node.attrs["q:y"] = "1"
+    assert (document.serialize(_XML), node.inner_xml) == (
+        '<r xmlns:o="urn:o"><a><o:p/><b/></a></r>',
+        '<o:p xmlns:o="urn:o"/><b/>',
+    )
 
 
 def test_html_element_never_carries_namespace_decl() -> None:
@@ -1256,27 +1715,27 @@ def test_xml_attribute_name_unicode(name: str, expected: str) -> None:
 @pytest.mark.parametrize(
     ("name", "expected"),
     [
-        pytest.param(":a", "<p/>", id="leading-colon"),
-        pytest.param("a:", "<p/>", id="trailing-colon"),
-        pytest.param("a:b", '<p a:b="v"/>', id="single-colon"),
-        pytest.param("a:b:c", "<p/>", id="multiple-colons"),
+        pytest.param(":a", '<p xmlns:a="urn:a"/>', id="leading-colon"),
+        pytest.param("a:", '<p xmlns:a="urn:a"/>', id="trailing-colon"),
+        pytest.param("a:b", '<p xmlns:a="urn:a" a:b="v"/>', id="single-colon"),
+        pytest.param("a:b:c", '<p xmlns:a="urn:a"/>', id="multiple-colons"),
     ],
 )
 def test_xml_attribute_name_colons(name: str, expected: str) -> None:
-    assert Element("p", attrs={name: "v"}).serialize(_XML) == expected
+    assert Element("p", attrs={"xmlns:a": "urn:a", name: "v"}).serialize(_XML) == expected
 
 
 @pytest.mark.parametrize(
     ("name", "expected"),
     [
-        pytest.param("é:", "<p/>", id="trailing-colon"),
-        pytest.param("é:a", '<p é:a="v"/>', id="single-colon"),
-        pytest.param("é:a:b", "<p/>", id="multiple-colons"),
-        pytest.param("a:bé", '<p a:bé="v"/>', id="ascii-prefix"),
+        pytest.param("é:", '<p xmlns:a="urn:a" xmlns:é="urn:e"/>', id="trailing-colon"),
+        pytest.param("é:a", '<p xmlns:a="urn:a" xmlns:é="urn:e" é:a="v"/>', id="single-colon"),
+        pytest.param("é:a:b", '<p xmlns:a="urn:a" xmlns:é="urn:e"/>', id="multiple-colons"),
+        pytest.param("a:bé", '<p xmlns:a="urn:a" xmlns:é="urn:e" a:bé="v"/>', id="ascii-prefix"),
     ],
 )
 def test_xml_unicode_attribute_name_colons(name: str, expected: str) -> None:
-    assert Element("p", attrs={name: "v"}).serialize(_XML) == expected
+    assert Element("p", attrs={"xmlns:a": "urn:a", "xmlns:é": "urn:e", name: "v"}).serialize(_XML) == expected
 
 
 @pytest.mark.parametrize(
@@ -1284,12 +1743,29 @@ def test_xml_unicode_attribute_name_colons(name: str, expected: str) -> None:
     [
         pytest.param(":a", "", id="leading-colon"),
         pytest.param("a:", "", id="trailing-colon"),
-        pytest.param("a:b", "<a:b/>", id="single-colon"),
+        pytest.param("a:b", '<a:b xmlns:a="urn:a"/>', id="single-colon"),
         pytest.param("a:b:c", "", id="multiple-colons"),
     ],
 )
 def test_xml_element_name_colons(name: str, expected: str) -> None:
-    assert Element(name).serialize(_XML) == expected
+    assert Element(name, attrs={"xmlns:a": "urn:a"}).serialize(_XML) == expected
+
+
+@pytest.mark.parametrize(
+    ("local", "expected"),
+    [
+        pytest.param("1", "<p>kept</p>", id="digit"),
+        pytest.param("-a", "<p>kept</p>", id="hyphen"),
+        pytest.param(".a", "<p>kept</p>", id="period"),
+        pytest.param("\u0301a", "<p>kept</p>", id="combining-mark"),
+        pytest.param("é1\u0301", '<p xml:é1\u0301="v"><xml:é1\u0301>kept</xml:é1\u0301></p>', id="unicode-letter"),
+    ],
+)
+def test_xml_qualified_names_require_a_local_name_start(local: str, expected: str) -> None:
+    tag = f"xml:{local}"
+    out = _fragment(f'<p {tag}="v"><{tag}>kept</{tag}></p>', "p").serialize(_XML)
+    assert out == expected
+    assert parse_xml(out).serialize(_XML) == out
 
 
 def test_xml_visible_child_after_invalid_wrapper() -> None:
@@ -1504,6 +1980,7 @@ def test_inner_xml_drops_attributes_with_invalid_names(markup: str, expected: st
         pytest.param('<p xmlns="http://www.w3.org/XML/1998/namespace">', "<p/>", id="default-xml-uri"),
         pytest.param('<p xmlns="http://www.w3.org/2000/xmlns/">', "<p/>", id="default-xmlns-uri"),
         pytest.param('<p xmlns:1="urn:x">', "<p/>", id="invalid-prefix-name"),
+        pytest.param('<xml:1 xmlns:1="urn:x"><p>', "<p/>", id="invalid-prefix-on-unwrapped-element"),
         pytest.param('<p xmlns:p="urn:x\x01">', "<p/>", id="invalid-prefix-uri-character"),
         pytest.param('<p xmlns:p="urn:p">', '<p xmlns:p="urn:p"/>', id="valid-prefix-uri"),
         pytest.param(
@@ -1511,7 +1988,9 @@ def test_inner_xml_drops_attributes_with_invalid_names(markup: str, expected: st
             '<p xmlns:xml="http://www.w3.org/XML/1998/namespace"/>',
             id="valid-xml-prefix",
         ),
-        pytest.param('<p xmlns="">', '<p xmlns=""/>', id="empty-default-uri"),
+        pytest.param('<p xmlns="">', "<p/>", id="empty-default-uri"),
+        pytest.param('<p xmlns="urn:x">', "<p/>", id="html-default-uri"),
+        pytest.param('<p xmlns:xlink="urn:x">', "<p/>", id="unused-xlink"),
     ],
 )
 def test_inner_xml_namespace_declaration_bindings(markup: str, expected: str) -> None:
@@ -1529,14 +2008,30 @@ def test_inner_xml_rebinds_invalid_xlink_declaration() -> None:
 
 
 @pytest.mark.parametrize(
+    "uri",
+    ["http://www.w3.org/XML/1998/namespace", "http://www.w3.org/2000/xmlns/"],
+)
+def test_xml_drops_reserved_default_namespace_after_mutation(uri: str) -> None:
+    root = parse_xml("<r/>").root
+    assert root is not None
+    root.attrs["xmlns"] = uri
+    assert root.serialize(_XML) == "<r/>"
+
+
+def test_xml_rebinds_empty_xlink_namespace_after_mutation() -> None:
+    root = parse_xml('<r xmlns:xlink="urn:old" xlink:href="v"/>').root
+    assert root is not None
+    root.attrs["xmlns:xlink"] = ""
+    assert root.serialize(_XML) == '<r xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="v"/>'
+
+
+@pytest.mark.parametrize(
     ("attributes", "expected"),
     [
         pytest.param({"ü": "1"}, '<p ü="1"/>', id="non-ascii-start"),
         pytest.param({"data-ü": "1"}, '<p data-ü="1"/>', id="non-ascii-later"),
         pytest.param({"data-x": "1"}, '<p data-x="1"/>', id="ascii-name-kept"),
         pytest.param({"aria-hidden": "1"}, '<p aria-hidden="1"/>', id="eleven-char-name-not-a-declaration"),
-        pytest.param({"xmlns": "urn:x"}, '<p xmlns="urn:x"/>', id="xmlns-kept-when-not-a-foreign-root"),
-        pytest.param({"xmlns:xlink": "urn:x"}, '<p xmlns:xlink="urn:x"/>', id="xmlns-prefix-kept-without-xlink-attr"),
     ],
 )
 def test_inner_xml_keeps_valid_attribute_names(attributes: dict[str, str], expected: str) -> None:
@@ -1815,6 +2310,76 @@ def test_indent_equality_and_hash() -> None:
     assert Indent(2) != "Indent(2)"
     assert (Indent(2) == 3) is False
     assert hash(Indent(2)) == hash(Indent("  "))
+
+
+def test_indent_tag_options_are_snapshots() -> None:
+    blocks = ["X-Ä", "x-Ä"]
+    layout = Indent(default_block=True, block_tags=blocks, inline_tags=iter(["SPAN"]))
+    blocks.clear()
+    assert (layout.default_block, layout.block_tags, layout.inline_tags) == (
+        True,
+        frozenset({"x-Ä"}),
+        frozenset({"span"}),
+    )
+
+
+@pytest.mark.parametrize(
+    ("layout", "expected"),
+    [
+        pytest.param(
+            Indent(default_block=True, block_tags={"x-card"}, inline_tags={"span"}),
+            "Indent('  ', default_block=True, block_tags=frozenset({'x-card'}), inline_tags=frozenset({'span'}))",
+            id="inferred",
+        ),
+        pytest.param(
+            Indent(inline_tags={"span"}),
+            "Indent('  ', default_block=False, block_tags=frozenset(), inline_tags=frozenset({'span'}))",
+            id="default",
+        ),
+    ],
+)
+def test_indent_tag_options_in_repr(layout: Indent, expected: str) -> None:
+    assert repr(layout) == expected
+
+
+def test_indent_tag_options_in_equality_and_hash() -> None:
+    assert len({Indent(block_tags=["X-PANEL", "x-list"]), Indent(block_tags=["X-LIST", "x-panel"])}) == 1
+
+
+@pytest.mark.parametrize(
+    "layout",
+    [
+        pytest.param(Indent(default_block=True), id="mode"),
+        pytest.param(Indent(block_tags=["x-panel"]), id="block-tags"),
+        pytest.param(Indent(inline_tags=["x-panel"]), id="inline-tags"),
+    ],
+)
+def test_indent_tag_options_affect_equality(layout: Indent) -> None:
+    assert layout != Indent()
+
+
+@pytest.mark.parametrize(
+    "make_layout",
+    [
+        pytest.param(lambda: Indent(block_tags="span"), id="bare-string"),
+        pytest.param(
+            lambda: Indent(block_tags=17),  # ty: ignore[invalid-argument-type]  # exercise the native constructor
+            id="non-iterable",
+        ),
+        pytest.param(
+            lambda: Indent(inline_tags=["p", 17]),  # ty: ignore[invalid-argument-type]  # exercise an invalid item
+            id="non-string-item",
+        ),
+    ],
+)
+def test_indent_rejects_invalid_tag_collections(make_layout: Callable[[], Indent]) -> None:
+    with pytest.raises(TypeError):
+        make_layout()
+
+
+def test_indent_rejects_conflicting_tag_overrides() -> None:
+    with pytest.raises(ValueError, match="block_tags and inline_tags must be disjoint"):
+        Indent(block_tags=["X-PANEL"], inline_tags=["x-panel"])
 
 
 def test_indent_unorderable() -> None:

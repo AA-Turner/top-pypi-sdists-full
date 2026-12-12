@@ -204,6 +204,17 @@ class ASRClient:
         """
         Transcribe audio to text.
 
+        The SDK never sends it again itself, also not after a lost connection,
+        408, 429 or 5xx, whatever ``request_options.max_retries`` says: the API
+        may have processed it. An ``httpx_client`` of your own that follows
+        redirects, runs an auth flow or has a transport that retries can still
+        send it again below the SDK.
+
+        When the connection breaks or times out after the request may
+        have reached the API, the ``APIConnectionError`` message ends
+        with "The API may have transcribed the audio; sending it again
+        is safe, but may bill it twice."
+
         Args:
             audio: Audio file bytes
             language: Language code (e.g., "en", "zh"). Auto-detected if not provided.
@@ -295,15 +306,13 @@ class ASRClient:
         }
 
         # Make request
-        response = self._client.request(
+        response = self._client.send(
             "POST",
             "/v1/asr",
-            headers={
-                "Content-Type": "application/msgpack",
-                **({"model": model} if model is not None else {}),
-            },
             msgpack=payload,
             msgpack_field=_asr_field,
+            headers={"model": model} if model is not None else None,
+            retry="never",
             request_options=options,
         )
 
@@ -497,6 +506,17 @@ class AsyncASRClient:
         """
         Transcribe audio to text (async).
 
+        The SDK never sends it again itself, also not after a lost connection,
+        408, 429 or 5xx, whatever ``request_options.max_retries`` says: the API
+        may have processed it. An ``httpx_client`` of your own that follows
+        redirects, runs an auth flow or has a transport that retries can still
+        send it again below the SDK.
+
+        When the connection breaks or times out after the request may
+        have reached the API, the ``APIConnectionError`` message ends
+        with "The API may have transcribed the audio; sending it again
+        is safe, but may bill it twice."
+
         Args:
             audio: Audio file bytes
             language: Language code (e.g., "en", "zh"). Auto-detected if not provided.
@@ -588,15 +608,13 @@ class AsyncASRClient:
         }
 
         # Make request
-        response = await self._client.request(
+        response = await self._client.send(
             "POST",
             "/v1/asr",
-            headers={
-                "Content-Type": "application/msgpack",
-                **({"model": model} if model is not None else {}),
-            },
             msgpack=payload,
             msgpack_field=_asr_field,
+            headers={"model": model} if model is not None else None,
+            retry="never",
             request_options=options,
         )
 

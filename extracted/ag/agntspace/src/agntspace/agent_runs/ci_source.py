@@ -365,24 +365,38 @@ def runners_with_github_jobs(runners: list[dict], repo_states: list[dict]) -> li
     job" mean idle; an organisation runner takes jobs from repositories this
     hub may not read, so without a job its state is not known. A runner name
     is unique inside one repository or organisation, not across them, so a job
-    counts only when it comes from a repository the runner serves. Copies.
+    counts only when it comes from a repository the runner serves.
+
+    ``github_status`` is what GitHub's runner list says (``online`` /
+    ``offline``), or None when this hub has no such list entry: an organisation
+    runner, an unread repository, or a list it may not read. GitHub sees the
+    runner itself, so the status holds while the machine is out of touch with
+    this hub (2026-12-07: the Mac's runners took jobs for an hour while the
+    page drew them Offline). Copies.
     """
     out = []
     for runner in runners:
         name = str(runner.get("name") or "")
         current: dict | None = None
         read = False
+        github_status: str | None = None
         for st in repo_states:
             relation = slot_relation(runner, str(st.get("repo") or ""))
             if relation is None:
                 continue
+            if relation == "repo":
+                # A runner name is unique inside its repository; an organisation
+                # runner is not in a repository's list, so it is not looked up there.
+                for listed in st.get("runners") or []:
+                    if name and listed.get("name") == name and listed.get("status") in ("online", "offline"):
+                        github_status = str(listed["status"])
             if relation == "repo" and (st.get("at") or {}).get("live") and "live" not in (st.get("errors") or {}):
                 read = True
             for run in st.get("live") or []:
                 for job in run.get("jobs") or []:
                     if job.get("status") == "in_progress" and name and str(job.get("runner") or "") == name:
                         current = {"job": job.get("name") or "", "since": job.get("started"), "from": "github"}
-        out.append({**runner, "current": current, "jobs_read": read or current is not None})
+        out.append({**runner, "current": current, "jobs_read": read or current is not None, "github_status": github_status})
     return out
 
 

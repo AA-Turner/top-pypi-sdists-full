@@ -46,8 +46,7 @@ def _add_other_token(user):
 
 class TestOwner(TestCase):
     @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
+    def setUpTestData(cls):
         cls.alliance = EveAllianceInfoFactory(
             alliance_name="Wayne Enterprises", alliance_ticker="WYE"
         )
@@ -263,8 +262,7 @@ class TestOwner(TestCase):
 
 class TestOwnerHasSov(TestCase):
     @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
+    def setUpTestData(cls):
         cls.owner = OwnerFactory()
         cls.sov_solar_system = EveSolarSystemFactory(security_status=-1)
         EveSovereigntyMapFactory(
@@ -314,7 +312,7 @@ class TestOwnerFetchToken(TestCase):
         self, mock_notify_admins, mock_notify
     ):
         # given
-        owner = OwnerFactory(characters=False)
+        owner = OwnerFactory()
         # when/then
         with self.assertRaises(TokenError):
             owner.fetch_token()
@@ -376,11 +374,13 @@ class TestOwnerFetchToken(TestCase):
         owner = OwnerFactory(user=user, characters=[eve_character])
         _expire_tokens(user)
         # when/then
-        with patch(
-            "esi.models.Token.refresh", spec=True, side_effect=SSOUnavailableError
+        with (
+            patch(
+                "esi.models.Token.refresh", spec=True, side_effect=SSOUnavailableError
+            ),
+            self.assertRaises(TokenError),
         ):
-            with self.assertRaises(TokenError):
-                owner.fetch_token()
+            owner.fetch_token()
         character = owner.characters.get()
         self.assertTrue(character.is_enabled)
         self.assertTrue(user.token_set.exists())
@@ -396,11 +396,15 @@ class TestOwnerFetchToken(TestCase):
         owner = OwnerFactory(user=user, characters=[eve_character])
         _expire_tokens(user)
         # when/then
-        with patch(
-            "esi.models.Token.refresh", spec=True, side_effect=IncompleteResponseError
+        with (
+            patch(
+                "esi.models.Token.refresh",
+                spec=True,
+                side_effect=IncompleteResponseError,
+            ),
+            self.assertRaises(TokenError),
         ):
-            with self.assertRaises(TokenError):
-                owner.fetch_token()
+            owner.fetch_token()
         character = owner.characters.get()
         self.assertTrue(character.is_enabled)
         self.assertTrue(user.token_set.exists())
@@ -418,11 +422,11 @@ class TestOwnerFetchToken(TestCase):
         _expire_tokens(user)
         _add_other_token(user)
         # when/then
-        with patch(
-            "esi.models.Token.refresh", spec=True, side_effect=TokenInvalidError
+        with (
+            patch("esi.models.Token.refresh", spec=True, side_effect=TokenInvalidError),
+            self.assertRaises(TokenError),
         ):
-            with self.assertRaises(TokenError):
-                owner.fetch_token()
+            owner.fetch_token()
         self.assertEqual(owner.characters.count(), 0)
         self.assertFalse(user.token_set.filter(pk=token.pk).exists())
         self.assertTrue(mock_notify_admins.called)
@@ -432,7 +436,7 @@ class TestOwnerFetchToken(TestCase):
         self, mock_notify_admins, mock_notify
     ):
         # given
-        owner = OwnerFactory(characters=False)
+        owner = OwnerFactory()
         character_1 = OwnerCharacterFactory(
             owner=owner,
             notifications_last_used_at=dt.datetime(
@@ -461,7 +465,7 @@ class TestOwnerFetchToken(TestCase):
         self, mock_notify_admins, mock_notify
     ):
         # given
-        owner = OwnerFactory(characters=False)
+        owner = OwnerFactory()
         character_1 = OwnerCharacterFactory(
             owner=owner,
             notifications_last_used_at=dt.datetime(
@@ -488,7 +492,7 @@ class TestOwnerFetchToken(TestCase):
 
     def test_should_not_rotate_skipped_character(self, mock_notify_admins, mock_notify):
         # given
-        owner = OwnerFactory(characters=False)
+        owner = OwnerFactory()
         last_used_at = dt.datetime(2021, 1, 1, 1, 0, tzinfo=dt.timezone.utc)
         character_1 = OwnerCharacterFactory(
             owner=owner, notifications_last_used_at=last_used_at
@@ -534,7 +538,7 @@ class TestOwnerFetchToken(TestCase):
         self, mock_notify_admins, mock_notify
     ):
         # given
-        owner = OwnerFactory(characters=False)
+        owner = OwnerFactory()
         character_1 = OwnerCharacterFactory(
             owner=owner,
             notifications_last_used_at=dt.datetime(
@@ -599,7 +603,7 @@ class TestOwnerFetchToken(TestCase):
         self, mock_notify_admins, mock_notify
     ):
         # given
-        owner = OwnerFactory(characters=False)
+        owner = OwnerFactory()
         character_1 = OwnerCharacterFactory(
             owner=owner,
             structures_last_used_at=dt.datetime(
@@ -692,9 +696,8 @@ class TestOwnerFetchToken(TestCase):
 
 class TestOwnerCharacters(TestCase):
     @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        cls.owner = OwnerFactory()
+    def setUpTestData(cls):
+        cls.owner = OwnerFactory(characters=True)
 
     def test_should_add_new_character(self):
         # given
@@ -746,7 +749,7 @@ class TestOwnerCharacters(TestCase):
 
     def test_should_count_characters_when_empty(self):
         # given
-        owner = OwnerFactory(characters=False)
+        owner = OwnerFactory()
         # when
         result = owner.valid_characters_count()
         # then
@@ -770,9 +773,8 @@ class TestOwnerCharacters(TestCase):
 @patch(MODULE_PATH + ".notify_admins", spec=True)
 class TestOwnerDeleteCharacter(TestCase):
     @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        cls.owner = OwnerFactory(characters=False)
+    def setUpTestData(cls):
+        cls.owner = OwnerFactory()
 
     def test_should_delete_character_and_notify(self, mock_notify_admins, mock_notify):
         # given
@@ -799,9 +801,8 @@ class TestOwnerDeleteCharacter(TestCase):
 @patch(MODULE_PATH + ".notify_admins", spec=True)
 class TestOwnerDisableCharacters(TestCase):
     @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        cls.owner = OwnerFactory(characters=False)
+    def setUpTestData(cls):
+        cls.owner = OwnerFactory()
 
     def test_should_disable_character_and_notify(self, mock_notify_admins, mock_notify):
         # given

@@ -491,14 +491,80 @@ class StandardMarkusProjector(MarkusSiteProjector):
 
     def item_page_paths(self, summary: ItemSummary) -> tuple[str, ...]:
         edition = self._edition_for(summary)
-        return () if edition is None else edition._own_item_page_paths(summary)
+        if edition is None:
+            return ()
+        own = edition._own_item_page_paths(summary)
+        return own + edition._pre_switch_keys(summary, own)
 
     def item_pages(self, item: ProjectedItem, site: SiteIndex) -> dict[str, bytes]:
         edition = self._edition_for(item.summary)
         if edition is None:
             return {}
         own = dict(self._editions_of(site))[edition]
-        return edition._own_item_pages(item, own)
+        pages = edition._own_item_pages(item, own)
+        paths = edition._own_item_page_paths(item.summary)
+        for source, copy in zip(paths, edition._pre_switch_keys(item.summary, paths)):
+            if source in pages:
+                pages[copy] = pages[source]   # the same page: its canonical link already names the id address
+        return pages
+
+    def _pre_switch_keys(self, summary: ItemSummary, own: tuple[str, ...]) -> tuple[str, ...]:
+        """The frozen slug-only page of a Story published before its site switched to id addresses (Ryan, 2026-12-11): ``summary.legacy_key`` and, when the
+        Story has a Markdown twin, the twin beside it, in the order of ``own`` (page, twin). The same page is served there, never a redirect; the set was
+        recorded once at the switch, so a Story first published after it has none and a later slug edit adds none. Nothing on a site addressed by slug."""
+        if not self.id_addresses or not own or not summary.legacy_key or summary.legacy_key in own:
+            return ()
+        twin = md_key(summary.legacy_key) if len(own) > 1 and own[1].endswith(".md") else None
+        return (summary.legacy_key,) + ((twin,) if twin else ())
+
+    def pre_switch_page_key(self, summary: ItemSummary) -> tuple[str, str] | None:
+        """``(the slug-only page key, the id page key)`` of a published Story on its language's edition: where the site's own URL policy stored it with
+        ``storyAddress: "slug"``, and where it stores it addressed by id. None for a page the site does not address by id. Used once, at the switch, by
+        ``record-pre-switch-addresses``: the key comes from the projector, never from a path written by hand."""
+        import dataclasses
+
+        from .entries import entry_for_summary
+        from .urls import UrlPolicy
+
+        edition = self._edition_for(summary)
+        if edition is None:
+            return None
+        as_id = dataclasses.replace(edition.standard, story_address="id")
+        as_slug = dataclasses.replace(edition.standard, story_address="slug")
+        by_id = entry_for_summary(summary, as_id, UrlPolicy(as_id))
+        by_slug = entry_for_summary(summary, as_slug, UrlPolicy(as_slug))
+        if by_id is None or by_slug is None or not by_id.key or not by_slug.key or by_id.key == by_slug.key:
+            return None
+        return by_slug.key, by_id.key
+
+    @property
+    def draft_previews_on(self) -> bool:
+        """Whether an unpublished Story is served at its own id address as a draft preview: an id site that has not set ``urls.draftPreviews`` to false."""
+        return self.id_addresses and self.standard.draft_previews
+
+    def draft_item_pages(self, item: ProjectedItem, site: SiteIndex) -> dict[str, bytes]:
+        """The draft preview of an unpublished Story: its page drawn as it would publish (``item_pages``, against the site with this version in it), only the
+        HTML page at its id address, marked as a draft (``draft_marking.mark_draft``: the DRAFT overlay, noindex, no canonical). No Markdown twin and no
+        history files. Nothing on a site whose previews are off, or for a Story with no page here."""
+        from .draft_marking import mark_draft
+        from ..source import with_saved_version
+
+        if not self.draft_previews_on:
+            return {}
+        paths = self.item_page_paths(item.summary)
+        if not paths:
+            return {}
+        pages = self.item_pages(item, with_saved_version(site, item.summary))
+        key = paths[0]
+        return {key: mark_draft(pages[key], item.summary.item_id)} if key in pages else {}
+
+    def item_article(self, item: ProjectedItem, site: SiteIndex) -> dict | None:
+        """The article of one item on ``site``, drawn by the same build as its public page (``{"markup", "bodyClass", "stylesheets"}``), or None when the site has no page for it. Nothing is written."""
+        edition = self._edition_for(item.summary)
+        if edition is None:
+            return None
+        own = dict(self._editions_of(site))[edition]
+        return edition._own_item_article(item, own)
 
     _is_edition = False
     _primary_edition: "StandardMarkusProjector | None" = None
@@ -1317,12 +1383,15 @@ class StandardMarkusProjector(MarkusSiteProjector):
         twin = md_key(keys[0]) if self.standard.agents.markdown and not noindex else None
         return keys + ((twin,) if twin else ())
 
-    def _own_item_pages(self, item: ProjectedItem, site: SiteIndex) -> dict[str, bytes]:
+    def _item_page(self, item: ProjectedItem, site: SiteIndex):
+        """The page of one item as the projector draws it, before it is rendered: ``(paths, page, spime, entry, head)``, or None when the item has no page here.
+        The publish path renders it into the page files (``_own_item_pages``) and the draft preview takes its article (``_own_item_article``): one build, so both
+        use the same templates and hooks."""
         self._use_site(site)
         summary = item.summary
         paths = self._own_item_page_paths(summary)
         if not paths:
-            return {}
+            return None
         key = paths[0]
         text = item.source_text if self.hooks.source is None else self.hooks.source(summary, item.source_text, self._hook_site(site))
         transform = self.hooks.item_transform(summary) if self.hooks.item_transform is not None else None
@@ -1370,23 +1439,49 @@ class StandardMarkusProjector(MarkusSiteProjector):
                 description=clipped(first_text(summary.front_matter, self.standard.summary_fields or SUMMARY_FIELDS), 300) or lede_of(fragment) or self.standard.identity.description,
                 image=first_image_of(fragment),
             )
-            page = self._page("home", head, site, entries=entries, fragment=fragment)
-            pages = {key: self._render(page)}
-            if len(paths) > 1:
-                pages[paths[1]] = self._home_markdown(title, head.description, item.source_text, page, summary.output_path).encode("utf-8")
-            return pages
+            return paths, self._page("home", head, site, entries=entries, fragment=fragment), spime, None, head
         entry = self._entry(summary)
         head = item_share_preview(entry, self.standard, self.policy, opening=lede_of(fragment), body_image=first_image_of(fragment)).head
         crumbs = head.breadcrumbs
         concept_links = () if is_wiki else self._concept_links(site, summary)
         page = self._page("item", head, site, entry=entry, entries=entries, fragment=fragment, crumbs=crumbs, spime_presentation=spime, concept_links=concept_links, related_stories=() if is_wiki else self._related_stories(site, summary), related_references=() if is_wiki else self._related_references(site, summary))
-        pages = {key: self._render(page)}
+        return paths, page, spime, entry, head
+
+    def _own_item_pages(self, item: ProjectedItem, site: SiteIndex) -> dict[str, bytes]:
+        built = self._item_page(item, site)
+        if built is None:
+            return {}
+        paths, page, spime, entry, head = built
+        pages = {paths[0]: self._render(page)}
+        if entry is None:
+            if len(paths) > 1:
+                pages[paths[1]] = self._home_markdown(head.title, head.description, item.source_text, page, item.summary.output_path).encode("utf-8")
+            return pages
         if len(paths) > 1:
             canonical = entry.canonical or self.head.absolute(entry.url)
             pages[paths[1]] = self._item_twin(entry, item.source_text, canonical).encode("utf-8")
         if spime is not None:
             pages.update(spime.files)
         return pages
+
+    def _own_item_article(self, item: ProjectedItem, site: SiteIndex) -> dict | None:
+        """The article of an item: what the page holds inside ``<main>`` (breadcrumbs and the item's own markup), and the stylesheets the page loads with their versions."""
+        self._drawing_preview = True
+        try:
+            built = self._item_page(item, site)
+            if built is None:
+                return None
+            page = built[1]
+            return self._article_of(page)
+        finally:
+            self._drawing_preview = False
+
+    def _article_of(self, page: StandardPage) -> dict:
+        chrome = self._chrome(page)
+        own_versions = dict(chrome.stylesheet_versions)
+        suffix = f"?v={components.esc(self.version)}"
+        return {"markup": "\n".join(part for part in (self._breadcrumbs_html(page), self._main_html(page)) if part), "bodyClass": chrome.body_class,
+                "stylesheets": [f"{chrome.asset_root}{sheet}" + (f"?v={components.esc(own_versions[sheet])}" if sheet in own_versions else suffix) for sheet in chrome.stylesheets]}
 
     def _without_notice_home_markdown(self, title: str, description: str, source_text: str, page: StandardPage, source: str = "") -> str:
         """The home twin: the home source with its page directives rendered as the page shows them (see :meth:`_page_twin`)."""
@@ -2448,6 +2543,7 @@ class StandardMarkusProjector(MarkusSiteProjector):
             ranker=self._ranked,
             prominencer=self._prominent,
             reference_prominencer=self._prominent_references,
+            preview=self._drawing_preview,
             **language_fields,
             **extra,
         )
@@ -2673,8 +2769,13 @@ class StandardMarkusProjector(MarkusSiteProjector):
     def _breadcrumbs_html(self, page: StandardPage) -> str:
         return components.breadcrumbs(page.breadcrumbs) if page.kind == "item" else ""
 
+    #: Set only while a draft preview's article is drawn: the actions (copy, view as Markdown) do nothing outside the page they are drawn for, so the article leaves them out.
+    _drawing_preview = False
+
     def _page_actions(self, page: StandardPage) -> str:
         """Copy / view / open-in actions on an article's page; only where the page has a Markdown twin."""
+        if self._drawing_preview:
+            return ""
         settings = self.standard.page_actions
         entry = page.entry
         if page.kind == "custom":

@@ -388,6 +388,9 @@ class OllamaCompletionProvider(DescribedCompletionProvider):
         chunk_count = 0
         saw_tool_calls = False
         tool_call_count = 0
+        completed = False
+        active_error: BaseException | None = None
+        close_record = utils.record_response_close_error(response)
 
         try:
             async for line in utils.iter_ndjson_data(response):
@@ -451,10 +454,19 @@ class OllamaCompletionProvider(DescribedCompletionProvider):
                     if saw_tool_calls and finish_reason == "stop":
                         finish_reason = "tool_call"
                     chunk_count += 1
+                    completed = True
                     yield ProviderEvent(
                         ProviderCompletionChunk(finish_reason=finish_reason, usage=usage)
                     )
                     break
+        except BaseException as error:
+            active_error = error
+            raise
         finally:
-            await response.aclose()
+            await utils.close_response_after_stream(
+                response,
+                recorded=close_record,
+                completed=completed,
+                active_error=active_error,
+            )
             logger.debug("ollama_stream_end", total_chunks=chunk_count)

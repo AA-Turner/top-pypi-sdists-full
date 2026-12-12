@@ -155,6 +155,44 @@ def test_an_extension_adds_its_page_routes_and_tool(serve: Any) -> None:
     assert (serve.home / "extensions" / "hello" / "data").is_dir()
 
 
+STYLED = """
+from pathlib import Path
+from lovia.web.extensions import Extension
+
+def extension(ctx):
+    static = Path(__file__).parent / "static"
+    static.mkdir(exist_ok=True)
+    (static / "view.css").write_text("{css}")
+    return Extension(static=static, styles=["view.css"])
+"""
+
+
+def test_styles_load_in_the_head_after_lovias_own_by_id(serve: Any) -> None:
+    _place(serve.home, "zebra", STYLED.replace("{css}", ".z {}"))
+    _place(serve.home, "apple", STYLED.replace("{css}", ".a {}"))
+    with _client(serve()) as c:
+        page = c.get("/").text
+        head = page[: page.index("</head>")]
+        own = head.index("styles.css")
+        apple = head.index('href="/ext/apple/static/view.css"')
+        zebra = head.index('href="/ext/zebra/static/view.css"')
+        assert own < apple < zebra
+        assert c.get("/ext/apple/static/view.css").text == ".a {}"
+
+
+def test_styles_without_static_fail_to_load(serve: Any) -> None:
+    code = (
+        "from lovia.web.extensions import Extension\n"
+        "def extension(ctx):\n"
+        "    return Extension(styles=['view.css'])\n"
+    )
+    _place(serve.home, "bare", code)
+    with _client(serve()) as c:
+        row = _rows(c)["bare"]
+        assert row["status"] == "error"
+        assert "styles are files in static" in row["error"]
+
+
 def test_one_that_fails_to_load_is_skipped_and_said(serve: Any) -> None:
     _place(serve.home, "broken", "raise RuntimeError('boom')")
     _place(serve.home, "odd", "def extension(ctx):\n    return 'nothing'\n")
@@ -311,6 +349,100 @@ def test_customize_chains_in_load_order_and_a_bad_one_is_skipped(serve: Any) -> 
         assert res.status_code == 200, res.text
         assert "web_search" not in c.get("/api/agents/lovia").json()["tools"]
         check()
+
+
+# --------------------------------------------------------------- ctx.model -
+
+ASK = """
+from fastapi import APIRouter
+from lovia import Agent
+from lovia.exceptions import UserError
+from lovia.web.extensions import Extension
+
+def extension(ctx):
+    router = APIRouter()
+    early = ""
+    try:
+        ctx.model()
+    except UserError as exc:
+        early = str(exc)
+
+    @router.post("/ask")
+    async def ask(body: dict) -> dict:
+        try:
+            model = ctx.model(*body.get("role", []))
+        except UserError as exc:
+            return {"error": str(exc)}
+        agent = Agent(name="ask", instructions="Answer in a word.", model=model)
+        return {"output": (await agent.run(body["text"])).output, "early": early}
+
+    return Extension(router=router)
+"""
+
+TWO_MODELS = [
+    {"id": "big", "model": "openai:gpt-big", "api_key": "sk-abcdefghijkl9876"},
+    {"id": "small", "model": "openai:gpt-small", "api_key": "sk-abcdefghijkl9876"},
+]
+
+
+@pytest.fixture
+def ask(
+    serve: Any, monkeypatch: pytest.MonkeyPatch, write_config: Callable[..., Path]
+) -> Callable[..., Any]:
+    """``serve`` with the ASK extension, on models that answer with their
+    own name; ``ask(client, *role)`` is what the extension's agent said."""
+    from lovia.web import builder
+
+    def provider(spec: str, **_: Any) -> ScriptedProvider:
+        return ScriptedProvider([text(spec)] * 20)
+
+    monkeypatch.setattr(models_module, "provider_from_string", provider)
+    monkeypatch.setattr(builder, "provider_from_string", provider)
+    _place(serve.home, "ask", ASK)
+
+    def _ask(c: TestClient, *role: str) -> dict[str, Any]:
+        res = c.post("/ext/ask/ask", json={"text": "hi", "role": list(role)})
+        assert res.status_code == 200, res.text
+        return res.json()
+
+    _ask.write = lambda **kw: write_config(home=serve.home, **kw)  # type: ignore[attr-defined]
+    _ask.serve = serve  # type: ignore[attr-defined]
+    return _ask
+
+
+def test_ctx_model_is_the_aux_model_and_chat_on_request(ask: Any) -> None:
+    ask.write(models=TWO_MODELS, roles={"chat": "big", "aux": "small"})
+    with _client(ask.serve()) as c:
+        said = ask(c)
+        assert said["output"] == "openai:gpt-small"
+        # Asked for in build(), before the server serves: said, not served.
+        assert "before the server" in said["early"]
+        assert ask(c, "chat")["output"] == "openai:gpt-big"
+
+
+@pytest.mark.parametrize("aux", [None, False])
+def test_ctx_model_without_an_aux_model_is_the_chat_model(ask: Any, aux: Any) -> None:
+    ask.write(models=TWO_MODELS, roles={"chat": "big", "aux": aux})
+    with _client(ask.serve()) as c:
+        assert ask(c)["output"] == ask(c, "chat")["output"] == "openai:gpt-big"
+
+
+def test_ctx_model_follows_a_save_in_settings(ask: Any) -> None:
+    ask.write(models=TWO_MODELS, roles={"chat": "big"})
+    with _client(ask.serve()) as c:
+        assert ask(c)["output"] == "openai:gpt-big"
+        assert c.put("/api/config/roles", json={"aux": "small"}).status_code == 200
+        assert ask(c)["output"] == "openai:gpt-small"
+        assert c.put("/api/config/roles", json={"chat": "small"}).status_code == 200
+        assert ask(c, "chat")["output"] == "openai:gpt-small"
+
+
+def test_ctx_model_with_no_model_configured_says_where_to_add_one(ask: Any) -> None:
+    ask.write(models=[])
+    with _client(ask.serve()) as c:
+        error = ask(c)["error"]
+        assert "no model is configured" in error
+        assert "Settings → Models" in error
 
 
 # ----------------------------------------------------------------- ctx.api -

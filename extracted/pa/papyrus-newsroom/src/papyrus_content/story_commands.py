@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .console_links import story_links
+from .console_links import story_links, story_newsroom_path
 from .audience_lenses import lens_lines, lens_payload
 from .graphql_authoring import create_authoring_client
 from .newsroom_process import assess, next_lines, print_reminder, step_lines, story_facts
@@ -17,13 +17,11 @@ from .options import normalize_positive_integer, normalize_string, parse_boolean
 from .story_reporting import (
     STAGE_MOVES_KEY,
     STORY_MESSAGE_KINDS,
-    advance_stage,
     published_story_version,
     append_story_message,
     move_story_stage,
     current_story_version,
     repair_story_versions,
-    save_story_version,
     story_messages,
     utc_now_iso,
     story_references,
@@ -79,81 +77,6 @@ def _site_requires_dark_figures(client) -> bool:
             f"Could not read the site's requireDarkFigures setting ({error}). Set PAPYRUS_REQUIRE_DARK_FIGURES=1 to refuse light-only figures or "
             "PAPYRUS_REQUIRE_DARK_FIGURES=0 to allow them, and run the command again."
         ) from error
-
-
-def save_version(client, lineage_id: str, *, expected: str, body: str, reason: str, images: str | None = None, front_matter: str | None = None,
-                 advance: bool = False, stage: str | None = None, author: str = "papyrus-cli") -> dict:
-    """``papyrus stories save-revision-from-files``: save the next version of a Story from a body file and a folder of pictures. Returns what was saved.
-
-    ``expected`` is the id of the current version the caller read; a Story that has changed since is refused (``StaleRevision``) before anything is stored. The check
-    is made here, ahead of the save, because this path has no DynamoDB access of its own (a signed-in CLI cannot run the conditional transaction the hosted
-    ``save-revision`` uses), so it is not atomic against a save that lands in the same moment.
-
-    A figure (a picture with a ``<name>.figure.json`` beside it, written by ``papyrus figures render``) saved with no dark picture is a ``figure-light-only``
-    warning in the answer; the site's ``requireDarkFigures`` setting (``papyrus figures design show``) or PAPYRUS_REQUIRE_DARK_FIGURES=1 refuses it instead, before anything is
-    written. PAPYRUS_REQUIRE_DARK_FIGURES=0 saves a light-only figure even where the site refuses it.
-
-    ``images`` is a folder: every local picture the body uses (``::image{src=...}`` and ``![](...)`` whose path resolves under it), plus a matching
-    ``<name>.dark.<ext>`` or ``srcDark`` file, is uploaded as the newsroom editor's "Insert image" would (the same MediaAsset rows and S3 objects,
-    ``media/assets/<slug>/<file>``), and the body is saved with ``src`` (and ``srcDark``) rewritten to the stored paths. Files over 10 MB, of a type other than
-    PNG/JPEG/GIF/WebP/AVIF/SVG, or whose dark version has a different aspect ratio (over 0.5%) are refused by name before anything is written. Running it again
-    is safe: a file whose content is already stored for the Story keeps its exact path; a name that holds different content gets -2, -3 (never overwritten).
-    MediaAsset rows are keyed by Story VERSION (media-<version id>-<hash of srcPath>), so each saved version has its own rows pointing at the same S3 objects.
-    A save without ``images`` carries forward, from the earlier versions, every stored picture the new body and front matter name. The stored path does not move:
-    publishing, a new slug and a later section change never rewrite media keys or body references.
-
-    The answer also carries the version's measurements and how much it changed from the version it replaces (``stories measure-text``'s numbers; guidance from Humanus,
-    never a limit), which are stored with the version (metadata.measurements). The version's language (its saved row) is required."""
-    from .command_runner import InvalidArgument, StaleRevision
-
-    latest = current_story_version(client, lineage_id)
-    if latest["id"] != expected:
-        raise StaleRevision("The Story changed. Read it again and retry with the new version-id.")
-    if front_matter is None:
-        metadata = latest.get("metadata")
-        front_matter = (json.loads(metadata) if isinstance(metadata, str) and metadata else {}).get("frontMatterYaml")
-    next_number = int(latest.get("versionNumber") or 1) + 1
-    image_plan, warnings = None, []
-    if images:
-        from .story_images import REQUIRE_DARK_FIGURES_VARIABLE, dark_figures_required, existing_assets, light_only_figure_error, plan_story_images
-
-        stored = [row for version in story_versions(client, lineage_id) for row in client.list_by_index("mediaAssetsByItemAndSortKey", version["id"])]
-        image_plan = plan_story_images(body, Path(images), slug=latest["slug"], existing=existing_assets(stored), front_matter=front_matter)
-        image_plan.retain_uploaders(stored)
-        body = image_plan.body
-        if image_plan.light_only_figures:
-            refuse, why = dark_figures_required(False, os.environ.get(REQUIRE_DARK_FIGURES_VARIABLE), lambda: _site_requires_dark_figures(client))
-            if refuse:
-                raise ValueError(light_only_figure_error(image_plan, why))
-            warnings.append("figure-light-only: a figure was saved with no dark picture.")
-        if image_plan.front_matter is not None:
-            front_matter = image_plan.front_matter
-    from .item_language import item_language
-    from .story_measure import story_measurements
-
-    measurements = story_measurements(body, front_matter, item_language(latest), latest.get("bodyMarkus") or "", int(latest.get("versionNumber") or 1))
-    if advance and stage:
-        raise InvalidArgument("Pass stage or advance, not both.")
-    target_stage = advance_stage(latest.get("stage")) if advance else stage
-    uploaded: list[str] = []
-    if image_plan is not None and image_plan.images:
-        from .story_images import open_media_store, upload_planned_images
-
-        store = open_media_store(None, None)
-        uploaded = [f"{outcome}: {image.storage_path}" for image, outcome in upload_planned_images(image_plan, store)]
-    record = save_story_version(
-        client, lineage_id, front_matter_yaml=front_matter, body_markus=body, actor=author, change_reason=reason, stage=target_stage,
-        media_rows=image_plan.media_rows if image_plan is not None else None, measurements=measurements,
-    )
-    if target_stage and target_stage != (latest.get("stage") or "idea"):
-        from .story_triggers import deliver_from_environment
-
-        deliver_from_environment(client, lineage_id)
-    from .editorial_commands import check_saved_version_best_effort
-    from .story_next_commands import follow_up
-
-    return {"lineageId": lineage_id, "versionId": record["id"], "versionNumber": next_number, "stage": target_stage or latest.get("stage"), "images": uploaded,
-            "measurements": measurements, "check": check_saved_version_best_effort(record["id"]), "warnings": warnings, **follow_up(client, lineage_id)}
 
 
 def stories_measure(flags: list[str]) -> None:
@@ -411,12 +334,14 @@ def add_story_note(client, lineage_id: str, *, body: str, summary: str | None = 
     ``author_label`` is required and the message is a system message from an operator. Raises ``ValueError`` for a refusal the caller may show."""
     from .operator_errors import GraphQLRequestError, OperatorError
     from .story_agent_notes import clean_agent_name, save_agent_note
-    from .story_provenance import current_provenance, declaration
+    from .story_provenance import agent_name_of, current_provenance, declaration
 
     if not body or not body.strip():
         raise ValueError("The note needs text: give the body.")
     reference_id = normalize_string(reference)
     actor = current_provenance()
+    if not (agent and str(agent).strip()):   # the declared provenance already says an agent is writing: its vendor, product and model are its name
+        agent = agent_name_of(actor) or agent
     if actor and actor.get("actorKind") == "agent" and not (agent and str(agent).strip()):
         raise ValueError("Name the agent with --agent to save an AI note on this story.")
     if agent is not None and str(agent).strip():
@@ -486,7 +411,7 @@ def operator_story_show(client, lineage_id: str, bucket: str | None = None) -> d
               "messages": story_messages(client, lineage_id), "agentNotes": []}
     if not versions:
         return result
-    result["consoleRows"] = console_row_lines("stories", "show", lambda base: story_links(base, lineage_id, latest["id"], f"editor page of the current version (version {latest.get('versionNumber')})"))
+    result["consoleRows"] = console_row_lines("stories", "show", lambda base: story_links(base, story_newsroom_path(latest)))
     result["signals"] = signals(latest, bucket or DEFAULT_STORY_BUCKET, utc_today())
     result["suggestion"] = _pending_suggestion(client, latest)
     result["claims"] = list(claim_lines(latest))
@@ -929,102 +854,6 @@ def stories_import_edition(flags: list[str]) -> None:
     result = import_edition(client, **arguments, body=body, front_matter=front,
                             applied_by=normalize_string((claims or {}).get("sub")) or "papyrus-cli", apply=not dry_run)
     print(json.dumps({**result, "dryRun": dry_run}, ensure_ascii=False))
-
-
-def _story_version_to_check(client, lineage_id: str, version_number: int | None) -> dict:
-    from .story_reporting import current_story_version, story_versions
-
-    if version_number is None:
-        return current_story_version(client, lineage_id)
-    found = next((row for row in story_versions(client, lineage_id) if int(row.get("versionNumber") or 0) == version_number), None)
-    if found is None:
-        raise ValueError(f"Story {lineage_id} has no version {version_number}.")
-    return found
-
-
-def stories_fact_check(flags: list[str]) -> None:
-    """papyrus stories check-facts --story <lineage> [--version N] [--worklist-file FILE] [--json]
-       papyrus stories check-facts --story <lineage> [--version N] --record ANSWERS.yaml [--agent NAME] [--actor-label NAME] [--dry-run] [--json]
-
-    The Fact-check step (docs/story-procedure.md). Without --record it prints the worklist as YAML: each cited source and each cited passage of the version,
-    every answer empty. The checker (an agent or a person) opens each source, confirms it exists, quotes the line that supports each passage citing it, says what
-    kind of source it is and whether it is the most primary one available, and writes the answers into the file. Unverifiable claims are fixed or cut first, and a
-    better source is swapped into the draft, which makes a new version and so a new worklist. With --record the answers are checked against the version's text
-    and against each source as fetched (or as a saved text file for a site that refuses programs); every failure is listed, and only a check with none is recorded
-    on the version and closes the step, with the supporting lines in the step's note. --dry-run checks and records nothing."""
-    import yaml
-
-    from .record_helpers import to_aws_json
-    from .story_checklist import ACTOR_AGENT, ACTOR_PERSON, ChecklistError, set_step
-    from .story_citation_check import CITATION_CHECK_METADATA_KEY, CitationCheckError, citation_entries_of_metadata, step_note, verify_citation_check, worklist
-    from .story_reporting import current_story_version
-
-    options = parse_options(flags)
-    lineage_id = _required_option(options, "story")
-    version_number = normalize_positive_integer(options.get("version"), "--version") if options.get("version") is not None else None
-    as_json = parse_boolean_option(options.get("json"), default=False, label="--json")
-    answers_path = normalize_string(options.get("record"))
-    client, _ = create_authoring_client()
-    version = _story_version_to_check(client, lineage_id, version_number)
-    metadata = json.loads(version.get("metadata") or "{}") if isinstance(version.get("metadata"), str) else dict(version.get("metadata") or {})
-    entries = citation_entries_of_metadata(metadata)
-    body = version.get("bodyMarkus") or ""
-    number = int(version.get("versionNumber") or 1)
-
-    if answers_path is None:
-        work = worklist(lineage=lineage_id, version_id=version["id"], version_number=number, body=body, entries=entries)
-        rendered = json.dumps(work, indent=2, ensure_ascii=False) if as_json else yaml.safe_dump(work, sort_keys=False, allow_unicode=True, width=200)
-        target = normalize_string(options.get("worklist-file"))
-        if target:
-            Path(target).write_text(rendered, encoding="utf-8")
-            print(f"stories\tfact-check\t{lineage_id}\tversion {number}\tworklist\t{len(work['sources'])} sources\t{len(work['passages'])} cited passages\t{target}")
-        else:
-            print(rendered)
-        return
-
-    apply = resolve_mutation_apply(options, "stories check-facts")
-    path = Path(answers_path)
-    try:
-        answers = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError) as error:
-        raise ValueError(f"The answers file {answers_path} cannot be read: {error}") from error
-    if not isinstance(answers, dict):
-        raise ValueError(f"The answers file {answers_path} must be the worklist with its answers filled in.")
-    agent = normalize_string(options.get("agent"))
-    actor = {"kind": ACTOR_AGENT if agent else ACTOR_PERSON, "label": agent or normalize_string(options.get("actor-label")) or "papyrus-cli"}
-    try:
-        outcome = verify_citation_check(answers, version_id=version["id"], version_number=number, body=body, entries=entries,
-                                        answers_directory=path.resolve().parent, checked_by=actor["label"], checked_at=utc_now_iso())
-    except CitationCheckError as error:
-        raise ValueError(str(error)) from error
-    if as_json:
-        print(json.dumps({"story": lineage_id, "versionNumber": number, "passed": outcome.passed, "findings": outcome.findings, "record": outcome.record,
-                          "applied": bool(apply and outcome.passed)}, indent=2, ensure_ascii=False))
-    else:
-        for finding in outcome.findings:
-            print("\t".join(["finding", finding["scope"], finding["check"], finding["message"]]))
-    if not outcome.passed:
-        raise ValueError(f"The citation check of version {number} did not pass: {len(outcome.findings)} findings, nothing recorded. "
-                         "Fix or cut each claim named, or answer what is missing, and run the check again.")
-    if not apply:
-        if not as_json:
-            print(f"stories\tfact-check\t{lineage_id}\tversion {number}\tpassed\tdry run: nothing recorded")
-        return
-    stored = client.get_record("Item", version["id"]) or version
-    stored_metadata = json.loads(stored.get("metadata") or "{}") if isinstance(stored.get("metadata"), str) else dict(stored.get("metadata") or {})
-    stored_metadata[CITATION_CHECK_METADATA_KEY] = outcome.record
-    client.update_record("Item", {"id": version["id"], "metadata": to_aws_json(stored_metadata)})
-    step_state = "recorded on the version"
-    if current_story_version(client, lineage_id)["id"] == version["id"]:
-        try:
-            set_step(client, lineage_id, "fact_check", "done", actor=actor, note=step_note(outcome.record))
-            step_state = "step done"
-        except ChecklistError as error:
-            step_state = f"step not changed: {error}"
-    if not as_json:
-        counts = outcome.record["counts"]
-        print(f"stories\tfact-check\t{lineage_id}\tversion {number}\tpassed\t{counts['passages']} cited passages\t{counts['sources']} sources\t"
-              f"{counts['primarySources']} primary\twrite\t{step_state}")
 
 
 def stories_localize_all_command(flags: list[str]) -> None:

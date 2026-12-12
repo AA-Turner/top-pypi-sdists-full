@@ -1004,7 +1004,9 @@ async def update_skill(request: Request, skill_name: str, body: SkillUpdateReque
     from agntspace.vault.writer import VaultWriter
 
     writer = VaultWriter(settings.vault_dir)
-    await writer.awrite(f"system/skills/{skill.path}", body.content)
+    # contract_action matches the route mapping ("PUT", "/api/skills", "write_vault").
+    # Without it every save raised ContractBypassError -> HTTP 500 (live 2026-12-12).
+    await writer.awrite(f"system/skills/{skill.path}", body.content, contract_action="write_vault")
     skills.load_all()
     return {"status": "updated", "name": skill_name}
 
@@ -1149,7 +1151,9 @@ async def update_skill_file(request: Request, skill_name: str, file_path: str, b
     from agntspace.vault.writer import VaultWriter
 
     writer = VaultWriter(settings.vault_dir)
-    await writer.awrite(full_path, body.content)
+    # contract_action matches the route mapping ("PUT", "/api/skills", "write_vault").
+    # Without it every save raised ContractBypassError -> HTTP 500 (live 2026-12-12).
+    await writer.awrite(full_path, body.content, contract_action="write_vault")
     skills.load_all()
     return {"status": "updated", "path": full_path}
 

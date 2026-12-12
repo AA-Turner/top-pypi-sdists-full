@@ -200,6 +200,19 @@ def scheduled_job_label(name: str, routine: dict[str, Any] | None = None) -> str
     return words[:1].upper() + words[1:] if words else str(name or "")
 
 
+class _RunProducedNothing(Exception):
+    """Raised inside the run's scope when the agent finished without a result:
+    its tool loop was stopped early, or it returned no text and is not waiting
+    for the user. Raising inside the scope makes the decision row, the
+    activity event and the routine history all say "failed"; returning
+    normally recorded a success with ``chars: 0`` (LLM Ops, 2026-12-12)."""
+
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.message = message
+
+
 class RoutineRunner:
     """The ``routine_run`` cron handler. Stateless; every collaborator is
     injected once at boot."""
@@ -381,6 +394,26 @@ class RoutineRunner:
                 content = str(getattr(result, "content", "") or "")
                 scope.extra_details["chars"] = len(content)
                 scope.extra_details["routine"] = name
+                stop_reason = str(getattr(result, "stop_reason", "") or "")
+                if stop_reason == "circuit_broken":
+                    scope.extra_details["stop_reason"] = stop_reason
+                    detail = str(getattr(result, "stop_detail", "") or "").strip()
+                    raise _RunProducedNothing(
+                        "stopped",
+                        f"{agent_name} stopped before finishing '{title}'. "
+                        + (detail or "Too many of its tool calls failed.")
+                        + " Open the routine's history to see which tools failed, then run it again.",
+                    )
+                if not content.strip() and not any(self._pending(conv_id)):
+                    scope.extra_details["stop_reason"] = "empty_reply"
+                    raise _RunProducedNothing(
+                        "empty_reply",
+                        f"{agent_name} finished '{title}' without writing a result. "
+                        "Its tool calls ran, but it returned no text, so nothing was delivered. "
+                        "Run it again; if it repeats, give this agent a different model on its page.",
+                    )
+        except _RunProducedNothing as exc:
+            return await self._fail(conv_id, agent_key, name, title, exc.reason, exc.message)
         except ScopedOperationRefused as exc:
             return await self._fail(
                 conv_id, agent_key, name, title, "refused",
@@ -401,18 +434,7 @@ class RoutineRunner:
         finally:
             reset_active_conversation(token)
 
-        awaiting: list = []
-        if self._gate is not None:
-            try:
-                awaiting = list(self._gate.awaiting(conv_id))
-            except Exception:
-                awaiting = []
-        handoffs: list = []
-        if self._handoffs is not None:
-            try:
-                handoffs = list(self._handoffs.awaiting(conv_id))
-            except Exception:
-                handoffs = []
+        awaiting, handoffs = self._pending(conv_id)
         status = _STATUS_AWAITING if (awaiting or handoffs) else _STATUS_SUCCESS
         finding: bool | None = None
         if passive:
@@ -610,6 +632,23 @@ class RoutineRunner:
             await self._memory.signal_ws_push(conv_id)
         except Exception:
             log.debug("routine post failed for %s", conv_id, exc_info=True)
+
+    def _pending(self, conv_id: str) -> tuple[list, list]:
+        """The approvals and browser handoffs this routine's thread is waiting
+        on. A run that ends waiting for the user may have written no text."""
+        awaiting: list = []
+        handoffs: list = []
+        if self._gate is not None:
+            try:
+                awaiting = list(self._gate.awaiting(conv_id))
+            except Exception:
+                awaiting = []
+        if self._handoffs is not None:
+            try:
+                handoffs = list(self._handoffs.awaiting(conv_id))
+            except Exception:
+                handoffs = []
+        return awaiting, handoffs
 
     async def _fail(self, conv_id, agent_key, name, title, reason, message) -> dict[str, Any]:
         await self._ensure_thread(conv_id, agent_key, title)

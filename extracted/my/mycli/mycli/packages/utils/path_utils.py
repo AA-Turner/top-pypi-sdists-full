@@ -98,6 +98,8 @@ def suggest_path(root_dir: str, *, sql_only: bool = True) -> list[str]:
 
 def suggest_path_by_prefix(root_dir: str, *, sql_only: bool = True) -> list[str]:
     """Complete each slash-separated component of a pathname by prefix."""
+    if os.sep != '/':
+        root_dir = root_dir.replace(os.sep, '/')
     drive, path = os.path.splitdrive(root_dir)
     if drive and path.startswith('/'):
         search_root = f'{drive}{os.sep}'
@@ -166,7 +168,8 @@ def dir_path_exists(path: str) -> bool:
     :return: Whether or not the directory path exists.
 
     """
-    return os.path.exists(os.path.dirname(path))
+    # A bare filename, such as "mycli.log", is in the current directory.
+    return os.path.exists(os.path.dirname(path) or os.curdir)
 
 
 def guess_socket_location() -> str | None:

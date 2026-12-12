@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: airflow-balancer
-Version: 0.8.1
+Version: 0.8.2
 Summary: Utilities for tracking hosts and ports and load balancing DAGs
 Project-URL: Repository, https://github.com/airflow-laminar/airflow-balancer
 Project-URL: Homepage, https://github.com/airflow-laminar/airflow-balancer
@@ -18,7 +18,7 @@ Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 Requires-Python: >=3.11
 Requires-Dist: airflow-config<1.14,>=1.12
-Requires-Dist: airflow-pydantic<1.8,>=1.6
+Requires-Dist: airflow-pydantic<1.9,>=1.6
 Requires-Dist: pydantic>=2
 Provides-Extra: airflow
 Requires-Dist: apache-airflow-providers-ssh; extra == 'airflow'

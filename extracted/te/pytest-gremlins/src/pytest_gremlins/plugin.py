@@ -121,13 +121,17 @@ from pytest_gremlins.operators.entry_points import (
     discard_warning,
     load_entry_point_operators,
 )
+from pytest_gremlins.operators.registry import GremlinOperatorWarning
 from pytest_gremlins.parallel.aggregator import ResultAggregator
 from pytest_gremlins.parallel.batch_executor import BatchExecutor
 from pytest_gremlins.parallel.exit_codes import GREMLIN_COLLECTION_FAILED_EXIT_CODE
 from pytest_gremlins.parallel.lightweight import (
     LIGHTWEIGHT_CANNOT_VERIFY_EXIT_CODE,
 )
-from pytest_gremlins.parallel.pool import WorkerPool
+from pytest_gremlins.parallel.pool import (
+    WATCHDOG_TICK_SECONDS,
+    WorkerPool,
+)
 from pytest_gremlins.reporting.html import (
     HtmlReporter,
     resolve_html_output_path,
@@ -198,6 +202,7 @@ if TYPE_CHECKING:
 
     from pytest_gremlins.instrumentation.gremlin import Gremlin
     from pytest_gremlins.operators import GremlinOperator
+    from pytest_gremlins.operators.registry import OperatorRegistry
     from pytest_gremlins.parallel.pool import WorkerResult
 
 
@@ -483,6 +488,26 @@ def _entry_point_warner(config: pytest.Config) -> collections.abc.Callable[[str]
     if _is_xdist_worker(config):
         return discard_warning
     return lambda message: config.issue_config_time_warning(GremlinEntryPointWarning(message), stacklevel=2)
+
+
+def _select_operators(
+    config: pytest.Config, registry: OperatorRegistry, enabled: list[str] | None
+) -> list[GremlinOperator]:
+    """Instantiate the selected operators, warning about unusable ones from the controller only.
+
+    Every xdist worker repeats this selection, so workers collect skip reasons silently and the controller
+    reports each one once. Raises ``pytest.UsageError`` when the selection leaves no operator to run.
+    """
+    reasons: list[str] = []
+    operators = registry.get_all(enabled=enabled or None, on_skipped=reasons.append)
+    if _is_xdist_worker(config):
+        return operators
+    if reasons and not operators:
+        stopping_reasons = [reason.replace(', ignoring', '') for reason in reasons]
+        raise pytest.UsageError(f'No operator could be used: {"; ".join(stopping_reasons)}')
+    for reason in reasons:
+        config.issue_config_time_warning(GremlinOperatorWarning(reason), stacklevel=2)
+    return operators
 
 
 def _is_xdist_worker(config: pytest.Config) -> bool:
@@ -1224,7 +1249,7 @@ def pytest_configure(config: pytest.Config) -> None:
         raise pytest.UsageError(f'pytest-gremlins: {invalid}') from invalid
 
     # Use merged operators or all if none specified
-    operators = registry.get_all(enabled=merged_config.operators) if merged_config.operators else registry.get_all()
+    operators = _select_operators(config, registry, merged_config.operators)
 
     target_paths = _resolve_target_paths(rootdir, merged_config)
 
@@ -2705,9 +2730,8 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
             gremlin_session.enabled = False
         return
 
-    # The control runs and the serial pre-scan start test commands in their own sessions through run_bounded, so a
-    # SIGTERM must reach them through the same cleanup as the mutation run. The sharded pre-scan starts its shards with
-    # a plain Popen, in the caller's session, and is not covered by this (#983).
+    # The control runs, the serial pre-scan and the sharded pre-scan's shards start test commands in their own
+    # sessions, so a SIGTERM must reach them through the same cleanup as the mutation run.
     with process_tree.sigterm_cleanup():
         has_run_gremlins = _collect_coverage_then_run_gremlins(session, gremlin_session, rootdir)
     if has_run_gremlins:
@@ -4270,6 +4294,7 @@ def _run_batch_mutation_testing(  # pragma: no cover
             instrumented_dir=instrumented_dir_str,
             env_vars={},
             idle_tick_seconds=FLUSH_EVERY_SECONDS,
+            on_hung_gremlins=functools.partial(_queue_hung_worker_notices, gremlin_session=gremlin_session),
         ),
         gremlin_by_id,
         gremlin_tests,
@@ -4290,10 +4315,6 @@ def _run_batch_mutation_testing(  # pragma: no cover
         )
 
     return results
-
-
-WATCHDOG_TICK_SECONDS = 1.0
-"""How often the result loop checks the pool's per-gremlin deadlines (#976)."""
 
 
 def _run_parallel_mutation_testing(  # pragma: no cover

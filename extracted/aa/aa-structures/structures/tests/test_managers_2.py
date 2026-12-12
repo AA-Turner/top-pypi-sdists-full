@@ -22,10 +22,6 @@ MANAGERS_PATH = "structures.managers"
     spec=True,
 )
 class TestNotificationBaseAddOrRemoveTimers(NoSocketsTestCase):
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-
     def test_should_create_new_timers_from_notifications(
         self, mock_add_or_remove_timer_from_notification
     ):
@@ -56,7 +52,7 @@ class TestNotificationBaseAddOrRemoveTimers(NoSocketsTestCase):
 class TestOwnerManager(NoSocketsTestCase):
     def test_should_annotate_characters_count(self):
         # given
-        owner = OwnerFactory()  # 1st character automatically created
+        owner = OwnerFactory(characters=True)  # 1st character
         OwnerCharacterFactory(owner=owner, is_enabled=False)  # 2nd character added
         # when
         result = Owner.objects.annotate_characters_count()

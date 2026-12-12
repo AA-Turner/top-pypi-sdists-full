@@ -106,6 +106,198 @@ def test_doctor_flags_unreachable_machine(valid_config_path, monkeypatch) -> Non
     assert "connection refused" in result.output
 
 
+def test_doctor_hints_at_ssh_for_connection_refused_without_the_flag(
+    valid_config_path, monkeypatch,
+) -> None:
+    """#4393: without --ssh, `coord doctor` must still name that a sharper
+    answer ("crash-looped agent" vs. "actually unreachable") exists for a
+    `connection refused` machine — not silently stay at the plain
+    "unreachable" line it always printed before, which is exactly what let
+    a fixable crash-loop go unnoticed all night."""
+    from coord.config import load
+
+    cfg = load(valid_config_path)
+    statuses = [
+        MachineStatus(machine=cfg.machines[0], state=OFFLINE, reason="connection refused"),
+        MachineStatus(
+            machine=cfg.machines[1], state=ONLINE,
+            health=_health({"git": _ok_probe(), "gh": _ok_probe()}, cfg.machines[1]),
+        ),
+    ]
+    result = _run_doctor(valid_config_path, monkeypatch, statuses)
+    assert "re-run with --ssh" in result.output
+
+
+def test_doctor_ssh_confirms_crash_looped_agent(
+    valid_config_path, monkeypatch,
+) -> None:
+    """#4393: `--ssh` against a `connection refused` machine whose remote
+    `systemctl --user is-failed coord-agent` reports `failed` must name the
+    crash-loop explicitly and hand back the exact restart command — turning
+    "unreachable, needs a human to investigate" into "run this one command
+    on <host>"."""
+    from coord.config import load
+    from coord.network import SshCrashCheck
+
+    cfg = load(valid_config_path)
+    statuses = [
+        MachineStatus(machine=cfg.machines[0], state=OFFLINE, reason="connection refused"),
+        MachineStatus(
+            machine=cfg.machines[1], state=ONLINE,
+            health=_health({"git": _ok_probe(), "gh": _ok_probe()}, cfg.machines[1]),
+        ),
+    ]
+    monkeypatch.setattr(
+        network_mod, "ssh_agent_crash_check",
+        lambda machine, **k: SshCrashCheck(crashed=True, detail="is-failed: failed"),
+    )
+    result = _run_doctor(valid_config_path, monkeypatch, statuses, extra_args=["--ssh"])
+    assert "confirmed over SSH" in result.output
+    assert "systemctl --user restart coord-agent" in result.output
+    assert "re-run with --ssh" not in result.output
+
+
+def test_doctor_ssh_clears_a_healthy_unit(valid_config_path, monkeypatch) -> None:
+    """#4393: when the remote unit reports running, `connection refused`
+    must be reported as having some OTHER cause — never silently folded
+    into the crash-loop story just because the state was OFFLINE."""
+    from coord.config import load
+    from coord.network import SshCrashCheck
+
+    cfg = load(valid_config_path)
+    statuses = [
+        MachineStatus(machine=cfg.machines[0], state=OFFLINE, reason="connection refused"),
+        MachineStatus(
+            machine=cfg.machines[1], state=ONLINE,
+            health=_health({"git": _ok_probe(), "gh": _ok_probe()}, cfg.machines[1]),
+        ),
+    ]
+    monkeypatch.setattr(
+        network_mod, "ssh_agent_crash_check",
+        lambda machine, **k: SshCrashCheck(crashed=False, detail="is-failed: active"),
+    )
+    result = _run_doctor(valid_config_path, monkeypatch, statuses, extra_args=["--ssh"])
+    assert "checked over SSH" in result.output
+    assert "some OTHER cause" in result.output
+
+
+def test_doctor_ssh_reports_stopped_unit_not_running(
+    valid_config_path, monkeypatch,
+) -> None:
+    """#4393 blocking fix: `inactive`/`deactivating` must never be folded
+    into `crashed=False` ("confirmed healthy") — that sent the operator
+    off to check firewalls/ports when the agent was simply stopped and
+    needed starting. A stopped unit gets its own outcome with the same
+    restart remedy, not a false "it's running" verdict."""
+    from coord.config import load
+    from coord.network import SshCrashCheck
+
+    cfg = load(valid_config_path)
+    statuses = [
+        MachineStatus(machine=cfg.machines[0], state=OFFLINE, reason="connection refused"),
+        MachineStatus(
+            machine=cfg.machines[1], state=ONLINE,
+            health=_health({"git": _ok_probe(), "gh": _ok_probe()}, cfg.machines[1]),
+        ),
+    ]
+    monkeypatch.setattr(
+        network_mod, "ssh_agent_crash_check",
+        lambda machine, **k: SshCrashCheck(
+            crashed=None, stopped=True, detail="is-failed: inactive",
+        ),
+    )
+    result = _run_doctor(valid_config_path, monkeypatch, statuses, extra_args=["--ssh"])
+    assert "is stopped, not crash-looped" in result.output
+    assert "systemctl --user restart coord-agent" in result.output
+    assert "some OTHER cause" not in result.output
+    assert "could not confirm over SSH" not in result.output
+
+
+def test_doctor_skips_ssh_probe_for_known_launchd_host(
+    valid_config_path, monkeypatch,
+) -> None:
+    """#4393 non-blocking fix: the probe only knows `systemctl`, so a host
+    `coordinator.yml` already declares as launchd must not be sent through
+    it — that would just read back "command not found" as "could not
+    determine" and point the operator at a systemd command that doesn't
+    exist on their box."""
+    from coord.config import load
+
+    cfg = load(valid_config_path)
+    cfg.machines[0].supervisor = "launchd"
+    statuses = [
+        MachineStatus(machine=cfg.machines[0], state=OFFLINE, reason="connection refused"),
+        MachineStatus(
+            machine=cfg.machines[1], state=ONLINE,
+            health=_health({"git": _ok_probe(), "gh": _ok_probe()}, cfg.machines[1]),
+        ),
+    ]
+
+    def _boom(*a, **k):
+        raise AssertionError("ssh_agent_crash_check must not be called for a launchd host")
+
+    monkeypatch.setattr(network_mod, "ssh_agent_crash_check", _boom)
+    result = _run_doctor(valid_config_path, monkeypatch, statuses, extra_args=["--ssh"])
+    assert "launchd host" in result.output
+    assert "launchctl kickstart" in result.output
+    assert "could not confirm over SSH" not in result.output
+
+
+def test_doctor_ssh_reports_unknown_rather_than_guessing(
+    valid_config_path, monkeypatch,
+) -> None:
+    """#4393: an ambiguous SSH outcome (no local `ssh`, auth failure, host
+    unreachable over SSH too) must read as "could not confirm" — never as
+    a fabricated verdict either way (#2096: a gate that can't fail isn't a
+    gate, and the inverse — a probe that can't succeed faking success —
+    is just as unsafe)."""
+    from coord.config import load
+    from coord.network import SshCrashCheck
+
+    cfg = load(valid_config_path)
+    statuses = [
+        MachineStatus(machine=cfg.machines[0], state=OFFLINE, reason="connection refused"),
+        MachineStatus(
+            machine=cfg.machines[1], state=ONLINE,
+            health=_health({"git": _ok_probe(), "gh": _ok_probe()}, cfg.machines[1]),
+        ),
+    ]
+    monkeypatch.setattr(
+        network_mod, "ssh_agent_crash_check",
+        lambda machine, **k: SshCrashCheck(crashed=None, detail="ssh probe failed: timed out"),
+    )
+    result = _run_doctor(valid_config_path, monkeypatch, statuses, extra_args=["--ssh"])
+    assert "could not confirm over SSH" in result.output
+
+
+def test_doctor_ssh_skipped_for_timeout_not_connection_refused(
+    valid_config_path, monkeypatch,
+) -> None:
+    """#4393: a TIMEOUT host never answered the original probe at all, so
+    the crash-check — which only makes sense once the host has proven
+    itself reachable via a refused connect — must not fire for it even
+    with --ssh, and must not claim it wasn't tried either."""
+    from coord.config import load
+
+    cfg = load(valid_config_path)
+    statuses = [
+        MachineStatus(machine=cfg.machines[0], state=network_mod.TIMEOUT, reason="timed out"),
+        MachineStatus(
+            machine=cfg.machines[1], state=ONLINE,
+            health=_health({"git": _ok_probe(), "gh": _ok_probe()}, cfg.machines[1]),
+        ),
+    ]
+
+    def _boom(*a, **k):
+        raise AssertionError("ssh_agent_crash_check must not be called for TIMEOUT")
+
+    monkeypatch.setattr(network_mod, "ssh_agent_crash_check", _boom)
+    result = _run_doctor(valid_config_path, monkeypatch, statuses, extra_args=["--ssh"])
+    assert "re-run with --ssh" not in result.output
+    assert "confirmed over SSH" not in result.output
+    assert "could not confirm over SSH" not in result.output
+
+
 def test_doctor_names_lan_dns_shadow_even_when_unreachable(
     valid_config_path, monkeypatch,
 ) -> None:
@@ -608,6 +800,117 @@ def test_doctor_is_silent_about_a_matching_unit(valid_config_path, monkeypatch) 
     result = _run_doctor(valid_config_path, monkeypatch, statuses)
     assert result.exit_code == 0, result.output
     assert "unit drift" not in result.output
+
+
+# ── #4402: `disk`/`cargo_targets` H-1 results surfaced in `coord doctor` ───
+# see `_disk_space_lines` in coord/commands/status.py. Reuses
+# `_health_with_unit_drift` above — it's a generic `health["health"] =
+# {"results": [...]}` stub, not actually unit_drift-specific.
+
+
+def test_doctor_reports_a_full_disk_as_crit(valid_config_path, monkeypatch) -> None:
+    from coord.config import load
+
+    cfg = load(valid_config_path)
+    m = cfg.machines[0]
+    statuses = [
+        MachineStatus(
+            machine=m, state=ONLINE,
+            health=_health_with_unit_drift(
+                {"git": _ok_probe(), "gh": _ok_probe()}, m,
+                unit_results=[{
+                    "check_id": "disk",
+                    "subject": "/",
+                    "severity": "crit",
+                    "headroom": "100% used (5.7M free)",
+                    "detail": "",
+                }],
+            ),
+        ),
+        *[
+            MachineStatus(
+                machine=other, state=ONLINE,
+                health=_health({"git": _ok_probe(), "gh": _ok_probe()}, other),
+            )
+            for other in cfg.machines[1:]
+        ],
+    ]
+    result = _run_doctor(valid_config_path, monkeypatch, statuses)
+    assert result.exit_code == 1, result.output
+    assert "CRIT disk /" in result.output
+    assert "100% used" in result.output
+
+
+def test_doctor_reports_a_stale_cargo_target_as_warn(
+    valid_config_path, monkeypatch,
+) -> None:
+    from coord.config import load
+
+    cfg = load(valid_config_path)
+    m = cfg.machines[0]
+    statuses = [
+        MachineStatus(
+            machine=m, state=ONLINE,
+            health=_health_with_unit_drift(
+                {"git": _ok_probe(), "gh": _ok_probe()}, m,
+                unit_results=[{
+                    "check_id": "cargo_targets",
+                    "subject": None,
+                    "severity": "warn",
+                    "headroom": "165G",
+                    "detail": "fix: cargo cache GC could not get under cap",
+                }],
+            ),
+        ),
+        *[
+            MachineStatus(
+                machine=other, state=ONLINE,
+                health=_health({"git": _ok_probe(), "gh": _ok_probe()}, other),
+            )
+            for other in cfg.machines[1:]
+        ],
+    ]
+    result = _run_doctor(valid_config_path, monkeypatch, statuses)
+    assert result.exit_code == 1, result.output
+    assert "cargo targets" in result.output
+    assert "165G" in result.output
+    assert "fix:" in result.output
+
+
+def test_doctor_is_silent_about_healthy_disk_and_cargo_targets(
+    valid_config_path, monkeypatch,
+) -> None:
+    from coord.config import load
+
+    cfg = load(valid_config_path)
+    machines = cfg.machines
+    statuses = [
+        MachineStatus(
+            machine=m, state=ONLINE,
+            health=_health_with_unit_drift(
+                {"git": _ok_probe(), "gh": _ok_probe()}, m,
+                unit_results=[
+                    {
+                        "check_id": "disk",
+                        "subject": "/",
+                        "severity": "ok",
+                        "headroom": "20% used (300G free)",
+                    },
+                    {
+                        "check_id": "cargo_targets",
+                        "subject": None,
+                        "severity": "ok",
+                        "headroom": "4G",
+                    },
+                ],
+            ),
+        )
+        for m in machines
+    ]
+    result = _run_doctor(valid_config_path, monkeypatch, statuses)
+    assert result.exit_code == 0, result.output
+    assert "disk" not in result.output
+    assert "cargo targets" not in result.output
 
 
 def test_doctor_reports_a_path_shadow_risk_as_crit(valid_config_path, monkeypatch) -> None:

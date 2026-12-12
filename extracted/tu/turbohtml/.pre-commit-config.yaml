@@ -16,7 +16,7 @@ repos:
         priority: 2
         exclude: ^(tools/fuzz/corpus|tests/fuzz_regressions)/.*$ # byte-exact crash inputs
   - repo: https://github.com/python-jsonschema/check-jsonschema
-    rev: "a76b92851fc9eede9f9bc4073eb55202f34eb0df" # frozen: 0.39.0
+    rev: "5cd68003238a7d47422b94d96a5fa492667cc92c" # frozen: 0.40.0
     hooks:
       - id: check-github-workflows
         priority: 8
@@ -27,12 +27,12 @@ repos:
       - id: codespell
         priority: 8
   - repo: https://github.com/tox-dev/tox-toml-fmt
-    rev: "522f1a9f55dca6596a20adaae2f1f08e61c0f0a4" # frozen: v1.11.3
+    rev: "ce8a9cc87d28209b6661ed5b300de5880ddd6193" # frozen: v1.12.3
     hooks:
       - id: tox-toml-fmt
         priority: 3
   - repo: https://github.com/tox-dev/pyproject-fmt
-    rev: "3c6e76e10abcae02303212289efed3413350769c" # frozen: v2.30.6
+    rev: "57a6a0179af6096bc1f791cf92d4b0c3aaa84c41" # frozen: v2.31.3
     hooks:
       - id: pyproject-fmt
         priority: 3
@@ -44,7 +44,7 @@ repos:
         files: ^src/turbohtml/.*\.(c|h)$
         exclude: ^src/turbohtml/_c/(data/(html_entities|entity_names|tld_table|psl_table|idna_table|normalize_table|encoding_tables|phone_table)|encoding/detect_data)\.h$ # generated tables
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: "c0f278f1254ccc8fb09676bcdb8d847e7db493e5" # frozen: v0.17.4
+    rev: "9026c9127e153371d7a78dfcb0c45ae2046a3d10" # frozen: v0.17.6
     hooks:
       - id: ruff-check
         priority: 5
@@ -57,12 +57,12 @@ repos:
         files: ^src/turbohtml/.*\.py$
         exclude: ^src/turbohtml/(__init__\.py|_internal/(__init__|_minify|_render)\.py)$ # eager imports register C types
   - repo: https://github.com/gaborbernat/simplint-pre-commit
-    rev: "6f12a88d7d6ebf3dd09ebddb1e6541e533d4efe0" # frozen: v0.14.2
+    rev: "72393d51e07b61f8d0200a500b0bfee7a28a2367" # frozen: v0.14.8
     hooks:
       - id: simplint
         priority: 6
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: "c0f278f1254ccc8fb09676bcdb8d847e7db493e5" # frozen: v0.17.4
+    rev: "9026c9127e153371d7a78dfcb0c45ae2046a3d10" # frozen: v0.17.6
     hooks:
       - id: ruff-format
         priority: 7
@@ -126,7 +126,7 @@ repos:
         types: [rst]
         files: ^docs/.*\.rst$
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
-    rev: "06a39750ec31860bb44f2acf67182c40016cd1e7" # frozen: v1.32.0
+    rev: "c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8" # frozen: v1.33.1
     hooks:
       - id: zizmor
         priority: 8

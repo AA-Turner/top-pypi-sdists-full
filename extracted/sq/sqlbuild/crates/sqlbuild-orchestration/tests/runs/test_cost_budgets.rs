@@ -1,11 +1,11 @@
-//! Each scheduler step and heavy write on a job group issues the same store statements, and holds the writer lock briefly, at 50 nodes and at 5,000.
+//! Each scheduler step and heavy write on a job group issues the same store statements, decodes the same node definitions, and holds the writer lock briefly, at 50 nodes and at 5,000.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
 
 use crate::platform::constants::WORK_PROGRESS_INTERVAL;
-use crate::runs::tests::cost_budget_helpers::step_costs;
-use crate::runs::tests::test_types::{CostBudgetTestCase, StepCost};
+use crate::runs::tests::cost_budget_helpers::{publication_statements, step_costs};
+use crate::runs::tests::test_types::{CostBudgetTestCase, PublicationBytesTestCase, StepCost};
 use crate::store::tests::store_helpers::run;
 use crate::store::tests::store_test_types::Backend;
 
@@ -15,11 +15,12 @@ const STEPS: &[&str] = &[
     "advance a group with a queued member retry",
     "cancel a queued member",
     "cancel the group",
+    "publish the group",
     "request a group run",
 ];
 
 #[test]
-fn given_a_group_of_50_or_5000_nodes_when_each_step_runs_then_it_issues_the_same_statements_and_holds_the_writer_lock_briefly()
+fn given_a_group_of_50_or_5000_nodes_when_each_step_runs_then_it_issues_the_same_statements_decodes_the_same_nodes_and_holds_the_writer_lock_briefly()
  {
     let test_cases = [
         CostBudgetTestCase {
@@ -81,7 +82,58 @@ fn given_a_group_of_50_or_5000_nodes_when_each_step_runs_then_it_issues_the_same
             "{}: each step issues the statements at 5,000 nodes it issues at 50",
             test_case.description
         );
+        let decoded = |costs: &BTreeMap<&'static str, StepCost>| -> BTreeMap<&'static str, usize> {
+            costs
+                .iter()
+                .map(|(step, cost)| (*step, cost.decoded))
+                .collect()
+        };
+        assert_eq!(
+            decoded(&wide),
+            decoded(&narrow),
+            "{}: each step decodes the node definitions at 5,000 nodes it decodes at 50",
+            test_case.description
+        );
         completed += 1;
     }
     assert_eq!(completed, 2, "every case runs on both backends");
+}
+
+#[test]
+fn given_bodies_larger_than_one_statement_takes_when_published_then_they_split_across_statements_and_read_back_whole()
+ {
+    let test_cases = [
+        PublicationBytesTestCase {
+            description: "SQLite",
+            backend: Backend::Sqlite,
+            nodes: 8,
+            sql_bytes: (64, 1024 * 1024),
+            expected_whole_and_split: (true, true, true),
+        },
+        PublicationBytesTestCase {
+            description: "PostgreSQL",
+            backend: Backend::Postgres,
+            nodes: 8,
+            sql_bytes: (64, 1024 * 1024),
+            expected_whole_and_split: (true, true, true),
+        },
+    ];
+    for test_case in test_cases {
+        let (small, bulky) = run(async {
+            (
+                publication_statements(test_case.backend, (test_case.nodes, test_case.sql_bytes.0))
+                    .await,
+                publication_statements(test_case.backend, (test_case.nodes, test_case.sql_bytes.1))
+                    .await,
+            )
+        });
+        assert_eq!(
+            (small.1, bulky.1, bulky.0 > small.0),
+            test_case.expected_whole_and_split,
+            "{}: {} statements for small bodies, {} for bulky ones",
+            test_case.description,
+            small.0,
+            bulky.0
+        );
+    }
 }

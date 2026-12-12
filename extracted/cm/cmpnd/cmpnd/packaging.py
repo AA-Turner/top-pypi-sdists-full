@@ -542,7 +542,7 @@ def _collect_inlined_base_imports(
 def _has_rich_metadata(sig: dspy.Signature) -> bool:
     """True if the signature has metadata worth preserving as a class.
 
-    Returns True when the signature has a user-written docstring or any
+    Returns True when the signature has output metadata, a user-written docstring or any
     field with a ``desc`` that isn't just the ``${field_name}`` default
     placeholder.  Auto-generated docstrings like ``"Given the fields
     `x`, produce the fields `y`."`` are ignored.
@@ -551,7 +551,7 @@ def _has_rich_metadata(sig: dspy.Signature) -> bool:
     if instructions.strip() and not instructions.startswith("Given the fields"):
         return True
     for name, field in sig.fields.items():
-        if field_types.stated_description(name, field):
+        if field_types.stated_description(name, field) or field_types.output_metadata(field):
             return True
     return False
 
@@ -629,12 +629,30 @@ def _render_annotation(ann: typing.Any, imports: set[ImportEntry]) -> str:
     return text
 
 
-def _collect_annotation_imports(sig: dspy.Signature, imports: set[ImportEntry]) -> None:
+def _collect_annotation_imports(sig: dspy.Signature, source: str, imports: set[ImportEntry]) -> None:
     """Record the imports every field annotation needs. Used for the
     inspect.getsource() path, where we keep the user's class text verbatim
     but still have to supply the typing imports it references."""
     for field in sig.fields.values():
         _render_annotation(field.annotation, imports)
+
+    # Pydantic strips Annotated from field.annotation. The copied text still
+    # names its metadata, possibly through a module alias such as pd.Field.
+    scope = vars(sys.modules[sig.__module__]) if sig.__module__ in sys.modules else {}
+    modules = {"typing", "typing_extensions", "cmpnd", "pydantic"}
+    symbols = {"Annotated": "typing", "Durable": "cmpnd", "Field": "pydantic"}
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Name) or not isinstance(node.ctx, ast.Load):
+            continue
+        target = scope.get(node.id)
+        if isinstance(target, types.ModuleType) and target.__name__ in modules:
+            imports.add(ImportEntry(target.__name__, None, node.id if node.id != target.__name__ else None))
+        elif target is None and node.id in modules:
+            imports.add(ImportEntry(node.id))
+        else:
+            name = getattr(target, "__name__", node.id)
+            if name in symbols and (target is None or target is getattr(sys.modules.get(symbols[name]), name, None)):
+                imports.add(ImportEntry(symbols[name], name, node.id if node.id != name else None))
 
 
 def _generate_signature_class(sig: dspy.Signature, module_class_name: str, imports: set[ImportEntry]) -> str:
@@ -660,6 +678,17 @@ def _generate_signature_class(sig: dspy.Signature, module_class_name: str, impor
         has_desc = desc is not None
 
         ann_name = _render_annotation(field.annotation, imports)
+
+        if field_type == "output" and (metadata := field_types.output_metadata(field)):
+            imports.add(ImportEntry("typing", "Annotated"))
+            parts = [ann_name]
+            if metadata.get("x-cmpnd-durable"):
+                imports.add(ImportEntry("cmpnd"))
+                parts.append("cmpnd.Durable")
+            if "contentMediaType" in metadata:
+                imports.add(ImportEntry("pydantic", "Field"))
+                parts.append(f"Field(json_schema_extra={{'contentMediaType': {metadata['contentMediaType']!r}}})")
+            ann_name = f"Annotated[{', '.join(parts)}]"
 
         if field_type == "input":
             if has_desc:
@@ -1078,7 +1107,7 @@ def generate_program_files(module: dspy.Module) -> ProgramFiles:
             # Optional`) or qualified (`typing.Optional[int]`), so cover both:
             # the collector supplies `from typing import X` for the bare form,
             # and a bare `import typing` backstops the qualified form.
-            _collect_annotation_imports(sig, sig_imports)
+            _collect_annotation_imports(sig, sig_source, sig_imports)
             if any(e.module == "typing" for e in sig_imports):
                 sig_imports.add(ImportEntry("typing"))
         except (OSError, TypeError):
@@ -1147,7 +1176,7 @@ def generate_program_files(module: dspy.Module) -> ProgramFiles:
                 # A class the program builds, such as a nested module or a signature:
                 # what its own methods call, and the imports its annotations name.
                 if issubclass(current, dspy.Signature):
-                    _collect_annotation_imports(current, sig_imports)  # pyright: ignore[reportArgumentType]  # a Signature class is what the annotation reader takes
+                    _collect_annotation_imports(current, result.source, sig_imports)  # pyright: ignore[reportArgumentType]  # a Signature class is what the annotation reader takes
                 _extract_method_dependencies(current)
 
     # For user-defined Module subclasses, scan methods for functions

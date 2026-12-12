@@ -7,6 +7,8 @@ from itertools import pairwise
 from pathlib import Path
 
 from . import (
+    _bincode,
+    _unsafe_request,
     cookies,
     log_formats,
     permissions,
@@ -16,8 +18,8 @@ from . import (
     sql,
     tls,
     transport,
+    unbounded_input,
 )
-from . import unbounded_input
 from ._security_bindings import (
     SYMBOLIC,
     UNKNOWN,
@@ -31,14 +33,21 @@ from ._security_bindings import (
 from .core import RUST_LANG, _get_parser, _is_test_path
 from .syntax import parse_rust_source
 from .web_model import (
+    ACTIX_REDIRECT_BUILDERS,
     GLOB_EXPORTS,
     HTML_ESCAPERS,
     HTML_MARKUP_RE,
     HTTP_CLIENT_CONSTRUCTORS,
     HTTP_CLIENT_TYPES,
     HTTP_FUNCTIONS,
+    HTTP_RESPONSE_BUILDERS,
     HTTP_VERBS,
+    LOCATION_HEADER_APIS,
+    LOCATION_HEADER_NAME_CONSTRUCTORS,
     NON_TEXT_TYPES,
+    REDIRECT_FUNCTIONS,
+    REDIRECT_STATUS_APIS,
+    REDIRECT_STATUS_CODES,
     REQUEST_EXTRACTORS,
     REQUEST_OBJECT_METHODS,
     REQUEST_OBJECTS,
@@ -47,6 +56,7 @@ from .web_model import (
     TRANSPARENT_WRAPPERS,
     URL_ENCODERS,
     fixes_host,
+    fixes_relative_origin,
     request_label,
 )
 
@@ -55,6 +65,26 @@ _TAINT_NAME_RE = re.compile(
     r"|url|uri)",
     re.I,
 )
+_JWT_VALIDATION = "jsonwebtoken::Validation"
+_JWT_VALIDATION_CONSTRUCTORS = frozenset(
+    {"jsonwebtoken::Validation::new", "jsonwebtoken::Validation::default"}
+)
+_JWT_UNVERIFIED_DECODERS = frozenset(
+    {
+        "jsonwebtoken::dangerous::insecure_decode",
+        "jsonwebtoken::dangerous::insecure_decode_with_validation",
+        "jsonwebtoken::dangerous_insecure_decode",
+        "jsonwebtoken::dangerous_insecure_decode_with_validation",
+    }
+)
+_ZIP_ARCHIVES = frozenset({"zip::ZipArchive", "zip::read::ZipArchive"})
+_ZIP_CONSTRUCTORS = frozenset(f"{archive}::new" for archive in _ZIP_ARCHIVES)
+_ZIP_ENTRY = "zip::read::ZipFile"
+_ZIP_ENTRY_PATH = "ZIP archive entry name"
+_TAR_ARCHIVES = frozenset({"tar::Archive", "tokio_tar::Archive", "async_tar::Archive"})
+_TAR_CONSTRUCTORS = {f"{archive}::new": archive for archive in _TAR_ARCHIVES}
+_TAR_UNPACK_FUTURE = "tar_unpack_future"
+_STRING_MAP = "string_map"
 _FILE_PATH_ARGS = {
     "read": (0,),
     "read_to_string": (0,),
@@ -128,12 +158,15 @@ _MAX_CHAIN = 4
 _OPERATOR_INPUT = "operator_input"
 _D210 = "SKY-D210"
 _D211 = "SKY-D211"
+_SQL_SAFE_PRIMITIVES = NON_TEXT_TYPES - {"char"}
 _D212 = "SKY-D212"
 _D215 = "SKY-D215"
 _D216 = "SKY-D216"
 _D228 = "SKY-D228"
+_D230 = "SKY-D230"
+_HTTP_RESPONSE_BUILDER = "http_response_builder"
 # Sinks that need request data; other inputs are not reported at all.
-_REQUEST_ONLY_RULES = frozenset({_D216, _D228})
+_REQUEST_ONLY_RULES = frozenset({_D216, _D228, _D230})
 _SEVERITY = {
     _D210: "HIGH",
     _D211: "CRITICAL",
@@ -141,8 +174,13 @@ _SEVERITY = {
     _D215: "HIGH",
     _D216: "CRITICAL",
     _D228: "HIGH",
+    _D230: "HIGH",
 }
 _CALL_SITE_MESSAGES = {
+    _D211: (
+        "Request data reaches a dynamic SQL query through {chain}; use a "
+        "fixed query and bind parameters instead of formatting SQL text."
+    ),
     _D212: (
         "Request data reaches a process command through {chain}; use a fixed "
         "program and an allowlist."
@@ -159,6 +197,10 @@ _CALL_SITE_MESSAGES = {
     _D228: (
         "Request data reaches HTML markup through {chain} without escaping "
         "(cross-site scripting)."
+    ),
+    _D230: (
+        "Request data controls an HTTP redirect destination through {chain}; "
+        "validate against an allowlist or safe relative-path check."
     ),
 }
 _REVIEW_MESSAGES = {
@@ -380,7 +422,7 @@ class _SecurityFlow(_ScopeAttributes):
         super().__init__(source)
         self.findings = []
         self.return_values = []
-        self.deferred_http = []
+        self.deferred_effects = []
         self.http_returns_in = http_returns or {}
         self.http_returns = {}
         self.siblings = siblings
@@ -393,6 +435,7 @@ class _SecurityFlow(_ScopeAttributes):
         self.tls_parameters = []
         self.library_calls = set()
         self.build_script = _is_build_script(file_path)
+        self.example_file = "examples" in Path(file_path).parts
         self.harness_file = (
             self.build_script
             or _is_test_path(file_path)
@@ -443,6 +486,7 @@ class _SecurityFlow(_ScopeAttributes):
         variables, command-line arguments or a caller's parameter."""
         request = sorted(value.request_sources)
         sources = sorted(value.real_sources)
+        archive_path = rule == _D215 and _ZIP_ENTRY_PATH in sources
         metadata = {
             "security_evidence": {
                 "evidence_kind": "bounded_rust_source_flow",
@@ -461,6 +505,11 @@ class _SecurityFlow(_ScopeAttributes):
             metadata["security_evidence"]["assumption"] = (
                 "The HTTP peer can supply SQL text. A source path alone does not establish exploitability."
             )
+        if archive_path:
+            message = "An archive entry path reaches a filesystem operation without a proven destination restriction."
+            metadata["security_evidence"]["assumption"] = (
+                "The archive producer controls the entry name."
+            )
         if extra:
             metadata.update(extra)
         finding = {
@@ -473,7 +522,7 @@ class _SecurityFlow(_ScopeAttributes):
             "category": "danger",
             "metadata": metadata,
         }
-        if not request and rule in _REVIEW_MESSAGES:
+        if not request and not archive_path and rule in _REVIEW_MESSAGES:
             finding["message"] = _REVIEW_MESSAGES[rule]
             finding["review_item"] = {"kind": "unproven_source", "blocking": False}
             metadata["rust_source"] = _OPERATOR_INPUT
@@ -509,11 +558,11 @@ class _SecurityFlow(_ScopeAttributes):
             return
         if (
             rule == _D216
-            and self.deferred_http
-            and self.deferred_http[-1] is not None
+            and self.deferred_effects
+            and self.deferred_effects[-1] is not None
             and reqwest.has_dispatch(via)
         ):
-            self.deferred_http[-1].append((via, value))
+            self.deferred_effects[-1].append((rule, via, value))
             return
         self.record_summary(rule, value, via)
         if rule in _REQUEST_ONLY_RULES:
@@ -526,6 +575,7 @@ class _SecurityFlow(_ScopeAttributes):
     def declarations(self, node, state):
         # Rust items (including use declarations) apply throughout their scope.
         local_names = set()
+        structs = {}
         for child, conditional in self.scope_statements(node):
             if child.type in _ITEMS:
                 name = self.field(child, "name")
@@ -538,6 +588,13 @@ class _SecurityFlow(_ScopeAttributes):
                         and ident not in local_names
                     ):
                         value = Value(local_function=child.start_byte)
+                    elif (
+                        child.type == "struct_item"
+                        and not conditional
+                        and ident not in local_names
+                    ):
+                        value = Value(kind="local_struct")
+                        structs[ident] = child
                     elif (
                         child.type == "const_item"
                         and not conditional
@@ -566,7 +623,7 @@ class _SecurityFlow(_ScopeAttributes):
                     if (
                         self.siblings
                         and api
-                        and api.startswith("@crate::")
+                        and api.startswith("@crate#")
                         and any(
                             name not in _INERT_ATTRIBUTES
                             for name, _ in self.attributes(child)
@@ -601,6 +658,29 @@ class _SecurityFlow(_ScopeAttributes):
         for name, apis in provided.items():
             api = next(iter(apis)) if len(apis) == 1 else None
             state.bind(name, Value(api=api) if api else UNKNOWN)
+        self.bind_struct_path_fields(structs, state)
+
+    def bind_struct_path_fields(self, structs, state):
+        for name, struct in structs.items():
+            if state.get(name).kind != "local_struct":
+                continue
+            if any(
+                attribute not in _INERT_ATTRIBUTES | {"derive"}
+                for attribute, _ in self.attributes(struct)
+            ):
+                continue
+            body = self.field(struct, "body")
+            if body is None or body.type != "field_declaration_list":
+                continue
+            paths = frozenset(
+                self.text(self.field(field, "name"))
+                for field, conditional in self.scope_statements(body)
+                if field.type == "field_declaration"
+                and not conditional
+                and state.resolve(self.text(self.field(field, "type"))) in _PATH_TYPES
+            )
+            if paths:
+                state.bind(name, Value(kind="local_struct", path_fields=paths))
 
     def scope_statements(self, node):
         for child, conditional, _guards, _complete in self.scope_entries(node):
@@ -708,36 +788,28 @@ class _SecurityFlow(_ScopeAttributes):
             symbolic = frozenset({f"{SYMBOLIC}{node.start_byte}#{index}"})
             index += 1
             pattern = self.field(param, "pattern")
-            api, inner = self.parameter_type(self.field(param, "type"), state)
+            type_node = self.field(param, "type")
+            api, inner = self.parameter_type(type_node, state)
             if api in REQUEST_EXTRACTORS:
                 sources = frozenset()
                 if inner not in NON_TEXT_TYPES:
                     sources = frozenset({request_label(f"extractor {api}")})
-                kind = None
-                if (
-                    pattern is not None
-                    and pattern.type == "tuple_struct_pattern"
-                    and inner
-                    and state.resolve(inner) == "std::string::String"
-                ):
-                    kind = sql.TEXT
-                elif (
-                    inner == "usize"
-                    and pattern is not None
-                    and pattern.type == "tuple_struct_pattern"
-                    and not any("usize" in frame for frame in state.frames)
-                ):
-                    kind = request_patterns.SIZE
+                kind = self._extractor_parameter_kind(pattern, type_node, inner, state)
                 self.bind_pattern(
                     pattern, Value(sources=sources | symbolic, kind=kind), state
                 )
                 continue
             if pattern is None or pattern.type != "identifier":
-                self.bind_pattern(pattern, Value(sources=symbolic), state)
+                state_kind = self._project_type_kind(self.field(param, "type"), state)
+                self.bind_pattern(pattern, Value(sources=symbolic, kind=state_kind), state)
                 continue
             name = self.text(pattern)
             sources = frozenset()
             kind = "path" if api in _PATH_TYPES else None
+            if kind is None and api and api.startswith("@crate"):
+                kind = f"project_type:{api}"
+            if api in {"str", "std::string::String"}:
+                kind = sql.TEXT
             if api in {sensitive.SECRET, unbounded_input.SOCKET}:
                 kind = api
             if api in permissions.FS_TYPES:
@@ -754,9 +826,17 @@ class _SecurityFlow(_ScopeAttributes):
                 kind = api
             elif api in sql.EXECUTOR_TYPES:
                 kind = sql.executor_type(api, inner, state)
+            elif api in _ZIP_ARCHIVES:
+                kind = "zip_archive"
+            elif api in _TAR_ARCHIVES:
+                kind = api
+            elif api == _ZIP_ENTRY:
+                kind = _ZIP_ENTRY
             elif (
                 api == sql.CONNECTION
+                or api == _JWT_VALIDATION
                 or api in sql.MYSQL_TYPES
+                or api in sql.POSTGRES_TYPES
                 or api in tls.HANDLE_TYPES
             ):
                 kind = api
@@ -779,10 +859,20 @@ class _SecurityFlow(_ScopeAttributes):
                 if api in {"reqwest::Client", "reqwest::blocking::Client"}
                 else None
             )
-            state.bind_value(name, Value(sources=sources | symbolic, kind=kind, http_transport=http_transport))
+            state.bind_value(
+                name,
+                Value(
+                    sources=sources | symbolic,
+                    kind=kind,
+                    cleared=(
+                        frozenset({_D211}) if api in _SQL_SAFE_PRIMITIVES else frozenset()
+                    ),
+                    http_transport=http_transport,
+                ),
+            )
         self.return_values.append([])
         self.functions.append(node)
-        self.deferred_http.append(None)
+        self.deferred_effects.append(None)
         try:
             body = self.field(node, "body")
             tail, continuing = self.block(body, state)
@@ -798,7 +888,7 @@ class _SecurityFlow(_ScopeAttributes):
                 if value.kind:
                     self.http_returns[node.start_byte] = value
         finally:
-            self.deferred_http.pop()
+            self.deferred_effects.pop()
             self.functions.pop()
             self.return_values.pop()
 
@@ -819,13 +909,56 @@ class _SecurityFlow(_ScopeAttributes):
             and not (last.children and last.children[-1].type == ";")
         )
 
+    def _extractor_string_map(self, type_node, state):
+        inner = self._unwrap_extractor_type_arg(type_node)
+        if inner is None or inner.type != "generic_type":
+            return False
+        base = self.field(inner, "type")
+        base_api = state.resolve(self.text(base)) if base is not None else None
+        if base_api not in {
+            "std::collections::HashMap",
+            "std::collections::BTreeMap",
+            "std::collections::hash_map::HashMap",
+            "std::collections::btree_map::BTreeMap",
+        }:
+            return False
+        targs = self.field(inner, "type_arguments")
+        if targs is None:
+            return False
+        children = [
+            child for child in targs.named_children
+            if child.type not in {"lifetime", "line_comment", "block_comment"}
+        ]
+        if len(children) < 2:
+            return False
+        val_api = state.resolve(self.text(children[1]))
+        return val_api == "std::string::String"
+
+    def _unwrap_extractor_type_arg(self, type_node):
+        cur = type_node
+        while cur is not None and cur.type == "reference_type":
+            cur = self.field(cur, "type")
+        if cur is None or cur.type != "generic_type":
+            return None
+        targs = self.field(cur, "type_arguments")
+        if targs is None:
+            return None
+        for child in targs.named_children:
+            if child.type not in {"lifetime", "line_comment", "block_comment"}:
+                return child
+        return None
+
     def parameter_type(self, type_node, state):
         """(resolved outer type, text of its first type argument)."""
         inner = None
         while type_node is not None and type_node.type in {
             "reference_type",
             "generic_type",
+            "abstract_type",
         }:
+            if type_node.type == "abstract_type":
+                type_node = self.field(type_node, "trait")
+                continue
             if type_node.type == "generic_type":
                 outer = state.resolve(self.text(self.field(type_node, "type")))
                 arguments = self.field(type_node, "type_arguments")
@@ -838,12 +971,62 @@ class _SecurityFlow(_ScopeAttributes):
                     ),
                     None,
                 )
-                if outer in TRANSPARENT_WRAPPERS and first is not None:
+                if first is not None and (
+                    outer in TRANSPARENT_WRAPPERS
+                    or (
+                        outer == "std::convert::AsRef"
+                        and state.resolve(self.text(first)) in _PATH_TYPES
+                    )
+                ):
                     type_node = first
                     continue
                 inner = self.text(first) if first is not None else None
             type_node = self.field(type_node, "type")
-        return state.resolve(self.text(type_node)), inner
+        name = self.text(type_node)
+        resolved = state.resolve(name)
+        if (
+            resolved is None
+            and type_node is not None
+            and type_node.type == "primitive_type"
+            and not any(name in frame for frame in state.frames)
+        ):
+            resolved = name
+        return resolved, inner
+
+    def _extractor_parameter_kind(self, pattern, type_node, inner, state):
+        if pattern is None or pattern.type != "tuple_struct_pattern":
+            return None
+        if inner and state.resolve(inner) == "std::string::String":
+            return sql.TEXT
+        if inner == "usize" and not any("usize" in frame for frame in state.frames):
+            return request_patterns.SIZE
+        if _unsafe_request.request_byte_vector(type_node, state):
+            return _unsafe_request.BYTE_VECTOR
+        return _STRING_MAP if self._extractor_string_map(type_node, state) else None
+
+    def _project_type_kind(self, type_node, state):
+        if type_node is None or not self.siblings:
+            return None
+        node = type_node
+        while node is not None:
+            if node.type in {"reference_type", "pointer_type"}:
+                node = self.field(node, "type")
+                continue
+            if node.type == "generic_type":
+                outer = state.resolve(self.text(self.field(node, "type")))
+                first = _first_type_arg(node)
+                if first is not None and (
+                    outer in TRANSPARENT_WRAPPERS or outer in _STATE_EXTRACTORS
+                ):
+                    node = first
+                    continue
+                node = self.field(node, "type")
+                continue
+            break
+        if node is None:
+            return None
+        resolved = state.resolve(self.text(node))
+        return f"project_type:{resolved}" if resolved and resolved.startswith("@crate") else None
 
     def fs_type_kind(self, node, state):
         if node is not None and node.type == "reference_type":
@@ -905,6 +1088,21 @@ class _SecurityFlow(_ScopeAttributes):
         if node.type in {"identifier", "shorthand_field_identifier"}:
             state.bind_value(self.text(node), value)
             return
+        if node.type == "field_pattern":
+            target = node.child_by_field_name("pattern") or node.child_by_field_name("name")
+            self.bind_pattern(target, value, state)
+            return
+        if node.type == "tuple_pattern" and value.kind == sql.POSTGRES_CONNECTION_PAIR:
+            self._bind_postgres_connection(node, value, state)
+            return
+        if node.type == "tuple_struct_pattern":
+            type_node = self.field(node, "type")
+            if (
+                value.kind == "path_component"
+                and type_node is not None
+                and state.resolve(self.text(type_node)) == "std::path::Component::Normal"
+            ):
+                value = replace(value, kind="basename", contained=True)
         for index, child in enumerate(node.children):
             if child.is_named and node.field_name_for_child(index) not in {
                 "type",
@@ -912,6 +1110,17 @@ class _SecurityFlow(_ScopeAttributes):
                 "name",
             }:
                 self.bind_pattern(child, value, state)
+
+    def _bind_postgres_connection(self, node, value, state):
+        fields = [
+            child for child in node.children
+            if child.type not in {"(", ")", ",", "line_comment", "block_comment"}
+        ]
+        items = value.items
+        if len(fields) != len(items) or any(c.type == "remaining_field_pattern" for c in fields):
+            items = (UNKNOWN,) * len(fields)
+        for child, item in zip(fields, items):
+            self.bind_pattern(child, item, state)
 
     def block(self, node, state):
         if node is None:
@@ -962,7 +1171,13 @@ class _SecurityFlow(_ScopeAttributes):
                     value = Value(kind=request_patterns.EMPTY_VEC)
                 if api in tls.HANDLE_TYPES:
                     value = replace(value, kind=reqwest.TYPES.get(api, api))
-                elif api in sql.EXECUTOR_TYPES or api in sql.MYSQL_TYPES:
+                elif api == _JWT_VALIDATION:
+                    value = replace(value, kind=api)
+                elif api in _ZIP_ARCHIVES:
+                    value = replace(value, kind="zip_archive")
+                elif api in _TAR_ARCHIVES or api == _ZIP_ENTRY:
+                    value = replace(value, kind=api)
+                elif api in sql.EXECUTOR_TYPES or api in sql.MYSQL_TYPES or api in sql.POSTGRES_TYPES:
                     value = Value(kind=sql.executor_type(api, inner, state))
             pattern = self.field(node, "pattern")
             if pattern is not None and pattern.type == "identifier":
@@ -1013,7 +1228,7 @@ class _SecurityFlow(_ScopeAttributes):
                 self.field(node, "pattern"),
                 replace(
                     value,
-                    kind=None,
+                    kind="path_component" if value.kind == "path_components" else None,
                     api=None,
                     canonical=False,
                     contained=False,
@@ -1085,7 +1300,11 @@ class _SecurityFlow(_ScopeAttributes):
                     self.bind_pattern(
                         pattern,
                         replace(
-                            value, kind=None, api=None, canonical=False, contained=False
+                            value,
+                            kind=value.kind if value.kind == "path_component" else None,
+                            api=None,
+                            canonical=False,
+                            contained=False,
                         ),
                         branch,
                     )
@@ -1118,7 +1337,7 @@ class _SecurityFlow(_ScopeAttributes):
                 pattern,
                 replace(
                     subject,
-                    kind=None,
+                    kind=subject.kind if subject.kind == "path_component" else None,
                     api=None,
                     canonical=False,
                     contained=False,
@@ -1247,20 +1466,24 @@ class _SecurityFlow(_ScopeAttributes):
             or len(args) != 1
         ):
             return
-        value = state.get(self.text(receiver))
+        name = self.text(receiver)
+        value = state.get(name)
         root = self.expression(args[0], state)
-        if (
-            value.kind == root.kind == "path"
-            and value.canonical
+        if value.kind == "path" and value.canonical and self.trusted_root(root):
+            state.assign(name, replace(value, contained=True))
+
+    @staticmethod
+    def trusted_root(root):
+        return (
+            root.kind == "path"
             and root.canonical
             and not root.sources
-            and root.literal is not None
-        ):
-            state.assign(self.text(receiver), replace(value, contained=True))
+            and (root.literal is not None or root.server_path)
+        )
 
     def deferred_body(self, body, state):
         effects = []
-        self.deferred_http.append(effects)
+        self.deferred_effects.append(effects)
         self.return_values.append([])
         try:
             tail, continuing = self.statement(body, state)
@@ -1276,9 +1499,9 @@ class _SecurityFlow(_ScopeAttributes):
             result = joined(returned)
         finally:
             self.return_values.pop()
-            self.deferred_http.pop()
+            self.deferred_effects.pop()
         return Value(
-            kind="rust_helper_future", pending_http=tuple(effects), awaited=result
+            kind="rust_helper_future", pending_sinks=tuple(effects), awaited=result
         )
 
     def expression(self, node, state):
@@ -1396,22 +1619,47 @@ class _SecurityFlow(_ScopeAttributes):
             base, *indexes = node.named_children
             for index in indexes:
                 self.expression(index, state)
+            value = self.expression(base, state)
             return replace(
-                self.expression(base, state),
-                kind=None,
+                value,
+                kind=sql.TEXT if value.kind == _STRING_MAP else None,
                 api=None,
                 literal=None,
                 canonical=False,
                 contained=False,
             )
-        # Unknown transformations retain inputs; no helper spelling is a proof.
+        if kind == "struct_expression":
+            sname = self.field(node, "name")
+            resolved = state.resolve(self.text(sname)) if sname is not None else None
+            if resolved and resolved.startswith("@crate"):
+                for child in node.named_children:
+                    self.expression(child, state)
+                return Value(kind=f"project_type:{resolved}")
+        if kind == "field_expression":
+            owner = self.expression(self.field(node, "value"), state)
+            field = self.text(self.field(node, "field"))
+            if (
+                owner.kind == sql.POSTGRES_CONNECTION_PAIR
+                and len(owner.items) == 2
+                and field in {"0", "1"}
+            ):
+                return owner.items[int(field)]
+            if (
+                owner.kind == "actix_app_data"
+                and field in owner.path_fields
+            ):
+                return Value(kind="path", server_path=True)
+            value = joined((owner, UNKNOWN))
+        else:
+            value = joined(self.expression(child, state) for child in node.named_children)
         return replace(
-            joined(self.expression(child, state) for child in node.named_children),
+            value,
             kind=None,
             api=None,
             literal=None,
             canonical=False,
             contained=False,
+            server_path=False,
         )
 
     _FORMAT_MACROS = frozenset({"std::format", "std::format_args"})
@@ -1526,7 +1774,7 @@ class _SecurityFlow(_ScopeAttributes):
             index = end + 1
         tail = "".join(literal)
         inserted = joined(value for _text, value in parts) if parts else UNKNOWN
-        if not parts or fixes_host(parts[0][0]):
+        if not parts or fixes_host(parts[0][0]) or fixes_relative_origin(parts[0][0]):
             host = UNKNOWN
         elif not parts[0][0]:
             following = parts[1][0] if len(parts) > 1 else tail
@@ -1564,7 +1812,7 @@ class _SecurityFlow(_ScopeAttributes):
 
     @staticmethod
     def rendered_string_length(value):
-        return Value(sources=value.sources, cleared=value.cleared | {_D228})
+        return Value(sources=value.sources, cleared=value.cleared | {_D211, _D228})
 
     def format_argument(self, tokens, state):
         # Macro arguments arrive as flat tokens. Only the entire expression
@@ -1749,27 +1997,15 @@ class _SecurityFlow(_ScopeAttributes):
                     continue
                 value = (
                     argument.host
-                    if rule == _D216 and argument.host is not None
+                    if rule in {_D216, _D230} and argument.host is not None
                     else argument
                 )
                 if not self.reaches(rule, value):
                     continue
-                if rule == _D216:
-                    if is_async and reqwest.has_dispatch(via):
-                        effects.append((chain, value))
-                    else:
-                        self.helper_http_sink(node, chain, value, state)
+                if is_async and (rule != _D216 or reqwest.has_dispatch(via)):
+                    effects.append((rule, chain, value))
                 else:
-                    self.record_summary(rule, value, chain)
-                    if not value.request_sources or _TEST_CFG in state.conditions:
-                        continue
-                    self.emit(
-                        rule,
-                        _CALL_SITE_MESSAGES[rule].format(chain=chain),
-                        node,
-                        value,
-                        extra={"rust_flow": {"via": chain}},
-                    )
+                    self.helper_sink(node, rule, chain, value, state)
         result = (
             bind_http_return(returned, target_key, values)
             if returned is not None
@@ -1778,28 +2014,123 @@ class _SecurityFlow(_ScopeAttributes):
         if is_async and (effects or result is not None):
             return Value(
                 kind="rust_helper_future",
-                pending_http=tuple(effects),
+                pending_sinks=tuple(effects),
                 awaited=result
                 if result is not None
                 else Value(sources=joined(values).sources),
             )
         return result
 
-    def helper_http_sink(self, node, via, value, state):
-        self.sink(
-            _D216,
-            _CALL_SITE_MESSAGES[_D216].format(chain=via),
-            node,
-            value,
-            state,
-            via=via,
-            extra={"rust_flow": {"via": via}},
-        )
+    def helper_sink(self, node, rule, via, value, state):
+        message = _CALL_SITE_MESSAGES[rule].format(chain=via)
+        extra = {"rust_flow": {"via": via}}
+        if rule == _D216:
+            self.sink(rule, message, node, value, state, via=via, extra=extra)
+        elif self.reaches(rule, value):
+            if self.deferred_effects and self.deferred_effects[-1] is not None:
+                self.deferred_effects[-1].append((rule, via, value))
+                return
+            self.record_summary(rule, value, via)
+            if value.request_sources and _TEST_CFG not in state.conditions:
+                self.emit(rule, message, node, value, extra=extra)
 
     def poll_helper(self, node, value, state):
-        for via, destination in value.pending_http:
-            self.helper_http_sink(node, via, destination, state)
+        for rule, via, destination in value.pending_sinks:
+            self.helper_sink(node, rule, via, destination, state)
         return value.awaited if value.awaited is not None else UNKNOWN
+
+    def redirect_sink(self, node, value, description, state):
+        """An HTTP redirect destination (D230). Only the part that chooses the
+        redirect origin/host counts."""
+        target = value.host if value.host is not None else value
+        self.sink(
+            _D230,
+            f"Request data controls an HTTP redirect destination ({description}); "
+            "validate against an allowlist or safe relative-path check.",
+            node,
+            target,
+            state,
+            via=description,
+        )
+
+    def _unwrap_ref_or_paren(self, node):
+        while node is not None and node.type in {
+            "reference_expression",
+            "parenthesized_expression",
+        }:
+            inner = self.field(node, "value") or next(iter(node.named_children), None)
+            if inner is None:
+                break
+            node = inner
+        return node
+
+    def _is_location_header_call(self, node, state) -> bool:
+        callee = self.field(node, "function")
+        if callee is None:
+            return False
+        if state.resolve(self.text(callee)) not in LOCATION_HEADER_NAME_CONSTRUCTORS:
+            return False
+        call_args = self.argument_nodes(node)
+        if len(call_args) != 1:
+            return False
+        lit = self.expression(call_args[0], state).literal
+        return lit is not None and lit.lower() == "location"
+
+    def _is_location_header(self, node, state) -> bool:
+        node = self._unwrap_ref_or_paren(node)
+        if node is None:
+            return False
+        if node.type in {"string_literal", "raw_string_literal"}:
+            lit = self.expression(node, state).literal
+            return lit is not None and lit.lower() == "location"
+        if node.type in {"identifier", "scoped_identifier"}:
+            return state.resolve(self.text(node)) in LOCATION_HEADER_APIS
+        if node.type == "call_expression":
+            return self._is_location_header_call(node, state)
+        return False
+
+    def _redirect_status(self, node, state):
+        text = self.text(node)
+        if node.type == "integer_literal":
+            return text in REDIRECT_STATUS_CODES
+        return state.resolve(text) in REDIRECT_STATUS_APIS
+
+    def _response_builder(self, api, args, state):
+        if api in ACTIX_REDIRECT_BUILDERS and not args:
+            return Value(kind=cookies.ACTIX, literal="redirect")
+        if api in {"actix_web::HttpResponse::build", cookies.ACTIX + "::new"} and len(args) == 1:
+            status = "redirect" if self._redirect_status(args[0], state) else None
+            return Value(kind=cookies.ACTIX, literal=status)
+        if api in HTTP_RESPONSE_BUILDERS and not args:
+            return Value(kind=_HTTP_RESPONSE_BUILDER)
+        return None
+
+    def _redirect_header(self, receiver, name, arg_nodes):
+        if receiver.kind == _HTTP_RESPONSE_BUILDER:
+            return arg_nodes if name == "header" and len(arg_nodes) == 2 else ()
+        if name not in {"append_header", "insert_header"} or len(arg_nodes) != 1:
+            return ()
+        header = arg_nodes[0]
+        if header.type == "tuple_expression" and len(header.named_children) == 2:
+            return header.named_children
+        return ()
+
+    def _response_method(self, node, receiver_node, receiver, name, arg_nodes, state):
+        if name == "status" and len(arg_nodes) == 1:
+            status = "redirect" if self._redirect_status(arg_nodes[0], state) else None
+            updated = replace(receiver, literal=status)
+            if receiver.kind == cookies.ACTIX and receiver_node.type == "identifier":
+                state.assign(self.text(receiver_node), updated)
+            return updated
+        pair = self._redirect_header(receiver, name, arg_nodes)
+        if not pair:
+            return receiver if receiver.kind == cookies.ACTIX and name == "cookie" else None
+        header, destination = pair
+        if receiver.literal == "redirect" and self._is_location_header(header, state):
+            self.redirect_sink(
+                node, self.expression(destination, state), f"{name}(Location)", state
+            )
+        return receiver
 
     def url_sink(self, node, value, description, state):
         """The URL of an outbound HTTP request (D216). Only the part that
@@ -1828,6 +2159,8 @@ class _SecurityFlow(_ScopeAttributes):
             )
         if value.kind == "rust_helper_future":
             return self.poll_helper(node, value, state)
+        if value.kind == _TAR_UNPACK_FUTURE:
+            return self._tar_unpack(node, value.awaited, value.api, state)
         if value.kind == "reqwest_future":
             self.authenticated_http(node, value, state)
             self.url_sink(node, value, f"reqwest dispatch ({operation})", state)
@@ -1947,6 +2280,10 @@ class _SecurityFlow(_ScopeAttributes):
         self.configuration_finding(
             rule, node, state, "rust_resolved_api", message, severity=severity
         )
+
+    def jwt_verification_finding(self, node, state, message):
+        if not self.example_file:
+            self.sensitive_finding(node, state, ("SKY-D246", "CRITICAL", message))
 
     def certificate_verifier(self, node, state):
         """Detect native certificate verifiers that always return acceptance."""
@@ -2099,9 +2436,51 @@ class _SecurityFlow(_ScopeAttributes):
             if child.type not in {"line_comment", "block_comment"}
         ]
 
+    @staticmethod
+    def _single_type_argument(arguments):
+        if arguments is None:
+            return None
+        types = [
+            child for child in arguments.named_children
+            if child.type not in {"line_comment", "block_comment"}
+        ]
+        return types[0] if len(types) == 1 else None
+
+    def _bincode_decode(self, node, name, type_args, args, state, *, receiver=None):
+        if _bincode.needs_resource_limit(
+            name, node, type_args, args, state=state, reader=self, receiver=receiver
+        ):
+            self.sensitive_finding(
+                node,
+                state,
+                (
+                    "SKY-D233",
+                    "HIGH",
+                    (
+                        "Request data is decoded by bincode without an effective resource limit. "
+                        "Use a bounded reader with `Options::deserialize_from` and limit variable-size fields."
+                    ),
+                ),
+            )
+
+    def _actix_app_data(self, arguments, state):
+        data = self._single_type_argument(arguments)
+        if data is None or data.type != "generic_type":
+            return None
+        if state.resolve(self.text(self.field(data, "type"))) != "actix_web::web::Data":
+            return None
+        target = self._single_type_argument(self.field(data, "type_arguments"))
+        if target is None or target.type != "type_identifier":
+            return None
+        struct = state.path_root(self.text(target))
+        if struct.kind == "local_struct" and struct.path_fields:
+            return Value(kind="option_actix_app_data", path_fields=struct.path_fields)
+        return None
+
     def call(self, node, state):
         callee = self.field(node, "function")
         arg_nodes = self.argument_nodes(node)
+        type_args = None
         if callee is not None and callee.type == "generic_function":
             member = self.field(callee, "function")
             type_args = self.field(callee, "type_arguments")
@@ -2129,8 +2508,17 @@ class _SecurityFlow(_ScopeAttributes):
             receiver_node = self.field(callee, "value")
             receiver = self.expression(receiver_node, state)
             method = self.text(self.field(callee, "field"))
+            if receiver.kind == "actix_http_request" and method == "app_data" and not arg_nodes:
+                config = self._actix_app_data(type_args, state)
+                if config is not None:
+                    return config
             buffer = tls.stdin_buffer(receiver, method, arg_nodes, state)
             args = [self.expression(arg, state) for arg in arg_nodes]
+            if receiver.kind in _bincode.OPTION_KINDS:
+                bincode_options = _bincode.options_method(receiver, method, args, arg_nodes)
+                if bincode_options is not None:
+                    return bincode_options
+                self._bincode_decode(node, method, type_args, args, state, receiver=receiver)
             if buffer is not None:
                 state.assign(buffer, replace(state.get(buffer), kind=tls.INPUT_LINE))
             network_buffer = unbounded_input.read_destination(
@@ -2178,6 +2566,8 @@ class _SecurityFlow(_ScopeAttributes):
                 api = "std::vec::Vec::with_capacity"
             if owner in {"curl::easy::Easy2", sql.BUILDER}:
                 api = owner + "::" + self.text(self.field(callee, "name"))
+            elif owner in _ZIP_ARCHIVES and self.text(self.field(callee, "name")) == "new":
+                api = owner + "::new"
         if (
             len(args) == 1
             and args[0].kind == "rust_closure"
@@ -2206,6 +2596,9 @@ class _SecurityFlow(_ScopeAttributes):
                     return returned
         else:
             self.library_calls.add((node.start_byte, node.end_byte))
+        response = self._response_builder(api, arg_nodes, state)
+        if response is not None:
+            return response
         if api:
             cookie = cookies.constructor(api, arg_nodes, state, self.text)
             if cookie is not None:
@@ -2222,6 +2615,21 @@ class _SecurityFlow(_ScopeAttributes):
         handle = tls.constructor(api, len(args))
         if handle:
             return Value(kind=handle)
+        if api in _JWT_VALIDATION_CONSTRUCTORS:
+            return Value(kind=_JWT_VALIDATION)
+        if api in _JWT_UNVERIFIED_DECODERS:
+            self.jwt_verification_finding(
+                node, state, f"JWT decoded without signature verification via '{api}'."
+            )
+        if api in _ZIP_CONSTRUCTORS:
+            return Value(kind="result_zip_archive")
+        if api in _TAR_CONSTRUCTORS:
+            return Value(kind=_TAR_CONSTRUCTORS[api])
+        if api and api.startswith("bincode::"):
+            bincode_options = _bincode.constructor(api, args)
+            if bincode_options is not None:
+                return bincode_options
+            self._bincode_decode(node, api.removeprefix("bincode::"), type_args, args, state)
         if api and len(args) == 2:
             owner, _, name = api.rpartition("::")
             result = self.tls_setting(
@@ -2233,6 +2641,10 @@ class _SecurityFlow(_ScopeAttributes):
             )
             if result is not None:
                 return result
+        if api in _unsafe_request.APIS:
+            message = _unsafe_request.finding(api, node, args, state, self)
+            if message:
+                self.sensitive_finding(node, state, ("SKY-D200", "HIGH", message))
         if len(args) == 1:
             argument = args[0]
             if (
@@ -2319,6 +2731,11 @@ class _SecurityFlow(_ScopeAttributes):
             if position < len(args):
                 self.url_sink(node, args[position], api, state)
             return UNKNOWN
+        if api in REDIRECT_FUNCTIONS:
+            position = REDIRECT_FUNCTIONS[api]
+            if position < len(args):
+                self.redirect_sink(node, args[position], api, state)
+            return UNKNOWN
         sql_result = sql.function(api, args, state)
         if sql_result is not None:
             return self.sql_result(node, sql_result, state)
@@ -2363,12 +2780,16 @@ class _SecurityFlow(_ScopeAttributes):
                     )
             if filesystem == "std::fs::" and operation == "canonicalize":
                 return replace(
-                    combined, kind="result_path", canonical=True, contained=False
+                    combined, kind="result_path", canonical=True, contained=False,
+                    server_path=combined.kind == "path" and combined.server_path,
                 )
         if api in permissions.FS_CALL_RESULTS:
             return Value(sources=combined.sources, kind=permissions.FS_CALL_RESULTS[api])
         if api in _PATH_CONSTRUCTORS:
-            return replace(combined, kind="path", canonical=False)
+            return replace(
+                combined, kind="path", canonical=False,
+                server_path=combined.kind == "path" and combined.server_path,
+            )
         if api == "std::string::String::from":
             return combined if combined.kind in sql.TEXT_KINDS else replace(combined, kind="string")
         if self.stored_data(self.text(callee), arg_nodes):
@@ -2739,7 +3160,7 @@ class _SecurityFlow(_ScopeAttributes):
             result.password_write is not None and result.password_write.complete
         )
         if _TEST_CFG in state.conditions or not (
-            result.real_sources or exposed_password
+            result.sources or exposed_password
         ):
             return UNKNOWN
         # A closure or async block may be created and discarded without
@@ -2760,21 +3181,61 @@ class _SecurityFlow(_ScopeAttributes):
                     "A SQLx write binds an exposed SecretString directly to a password column. Store a password hash.",
                 ),
             )
-        if not result.real_sources:
+        if not result.sources:
             return UNKNOWN
         self.sink(
             _D211,
             f"Externally supplied text reaches the SQL statement executed by {api}. "
             "Use a fixed query and bind values separately.",
             node,
-            Value(sources=result.real_sources),
+            Value(sources=result.sources),
             state,
             via=api,
             extra={"rust_flow": {"via": api}},
         )
         return UNKNOWN
 
+    def _tar_unpack(self, node, destination, api, state):
+        if not (self.harness_file or _TEST_CFG in state.conditions or self.example_file):
+            self.sink(
+                _D215,
+                "Request data controls the archive extraction directory. "
+                "Choose a trusted directory or validate the destination under a trusted root.",
+                node,
+                destination,
+                state,
+                via=api,
+                extra={"rust_flow": {"via": api}},
+            )
+        return UNKNOWN
+
     def method(self, node, receiver_node, receiver, name, args, state):
+        if receiver.kind == _STRING_MAP and name == "get" and len(args) == 1:
+            return Value(kind="option_" + sql.TEXT, sources=receiver.sources)
+        if receiver.kind == "zip_archive" and name in {"by_index", "by_name"}:
+            return Value(kind=f"result_{_ZIP_ENTRY}")
+        if receiver.kind in _TAR_ARCHIVES and name == "unpack" and len(args) == 1:
+            api = f"{receiver.kind}::unpack"
+            if receiver.kind == "tar::Archive":
+                return self._tar_unpack(node, args[0], api, state)
+            return Value(kind=_TAR_UNPACK_FUTURE, api=api, awaited=args[0])
+        if receiver.kind == _ZIP_ENTRY and not args:
+            if name == "name":
+                if self.harness_file or _TEST_CFG in state.conditions or self.example_file:
+                    return Value(kind=sql.TEXT)
+                return Value(kind=sql.TEXT, sources=frozenset({_ZIP_ENTRY_PATH}))
+            if name == "mangled_name":
+                return Value(kind="path")
+            if name == "enclosed_name":
+                return Value(kind="option_path")
+        if receiver.kind == _JWT_VALIDATION and not args:
+            if name == "clone":
+                return receiver
+            if name == "insecure_disable_signature_validation":
+                self.jwt_verification_finding(
+                    node, state, "JWT signature validation disabled on a Validation object."
+                )
+                return UNKNOWN
         if (
             receiver.kind == request_patterns.EMPTY_VEC
             and name in {"reserve", "reserve_exact"}
@@ -2858,6 +3319,9 @@ class _SecurityFlow(_ScopeAttributes):
                 "as_bytes",
             }:
                 state.assign(self.text(receiver_node), replace(receiver, kind=None))
+            byte_view = _unsafe_request.text_bytes(receiver, name, args)
+            if byte_view is not None:
+                return byte_view
         arg_nodes = self.argument_nodes(node)
         if not receiver.items:
             if receiver.kind in cookies.RECEIVERS or receiver.kind in cookies.TYPES:
@@ -2961,6 +3425,12 @@ class _SecurityFlow(_ScopeAttributes):
             and receiver.kind.startswith(("result_", "option_"))
         ):
             return unwrap(receiver)
+        if name == "map_err" and receiver.kind == "result_path" and len(args) == 1:
+            return receiver
+        if receiver.kind in {cookies.ACTIX, _HTTP_RESPONSE_BUILDER}:
+            result = self._response_method(node, receiver_node, receiver, name, arg_nodes, state)
+            if result is not None:
+                return result
         if receiver.kind and receiver.kind.startswith("reqwest_"):
             if name == "url_mut" and receiver.kind in reqwest.REQUESTS and not args:
                 # A mutable URL reference can escape. Only a direct replacement
@@ -2986,6 +3456,20 @@ class _SecurityFlow(_ScopeAttributes):
                 and (receiver.http_transport or receiver.secret_in_url)
             ):
                 state.assign(self.text(receiver_node), replace(receiver, http_transport=None, secret_in_url=False))
+        if (
+            self.siblings
+            and receiver.kind
+            and receiver.kind.startswith("project_type:")
+        ):
+            if name in {"clone", "as_ref", "deref"} and not args:
+                return receiver
+            method_api = f"{receiver.kind.removeprefix('project_type:')}::{name}"
+            if method_api in self.siblings.helpers:
+                hname, key, sinks, returned, is_async = self.siblings.helpers[method_api]
+                return (
+                    self.apply_helper(node, hname, key, args, state, sinks, returned, is_async)
+                    or UNKNOWN
+                )
         if receiver.kind == "http_client":
             if name in HTTP_VERBS:
                 position = HTTP_VERBS[name]
@@ -3007,6 +3491,8 @@ class _SecurityFlow(_ScopeAttributes):
                 kind=sql.TEXT if raw_query else None,
             )
         if receiver.kind == "path":
+            if name == "components" and not args:
+                return Value(sources=receiver.sources, kind="path_components")
             if name == "file_name" and not args:
                 return Value(
                     sources=receiver.sources, kind="option_basename", contained=True
@@ -3016,13 +3502,14 @@ class _SecurityFlow(_ScopeAttributes):
                     receiver, kind="result_path", canonical=True, contained=False
                 )
             if name in {"join", "with_file_name", "with_extension"}:
-                restricted = not receiver.real_sources and all(
-                    not value.real_sources
+                restricted = not receiver.sources and all(
+                    not value.sources
                     or (value.kind == "basename" and value.contained)
                     for value in args
                 )
                 return replace(
-                    combined, kind="path", canonical=False, contained=restricted
+                    combined, kind="path", canonical=False, contained=restricted,
+                    server_path=False,
                 )
             if name in {"push", "set_file_name", "set_extension"}:
                 if args:
@@ -3035,18 +3522,19 @@ class _SecurityFlow(_ScopeAttributes):
                         state,
                         via=f"PathBuf::{name}()",
                     )
-                restricted = not receiver.real_sources and all(
-                    not value.real_sources
+                restricted = not receiver.sources and all(
+                    not value.sources
                     or (value.kind == "basename" and value.contained)
                     for value in args
                 )
                 changed = replace(
-                    combined, kind="path", canonical=False, contained=restricted
+                    combined, kind="path", canonical=False, contained=restricted,
+                    server_path=False,
                 )
                 if receiver_node.type == "identifier":
                     state.assign(self.text(receiver_node), changed)
                 return changed
-            if name in {"as_path", "to_path_buf", "clone"} and not args:
+            if name in {"as_path", "as_ref", "to_path_buf", "clone"} and not args:
                 return receiver
             if name not in _PATH_READ_ONLY:
                 self.invalidate_path(receiver_node, state)
@@ -3161,6 +3649,28 @@ def is_async_function(node):
     )
 
 
+_STATE_EXTRACTORS = frozenset(
+    {
+        "axum::extract::State",
+        "axum::Extension",
+        "actix_web::web::Data",
+        "rocket::State",
+    }
+)
+def _first_type_arg(type_node):
+    arguments = type_node.child_by_field_name("type_arguments")
+    if arguments is None:
+        return None
+    return next(
+        (
+            child
+            for child in arguments.named_children
+            if child.type not in {"lifetime", "line_comment", "block_comment"}
+        ),
+        None,
+    )
+
+
 def analyze_security_flow(root_node, file_path, source, *, siblings=None):
     child_words_cache = {}
     flow = _SecurityFlow(
@@ -3204,8 +3714,12 @@ def analyze_security_flow(root_node, file_path, source, *, siblings=None):
 def scan_danger(root_node, file_path: str, source: bytes) -> list[dict]:
     if root_node is None:
         return []
+    from .security_patterns import scan_security_patterns
+
     flow = analyze_security_flow(root_node, file_path, source)
-    return _dedupe_findings(flow.findings)
+    findings = list(flow.findings)
+    findings.extend(scan_security_patterns(root_node, file_path, source))
+    return _dedupe_findings(findings)
 
 
 def _module_source_guards(root):

@@ -15,7 +15,8 @@ stream that breaks or stalls after the model started answering, or ends after it
 item without its finished item, is retried from the start within
 `CompletionRequestPolicy.stream_retries`, and so is a compaction reply with no part.
 An agent reply with no text and no tool call is not retried: it ends the Turn with no
-text (see `CompletionResultAssembler.finish`). Nothing from a failed attempt reaches
+text, and a reply the provider's content filter stopped fails the call at once (see
+`CompletionResultAssembler.finish`). Nothing from a failed attempt reaches
 the result. Live output is
 best effort: once a failed attempt has published deltas, a restartable publisher
 decides what the retry shows (see `RestartableCompletionDeltaPublisher`), and any
@@ -28,9 +29,8 @@ import inspect
 import random
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Literal, Protocol, runtime_checkable
-
-import httpx
 
 from ..genai import (
     GenAISpanParent,
@@ -81,6 +81,7 @@ from .provider import (
     DescribedCompletionProvider,
     describe_completion_request,
 )
+from .providers.utils import TRANSPORT_ERRORS, is_retryable_httpx_error
 from .retry import failure_after_retries
 from .retry_notices import (
     ModelCallRetryNotices,
@@ -88,6 +89,7 @@ from .retry_notices import (
     retry_notice,
     retry_notices_scope,
 )
+from .sleep import SleepEpoch, retry_backoff_seconds, sleep_epoch_scope
 
 logger = get_logger(__name__)
 
@@ -315,13 +317,20 @@ async def _execute_completion(
         require_resolved(request)
     except UnsupportedCompletionRequestError as error:
         return CompletionExecutionFailed(failure=error.failure)
-    async with retry_notices_scope(retry_reporter) as notices:
+    async with (
+        retry_notices_scope(retry_reporter) as notices,
+        sleep_epoch_scope(
+            (policy or DEFAULT_COMPLETION_REQUEST_POLICY).max_time_with_sleep_seconds,
+            (policy or DEFAULT_COMPLETION_REQUEST_POLICY).retry_seconds_after_sleep,
+        ) as sleeps,
+    ):
         resolved_policy = policy or DEFAULT_COMPLETION_REQUEST_POLICY
         request = shape_completion_request(request, resolved_policy)
         output = _AttemptOutput(live_output)
         if operations is not None:
             on_response_identified = operations.identify
         retries = 0
+        seen_sleeps = sleeps.observe()
         # The failure of the latest attempt that was retried from the start.
         cause: Exception | None = None
         guard: StreamGuard | None = None
@@ -348,11 +357,27 @@ async def _execute_completion(
                                 policy=resolved_policy,
                                 guard=guard,
                                 notices=notices,
+                                slept_during_attempt=partial(
+                                    _slept_since, sleeps, sleeps.observe()
+                                ),
                             )
+                    except _FailedReplyError as failed:
+                        if operations is not None:
+                            operations.finish(
+                                ModelOperationFailed(failure=failed.failure, usage=failed.usage)
+                            )
+                        return CompletionExecutionFailed(
+                            failure=failure_after_retries(failed.failure, retries + 1)
+                        )
                     except _InterruptedStreamError as interrupted:
                         if operations is not None:
                             operations.finish(_broken_attempt_outcome(interrupted))
-                        if retries >= resolved_policy.stream_retries:
+                        if (now_sleeps := sleeps.observe()) != seen_sleeps:
+                            seen_sleeps, retries = now_sleeps, 0
+                        next_delay_seconds = _next_stream_retry_delay_seconds(
+                            retries, resolved_policy.stream_retries, sleeps
+                        )
+                        if next_delay_seconds is None:
                             if isinstance(interrupted.error, CompletionError):
                                 return CompletionExecutionFailed(
                                     failure=failure_after_retries(
@@ -371,7 +396,7 @@ async def _execute_completion(
                             )
                         return outcome
                     retries += 1
-                    delay_seconds = _stream_retry_delay_seconds(retries)
+                    delay_seconds = next_delay_seconds
                     logger.warning(
                         "Retrying model completion from the start",
                         action_id=request.action_id,
@@ -443,8 +468,19 @@ async def _execute_attempt(
     policy: CompletionRequestPolicy,
     guard: StreamGuard,
     notices: ModelCallRetryNotices | None,
+    slept_during_attempt: Callable[[], bool],
 ) -> CompletionExecutionResult:
-    """Run one attempt of a call; raise `_InterruptedStreamError` for a broken stream."""
+    """Run one attempt of a call; raise `_InterruptedStreamError` for a broken stream.
+
+    Raise `_FailedReplyError` for a reply that fails after its finished item, so its model
+    operation reports the usage the provider gave.
+
+    A connection lost before the model's first item is nobody's to retry, but for a sleep of the
+    machine during the attempt, which kills the connection of a long wait for a first token:
+    `slept_during_attempt` makes such a loss a broken stream too, if it is one that opening the
+    stream would retry (not a rejected certificate, a wrong proxy or URL). A reply that already
+    finished is never thrown away.
+    """
 
     reasoning_watch = _ReasoningWatch.for_request(request, policy)
     assembler = CompletionResultAssembler(purpose=request.purpose)
@@ -541,9 +577,16 @@ async def _execute_attempt(
         ):
             # An empty reply has its finished item, so its usage is known.
             raise _InterruptedStreamError(error, usage=usage) from error
+        if result is None and usage is not None:
+            # A reply refused after its finished item, as a filtered one, consumed its tokens.
+            raise _FailedReplyError(error.failure, usage) from error
         return CompletionExecutionFailed(failure=error.failure)
-    except httpx.TransportError as error:
-        if started and result is None:
+    # httpx2 for a host's provider on the client of mistralai 3.x; a TLS fault while the body
+    # streams arrives as a bare `ssl.SSLError`.
+    except TRANSPORT_ERRORS as error:
+        if result is None and (
+            started or (is_retryable_httpx_error(error) and slept_during_attempt())
+        ):
             raise _InterruptedStreamError(error) from error
         raise
 
@@ -775,6 +818,15 @@ class _InterruptedStreamError(Exception):
         self.usage = usage
 
 
+class _FailedReplyError(Exception):
+    """A failure that is not retried, of a reply whose finished item reported its usage."""
+
+    def __init__(self, failure: CompletionFailure, usage: CompletionUsage) -> None:
+        super().__init__(failure.message)
+        self.failure = failure
+        self.usage = usage
+
+
 class _AttemptOutput:
     """Forward live deltas and drop those of a failed attempt before a retry."""
 
@@ -799,14 +851,36 @@ class _AttemptOutput:
         await self._live_output.publish(delta)
 
 
-_INITIAL_RETRY_DELAY_SECONDS = 0.5
-_RETRY_BACKOFF = 1.5
 _MAX_RETRY_DELAY_SECONDS = 30.0
 _MAX_RETRY_JITTER_SECONDS = 1.0
 
 
+def _slept_since(sleeps: SleepEpoch, epoch: int) -> bool:
+    return sleeps.observe() != epoch
+
+
+def _next_stream_retry_delay_seconds(
+    retries: int, stream_retries: int, sleeps: SleepEpoch
+) -> float | None:
+    """The wait before the next retry of a broken stream, `None` when it is retried no more.
+
+    Within the window after a sleep that gave retries back the call goes on, as the local runtime
+    does within its budget: the layers of the call share one count of retries since the sleep,
+    and a retry whose wait, jitter included, would end after the window is not made. A call whose
+    retries are off (`stream_retries=0`) stays off: a sleep gives retries back to a call that
+    has some.
+    """
+    if sleeps.wake_window_spent():
+        return None
+    window_seconds = sleeps.wake_window_seconds_left() if stream_retries > 0 else 0.0
+    if window_seconds <= 0:
+        return None if retries >= stream_retries else _stream_retry_delay_seconds(retries + 1)
+    delay_seconds = _stream_retry_delay_seconds(sleeps.count_retry_in_window())
+    return None if delay_seconds > window_seconds else delay_seconds
+
+
 def _stream_retry_delay_seconds(retry_attempt: int) -> float:
-    backoff = _INITIAL_RETRY_DELAY_SECONDS * _RETRY_BACKOFF ** min(retry_attempt - 1, 16)
+    backoff = retry_backoff_seconds(retry_attempt)
     jitter = random.uniform(0, _MAX_RETRY_JITTER_SECONDS)  # noqa: S311 - retry spacing, not security
     return min(backoff + jitter, _MAX_RETRY_DELAY_SECONDS)
 

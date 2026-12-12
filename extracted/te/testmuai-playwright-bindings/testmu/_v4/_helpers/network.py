@@ -157,7 +157,32 @@ def evaluate_network_assertion(assertion_tree: dict) -> dict:
 # network_query — polls a HAR-format endpoint (configurable via env vars)
 # ---------------------------------------------------------------------------
 
-async def network_query(method, url, index, network_log_id="", polling_interval=2, max_polling_time=10):
+# One URL part for a * in a match pattern: stops at / ? & #
+_URL_PART = "[^/?&#]+"
+
+
+def _is_regex_pattern(url_pattern):
+    return len(url_pattern) > 2 and url_pattern.startswith("/") and url_pattern.endswith("/")
+
+
+def _url_matches(call_url, url, url_pattern=""):
+    """True when a captured call's URL fits the step: a /regex/ found anywhere,
+    else the whole URL with each * as one part; no pattern means the exact url."""
+    if not url_pattern or url_pattern == url:
+        return call_url == url
+    if not isinstance(call_url, str):
+        return False
+    if _is_regex_pattern(url_pattern):
+        try:
+            return re.search(url_pattern[1:-1], call_url) is not None
+        except re.error:
+            return False
+    wildcard = _URL_PART.join(re.escape(part) for part in url_pattern.split("*"))
+    return re.fullmatch(wildcard, call_url) is not None
+
+
+async def network_query(method, url, index, network_log_id="", polling_interval=2, max_polling_time=10,
+                        url_pattern=""):
     """Poll a HAR-format endpoint for a matching network entry.
 
     HAR endpoint is resolved at call time via _config.get_har_url():
@@ -171,6 +196,8 @@ async def network_query(method, url, index, network_log_id="", polling_interval=
         network_log_id: Accepted for signature compatibility; not used to resolve.
         polling_interval: Seconds between polling attempts.
         max_polling_time: Total seconds before giving up.
+        url_pattern: Optional match pattern for the URL: /regex/ (searched) or the
+            URL with * for one part. Empty means the exact url.
 
     Returns:
         Decoded HAR entry dict, or None when HAR endpoint is unconfigured /
@@ -187,7 +214,12 @@ async def network_query(method, url, index, network_log_id="", polling_interval=
     import aiohttp
     from testmu._v4._helpers._http import create_session
 
-    _log.info("    [network_query] %s %s (index=%s)", method, url[:80], index)
+    _log.info("    [network_query] %s %s (index=%s, url_pattern=%r)", method, url[:80], index, url_pattern)
+    if url_pattern and _is_regex_pattern(url_pattern):
+        try:
+            re.compile(url_pattern[1:-1])
+        except re.error as e:
+            _log.warning("    [network_query] url_pattern is not a valid regex (%s), so no call can match", e)
 
     num_tries = 0
     max_tries = int(max_polling_time / polling_interval)
@@ -215,7 +247,7 @@ async def network_query(method, url, index, network_log_id="", polling_interval=
             matched = None
             for entry in entries:
                 req = entry.get("request", {})
-                if req.get("method") == method and req.get("url") == url:
+                if req.get("method") == method and _url_matches(req.get("url"), url, url_pattern):
                     matched = entry
             if matched is not None:
                 entry_id = matched.get("_id", "")

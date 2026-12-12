@@ -157,6 +157,22 @@ struct TkvDecodeLoader {
         return (i >= 0 && __ldg(lt.ring_tag + i) == (int32_t)(s + 1)) ? i : -1;
     }
 
+    // 16-token chunk check (comb_c16_s, ring_w == -1): tests the 8 KB L1-resident
+    // uint64 kept-bitmap (1 uint64 per 64 chunks = 1,024 tokens) first, skipping
+    // the 256 KB ring_map + ring_tag loads on ~97% pure-code archival chunks.
+    __device__ __forceinline__ static int ring_chunk_base(const LoaderTensors& lt, int64_t s0)
+    {
+        if (lt.ring_q == nullptr) return -1;
+        const uint32_t h = ((uint32_t)s0 >> TQ_RING_CHUNK_LOG2) & (TQ_RING_MAP - 1);
+        const uint64_t* bm = reinterpret_cast<const uint64_t*>(
+            lt.ring_tag + lt.ring_entries + TQ_RING_MAP);
+        if (((__ldg(bm + (h >> 6)) >> (h & 63)) & 1ULL) == 0ULL) return -1;
+        const int loc = __ldg(lt.ring_tag + lt.ring_entries + (int)h);
+        if (loc < 0) return -1;
+        const int base = loc << TQ_RING_CHUNK_LOG2;
+        return __ldg(lt.ring_tag + base) == (int32_t)(s0 + 1) ? base : -1;
+    }
+
     // Overwrite a SMEM tile row with ring entry i. The ring holds the vector
     // the codes quantize (WHT(x / s) * bf16 norm) as s8 times a row scale,
     // so it drops into the same tile the dequant fills.
@@ -203,7 +219,7 @@ struct TkvDecodeLoader {
     {
         RingZone z{split_end, 0, seq_len};
         if (lt.ring_q == nullptr || split_end <= split_start) return z;
-        z.win = seq_len - lt.ring_w;
+        z.win = lt.ring_w < 0 ? 0 : (seq_len - lt.ring_w);
         const int tile_lo = (z.win >= 0 ? z.win / TILE : -((-z.win + TILE - 1) / TILE)) * TILE;
         z.lo = max(tile_lo, split_start);
         z.n = max(0, split_end - z.lo);

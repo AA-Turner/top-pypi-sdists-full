@@ -8,12 +8,15 @@
 """Both revisions build into one checksummed bundle, and a bad side fails."""
 
 import json
+import shutil
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from hyperi_ci.languages.rust import bench_bundle as bb
+from hyperi_ci.languages.rust.bench_config import Source
 from tests.git_helpers import git, init_repo
 
 # Writes the revision's marker into BENCH_OUT, so each side's binary differs.
@@ -55,7 +58,10 @@ def test_both_sides_build_into_one_bundle(repo: Path, tmp_path: Path) -> None:
         assert (root / ".hyperi-ci.yaml").is_file()
         manifest = json.loads((root / bb.MANIFEST).read_text(encoding="utf-8"))
         assert manifest["side"] == side
+        assert manifest["repo"] == "repo"
+        assert manifest["proof"] == ""
         assert manifest["sources"] == ["rows"]
+        assert manifest["selection_trees"] == {"rows": None}
         assert len(manifest["fixtures"]) == 64
         assert bb.check_sums(root) == []
     assert not (repo / bb.SRC_DIR).exists()
@@ -68,6 +74,53 @@ def test_a_changed_file_fails_the_sums(repo: Path, tmp_path: Path) -> None:
     (out / "after" / "cmd" / "rows" / "rows").write_text("tampered", encoding="utf-8")
     assert bb.check_sums(out / "after") == ["after/cmd/rows/rows"]
     assert bb.check_sums(out / "before") == []
+
+
+def _package(name: str, crate: Path, *targets: tuple[str, str, str]) -> dict:
+    return {
+        "name": name,
+        "manifest_path": str(crate / "Cargo.toml"),
+        "targets": [
+            {"name": t, "kind": [kind], "src_path": str(crate / src)}
+            for t, kind, src in targets
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("package", "target", "where"),
+    [
+        pytest.param("app-bench", "instr", "crates/app-bench", id="member-crate"),
+        pytest.param("app", "instr", "benches/instr", id="root-package"),
+        pytest.param("app", "rows", "benches/rows.rs", id="root-single-file"),
+        pytest.param("app", "main", None, id="not-a-bench-target"),
+        pytest.param("app", "gone", None, id="no-such-target"),
+        pytest.param("other", "instr", None, id="no-such-package"),
+        pytest.param("outside", "instr", None, id="outside-the-tree"),
+    ],
+)
+def test_selection_dir_is_the_bench_targets_directory(
+    tmp_path: Path, package: str, target: str, where: str | None
+) -> None:
+    root = tmp_path / "repo"
+    packages = [
+        _package(
+            "app",
+            root,
+            ("instr", "bench", "benches/instr/main.rs"),
+            ("rows", "bench", "benches/rows.rs"),
+            ("main", "bin", "src/main.rs"),
+        ),
+        _package(
+            "app-bench",
+            root / "crates" / "app-bench",
+            ("instr", "bench", "benches/instr.rs"),
+        ),
+        _package("outside", tmp_path / "elsewhere", ("instr", "bench", "b/i.rs")),
+    ]
+    source = Source(kind="gungraun", name=target, package=package, target=target)
+    got = bb.selection_dir(packages, root.resolve(), source)
+    assert got == (Path(where) if where else None)
 
 
 def test_fixture_fingerprint_follows_content(tmp_path: Path) -> None:
@@ -108,23 +161,66 @@ def _lock(**versions: str) -> str:
 
 
 @pytest.mark.parametrize(
-    ("lock", "expected"),
+    ("version_of", "lock", "expected"),
     [
-        pytest.param(_lock(gungraun="0.20.1", serde="1.0.0"), "0.20.1", id="resolved"),
-        pytest.param(_lock(serde="1.0.0"), "", id="no-gungraun"),
-        pytest.param("version = 4\n", "", id="no-packages"),
+        pytest.param(
+            bb.gungraun_version,
+            _lock(gungraun="0.20.1", serde="1.0.0"),
+            "0.20.1",
+            id="gungraun-resolved",
+        ),
+        pytest.param(bb.gungraun_version, _lock(serde="1.0.0"), "", id="no-gungraun"),
+        pytest.param(bb.gungraun_version, "version = 4\n", "", id="no-packages"),
+        pytest.param(
+            bb.harness_version,
+            _lock(grippo_bench_harness="0.5.0", gungraun="0.20.1"),
+            "0.5.0",
+            id="harness-resolved",
+        ),
+        pytest.param(
+            bb.harness_version, _lock(gungraun="0.20.1"), "", id="not-on-the-harness"
+        ),
     ],
 )
-def test_gungraun_version(lock: str, expected: str) -> None:
-    assert bb.gungraun_version(lock) == expected
+def test_lock_versions(
+    version_of: Callable[[str], str], lock: str, expected: str
+) -> None:
+    assert version_of(lock) == expected
 
 
-def test_two_gungraun_versions_in_one_lock_fail() -> None:
-    lock = (
-        _lock(gungraun="0.20.1") + "\n" + _lock(gungraun="0.21.0").split("\n\n", 1)[1]
-    )
-    with pytest.raises(bb.BundleError, match="several gungraun"):
-        bb.gungraun_version(lock)
+def test_a_tree_off_the_harness_builds_no_proof(tmp_path: Path) -> None:
+    (tmp_path / bb.LOCK).write_text(_lock(gungraun="0.20.1"), encoding="utf-8")
+    assert bb.build_proof(tmp_path, "release", tmp_path / "out") == ("", "")
+    assert not (tmp_path / "out").exists()
+
+
+def test_a_proof_that_fails_to_build_never_fails_the_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = _lock(grippo_bench_harness="0.5.0", gungraun="0.20.1")
+    (tmp_path / bb.LOCK).write_text(lock, encoding="utf-8")
+    # No cargo on PATH, so the proof's build fails.
+    monkeypatch.setenv("PATH", str(tmp_path))
+    version, why = bb.build_proof(tmp_path, "release", tmp_path / "out")
+    assert version == "0.5.0"
+    assert why.startswith("the proof didn't build: ")
+    assert not (tmp_path / "out" / bb.PROOF).exists()
+
+
+@pytest.mark.parametrize(
+    ("version_of", "name"),
+    [
+        pytest.param(bb.gungraun_version, "gungraun", id="gungraun"),
+        pytest.param(bb.harness_version, "grippo_bench_harness", id="harness"),
+    ],
+)
+def test_two_versions_of_one_package_in_a_lock_fail(
+    version_of: Callable[[str], str], name: str
+) -> None:
+    second = _lock(**{name: "0.21.0"}).split("\n\n", 1)[1]
+    lock = _lock(**{name: "0.20.1"}) + "\n" + second
+    with pytest.raises(bb.BundleError, match="several"):
+        version_of(lock)
 
 
 @pytest.mark.parametrize(
@@ -208,3 +304,119 @@ def test_plan_sides_puts_the_overlay_on_the_older_side_and_its_floors(
         ("floor-3", "0.21.0"),
     ]
     assert len({s.src_dir for s in sides}) == 3
+
+
+_CRATE = '[package]\nname = "demo"\nversion = "0.1.0"\nedition = "2024"\n'
+
+
+def _cargo_commit(repo: Path, manifest: str | None, lock: str | None) -> str:
+    (repo / "src").mkdir(exist_ok=True)
+    (repo / "src" / "lib.rs").write_text("", encoding="utf-8")
+    for name, text in (("Cargo.toml", manifest), (bb.LOCK, lock)):
+        if text is not None:
+            (repo / name).write_text(text, encoding="utf-8")
+    return _commit(repo, "one", _config())
+
+
+@pytest.mark.skipif(shutil.which("cargo") is None, reason="needs cargo")
+@pytest.mark.parametrize(
+    ("manifest", "lock", "origin"),
+    [
+        pytest.param(_CRATE, None, "generated", id="no-lock"),
+        pytest.param(_CRATE, _lock(serde="1.0.0"), "committed", id="committed"),
+        pytest.param(None, None, "", id="not-a-cargo-tree"),
+    ],
+)
+def test_each_side_saves_one_effective_lockfile(
+    repo: Path, tmp_path: Path, manifest: str | None, lock: str | None, origin: str
+) -> None:
+    rev = _cargo_commit(repo, manifest, lock)
+    sides = bb.plan_sides(repo, rev, rev, build_floor=True)
+    generated = {s.generated_lock for s in sides}
+    assert len(generated) == 1
+    assert bool(generated.pop()) is (origin == "generated")
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, rev, rev, out, build_floor=True) == 0
+    for side in (*bb.SIDES, *bb.FLOOR_SIDES):
+        root = out / side
+        manifest_json = json.loads((root / bb.MANIFEST).read_text(encoding="utf-8"))
+        assert manifest_json["lockfile"] == origin
+        assert (root / bb.LOCK).is_file() is bool(origin)
+        assert bb.missing_lock(root) is False
+        if origin:
+            effective = (root / bb.LOCK).read_text(encoding="utf-8")
+            assert effective == (root / bb.ORIGINAL_LOCK).read_text(encoding="utf-8")
+            assert manifest_json["provenance"]["cargo_lock"]
+        if origin == "generated":
+            assert 'name = "demo"' in effective
+    assert not list(repo.glob(f"{bb.SRC_DIR}*"))
+
+
+@pytest.mark.skipif(shutil.which("cargo") is None, reason="needs cargo")
+def test_a_lockfile_cargo_cannot_generate_fails_the_build(
+    repo: Path, tmp_path: Path
+) -> None:
+    rev = _cargo_commit(repo, "[package\nname = 'demo'\n", None)
+    assert bb.build_only(repo, rev, rev, tmp_path / "bundle") == 1
+    assert not list(repo.glob(f"{bb.SRC_DIR}*"))
+
+
+@pytest.mark.parametrize(
+    ("manifest", "has_lock", "missing"),
+    [
+        pytest.param({"lockfile": "generated"}, False, True, id="generated-gone"),
+        pytest.param({"lockfile": "committed"}, True, False, id="committed-kept"),
+        pytest.param({"lockfile": ""}, False, False, id="not-cargo"),
+        pytest.param({"feature_digests": {"b": "x"}}, False, True, id="older-bundle"),
+        pytest.param({}, False, False, id="older-command-bundle"),
+    ],
+)
+def test_a_cargo_side_without_its_lockfile_is_incomplete(
+    tmp_path: Path, manifest: dict[str, object], has_lock: bool, missing: bool
+) -> None:
+    (tmp_path / bb.MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
+    if has_lock:
+        (tmp_path / bb.LOCK).write_text("version = 4\n", encoding="utf-8")
+    assert bb.missing_lock(tmp_path) is missing
+
+
+_TREE = """\
+grippo v0.4.5 (/src/grippo)
+grippo feature "default"
+serde v1.0.200
+serde feature "derive"
+serde_derive v1.0.200 (proc-macro)
+serde v1.0.200 (*)
+cel v0.16.1 (https://github.com/x/cel#0a1b2c3)
+cel v0.16.1 (https://github.com/x/cel#0a1b2c3) (*)
+"""
+
+
+@pytest.mark.parametrize(
+    ("other", "same"),
+    [
+        pytest.param(
+            _TREE.replace("1.0.200", "1.0.228"), True, id="a-version-only-update"
+        ),
+        pytest.param(
+            _TREE.replace("serde v1.0.200 (*)\n", ""), True, id="a-repeat-mark"
+        ),
+        pytest.param(
+            _TREE.replace('feature "derive"', 'feature "rc"'),
+            False,
+            id="a-feature-change",
+        ),
+        pytest.param(
+            _TREE.replace("/src/grippo", "/build/after/grippo"),
+            True,
+            id="another-checkout-path",
+        ),
+        pytest.param(_TREE.replace("#0a1b2c3", "#9f8e7d6"), True, id="another-git-sha"),
+        pytest.param(_TREE.replace(" (proc-macro)", ""), False, id="a-proc-macro-mark"),
+        pytest.param(
+            _TREE.replace("serde_derive", "serde_with"), False, id="a-new-package"
+        ),
+    ],
+)
+def test_the_feature_digest_ignores_versions_only(other: str, same: bool) -> None:
+    assert (bb.feature_set_digest(_TREE) == bb.feature_set_digest(other)) is same

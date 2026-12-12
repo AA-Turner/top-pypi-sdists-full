@@ -68,6 +68,24 @@ def saved_state_json(value: BaseModel) -> bytes:
     return to_json(dumped, inf_nan_mode=value.model_config.get("ser_json_inf_nan", "null"))
 
 
+def validate_carried_state[ModelT: BaseModel](model: type[ModelT], data: object) -> ModelT:
+    """Read forward-only state that is never written back with ``saved_state_json``, such as a
+    Continuation State: an older build never reads a newer one's (ADR 0050).
+
+    State the strict read accepts is returned as read, without the reads and the walk that lend
+    unknown fields: a model that keeps unknown fields by design holds them already. Only state the
+    strict read refuses, after a release removed a field, is read as ``validate_saved_state``
+    reads it, so a model that keeps unknown fields, such as an MCP tool's extra metadata, still
+    keeps them. ``data`` is decoded data, not JSON text.
+    """
+
+    try:
+        return model.model_validate(data)
+    except ValidationError:
+        # The strict read runs once more there: only the first run after such a release does.
+        return validate_saved_state(model, data)
+
+
 def validate_saved_state[ModelT: BaseModel](
     model: type[ModelT], value: str | bytes | object
 ) -> ModelT:
@@ -256,8 +274,9 @@ def _restore_kept_fields(state: BaseModel, kept: BaseModel) -> None:
     pending: list[tuple[object, object]] = [(state, kept)]
     while pending:
         target, source = pending.pop()
-        # Where the two reads chose different types, the kept fields are lost, never misplaced.
-        if type(target) is not type(source):
+        # Both reads reuse a model instance passed in the input: nothing to lend there. Where the
+        # two reads chose different types, the kept fields are lost, never misplaced.
+        if target is source or type(target) is not type(source):
             continue
         if isinstance(target, BaseModel) and isinstance(source, BaseModel):
             unknown = source.__pydantic_extra__
@@ -351,6 +370,7 @@ __all__ = [
     "keep_unknown_fields",
     "read_without_string_field",
     "saved_state_json",
+    "validate_carried_state",
     "validate_saved_state",
     "without_unknown_fields",
 ]

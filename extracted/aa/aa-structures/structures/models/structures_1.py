@@ -3,7 +3,9 @@
 import datetime as dt
 import math
 import re
-from typing import List, Optional
+from typing import Optional
+
+from typing_extensions import override
 
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
@@ -64,7 +66,7 @@ class StructureTag(models.Model):
         verbose_name=_("name"),
         help_text=_("Name of the tag, which must be unique"),
     )
-    description = models.TextField(
+    description = models.TextField(  # noqa: DJ001
         null=True,
         default=None,
         blank=True,
@@ -135,7 +137,7 @@ class StructureTag(models.Model):
         return sorted(tags, key=lambda x: x.name.lower(), reverse=reverse)
 
 
-class Structure(models.Model):  # pylint: disable = too-many-public-methods
+class Structure(models.Model):  # noqa: PLR0904
     """A structure in Eve Online."""
 
     FUEL_DATES_EQUAL_THRESHOLD_UPWELL = 1800
@@ -192,11 +194,15 @@ class Structure(models.Model):  # pylint: disable = too-many-public-methods
                 "reinforced": cls.POS_REINFORCED,
                 "unanchoring ": cls.POS_UNANCHORING,
             }
-            return (
-                states_esi_map[esi_state_name]
-                if esi_state_name in states_esi_map
-                else cls.UNKNOWN
-            )
+            return states_esi_map.get(esi_state_name, cls.UNKNOWN)
+
+        @classmethod
+        def reinforced_states(cls) -> set["Structure.State"]:
+            """Return the reinforced states.
+
+            Shared by is_reinforced and DB queries, so both agree.
+            """
+            return {cls.ARMOR_REINFORCE, cls.HULL_REINFORCE, cls.POS_REINFORCED}
 
     class PowerMode(models.TextChoices):
         """A power mode of a structure."""
@@ -444,7 +450,9 @@ class Structure(models.Model):  # pylint: disable = too-many-public-methods
             f"name='{self.name}')"
         )
 
+    @override
     def save(self, *args, **kwargs):
+        """Add default tags to new structures and keep generated tags up to date."""
         is_new = self._state.adding is True
         super().save(*args, **kwargs)
         if is_new:
@@ -479,7 +487,7 @@ class Structure(models.Model):  # pylint: disable = too-many-public-methods
         return self.eve_type.eve_group.eve_category_id == EveCategoryId.STRUCTURE
 
     @property
-    def is_full_power(self) -> Optional[bool]:
+    def is_full_power(self) -> bool | None:
         """Return True if structure is full power, False if not.
 
         Returns None if state can not be determined
@@ -491,7 +499,7 @@ class Structure(models.Model):  # pylint: disable = too-many-public-methods
         return power_mode == self.PowerMode.FULL_POWER
 
     @property
-    def is_low_power(self) -> Optional[bool]:
+    def is_low_power(self) -> bool | None:
         """Return True if structure is low power, False if not.
 
         Returns None if state can not be determined
@@ -502,7 +510,7 @@ class Structure(models.Model):  # pylint: disable = too-many-public-methods
         return power_mode == self.PowerMode.LOW_POWER
 
     @property
-    def is_abandoned(self) -> Optional[bool]:
+    def is_abandoned(self) -> bool | None:
         """return True if structure is abandoned, False if not.
 
         Returns None if state can not be determined
@@ -513,7 +521,7 @@ class Structure(models.Model):  # pylint: disable = too-many-public-methods
         return power_mode == self.PowerMode.ABANDONED
 
     @property
-    def is_maybe_abandoned(self) -> Optional[bool]:
+    def is_maybe_abandoned(self) -> bool | None:
         """return True if structure is maybe abandoned, False if not.
 
         Returns None if state can not be determined
@@ -547,24 +555,18 @@ class Structure(models.Model):  # pylint: disable = too-many-public-methods
     @property
     def is_reinforced(self) -> bool:
         """Return True if this structure is reinforced, else False."""
-        return self.state in {
-            self.State.ARMOR_REINFORCE,
-            self.State.HULL_REINFORCE,
-            self.State.POS_REINFORCED,
-        }
+        return self.state in self.State.reinforced_states()
 
     @property
     def is_burning_fuel(self) -> bool:
         """True when this structure is currently burning fuel, else False."""
         if self.is_upwell_structure and self.is_full_power:
             return True
-        if self.is_starbase and self.state in [
+        return self.is_starbase and self.state in [
             self.State.POS_ONLINE,
             self.State.POS_REINFORCED,
             self.State.POS_UNANCHORING,
-        ]:
-            return True
-        return False
+        ]
 
     @property
     def has_position(self) -> bool:
@@ -610,21 +612,21 @@ class Structure(models.Model):  # pylint: disable = too-many-public-methods
         )
 
     @cached_property
-    def structure_fuel_quantity(self) -> Optional[int]:
+    def structure_fuel_quantity(self) -> int | None:
         """Current quantity of fuel blocks in units used as fuel."""
         return self.items.filter(
             location_flag=StructureItem.LocationFlag.STRUCTURE_FUEL,
             eve_type__eve_group_id=EveGroupId.FUEL_BLOCK,
         ).aggregate(Sum("quantity"))["quantity__sum"]
 
-    def jump_fuel_quantity(self) -> Optional[int]:
+    def jump_fuel_quantity(self) -> int | None:
         """Current quantity of liquid ozone in units used as fuel."""
         return self.items.filter(
             location_flag=StructureItem.LocationFlag.STRUCTURE_FUEL,
             eve_type_id=EveTypeId.LIQUID_OZONE,
         ).aggregate(Sum("quantity"))["quantity__sum"]
 
-    def structure_fuel_usage(self) -> Optional[int]:
+    def structure_fuel_usage(self) -> int | None:
         """Needed fuel blocks per day."""
         if not self.fuel_expires_at:
             return None
@@ -650,7 +652,7 @@ class Structure(models.Model):  # pylint: disable = too-many-public-methods
             return None
 
     @property
-    def hours_fuel_expires(self) -> Optional[float]:
+    def hours_fuel_expires(self) -> float | None:
         """Hours until fuel expires."""
         if self.fuel_expires_at:
             return hours_until_deadline(self.fuel_expires_at)
@@ -778,7 +780,7 @@ class Structure(models.Model):  # pylint: disable = too-many-public-methods
             sov_tag, _ = getattr(StructureTag.objects, method_name)()
             self.tags.add(sov_tag)
 
-    def update_items(self, structure_items: List["StructureItem"]):
+    def update_items(self, structure_items: list["StructureItem"]):
         """Update items for this structure."""
         with transaction.atomic():
             self.items.all().delete()

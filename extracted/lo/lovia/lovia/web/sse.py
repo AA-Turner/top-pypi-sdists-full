@@ -232,18 +232,34 @@ class DoneData(_DoneRequired, total=False):
     direct: bool
 
 
+class EntryAtData(TypedDict):
+    run: str
+    index: int
+
+
+class TurnEntriesData(TypedDict):
+    """Where a named user turn is and its reply's first answer (None when
+    none came), as ``openChat(id, { entry })`` takes them."""
+
+    question: EntryAtData
+    answer: EntryAtData | None
+
+
 class RefsData(TypedDict):
     refs: list[str]
+    entries: list[TurnEntriesData]
 
 
 @dataclass(frozen=True)
 class UserTurnRefs:
     """The refs of the user turns a just-finished leg of a run holds, in order
-    (api/serialization.py ``user_turn_refs``): published by the supervisor
-    just before the leg's ``RunCompleted`` so a live view can name those turns
-    while ``done`` stays the stream's last frame."""
+    (api/serialization.py ``user_turn_refs``), and their ``entries`` one for
+    one: published by the supervisor just before the leg's ``RunCompleted``
+    so a live view can name those turns while ``done`` stays the stream's
+    last frame."""
 
     refs: list[str]
+    entries: list[TurnEntriesData]
 
 
 class TimingData(TypedDict):
@@ -440,6 +456,12 @@ class SessionAppendedData(TypedDict):
     session_id: str
 
 
+class SessionRewoundData(TypedDict):
+    """A chat was rewound: messages were cut from its end."""
+
+    session_id: str
+
+
 class ProcessesChangedData(TypedDict):
     """A background command of the chat started or ended; refetch its list."""
 
@@ -470,6 +492,7 @@ LIFECYCLE_EVENTS: dict[str, type] = {
     "session_updated": SessionUpdatedData,
     "session_deleted": SessionDeletedData,
     "session_appended": SessionAppendedData,
+    "session_rewound": SessionRewoundData,
     "session_workspace_changed": SessionWorkspaceChangedData,
     "processes_changed": ProcessesChangedData,
     "config_changed": ConfigChangedData,
@@ -611,7 +634,7 @@ def tool_call_frame(
 def event_to_sse(ev: events.Event | LegFrame) -> dict[str, str] | None:
     """Return a ``{"event": ..., "data": json}`` dict, or ``None`` to skip."""
     if isinstance(ev, UserTurnRefs):
-        return frame("refs", RefsData(refs=ev.refs))
+        return frame("refs", RefsData(refs=ev.refs, entries=ev.entries))
     if isinstance(ev, ApprovalAsked):
         return frame("approval_required", approval_data(ev))
     if isinstance(ev, ApprovalResolved):

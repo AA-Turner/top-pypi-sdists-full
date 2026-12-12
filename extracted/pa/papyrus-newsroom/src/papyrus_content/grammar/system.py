@@ -22,6 +22,8 @@ GROUP = Group("system", "System & Navigation", "Deployments, costs and site sett
     "cyclotron": "Examples and promotion checks for the Cyclotron classifiers.",
     "account": "The AWS account definition: plan, apply and the stacks file.",
     "newsroom": "Holding a newsroom for a move: refuse every write, then lift the hold.",
+    "authority": "The record of what ran on delegated authority: merges, local change sets, allowed-changes edits and policy changes.",
+    "release": "What to prove on a live site after a release.",
     # --- end operator and session groups ---
 }, cli_migrated=True)
 
@@ -120,6 +122,20 @@ OPERATOR_AND_SESSION_VERBS: tuple[Verb, ...] = (
              options={"site": TEXT, "profile": TEXT, "account": TEXT, "region": TEXT, "app-id": TEXT, "branch": TEXT, "client-id": TEXT, "secret-stdin": SWITCH}),
     _wrapped("site", "check-google-secrets", "papyrus.operator.site_google_secrets:check_google_secrets_command", "Check a site's Google sign-in client id and secret.", CLI_ANY, "Inspect", writes=False, before_site_checks=True,
              options={"site": TEXT, "profile": TEXT, "account": TEXT, "region": TEXT, "app-id": TEXT, "branch": TEXT}),
+    wrapped("system", "digest", "papyrus_content.authority_digest:digest_command", "Inspect", "List what ran on delegated authority since a time.",
+            "Read only. Lists the pull requests merged into develop or main whose required checks (ts, python) were not green at the merge (an admin bypass), from the GitHub API; "
+            "the local change sets this machine executed, from its run log (local-operator-runs.jsonl in the Papyrus state folder); edits to infra/pipeline/allowed-changes.json and whether "
+            "the approvals file changed with them; and agent-policy changes, from the policy's version history. A source that cannot be read is named, never shown as empty. "
+            "--since takes 24h, 2d, 1w or an ISO time. --repo OWNER/NAME names the GitHub repository (default: the checkout's). --no-local skips the run log and the policy history "
+            "(what the daily workflow runs). Prints markdown, or --json.",
+            examples=("papyrus system authority digest --since 24h", "papyrus system authority digest --since 2026-12-12T08:00:00Z --json"),
+            sub_noun="authority", lane=OPERATOR_WRITE, writes=False, note="", before_site_checks=True,
+            options={"since": TEXT, "repo": TEXT, "no-local": SWITCH, "json": SWITCH}, required=("since",)),
+    wrapped("system", "verify", "papyrus.operator.release_verify:verify_command", "Inspect", "Run the post-release checks; print pass, fail or manual.",
+            f"Run the checks of infra/pipeline/post-release-checks.yaml against the live sites and print pass, fail or manual with evidence for each; exits 1 when one fails. {OPERATOR} "
+            "It reads only: it changes nothing. --site limits it to one site's checks, --since-version to the checks for changes released in that version or later.",
+            examples=("papyrus --auth iam system release verify --site newsroom.machines-on-machines.anth.us",), sub_noun="release", lane=OPERATOR_WRITE, writes=False, note="",
+            before_site_checks=True, options={"site": TEXT, "since-version": TEXT, "checks": TEXT, "json": SWITCH}),
     wrapped("system", "hold", "papyrus_content.newsroom_hold_commands:newsroom_hold_command", "Operate", "Hold a newsroom for a move, lift the hold, or say whether it is held.",
             "Put a newsroom on hold (hold on), lift it (hold off) or report it (hold status). While it is held every write to the backend's tables and buckets is refused with a plain message "
             "and reading and the public pages keep working; the console shows a banner. Works on any release, because the hold is a Deny statement set from outside the stack. "
@@ -184,7 +200,7 @@ VERBS: tuple[Verb, ...] = OPERATOR_AND_SESSION_VERBS + (
                        "s3-workers": POSITIVE_COUNT, "models": TEXT, "s3-prefixes": TEXT, "s3-keys": TEXT, "key-field-defaults": TEXT, "stamp-tenant": TEXT, "manifest-dir": TEXT, "apply": SWITCH,
                        "dry-run": SWITCH, "json": SWITCH}, required=("source-outputs", "target-outputs")),
     _operator("content", "convert-bodies", "content_convert_bodies", "Convert stored bodies to the current format.", writes=True, options={"models": TEXT, "dry-run": SWITCH, "apply": SWITCH, "json": SWITCH}),
-    _operator("content", "adopt-tenant-data", "content_adopt_tenant_data", "Adopt rows written before tenants into a tenant.", writes=True, options={"tenant": TEXT, "apply": SWITCH, "json": SWITCH}, required=("tenant",)),
+    _operator("content", "adopt-tenant-data", "content_adopt_tenant_data", "Adopt rows written before tenants into a tenant.", writes=True, options={"tenant": TEXT, "models": TEXT, "apply": SWITCH, "json": SWITCH}, required=("tenant",)),
     _operator("content", "backfill-tenant-id", "content_backfill_tenant_id", "Stamp the tenant id on rows written without one.", writes=True,
               options={"tenant": TEXT, "models": TEXT, "apply": SWITCH, "json": SWITCH}, required=("tenant",)),
     _operator("content", "convert-guideline-files", "content_convert_guideline_files", "Convert the writing guidelines to guideline files, once.", writes=True,
@@ -225,9 +241,18 @@ VERBS += (
                  options={"dry-run": SWITCH, "json": SWITCH, "output": TEXT}),
     _maintenance("content", "backfill-feed-fields", f"{_NEWSROOM}newsroom_backfill_feed_fields", "Write the feed keys on records that predate them.",
                  f"Run once after the deploy that adds the feeds. {_DRY_RUN} A write needs AWS credentials (papyrus --auth iam); a dry run works signed in.", "--dry-run", writes=True, options=DRY_RUN_AND_JSON),
-    _maintenance("content", "backfill-public-id-claims", "public_id_claims:backfill_public_id_claims", "Claim the public id of every published Story.",
-                 f"Writes the PublicIdClaim row of each published Story's public id, computed or pinned, so a publish can refuse an id another Story holds without reading the published Stories. Run once on each site after the deploy that adds the PublicIdClaim table; a clash (two Stories with one public id) is reported and never overwritten, and the command exits 1. {_DRY_RUN}", "--dry-run", writes=True,
+    _maintenance("content", "backfill-public-id-claims", "public_id_claims:backfill_public_id_claims", "Claim the public id of every Story, published or not.",
+                 f"Writes the PublicIdClaim row of each Story's public id, computed or pinned: the published Stories, then every Story that was never published (a Story claims its id when it is created; this catches the ones made before). Run on each site after the deploy that adds the PublicIdClaim table, and again after the release that claims at creation; a clash (two Stories with one public id) is reported and never overwritten, and the command exits 1. {_DRY_RUN}", "--dry-run", writes=True,
                  options=DRY_RUN_AND_JSON),
+    _maintenance("content", "record-pre-switch-addresses", "public_id_claims:record_pre_switch_addresses", "Record, once, the old address of each Story at the switch to ids.",
+                 f"Run once on a site, after the release that has it and before the site switches its Story addresses to ids. Works out each published Story's slug-only page with the site's own projector (PAPYRUS_SITE_STATIC_DIR) and writes it on the Story's public id claim and published row, so the projector keeps serving the same page there, with a canonical link to the id address: a page, never a redirect. Refused when any claim already has them (the set is frozen and never grows) or a published Story has no claim (run backfill-public-id-claims first). {_DRY_RUN}", "--dry-run", writes=True,
+                 options=DRY_RUN_AND_JSON),
+    wrapped("system", "verify-addresses", "verify_addresses:verify_addresses_command", "Inspect", "Check that every Story is served at its id address.",
+            "Reads the site's sitemap and, for every Story at an id address (/<base>/<id>/<slug>/), fetches that address, the bare id address and the id with "
+            "another slug: each must answer 200 (a redirect fails), carry one papyrus-source-version marker and name the sitemap's address as canonical. "
+            "Each frozen pre-switch slug-only address (from --pre-switch-file, the JSON record-pre-switch-addresses --json printed, or else read signed in from the published rows) must also answer 200 with the id page's marker and a canonical link to the id address; without either the check says it was skipped. Any other old address answers not found: Papyrus keeps no redirect. Reads only, so --site-url can be a local preview. Exits 1 when any check fails.",
+            examples=("papyrus system pages verify-addresses --site-url https://example.com", "papyrus system pages verify-addresses --site-url http://localhost:5492 --json"),
+            sub_noun="pages", lane=CLI_ANY, writes=False, note="", before_site_checks=True, options={"site-url": TEXT, "pre-switch-file": TEXT, "json": SWITCH}, required=("site-url",)),
     _maintenance("content", "backfill-operational-indexes", f"{_NEWSROOM}newsroom_backfill_operational_indexes", "Write the operational index keys on Assignments and import runs.",
                  f"Run once after the deploy that adds the indexes. {_DRY_RUN} A write needs AWS credentials (papyrus --auth iam); a dry run works signed in.", "--dry-run", writes=True, options=DRY_RUN_AND_JSON),
     _maintenance("content", "prune-attachments", f"{_NEWSROOM}newsroom_prune_attachments", "Remove stored payloads whose owner record is gone.",

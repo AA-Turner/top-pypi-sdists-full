@@ -4,11 +4,14 @@ Provider-agnostic plumbing reused by the adapters and for the retry
 machinery.
 """
 
+import asyncio
 import socket
 import ssl
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import cache
 from http import HTTPStatus
 from typing import Any, NoReturn
 
@@ -18,7 +21,6 @@ from tenacity import (
     AsyncRetrying,
     RetryCallState,
     retry_if_exception,
-    stop_after_attempt,
     wait_exponential,
     wait_random,
 )
@@ -58,6 +60,7 @@ from ..retry import (
     provider_failure_message,
 )
 from ..retry_notices import active_retry_notices, retry_notice
+from ..sleep import SleepEpoch, active_sleep_epoch, retry_backoff_seconds
 from ..structured_output import response_format_output_type
 from .stream_normalization import PROVIDER_CALL_ID_META_KEYS
 
@@ -101,6 +104,8 @@ _RETRYABLE_TRANSPORT_ERRORS: tuple[type[BaseException], ...] = (
 READ_TIMEOUT_ERRORS = (httpx.ReadTimeout, httpx2.ReadTimeout)
 
 _BACKOFF_WAIT = wait_exponential(multiplier=0.5, max=4)
+
+
 _JITTER_WAIT = wait_random(0, 1)
 _RETRY_AFTER_MIN_SECONDS = 0.5
 # Reasoning metadata key that marks an Anthropic `redacted_thinking` block: opaque data
@@ -743,9 +748,22 @@ def build_stream_open_retrying(
     explanation of it for the message.
     """
 
+    sleeps = active_sleep_epoch() or SleepEpoch()
+    seen_sleeps = sleeps.observe()
+    first_attempt = 1
+
     def wait(retry_state: RetryCallState) -> float:
+        # Tenacity runs `wait` before `stop`: a sleep this failure shows must open the window now.
+        sleeps.observe()
         retry_after = _retry_after_seconds(retry_state, config, now=now)
-        delay = _BACKOFF_WAIT(retry_state) if retry_after is None else retry_after
+        if retry_after is not None:
+            delay = retry_after
+        elif sleeps.wake_window_seconds_left() > 0:
+            # After a sleep the backoff is the local runtime's, which keeps a provider in
+            # trouble from being asked every few seconds by every laptop that just woke.
+            delay = retry_backoff_seconds(sleeps.count_retry_in_window())
+        else:
+            delay = _BACKOFF_WAIT(retry_state)
         return delay + _JITTER_WAIT(retry_state)
 
     def start_attempt(retry_state: RetryCallState) -> None:
@@ -789,7 +807,8 @@ def build_stream_open_retrying(
             raise RuntimeError("retry loop exhausted without an exception")
         raise StreamOpenRetryExhaustedError(
             model=model,
-            attempts=retry_state.attempt_number,
+            # Since the last sleep: the attempts that ran before it were given back.
+            attempts=retry_state.attempt_number - first_attempt + 1,
             last_status_code=status_of(exc),
             last_wait_seconds=retry_state.upcoming_sleep,
             detail=detail_of(exc) or transport_error_detail(exc),
@@ -798,8 +817,29 @@ def build_stream_open_retrying(
             ),
         ) from exc
 
+    def stop(retry_state: RetryCallState) -> bool:
+        # A sleep of the machine gives the attempts back: they count from the one it cut. A
+        # wake that finds no network keeps retrying through the window that follows it, as the
+        # local runtime does within its budget: a retry whose wait, jitter included, would end
+        # after the window is not made.
+        nonlocal seen_sleeps, first_attempt
+        if (now_sleeps := sleeps.observe()) != seen_sleeps:
+            seen_sleeps, first_attempt = now_sleeps, retry_state.attempt_number + 1
+        if config.max_attempts <= 1:
+            # A provider allowed one attempt keeps it: a sleep gives retries back to a call that
+            # has some.
+            return True
+        if sleeps.wake_window_spent():
+            return True
+        window_seconds = sleeps.wake_window_seconds_left()
+        if window_seconds > 0:
+            # Tenacity 9 runs `wait` before `stop`: `upcoming_sleep` is the wait the retry would
+            # make, jitter included. Tenacity 8 ran them the other way round.
+            return retry_state.upcoming_sleep > window_seconds
+        return retry_state.attempt_number - first_attempt + 1 >= config.max_attempts
+
     return AsyncRetrying(
-        stop=stop_after_attempt(config.max_attempts),
+        stop=stop,
         wait=wait,
         retry=retry_if_exception(retry),
         before=start_attempt,
@@ -891,6 +931,187 @@ async def iter_stream_data(response: httpx.Response) -> AsyncIterator[str]:
     records = iter_ndjson_data if media_type in _NDJSON_MEDIA_TYPES else iter_sse_data
     async for data in records(response):
         yield data
+
+
+def _cancelling_count() -> int:
+    task = asyncio.current_task()
+    return 0 if task is None else task.cancelling()
+
+
+@dataclass(slots=True)
+class RecordedResponseClose:
+    """Close error recorded while reading an HTTP response stream."""
+
+    error: BaseException | None = None
+    cancelling_before: int = field(default_factory=_cancelling_count)
+
+
+async def _await_close(
+    close: Callable[[], Awaitable[None]], recorded: RecordedResponseClose
+) -> None:
+    cancelling_before = min(recorded.cancelling_before, _cancelling_count())
+    try:
+        await close()
+    except asyncio.CancelledError as error:
+        if _cancelling_count() > cancelling_before:
+            raise
+        recorded.error = recorded.error or error
+    except Exception as error:
+        if _cancelling_count() > cancelling_before:
+            raise asyncio.CancelledError from None
+        recorded.error = recorded.error or error
+    else:
+        if _cancelling_count() > cancelling_before:
+            raise asyncio.CancelledError from None
+
+
+@cache
+def _httpcore_exception_map(*, is_httpx2: bool) -> Mapping[type[Exception], type[Exception]]:
+    try:
+        if is_httpx2:
+            import httpcore2 as core  # noqa: PLC0415
+
+            http: Any = httpx2
+        else:
+            import httpcore as core  # noqa: PLC0415
+
+            http = httpx
+    except ImportError:
+        return {}
+    return {
+        core.TimeoutException: http.TimeoutException,
+        core.ConnectTimeout: http.ConnectTimeout,
+        core.ReadTimeout: http.ReadTimeout,
+        core.WriteTimeout: http.WriteTimeout,
+        core.PoolTimeout: http.PoolTimeout,
+        core.NetworkError: http.NetworkError,
+        core.ConnectError: http.ConnectError,
+        core.ReadError: http.ReadError,
+        core.WriteError: http.WriteError,
+        core.ProxyError: http.ProxyError,
+        core.UnsupportedProtocol: http.UnsupportedProtocol,
+        core.ProtocolError: http.ProtocolError,
+        core.LocalProtocolError: http.LocalProtocolError,
+        core.RemoteProtocolError: http.RemoteProtocolError,
+    }
+
+
+def _map_httpcore_exception(exc: Exception, *, is_httpx2: bool) -> BaseException | None:
+    mapped_type: type[Exception] | None = None
+    for from_exc, to_exc in _httpcore_exception_map(is_httpx2=is_httpx2).items():
+        if isinstance(exc, from_exc) and (mapped_type is None or issubclass(to_exc, mapped_type)):
+            mapped_type = to_exc
+    if mapped_type is None or not issubclass(mapped_type, TRANSPORT_ERRORS):
+        return None
+    mapped = mapped_type(str(exc))
+    mapped.__cause__ = exc
+    return mapped
+
+
+def _masked_stream_error(error: BaseException, *, is_httpx2: bool) -> BaseException | None:
+    """Recover a primary stream error replaced by a close error during httpcore iteration."""
+    seen: set[int] = {id(error)}
+    cursor: BaseException | None = error.__cause__ if error.__cause__ is not None else error
+    while cursor is not None:
+        seen.add(id(cursor))
+        context = cursor.__context__
+        if (
+            context is None
+            or context is cursor.__cause__
+            or (len(cursor.args) == 1 and cursor.args[0] is context)
+            or id(context) in seen
+        ):
+            return None
+        if isinstance(context, TRANSPORT_ERRORS) or (
+            isinstance(context, asyncio.CancelledError) and _cancelling_count() > 0
+        ):
+            return context
+        if (
+            isinstance(context, Exception)
+            and (mapped := _map_httpcore_exception(context, is_httpx2=is_httpx2)) is not None
+        ):
+            return mapped
+        cursor = context
+    return None
+
+
+@cache
+def _recording_close_stream_cls(base_stream: type[Any]) -> type[Any]:
+    is_httpx2 = base_stream is not httpx.AsyncByteStream
+
+    class _RecordingCloseStream(base_stream):  # type: ignore[valid-type, misc]
+        def __init__(self, stream: Any, recorded: RecordedResponseClose) -> None:
+            self._stream = stream
+            self._recorded = recorded
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._stream, name)
+
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            cancelling_before = min(self._recorded.cancelling_before, _cancelling_count())
+            try:
+                async for chunk in self._stream:
+                    yield chunk
+            except (Exception, asyncio.CancelledError) as error:
+                if (primary := _masked_stream_error(error, is_httpx2=is_httpx2)) is not None:
+                    if (
+                        isinstance(error, asyncio.CancelledError)
+                        and not isinstance(primary, asyncio.CancelledError)
+                        and _cancelling_count() > cancelling_before
+                    ):
+                        raise
+                    self._recorded.error = self._recorded.error or error
+                    raise primary from primary.__cause__
+                raise
+
+        async def aclose(self) -> None:
+            await _await_close(self._stream.aclose, self._recorded)
+
+    return _RecordingCloseStream
+
+
+def record_response_close_error(response: object) -> RecordedResponseClose:
+    """Wrap ``response.stream`` so EOF or sentinel close errors record instead of masking data."""
+    recorded = RecordedResponseClose()
+    if not isinstance(response, httpx.Response | httpx2.Response) or response.is_closed:
+        return recorded
+    for http in (httpx, httpx2):
+        if isinstance(response.stream, http.AsyncByteStream):
+            response.stream = _recording_close_stream_cls(http.AsyncByteStream)(
+                response.stream, recorded
+            )
+            break
+    return recorded
+
+
+async def close_response_after_stream(
+    target: httpx.Response | Callable[[], Awaitable[None]],
+    *,
+    recorded: RecordedResponseClose | None = None,
+    completed: bool,
+    active_error: BaseException | None = None,
+) -> None:
+    """Close ``target`` in a provider's ``finally`` block and handle any close error."""
+    close_target = target if callable(target) else target.aclose
+    state = recorded if recorded is not None else RecordedResponseClose()
+    try:
+        await _await_close(close_target, state)
+    except asyncio.CancelledError:
+        if isinstance(active_error, asyncio.CancelledError):
+            return
+        raise
+    if state.error is None:
+        return
+    has_active_error = active_error is not None and not isinstance(active_error, GeneratorExit)
+    if not completed and not has_active_error:
+        raise state.error
+    # Leave out error text and traceback: transport errors can quote prompt or response text.
+    message = (
+        "Provider response failed to close after the stream ended with an error"
+        if has_active_error
+        else "Provider response failed to close after a completed stream; keeping the result"
+    )
+    logger.warning(message, error_type=type(state.error).__name__)
 
 
 @asynccontextmanager

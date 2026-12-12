@@ -8323,6 +8323,8 @@ static PyObject *serialize_markup(engine *eng, th_node *root) {
     }
     th_serialize_opts opts = {0};
     opts.xml = eng->output_method == OUT_XML;
+    /* The default output method depends on the completed result's root element. */
+    th_tree_set_xml(eng->out_tree, opts.xml);
     if (eng->output_method == OUT_HTML) {
         opts.inject_meta = 1;
         opts.charset = "UTF-8";
@@ -8337,7 +8339,7 @@ static PyObject *serialize_markup(engine *eng, th_node *root) {
     }
     for (th_node *child = root->first_child; child != NULL; child = child->next_sibling) {
         Py_ssize_t chunk_len = 0;
-        Py_UCS4 *chunk = th_node_serialize(eng->out_tree, child, &opts, NULL, 0, &chunk_len);
+        Py_UCS4 *chunk = th_node_serialize(eng->out_tree, child, &opts, NULL, &chunk_len);
         if (chunk == NULL) {
             xb_free(&buffer);
             /* copies of the declarations on an element XML leaves out past their allowance leave ValueError set */

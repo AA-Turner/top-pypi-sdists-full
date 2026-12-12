@@ -581,6 +581,40 @@ async def set_watcher_state(request: Request, body: WatcherToggleRequest) -> dic
     }
 
 
+# ---- Developer tools (2026-12-12) ----
+
+
+class DeveloperToolsToggleRequest(BaseModel):
+    enabled: bool
+
+
+def _developer_tools_state(request: Request) -> dict:
+    svc = getattr(request.app.state, "settings_service", None)
+    enabled = bool(svc.get_value("developer", "tools_enabled", False)) if svc else False
+    return {"enabled": enabled}
+
+
+@router.get("/developer-tools")
+async def get_developer_tools(request: Request) -> dict:
+    """Whether the controls for people working on AgntSpace itself are shown.
+
+    Today that is one control: "Copy prompt for coding agent" beside every
+    ``code`` remedy. Off by default, because a ``code`` remedy is a change to
+    AgntSpace, which only someone with its source can make."""
+    return _developer_tools_state(request)
+
+
+@router.put("/developer-tools")
+async def set_developer_tools(request: Request, body: DeveloperToolsToggleRequest) -> dict:
+    """Show or hide the developer controls. Writes ``[developer].tools_enabled``
+    to config.toml; it changes what the pages render and nothing else."""
+    svc = getattr(request.app.state, "settings_service", None)
+    if svc is None:
+        raise HTTPException(status_code=503, detail="Settings service not wired")
+    svc.set_value("developer", "tools_enabled", bool(body.enabled))
+    return _developer_tools_state(request)
+
+
 # ---- Keep awake (bots B6, 2026-09-07) ----
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 import os
 import shutil
+import stat
 import time
 from pathlib import Path
 from typing import Any
@@ -204,6 +205,66 @@ def _remove_unread(directory: Path, names: list, live: set, now: float) -> int:
             path.unlink(missing_ok=True)
             removed += 1
     return removed
+
+
+def release_discarded(journal: Any, letters: list) -> None:
+    """Delete the staged copies of big files' dead letters a person discarded (`discard_failed_counts`): nothing sends
+    one again, and `gc_staging` would take it only at a later drain, an hour past its last change. By name, never by a
+    letter's ``staged_path``: that is its writer's word (T9.24 C1), and a person's discard is never fenced. A copy a
+    live op still names (its op id queued again) stays. Run under the queue's append lock. Never raises."""
+    from probe.sdk.delivery.journal.contract import is_plain_name
+
+    try:
+        live = _live_op_ids(journal)
+        ids = {str(op.get("op_id") or "") for op in letters if isinstance(op, dict)}
+        ids = {op_id for op_id in ids if op_id and is_plain_name(op_id) and op_id not in live}
+        if ids and _can_walk_without_links():
+            _unlink_copies(journal, ids)
+    except Exception:  # noqa: BLE001 -- a copy left behind is still `gc_staging`'s
+        pass
+
+
+def _can_walk_without_links() -> bool:
+    """Whether this platform opens, lists, stats and unlinks by folder fd without following a link (not Windows)."""
+    return (hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY") and os.listdir in os.supports_fd
+            and {os.open, os.stat, os.unlink} <= os.supports_dir_fd and os.stat in os.supports_follow_symlinks)
+
+
+def _get_queue_parts(directory: Path) -> tuple[Path, list[str]]:
+    """The folder above the outbox root, and the folder names from the root down to the queue's own: `delivery-v1`,
+    `credential-v1/<fp>` and `credential-v1/<fp>/delivery-v1` queues sit under the root (`Journal.namespaces`)."""
+    from probe.sdk.delivery.ops.ops import CREDENTIAL_NAMESPACE, DELIVERY_NAMESPACE
+
+    base, parts = Path(directory), []
+    if base.name == DELIVERY_NAMESPACE:
+        base, parts = base.parent, [base.name]
+    if base.parent.name == CREDENTIAL_NAMESPACE:
+        base, parts = base.parent.parent, [CREDENTIAL_NAMESPACE, base.name, *parts]
+    return base.parent, [base.name, *parts]
+
+
+def _unlink_copies(journal: Any, op_ids: set) -> None:
+    """Unlink the regular files `<op id>.*` of ``op_ids`` in `multipart/staged/`. Every folder from the outbox root
+    down is opened without following a link: a writer that swapped one for a link to the person's home reaches
+    nothing. A name that vanished or changed since the listing is skipped."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    base, parts = _get_queue_parts(Path(journal.dir))
+    fds = [os.open(base, os.O_RDONLY | os.O_DIRECTORY)]  # above the outbox: the person's own path, links and all
+    try:
+        for part in (*parts, "multipart", "staged"):
+            fds.append(os.open(part, flags, dir_fd=fds[-1]))
+        staged = fds[-1]
+        for name in os.listdir(staged):
+            if name.split(".", 1)[0] not in op_ids:
+                continue
+            try:
+                if stat.S_ISREG(os.stat(name, dir_fd=staged, follow_symlinks=False).st_mode):
+                    os.unlink(name, dir_fd=staged)  # never follows a link, even one swapped in since
+            except OSError:
+                continue
+    finally:
+        for fd in fds:
+            os.close(fd)
 
 
 def release_staged(state: dict) -> None:

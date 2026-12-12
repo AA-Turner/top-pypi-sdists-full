@@ -1096,6 +1096,10 @@ async def _validate_top_up(context: CredentialContext, payload: TopUpPayload) ->
         escrow=context.escrow,
         validate_descriptor=True,
     )
+    if context.credential_source is not None:
+        assert_credential_source_can_spend(
+            chain_id=context.chain_id, channel=channel, source=context.credential_source
+        )
     assert channel.descriptor is not None
     validated = chain.validate_top_up_credential_transaction(
         serialized_transaction=payload.transaction,
@@ -1176,6 +1180,38 @@ async def _validate_voucher(context: CredentialContext, payload: VoucherPayload)
     )
 
 
+async def _close_authorized(
+    context: CredentialContext, channel: ChannelState, authorization: SignedVoucher
+) -> bool:
+    """Whether a close authorization is signed by the channel's voucher signer or its payer.
+
+    The voucher signer follows the voucher rules (TIP-1166 signatures and the opening
+    commitment). A payer distinct from the voucher signer signs with its root key, which
+    counts only while the payer has no config commitment, as mppx does: an account that
+    registered a config has retired its root key. A failed read raises, as it does for
+    vouchers, so the close is rejected as a server error rather than a bad signature.
+    """
+    if verify_close_authorization(
+        context.escrow,
+        context.chain_id,
+        authorization,
+        [channel.authorized_signer],
+        configurable=context.configurable_vouchers,
+        opening_commitment=channel.opening_commitment,
+    ):
+        return True
+    if channel.payer.lower() == channel.authorized_signer.lower():
+        return False
+    if not verify_close_authorization(
+        context.escrow, context.chain_id, authorization, [channel.payer]
+    ):
+        return False
+    commitment = await chain.get_config_commitment(
+        context.rpc_url, channel.payer, client=context.http_client
+    )
+    return is_zero_hash(commitment)
+
+
 async def _check_close(
     context: CredentialContext, payload: ClosePayload, *, persist: bool = True
 ) -> tuple[ChannelState, chain.ChannelState, int, int, str]:
@@ -1200,6 +1236,10 @@ async def _check_close(
         chain_id=context.chain_id,
         escrow=context.escrow,
     )
+    if context.credential_source is not None:
+        assert_credential_source_can_spend(
+            chain_id=context.chain_id, channel=channel, source=context.credential_source
+        )
     channel = await _with_opening_commitment(
         context,
         channel,
@@ -1211,16 +1251,7 @@ async def _check_close(
     authorization = SignedVoucher(
         channel_id=channel_id, cumulative_amount=cumulative, signature=payload.close_signature
     )
-    if not verify_close_authorization(
-        context.escrow, context.chain_id, authorization, [channel.payer]
-    ) and not verify_close_authorization(
-        context.escrow,
-        context.chain_id,
-        authorization,
-        [channel.authorized_signer],
-        configurable=context.configurable_vouchers,
-        opening_commitment=channel.opening_commitment,
-    ):
+    if not await _close_authorized(context, channel, authorization):
         raise InvalidSignatureError("invalid close authorization signature")
     if channel.finalized:
         raise ChannelClosedError("channel is already finalized")
@@ -1467,6 +1498,10 @@ async def _handle_top_up(context: CredentialContext, payload: TopUpPayload) -> S
         escrow=context.escrow,
         validate_descriptor=True,
     )
+    if context.credential_source is not None:
+        assert_credential_source_can_spend(
+            chain_id=context.chain_id, channel=channel, source=context.credential_source
+        )
     assert channel.descriptor is not None
     await check_atomic_update(context.store, channel_id)
     before_send: Callable[[], Awaitable[None]] | None = None

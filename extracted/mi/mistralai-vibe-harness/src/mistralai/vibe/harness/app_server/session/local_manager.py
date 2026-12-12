@@ -11,7 +11,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 from uuid import UUID, uuid4
 
 from pydantic import JsonValue
@@ -224,6 +224,27 @@ _MOVE_SETTLE_SECONDS = 5.0
 # A move of a root Session: when it happened (None when only its journal holds it), and its
 # previous folder and new one.
 type _Move = tuple[int | None, str | None, str | None]
+
+
+class _ChildMoves:
+    """The moves of a root, read the first time a child that reopens asks, and kept: a root
+    whose children all stay unloaded on disk reads none."""
+
+    def __init__(self, read: Callable[[], Awaitable[Sequence[_Move]]]) -> None:
+        self._read = read
+        self._moves: Sequence[_Move] | None = None
+
+    @classmethod
+    def known(cls, moves: Sequence[_Move]) -> Self:
+        async def read() -> Sequence[_Move]:
+            return moves
+
+        return cls(read)
+
+    async def get(self) -> Sequence[_Move]:
+        if self._moves is None:
+            self._moves = await self._read()
+        return self._moves
 
 
 def _child_lineage(
@@ -530,15 +551,28 @@ class LocalSessionManager(SessionControlPlane):
         # reopen fails is dropped, and tells nobody.
         lost: list[tuple[AgentMessageSource, str, str]] = []
         try:
-            if children is not None and self._storage.serves_saved_sessions:
+            if children and self._storage.serves_saved_sessions:
                 root = self._sessions.records[session_id]
-                history_moves = await _history_moves(root)
-                if moved is not None:
-                    self._reopen_moves[session_id] = (len(history_moves), moved)
                 # A child whose save failed during a move, also when its root's read model was
                 # saved later, follows the moves its root's history records, then the one only
-                # its root's journal holds.
-                moves = await self._moves_for_root(root)
+                # its root's journal holds. Unloaded children are registered only here, so a
+                # root without children keeps no move, and one whose children all stay
+                # unloaded reads none.
+                read: list[list[_Move]] = []
+
+                async def history_moves() -> list[_Move]:
+                    if not read:
+                        read.append(await _history_moves(root))
+                    return read[0]
+
+                async def read_moves() -> Sequence[_Move]:
+                    return self._moves_for_root(root, await history_moves())
+
+                if moved is not None:
+                    # The journal-only move comes after the moves its history records, and
+                    # later reopens count them: read now, once.
+                    self._reopen_moves[session_id] = (len(await history_moves()), moved)
+                moves = _ChildMoves(read_moves)
                 await self._reopen_children(
                     root, children, lost, moves, interrupt_left_turns=interrupt_left_turns
                 )
@@ -720,7 +754,7 @@ class LocalSessionManager(SessionControlPlane):
         parent: LocalSessionRecord,
         children: Mapping[str, ChildRecord],
         lost: list[tuple[AgentMessageSource, str, str]],
-        moves: Sequence[_Move],
+        moves: _ChildMoves,
         *,
         reopened: list[str] | None = None,
         for_disposal: bool = False,
@@ -729,7 +763,8 @@ class LocalSessionManager(SessionControlPlane):
         """Eagerly reopen running children (and any ancestor of a running descendant); keep
         purely idle and failed subtrees unloaded on disk until targeted.
 
-        ``moves`` are the root's moves a child follows; see ``_reopen_saved``.
+        ``moves`` are the root's moves a child follows, read when the first one reopens; see
+        ``_reopen_saved``.
         """
         deferred = [
             child
@@ -768,12 +803,15 @@ class LocalSessionManager(SessionControlPlane):
             elif not isinstance(child, RunningChild):
                 continue
             child_id = str(child.session_id)
+            # Outside the child's own failure handling: a root whose history cannot be read
+            # fails its reopen, as it did when the moves were read before any child.
+            child_moves = await moves.get()
             try:
                 child_children, _ = await self._reopen_saved(
                     child_id,
                     None,
                     parent=parent,
-                    moves=moves,
+                    moves=child_moves,
                     for_disposal=for_disposal,
                     interrupt_left_turns=interrupt_left_turns,
                 )
@@ -831,9 +869,10 @@ class LocalSessionManager(SessionControlPlane):
         for descendant in info.descendants:
             self._register_unloaded_subtree(root_session_id, child_id, descendant)
 
-    async def _moves_for_root(self, root: LocalSessionRecord) -> list[_Move]:
-        """Moves of ``root`` that an unloaded child must follow when reopened."""
-        moves = await _history_moves(root)
+    def _moves_for_root(self, root: LocalSessionRecord, history_moves: list[_Move]) -> list[_Move]:
+        """Moves of ``root`` that an unloaded child must follow when reopened, given the
+        ``history_moves`` its history records."""
+        moves = list(history_moves)
         recorded = self._reopen_moves.get(root.session_id)
         if recorded is not None:
             initial_count, moved = recorded
@@ -883,11 +922,23 @@ class LocalSessionManager(SessionControlPlane):
             if root is None:
                 return None
             cancelling = root_session_id in self._cancels
+            # Read once under the tree lock, which a move takes too: none lands meanwhile.
+            try:
+                moves = self._moves_for_root(root, await _history_moves(root))
+            except Exception as error:
+                if not for_agent:
+                    raise
+                logger.warning(
+                    "local_session_moves_not_read",
+                    session_id=root_session_id,
+                    error=repr(error),
+                )
+                raise _unavailable_session_error(target_id) from error
             for step_id in chain:
                 if step_id in self._sessions.records:
                     continue
                 await self._reopen_one_unloaded_under_tree_lock(
-                    root, step_id, for_agent=for_agent, for_disposal=cancelling
+                    root, step_id, moves, for_agent=for_agent, for_disposal=cancelling
                 )
             return self._sessions.records[target_id]
 
@@ -895,10 +946,13 @@ class LocalSessionManager(SessionControlPlane):
         self,
         root: LocalSessionRecord,
         child_id: str,
+        moves: Sequence[_Move],
         *,
         for_agent: bool = False,
         for_disposal: bool = False,
     ) -> LocalSessionRecord:
+        """``moves`` are the root's moves a child follows, read once under the tree lock; see
+        ``_reopen_saved``."""
         unloaded = self._sessions.unloaded_child(child_id)
         if unloaded is None:
             if for_agent:
@@ -910,7 +964,6 @@ class LocalSessionManager(SessionControlPlane):
                 raise _unavailable_session_error(child_id)
             raise SessionControlPlaneError(SESSION_NOT_FOUND, f"Unknown local Session {child_id!r}")
         prior_descendants = self._sessions.unloaded_descendants(child_id)
-        moves = await self._moves_for_root(root)
         lost: list[tuple[AgentMessageSource, str, str]] = []
         newly_loaded: list[str] = []
         try:
@@ -928,7 +981,7 @@ class LocalSessionManager(SessionControlPlane):
                     self._sessions.records[child_id],
                     child_children,
                     lost,
-                    moves,
+                    _ChildMoves.known(moves),
                     reopened=newly_loaded,
                     for_disposal=for_disposal,
                 )
@@ -1010,6 +1063,19 @@ class LocalSessionManager(SessionControlPlane):
         root = self._sessions.records.get(root_session_id)
         if root is None:
             return
+        moves: Sequence[_Move] = ()
+        if self._sessions.has_unloaded_children(root_session_id):
+            try:
+                moves = self._moves_for_root(root, await _history_moves(root))
+            except Exception as error:
+                # The moves are unknown: a child reopened to be closed binds in the folder its
+                # saved files name, the one a journal-only move of the root would change.
+                moves = self._moves_for_root(root, [])
+                logger.warning(
+                    "local_session_moves_not_read",
+                    session_id=root_session_id,
+                    error=repr(error),
+                )
         while pending := self._sessions.unloaded_tree(root_session_id):
             progressed = False
             for child in pending:
@@ -1018,7 +1084,7 @@ class LocalSessionManager(SessionControlPlane):
                 progressed = True
                 try:
                     await self._reopen_one_unloaded_under_tree_lock(
-                        root, child.session_id, for_disposal=True
+                        root, child.session_id, moves, for_disposal=True
                     )
                 except Exception:
                     # Already logged and dropped from unloaded_children; continue closing the tree.
@@ -1456,9 +1522,19 @@ class LocalSessionManager(SessionControlPlane):
         self._tree_changes.notify()
 
     async def request[ResultT: SessionModel](
-        self, session_id: str, method: str, params: SessionModel, result_type: type[ResultT]
+        self,
+        session_id: str,
+        method: str,
+        params: SessionModel,
+        result_type: type[ResultT],
+        *,
+        own_session: bool = False,
     ) -> ResultT:
-        """Select retained reads or pin one loaded execution for command admission."""
+        """Select retained reads or pin one loaded execution for command admission.
+
+        ``own_session`` is a call from one of the Session's own Hooks, which a subagent's Session
+        takes for its instructions.
+        """
         self._ensure_open()
         if method == "app_server/session/callbacks/tree":
             if not isinstance(params, CallbacksTreeParams):
@@ -1489,7 +1565,7 @@ class LocalSessionManager(SessionControlPlane):
             record.validate_public_procedure(method)
             return _expect(method, await record.request(method, params), result_type)
         record = await self._held_record(session_id)
-        record.validate_public_procedure(method)
+        record.validate_public_procedure(method, own_session=own_session)
         if method == "app_server/session/fork":
             if not isinstance(params, SessionForkParams):
                 raise TypeError("app_server/session/fork requires SessionForkParams")
@@ -1526,7 +1602,7 @@ class LocalSessionManager(SessionControlPlane):
             await asyncio.shield(task)
             return _expect(method, SessionCancelResponse(), result_type)
         async with self._using_execution(session_id) as execution:
-            return await execution.request(method, params, result_type)
+            return await execution.request(method, params, result_type, own_session=own_session)
 
     async def _fork(self, params: SessionForkParams) -> SessionForkResponse:
         """Fork the source as `runtime/session/fork.fork()` does, one fork at a time.

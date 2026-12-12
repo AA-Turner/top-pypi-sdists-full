@@ -105,6 +105,17 @@ watch_state.py then lists it in PRS_PARKED as WITH_PERSON (#853), not PRS_OPEN, 
 to no session. A role naming no user, a read or a write that fails, exits 2. Without --park nothing
 is written.
 
+--park also parks, the same way, a PR held only because its repository runs no pull-request CI
+(#2712, D-178): it reads PENDING with no checks on its head (the `no checks:` line), mergeable and
+with no base check rerunning; no workflow under .github/workflows/ at the base ref the gate reads
+runs on pull_request, pull_request_target, or merge_group (doctor's ci row, its trigger reading
+re-implemented here); and its review is recorded, a review record or a trusted approval covering
+its head that the gate counts (spec 055, spec 118). Its `  parked: ...` line names the missing
+pull-request CI. The verdict and the exit code stay PENDING, since zero checks never count as
+green (#1776), and a --wait still polls it until its timeout; the park is the final render's, as
+for MAINTAINER_ONLY. An unreviewed PR, one with a check pending or failed, and one in a repository
+with pull-request CI are left as they are.
+
 The spec of accepted work (spec 067): classify's `accepted-spec` zone at notify, a level read from
 that branch, never the PR, lifts no ask on its own. The --bot-login's newest decided comment on the
 PR (its first line `<!-- shipmill:decided zone=<id> until=<time> -->`, read from the PR's thread as
@@ -282,14 +293,14 @@ URL`, one line for each number.
 A review of the merging head (spec 055): an agent's PR that changes code and would otherwise read
 READY reads UNREVIEWED, `  unreviewed: no review of <sha7> on record; review it, then record it with
 shipmill review record`, until a review record covers the judged head. A PR changes code unless
-every file it touches is documentation: a name ending .md, .mdx, .rst, or .txt, or a path under
-docs/, and none of them the agents' instructions (under skills/, .claude/, or .claude-plugin/, or
-named CLAUDE.md, AGENTS.md, or REVIEW.md), a renamed file's old path among them, read from the
-files API once every listed path is documentation, and no spec's patch from that read adds a
-`status: built` line (#1486: that line claims a feature finished; a spec whose patch GitHub omits
-reads as one); a person's PR needs no record either. The records are
-read from `repos/<o>/<r>/pulls/<n>/reviews`, one paginated read, only for such a PR: the
---bot-login's review whose body's first line is `<!-- shipmill:review merge -->` or `<!--
+every file it touches is documentation: a path under docs/, or a name ending .md, .mdx, or .rst
+with no folder named tests, test, fixtures, or fixture on its path (#2406), and none of them the
+agents' instructions (under skills/, .claude/, or .claude-plugin/, or named CLAUDE.md, AGENTS.md,
+or REVIEW.md), a renamed file's old path among them, read from the files API once every listed
+path is documentation, and no spec's patch from that read adds a `status: built` line (#1486: that
+line claims a feature finished; a spec whose patch GitHub omits reads as one); a person's PR needs
+no record either. The records are read from `repos/<o>/<r>/pulls/<n>/reviews`, one paginated
+read, only for such a PR: the --bot-login's review whose body's first line is `<!-- shipmill:review merge -->` or `<!--
 shipmill:review refuse -->`, and an APPROVED review by an OWNER, MEMBER, or COLLABORATOR, not a
 bot, whose body carries no agent marker. One covers the judged head when its commit_id is that
 head or a head whose own change is the same, as for the maintainer's answer above. The
@@ -500,7 +511,9 @@ class Gate:
     carried: str = ""  # the answer carried over a rebase that only brought main's changes (S-055-20, D-108)
     behind: str = ""  # why an otherwise READY head lacks its base branch's current tip (#1944)
     questions: tuple[str, ...] = ()  # the issues it names that wait on their question: only it lifts them (#1942)
-    parked: str = ""  # --park: how a MAINTAINER_ONLY PR was parked for the maintainer's hand merge (#2341)
+    # --park: how a MAINTAINER_ONLY PR (#2341), or a reviewed one with no checks in a repo without
+    # pull-request CI (#2712), was parked for the maintainer
+    parked: str = ""
 
     @property
     def verdict(self) -> int:
@@ -1504,6 +1517,138 @@ def labels_of(number: int, repo: str | None) -> tuple[str, ...]:
 
 MAINTAINER_LABEL = "role:maintainer"  # a person's item, the maintainer role's (spec 036)
 LEGACY_LABEL = "human"  # the label before roles, which reads as role:maintainer (spec 036)
+HAND_MERGE = "it waits on their hand merge"  # the parked: line's wait for a MAINTAINER_ONLY PR (#2341)
+# #2712: the wait for a reviewed PR held PENDING only because the repo runs no pull-request CI,
+# in the words of doctor's ci row (src/shipmill/doctor.py's NO_PR_CI)
+NO_PR_CI_WAIT = (
+    "no workflow under .github/workflows/ runs on pull_request, pull_request_target, or merge_group, so its head"
+    " gets no checks: it waits on pull-request CI or their hand merge"
+)
+
+# #2712: the events a workflow's top-level `on:` names, as src/shipmill/workflows.py's events
+# reads them (doctor's ci row), re-implemented here since a skill script imports no package code
+PULL_REQUEST_EVENTS = frozenset({"pull_request", "pull_request_target", "merge_group"})
+WORKFLOWS_DIR = ".github/workflows"
+_WF_ON = re.compile(r"""^(?:on|'on'|"on"):(?:[ \t]+(?P<value>.*))?$""")
+_WF_ITEM = re.compile(r"^-(?:[ \t]|$)")  # a block sequence's item at column 0
+_WF_TOP = re.compile(r"^[^\s#]")  # a top-level key, or anything else at column 0 but a comment
+_WF_COMMENT = re.compile(r"[ \t]+#.*$")
+_WF_KEY = re.compile(r"^(?P<key>[\w-]+):(?:[ \t]+(?P<value>.*))?$")
+# a pull-request event named anywhere in a workflow, in a shape the reading above may miss (a flow
+# mapping, a quoted key, a flow list over lines, a BOM): --park reads it as running, never parking on a guess
+_WF_MENTION = re.compile(r"\b(?:pull_request(?:_target)?|merge_group)\b")
+
+
+def _wf_content(lines: list[str]) -> list[str]:
+    """The lines that hold something: neither blank nor a comment"""
+    return [line for line in lines if line.strip() and not line.lstrip().startswith("#")]
+
+
+def _wf_indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def workflow_events(text: str) -> frozenset[str]:
+    """The events a workflow's top-level `on:` names: a single one, a flow list, a block list, or
+    a mapping's keys; none without the key"""
+    lines = text.splitlines()
+    for number, line in enumerate(lines):
+        found = _WF_ON.match(line)
+        if found is None:
+            continue
+        value = _WF_COMMENT.sub("", found["value"] or "").strip()
+        if value:
+            return frozenset(w.strip(" \t'\"") for w in value.strip("[]").split(",") if w.strip(" \t'\""))
+        under: list[str] = []
+        for following in lines[number + 1 :]:
+            # a block sequence may sit at its key's column; its items end at the next top-level key
+            held_so_far = _wf_content(under)
+            sequence = not held_so_far or _WF_ITEM.match(held_so_far[0]) is not None
+            if _WF_TOP.match(following) and not (_WF_ITEM.match(following) and sequence):
+                break
+            under.append(following)
+        held = _wf_content(under)
+        indent = _wf_indent(held[0]) if held else 0
+        names: set[str] = set()
+        for item in held:
+            if _wf_indent(item) != indent:
+                continue
+            entry = item[indent:]
+            if entry.startswith("-"):
+                names.add(_WF_COMMENT.sub("", entry[1:]).strip().strip("'\""))
+            else:
+                key = _WF_KEY.match(entry)
+                if key is not None:
+                    names.add(key["key"])
+        return frozenset(names)
+    return frozenset()
+
+
+def runs_pr_ci(checkout: str, ref: str) -> bool:
+    """#2712: whether a workflow under .github/workflows/ at ref (the base the gate reads, not the
+    PR) runs on pull_request, pull_request_target, or merge_group, as doctor's ci row tests the
+    checkout; a reusable-only one (workflow_call) doesn't count. A workflow that isn't UTF-8, or
+    that names one of those events anywhere the reading doesn't find it, reads as running, so the
+    gate parks nothing it can't read"""
+    folder = f"{ref}:{WORKFLOWS_DIR}"
+    if quiet(checkout, "cat-file", "-t", folder) != "tree":
+        return False  # no such folder at ref
+    for entry in git(checkout, "ls-tree", "-z", folder).split("\0"):
+        meta, _, name = entry.partition("\t")
+        if meta.split(" ")[1:2] != ["blob"] or not name.endswith((".yml", ".yaml")):
+            continue  # a folder named like a workflow: GitHub runs none
+        raw = subprocess.run(["git", "-C", checkout, "show", f"{folder}/{name}"], capture_output=True, check=False)
+        if raw.returncode != 0:
+            raise GateError(f"git show {folder}/{name} failed: {raw.stderr.decode(errors='replace').strip()}")
+        try:
+            text = raw.stdout.decode("utf-8")
+        except UnicodeDecodeError:
+            return True
+        if workflow_events(text) & PULL_REQUEST_EVENTS or _WF_MENTION.search(text):
+            return True
+    return False
+
+
+def held_by_no_checks(g: Gate) -> bool:
+    """#2712: PENDING only for the zero checks on its head (render's `no checks:` line), with
+    nothing else pending: mergeable, and no base check rerunning a failure (#1310)"""
+    return g.verdict == PENDING and not g.checks and g.mergeable == "MERGEABLE" and not g.base_pending
+
+
+class NoCi:
+    """#2712: --park's second source, a reviewed PR PENDING only because its repo runs no
+    pull-request CI; each base ref's workflows are read once, and a PR's reviews only once the
+    cheaper tests hold, in the final render alone, so --wait polls as before"""
+
+    def __init__(
+        self,
+        bases: Bases,
+        repo: str | None,
+        bot_login: str | None,
+        read: dict[int, tuple[dict, Base]],
+        pushed: dict[tuple[int, str], tuple[PullCommit, ...]],
+    ) -> None:
+        self.bases = bases
+        self.repo = repo
+        self.bot_login = bot_login
+        self.read = read
+        self.pushed = pushed
+        self.ci: dict[str, bool] = {}  # whether each base ref runs pull-request CI
+
+    def parks(self, g: Gate) -> bool:
+        if not held_by_no_checks(g) or not self.bases.inside or g.number not in self.read:
+            return False
+        data, base = self.read[g.number]
+        if base.ref is None:
+            return False
+        if base.ref not in self.ci:
+            self.ci[base.ref] = runs_pr_ci(self.bases.checkout, base.ref)
+        if self.ci[base.ref]:
+            return False
+        at_head = (g.number, g.head)
+        commits = commits_once(self.pushed, at_head, functools.partial(pull_commits, g.number, self.repo))
+        checkout, inside = self.bases.checkout, self.bases.inside
+        return not unreviewed(data, g.number, self.repo, self.bot_login, checkout, inside, commits)
 
 
 class Parker:
@@ -1546,9 +1691,10 @@ class Parker:
             self.users = parse_maintainers(self.shipmill(["roles", "--json"], "reads the maintainer"))
         return self.users
 
-    def park(self, number: int) -> str:
+    def park(self, number: int, waits: str = HAND_MERGE, issue: int = 2341) -> str:
         """The PR's parked: line, after adding what it lacks: the label, and the maintainer's users
-        when none of them is assigned; a PR carrying both is left as it is"""
+        when none of them is assigned; a PR carrying both is left as it is. waits says what it
+        waits on, issue the issue its park comes from"""
         cmd = ["gh", "pr", "view", str(number), "--json", "labels,assignees"]
         if self.repo:
             cmd += ["-R", self.repo]
@@ -1573,10 +1719,10 @@ class Parker:
             edit += [a for user in users for a in ("--add-assignee", user)]
         logins = " ".join(f"`@{u}`" for u in users)
         if not edit:
-            return f"left as it is: labelled {MAINTAINER_LABEL} and assigned {logins}; it waits on their hand merge"
+            return f"left as it is: labelled {MAINTAINER_LABEL} and assigned {logins}; {waits}"
         target = ["-R", self.repo] if self.repo else []
         self.shipmill(["gh", "pr", "edit", str(number), *target, *edit], f"parks #{number}")
-        return f"labelled {MAINTAINER_LABEL} and assigned {logins}; it waits on their hand merge (#2341)"
+        return f"labelled {MAINTAINER_LABEL} and assigned {logins}; {waits} (#{issue})"
 
 
 def parse_maintainers(text: str) -> tuple[str, ...]:
@@ -1817,16 +1963,21 @@ def behind(branch: str, tip: str, head: str, number: int, repo: str | None) -> s
 
 
 # D-151: the files GitHub's compare of a head with the base's tip lists, the base's change since
-# their merge-base, each as [its path, a renamed file's old path or null]; GitHub lists at most 300
-GAINED = "[(.files // [])[] | [.filename, .previous_filename]]"
+# their merge-base, each as [its path, a renamed file's old path or null, its patch or null], the
+# patch read only under docs/specs/, where builds_spec reads it (#2406); GitHub lists at most 300
+GAINED = (
+    "[(.files // [])[] | [.filename, .previous_filename,"
+    ' (if (.filename | startswith("docs/specs/")) then .patch else null end)]]'
+)
 COMPARE_FILES_CAP = 300
 
 
 def docs_since(tip: str, head: str, number: int, repo: str | None) -> bool:
     """Whether every file the base changed since the head's merge-base with it is documentation,
-    as docs_only reads a path, a renamed file's old path too (D-151): one read of GitHub's compare
-    of the head with the tip. A list of 300 files may be cut, and an empty list or one the gate
-    can't read shows nothing, so each reads as code: the behind: line stays"""
+    as docs_only reads a path, a renamed file's old path too, and none a spec it sets to built
+    (D-151, #2406): one read of GitHub's compare of the head with the tip. A list of 300 files may
+    be cut, and an empty list or one the gate can't read shows nothing, so each reads as code: the
+    behind: line stays"""
     cmd, env = api([f"repos/{{owner}}/{{repo}}/compare/{head}...{tip}", "--jq", GAINED], repo)
     try:
         entries = json.loads(gh(cmd, number, env))
@@ -1835,11 +1986,14 @@ def docs_since(tip: str, head: str, number: int, repo: str | None) -> bool:
     if not isinstance(entries, list) or not entries or len(entries) >= COMPARE_FILES_CAP:
         return False
     for entry in entries:
-        if not isinstance(entry, list) or len(entry) != 2 or not isinstance(entry[0], str) or not entry[0]:
+        if not isinstance(entry, list) or len(entry) != 3 or not isinstance(entry[0], str) or not entry[0]:
             return False
-        if not isinstance(entry[1], str | None):
+        path, previous, patch = entry
+        if not isinstance(previous, str | None) or not isinstance(patch, str | None):
             return False
-        if not all(documentation(path) for path in entry if path):
+        if not all(documentation(name) for name in (path, previous) if name):
+            return False
+        if builds_spec(path, patch):
             return False
     return True
 
@@ -2442,7 +2596,7 @@ def allowance(node: object, issue: int, opened: datetime, bot_login: str | None)
     null, never edited) holds it with FILES_EDITED, whatever the edit says (S-085-13, D-106)"""
     if not isinstance(node, dict) or node.get("__typename") != "Issue":
         return Allowance(issue)
-    rt, mt = retro(), metrics()
+    rt = retro()
     bots = frozenset({bot_login}) if bot_login else frozenset()
     comments, whole = comments_of(node, f"#{issue}")
     counting = [
@@ -2456,19 +2610,32 @@ def allowance(node: object, issue: int, opened: datetime, bot_login: str | None)
         return Allowance(issue) if whole else Allowance(issue, unread=FILES_CUT_OFF.format(issue=issue))
     if any(edited_since(c, issue, opened) for c in counting):
         return Allowance(issue, unread=FILES_EDITED.format(issue=issue))
+    paths, why = files_lines(counting[-1]["body"])
+    if why:
+        return Allowance(issue, unread=FILES_UNREAD.format(issue=issue, why=why))
+    return Allowance(issue, paths)
+
+
+def files_lines(body: str) -> tuple[tuple[str, ...] | None, str]:
+    """The allowed files a counting comment's body names, and why they can't be read ("" when
+    they can): each of its lines outside a fence that starts `Files:`, after an optional list
+    bullet (metrics.py's FILES_LINE), adds its backticked paths (BACKTICKED); the first such line
+    files_problem refuses gives the why. None with no `Files:` line. shipmill gh's write-side check
+    reads a verdict by it too, before it is posted (#2708)"""
+    mt = metrics()
     paths: list[str] = []
-    files_lines = 0
-    for line in unfenced(counting[-1]["body"]):
+    count = 0
+    for line in unfenced(body):
         found = mt.FILES_LINE.match(line)
         if found is None:
             continue
-        files_lines += 1
+        count += 1
         named = mt.BACKTICKED.findall(found.group("paths"))
         why = files_problem(named)
         if why:
-            return Allowance(issue, unread=FILES_UNREAD.format(issue=issue, why=why))
+            return None, why
         paths += named
-    return Allowance(issue, tuple(paths) if files_lines else None)
+    return (tuple(paths) if count else None), ""
 
 
 def allowing_line(body: str) -> str:
@@ -3637,7 +3804,8 @@ def decided(
 REVIEW_MERGE = "<!-- shipmill:review merge -->"
 REVIEW_REFUSE = "<!-- shipmill:review refuse -->"
 TRUSTED = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})  # D-16, D-29: whose approval is a record
-DOC_SUFFIXES = (".md", ".mdx", ".rst", ".txt")
+DOC_SUFFIXES = (".md", ".mdx", ".rst")  # outside docs/: a .txt there is code (#2406)
+TEST_FOLDERS = frozenset({"tests", "test", "fixtures", "fixture"})  # their markdown is what a test reads (#2406)
 INSTRUCTION_DIRS = ("skills/", ".claude/", ".claude-plugin/")  # the agents' instructions: code to review
 INSTRUCTION_NAMES = frozenset({"CLAUDE.md", "AGENTS.md", "REVIEW.md"})
 NO_REVIEW = "no review of {sha7} on record; review it, then record it with shipmill review record"
@@ -3754,12 +3922,15 @@ def not_independent(writer: str | None, commits: Callable[[], tuple[PullCommit, 
 
 
 def documentation(path: str) -> bool:
-    """Whether a changed file is documentation (spec 055): a name ending .md, .mdx, .rst, or .txt,
-    or a path under docs/, and not the agents' instructions"""
-    name = path.rsplit("/", 1)[-1]
+    """Whether a changed file is documentation (spec 055): a path under docs/, or, outside it, a
+    name ending .md, .mdx, or .rst with no folder named tests, test, fixtures, or fixture on its
+    path (#2406: requirements.txt and a test's fixture are code); never the agents' instructions"""
+    folders, _, name = path.rpartition("/")
     if path.startswith(INSTRUCTION_DIRS) or name in INSTRUCTION_NAMES:
         return False
-    return path.startswith("docs/") or name.endswith(DOC_SUFFIXES)
+    if path.startswith("docs/"):
+        return True
+    return name.endswith(DOC_SUFFIXES) and TEST_FOLDERS.isdisjoint(folders.split("/"))
 
 
 def sets_built(patch: str | None) -> bool:
@@ -3768,6 +3939,12 @@ def sets_built(patch: str | None) -> bool:
     if patch is None:
         return True
     return any(SPEC_BUILT.fullmatch(line) for line in patch.splitlines())
+
+
+def builds_spec(path: str, patch: str | None) -> bool:
+    """Whether a changed file is a spec its patch sets to built (#1486), the one check docs_only
+    and docs_since both apply to documentation (#2406)"""
+    return bool(SPEC_FILE.fullmatch(path)) and sets_built(patch)
 
 
 def docs_only(data: dict, number: int, repo: str | None) -> bool:
@@ -3783,7 +3960,7 @@ def docs_only(data: dict, number: int, repo: str | None) -> bool:
     if not all(documentation(path) for path in data["previous"]):
         return False
     patches: dict[str, str | None] = data["patch_of"]
-    return not any(sets_built(patch) for path, patch in patches.items() if SPEC_FILE.fullmatch(path))
+    return not any(builds_spec(path, patch) for path, patch in patches.items())
 
 
 def reviews_of(number: int, repo: str | None) -> list[dict]:
@@ -4067,7 +4244,9 @@ def gate_main(argv: list[str] | None, cwd: str | None, out: TextIO, err: TextIO 
         "--park",
         action="store_true",
         help="label each MAINTAINER_ONLY PR role:maintainer and assign the maintainer through shipmill gh, "
-        "so the gate stops handing it (#2341); a land-stage write: pass it at land act or propose",
+        "so the gate stops handing it (#2341), and each reviewed PR PENDING only for no checks in a repo with "
+        "no workflow on pull_request, pull_request_target, or merge_group, its verdict kept (#2712); a "
+        "land-stage write: pass it at land act or propose",
     )
     args = parser.parse_args(argv)
     if args.maintainer_accepted:
@@ -4091,6 +4270,7 @@ def gate_main(argv: list[str] | None, cwd: str | None, out: TextIO, err: TextIO 
             heads: dict[str, tuple[str, list[dict]]] = {}  # each base branch's head, read once a pass (D-75)
             windows = Windows(bases.checkout, args.tool)  # each base's land window, read once a pass (spec 056)
             incidents = Incidents(args.repo)  # the latest deploys and open incidents, read once a pass (#1481)
+            judged_reads: dict[int, tuple[dict, Base]] = {}  # each PR's read and base, for --park (#2712)
             for number in args.prs:
                 data = fetch(number, args.repo)
                 base = bases.base(str(data["baseRefName"]))
@@ -4203,12 +4383,19 @@ def gate_main(argv: list[str] | None, cwd: str | None, out: TextIO, err: TextIO 
                         now = datetime.now(timezone.utc)  # noqa: UP017 (3.10)
                         judged = replace(judged, queued=window.queued(labels_of(number, args.repo), now))
                 gates.append(judged)
+                judged_reads[number] = (data, base)
             worst = max((g.verdict for g in gates), key=RANK.index)
             if not args.wait or not polls(gates) or time.monotonic() >= deadline:
                 if args.park:  # the maintainer's hand merge: parked as WITH_PERSON, so no session is handed it (#2341)
                     parker = Parker(bases.checkout, args.repo, args.tool)
+                    unready = NoCi(bases, args.repo, args.bot_login, judged_reads, pushed)  # #2712
                     gates = [
-                        replace(g, parked=parker.park(g.number)) if g.verdict == MAINTAINER_ONLY else g for g in gates
+                        replace(g, parked=parker.park(g.number))
+                        if g.verdict == MAINTAINER_ONLY
+                        else replace(g, parked=parker.park(g.number, NO_PR_CI_WAIT, 2712))
+                        if unready.parks(g)
+                        else g
+                        for g in gates
                     ]
                 print("\n".join(render(g) for g in gates), file=out)
                 return worst

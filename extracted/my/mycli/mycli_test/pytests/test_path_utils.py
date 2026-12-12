@@ -134,9 +134,9 @@ def test_suggest_path_by_prefix_preserves_path_anchors(tmp_path: Path, monkeypat
     nested.mkdir(parents=True)
     (nested / 'example.sql').touch()
 
-    absolute_prefix = f'{tmp_path}/dir/sub/exa'
+    absolute_prefix = f'{tmp_path.as_posix()}/dir/sub/exa'
     assert path_utils.suggest_path_by_prefix(absolute_prefix) == [
-        f'{tmp_path}/directory/subdirectory/example.sql',
+        f'{tmp_path.as_posix()}/directory/subdirectory/example.sql',
     ]
 
     home = tmp_path / 'home'
@@ -175,6 +175,11 @@ def test_dir_path_exists(tmp_path: Path) -> None:
     existing.parent.mkdir()
     assert path_utils.dir_path_exists(str(existing)) is True
     assert path_utils.dir_path_exists(str(tmp_path / 'missing' / 'mycli.log')) is False
+
+
+def test_dir_path_exists_bare_filename(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert path_utils.dir_path_exists('mycli.log') is True
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='todo: unknown')

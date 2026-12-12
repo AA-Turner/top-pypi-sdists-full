@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: airflow-ha
-Version: 1.6.8
+Version: 1.6.9
 Summary: High Availability (HA) DAG Utility
 Project-URL: Repository, https://github.com/airflow-laminar/airflow-ha
 Project-URL: Homepage, https://github.com/airflow-laminar/airflow-ha
@@ -18,7 +18,7 @@ Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 Requires-Python: >=3.11
-Requires-Dist: airflow-pydantic<1.8,>=1.6
+Requires-Dist: airflow-pydantic<1.9,>=1.6
 Provides-Extra: airflow
 Requires-Dist: apache-airflow-providers-ssh; extra == 'airflow'
 Requires-Dist: apache-airflow-providers-standard; extra == 'airflow'

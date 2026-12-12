@@ -29,6 +29,7 @@ except ModuleNotFoundError:  # pragma: no cover - Python < 3.11
 from skylos.core.safe_cache_io import read_project_text_no_symlink
 
 from .core import RUST_LANG, _get_parser
+from .module_paths import attribute_may_apply
 from .syntax import parse_rust_source
 
 _MAX_FILES = 20_000
@@ -61,7 +62,15 @@ EXTERNAL = ("external",)
 
 
 class Package:
-    __slots__ = ("crates", "directory", "edition", "lib_name", "manifest", "name")
+    __slots__ = (
+        "crates",
+        "directory",
+        "edition",
+        "lib_name",
+        "manifest",
+        "name",
+        "targets_scanned",
+    )
 
     def __init__(self, manifest, directory, name, lib_name, edition):
         self.manifest = manifest
@@ -70,6 +79,7 @@ class Package:
         self.lib_name = lib_name
         self.edition = edition
         self.crates = []
+        self.targets_scanned = True
 
 
 class Crate:
@@ -160,12 +170,13 @@ class Item:
 
 
 class Impl:
-    __slots__ = ("methods", "module", "self_type", "target", "trait")
+    __slots__ = ("methods", "module", "self_type", "start_byte", "target", "trait")
 
-    def __init__(self, module, self_type, trait):
+    def __init__(self, module, self_type, trait, *, start_byte):
         self.module = module
         self.self_type = self_type
         self.trait = trait
+        self.start_byte = start_byte
         self.methods = []
         self.target = None
 
@@ -182,26 +193,6 @@ class PathRef:
         self.segments = segments
         self.owner = owner
         self.local = local
-
-
-def _may_apply_no_std(nodes):
-    """Look at attribute names, including the attributes after a cfg_attr predicate."""
-    tokens = [n for n in nodes if n.type not in {"line_comment", "block_comment"}]
-    if len(tokens) == 1:
-        return tokens[0].type == "identifier" and tokens[0].text == b"no_std"
-    if (
-        len(tokens) != 2
-        or tokens[0].text != b"cfg_attr"
-        or tokens[1].type != "token_tree"
-    ):
-        return False
-    groups = [[]]
-    for child in tokens[1].children[1:-1]:
-        if child.type == ",":
-            groups.append([])
-        else:
-            groups[-1].append(child)
-    return any(_may_apply_no_std(group) for group in groups[1:])
 
 
 def _allowed_lints(attribute_texts):
@@ -229,6 +220,21 @@ def allows_dead_code(lints) -> bool:
 
 def allows_unused_imports(lints) -> bool:
     return bool(_UNUSED_IMPORT_LINTS & set(lints))
+
+
+def walk_crate_modules(crate):
+    """Yield the module tree, with None for unresolved declarations."""
+    pending = [crate.root]
+    while pending:
+        module = pending.pop()
+        yield module
+        if module is not None:
+            pending.extend(
+                item.target
+                for items in module.items.values()
+                for item in items
+                if item.kind == "mod"
+            )
 
 
 class _LookupContext:
@@ -403,9 +409,11 @@ class RustProject:
                 resolved = (directory / path).resolve()
             except (OSError, RuntimeError, ValueError):
                 self.all_targets_scanned = False
+                record.targets_scanned = False
                 return
             if resolved not in self.files:
                 self.all_targets_scanned = False
+                record.targets_scanned = False
             elif all(t[2] != resolved for t in targets):
                 targets.append((kind, target_name, resolved, harness))
 
@@ -494,7 +502,7 @@ class RustProject:
         data, root = parsed
         if parent is None:
             crate.may_use_core_prelude = any(
-                _may_apply_no_std(attr.children)
+                attribute_may_apply(attr.children, b"no_std")
                 for child in root.named_children
                 if child.type == "inner_attribute_item"
                 for attr in child.named_children
@@ -909,7 +917,7 @@ class RustProject:
     def _index_impl(self, module, node, data, lints):
         self_type = self._segments(data, node.child_by_field_name("type"))
         trait = self._segments(data, node.child_by_field_name("trait"))
-        impl = Impl(module, self_type, trait or None)
+        impl = Impl(module, self_type, trait or None, start_byte=node.start_byte)
         self.impls.append(impl)
         body = node.child_by_field_name("body")
         for child in node.children:
@@ -952,6 +960,10 @@ class RustProject:
     def source_tree(self, path):
         parsed = self._sources.get(path)
         return parsed[1] if parsed is not None else None
+
+    def source_bytes(self, path):
+        parsed = self._sources.get(path)
+        return parsed[0] if parsed is not None else None
 
     def items_at(self, filename, line, name):
         try:

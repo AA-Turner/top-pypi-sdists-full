@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: compel
-Version: 2.5.1
+Version: 2.6.0
 Summary: A prompting enhancement library for transformers-type text embedding systems.
 Author-email: Damian Stewart <null@damianstewart.com>
 Project-URL: Homepage, https://github.com/damian0815/compel
@@ -273,6 +273,10 @@ COMPEL_RUN_LOCAL_CHECKPOINT_TESTS=1 python -m unittest test.test_diffusers_smoke
 This opt-in path only uses local files and does not pull remote model weights.
 
 ## Changelog
+
+### 2.6.0 - faster prompt parsing
+
+* Clanker-driven pyparsing improvements (mostly turning on the very discoverably-named "packrat()" feature). 10x-60x performance improvements. Nested parantheses now much much faster. 
 
 #### 2.5.1 - fix SANA eos suppression, blend, emptystring with gemma
 

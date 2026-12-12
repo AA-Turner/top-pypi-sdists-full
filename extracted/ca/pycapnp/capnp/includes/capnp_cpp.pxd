@@ -128,6 +128,7 @@ cdef extern from "capnp/schema.h" namespace " ::capnp":
         cbool isEnum()
         cbool isStruct()
         cbool isInterface()
+        cbool isData()
 
         StructSchema asStruct() except +reraise_kj_exception
         EnumSchema asEnum() except +reraise_kj_exception
@@ -154,6 +155,7 @@ cdef extern from "capnp/schema.h" namespace " ::capnp":
             uint getIndex()
             StructSchema getParamType()
             StructSchema getResultType()
+            bint isStreaming()
 
         cppclass MethodList nogil:
             uint size()
@@ -185,7 +187,7 @@ cdef extern from "capnp/schema.h" namespace " ::capnp":
         FieldSubset getUnionFields()
         FieldSubset getNonUnionFields()
 
-        Field getFieldByName(char * name)
+        Field getFieldByName(char * name) except +reraise_kj_exception
 
         cbool operator == (StructSchema)
 
@@ -328,6 +330,7 @@ cdef extern from "capnp/dynamic.h" namespace " ::capnp":
         StructSchema getSchema()
         Maybe[StructSchema.Field] which()
         RemotePromise send()
+        VoidPromise sendStreaming()
 
 cdef extern from "capnp/dynamic.h" namespace " ::capnp":
     cdef cppclass DynamicEnum nogil:

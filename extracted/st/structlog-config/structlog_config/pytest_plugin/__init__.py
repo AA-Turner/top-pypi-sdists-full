@@ -1,4 +1,5 @@
-"""Pytest plugin for capturing test output to files on failure.
+"""
+Pytest plugin for capturing test output to files on failure.
 
 This plugin captures stdout, stderr, and exceptions from failing tests and writes
 them to organized output directories.
@@ -40,6 +41,7 @@ Output Structure:
 import os
 import shutil
 from contextlib import contextmanager
+from pathlib import Path
 from typing import cast
 
 import pytest
@@ -48,7 +50,6 @@ from pytest_plugin_utils import (
     get_pytest_option,
     register_pytest_options,
 )
-from pathlib import Path
 
 from .capture import SimpleCapture
 from .constants import (
@@ -75,13 +76,15 @@ __all__ = ["configure_subprocess_capture"]
 
 
 def _validate_pytest_config(config: pytest.Config) -> bool:
-    """Check that -s is enabled. Log error if not.
+    """
+    Check that -s is enabled. Log error if not.
 
     Note: We also recommend using -p no:logging to disable pytest's logging plugin,
     but we can't reliably detect if it's enabled. The pluginmanager.has_plugin()
     check doesn't work consistently across pytest versions. The plugin will work
     regardless, but having both logging captures enabled may cause confusion.
     """
+
     capture_mode = config.option.capture
 
     if capture_mode != "no":
@@ -97,7 +100,8 @@ def _validate_pytest_config(config: pytest.Config) -> bool:
 
 @contextmanager
 def _simple_capture_phase(item: pytest.Item):
-    """Start/stop SimpleCapture around a single test phase, then accumulate output."""
+    "Start/stop SimpleCapture around a single test phase, then accumulate output"
+
     config = item.config.stash.get(CAPTURE_KEY, {CAPTURE_ENABLED_KEY: False})
 
     if not config[CAPTURE_ENABLED_KEY]:
@@ -114,13 +118,15 @@ def _simple_capture_phase(item: pytest.Item):
 
 
 def pytest_addoption(parser: pytest.Parser):
-    """Called once at startup to register CLI options before any tests are collected."""
+    "Called once at startup to register CLI options before any tests are collected"
+
     register_pytest_options(PLUGIN_NAMESPACE, parser)
 
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_configure(config: pytest.Config):
-    """Called once at startup after options are parsed; used to enable/disable the plugin."""
+    "Called once at startup after options are parsed; used to enable/disable the plugin"
+
     # User explicitly disabled the plugin
     if get_pytest_option(PLUGIN_NAMESPACE, config, "no_structlog", type_hint=bool):
         config.stash[CAPTURE_KEY] = {CAPTURE_ENABLED_KEY: False}
@@ -131,7 +137,9 @@ def pytest_configure(config: pytest.Config):
     threshold = get_pytest_option(
         PLUGIN_NAMESPACE, config, "slow_test_threshold", type_hint=float
     )
-    config.stash[SLOW_THRESHOLD_KEY] = threshold if threshold > 0 else None
+    config.stash[SLOW_THRESHOLD_KEY] = (
+        threshold if threshold is not None and threshold > 0 else None
+    )
 
     # Disable when interactive debugger is active (--pdb, --trace) to avoid interfering with debugger I/O
     if config.getvalue("usepdb") or config.getvalue("trace"):
@@ -177,28 +185,32 @@ def pytest_configure(config: pytest.Config):
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
 def pytest_runtest_setup(item: pytest.Item):
-    """Called before each test to run its fixtures; capture starts here."""
+    "Called before each test to run its fixtures; capture starts here"
+
     with _simple_capture_phase(item):
         return (yield)
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
 def pytest_runtest_call(item: pytest.Item):
-    """Called to execute the test function body; capture continues here."""
+    "Called to execute the test function body; capture continues here"
+
     with _simple_capture_phase(item):
         return (yield)
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
-def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None):  # noqa: ARG001
-    """Called after each test to tear down its fixtures; capture ends here."""
+def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None):
+    "Called after each test to tear down its fixtures; capture ends here"
+
     with _simple_capture_phase(item):
         return (yield)
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
-def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):  # noqa: ARG001
-    """Wraps the full setup→call→teardown sequence for a single test; used here to manage the artifact dir and subprocess env var."""
+def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
+    "Wraps the full setup→call→teardown sequence for a single test; used here to manage the artifact dir and subprocess env var"
+
     config = item.config.stash.get(CAPTURE_KEY, {CAPTURE_ENABLED_KEY: False})
 
     if not config[CAPTURE_ENABLED_KEY]:
@@ -224,9 +236,7 @@ def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):  #
 
         # Clean up artifacts for successful tests unless persistence was requested for all tests.
         should_clean = (
-            not persist_all
-            and not hasattr(item, "_excinfo")
-            and artifact_dir.exists()
+            not persist_all and not hasattr(item, "_excinfo") and artifact_dir.exists()
         )
         if should_clean:
             shutil.rmtree(artifact_dir)
@@ -236,7 +246,8 @@ def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):  #
 
 
 def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo):
-    """Called once per phase (setup/call/teardown) after it completes; used here to collect exception info for failed tests."""
+    "Called once per phase (setup/call/teardown) after it completes; used here to collect exception info for failed tests"
+
     if call.when == "call":
         item._test_duration = call.duration  # type: ignore[attr-defined]
 
@@ -250,7 +261,8 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo):
 
 
 def pytest_terminal_summary(terminalreporter, config: pytest.Config) -> None:
-    """Called once after all tests finish, just before pytest exits; used here to print the capture summary."""
+    "Called once after all tests finish, just before pytest exits; used here to print the capture summary"
+
     capture_config = config.stash.get(CAPTURE_KEY, {CAPTURE_ENABLED_KEY: False})
     slow_threshold = config.stash.get(SLOW_THRESHOLD_KEY, None)
 

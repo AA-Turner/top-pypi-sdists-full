@@ -36,6 +36,15 @@ class DeliveryErrorKind(StrEnum):
     NEEDS_NEWER = "needs_newer"
 
 
+def get_live_cause(kind: str | None, *, held: int, refused: int) -> str | None:
+    """``kind`` unless the folders show it is over: a refusal with no refused write left (retried, discarded, renamed),
+    a stall with nothing held. The worker drops such a cause at each pass; `probe outbox status` reads a record no pass
+    may have caught up with yet (the 12-12 smoke: `refused` with `failed: 0` right after a discard)."""
+    if (kind == DeliveryErrorKind.REFUSED and not refused) or (kind == DeliveryErrorKind.STALLED and not held):
+        return None
+    return kind
+
+
 @dataclass
 class RunProgress:
     """One run in the record. Times are epoch seconds (another process reads them)."""

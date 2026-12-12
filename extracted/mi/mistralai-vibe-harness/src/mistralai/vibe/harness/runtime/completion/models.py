@@ -382,6 +382,8 @@ PROVIDER_STATUS_KINDS: frozenset[CompletionFailureKind] = frozenset(
 # The `details` reason of an empty reply's failure. A stream cut off upstream also fails as
 # a retryable `incomplete` failure, so readers tell the two apart by this marker.
 EMPTY_REPLY_REASON = "empty_reply"
+# The `details` reason of a reply the provider's content filter stopped.
+CONTENT_FILTER_REASON = "content_filter"
 
 
 class CompletionFailure(RuntimeModel):
@@ -434,6 +436,7 @@ type CompletionExecutionResult = Annotated[
 
 
 __all__ = [
+    "CONTENT_FILTER_REASON",
     "EMPTY_REPLY_REASON",
     "AgentCompletionRequest",
     "AutomaticCompactionCompletionRequest",

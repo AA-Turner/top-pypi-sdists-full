@@ -35,8 +35,10 @@ import typer
 
 from comfy_cli_slim import knowledge, tracking, workflow_ops
 from comfy_cli_slim.caller import stream_is_tty
+from comfy_cli_slim.detach import popen_detached
 from comfy_cli_slim.file_utils import atomic_write_bytes, cache_dir
 from comfy_cli_slim.http import ResponseTooLarge, plain_urlopen, read_capped
+from comfy_cli_slim.local_hints import local_not_running_hint, local_unreachable_hint
 from comfy_cli_slim.output import get_renderer, rprint
 
 app = typer.Typer(no_args_is_help=True, help="Browse the Comfy workflow-template gallery.")
@@ -381,16 +383,10 @@ def _spawn_background_refresh() -> bool:
         cwd=_refresh_cwd(),
         env=child_env,
     )
-    if sys.platform == "win32":
-        # start_new_session maps to setsid and is silently ignored on Windows;
-        # use the native flags so the child is truly detached from the parent's
-        # console/process group and survives console-close / Ctrl-C.
-        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
-    else:
-        kwargs["start_new_session"] = True
-
     try:
-        subprocess.Popen(argv, **kwargs)
+        # New session on POSIX; native detach (+ job breakaway) flags on Windows
+        # so the child survives console-close / Ctrl-C / a parent Job Object.
+        popen_detached(argv, **kwargs)
     except OSError:
         # Couldn't spawn the refresher (no fork available, exec denied, …). We
         # already served the stale cache, so degrade silently rather than
@@ -1732,7 +1728,7 @@ def _match_local_models(
         raise TemplateCheckError(
             "server_not_running",
             f"local ComfyUI server is unreachable, cannot check installed models: {e}",
-            hint="run `comfy launch` to start a local server",
+            hint=local_unreachable_hint(e, target.base_url),
         ) from e
 
     for req in required:
@@ -2060,7 +2056,7 @@ def _batch_check_rows(
             renderer.error(
                 code="server_not_running",
                 message=f"local ComfyUI server is unreachable, cannot check installed models: {e}",
-                hint="run `comfy launch` to start a local server, or use --local-only for an index-only filter",
+                hint=local_unreachable_hint(e, target.base_url) + ", or use --local-only for an index-only filter",
             )
             raise typer.Exit(code=1) from e
 
@@ -2589,7 +2585,7 @@ def run_template_cmd(
         renderer.error(
             code="server_not_running",
             message=f"ComfyUI not running on specified address ({host}:{port})",
-            hint="run: comfy launch",
+            hint=local_not_running_hint(f"{host}:{port}", launch="run: comfy launch"),
             details={"host": host, "port": port},
         )
         raise typer.Exit(code=1)

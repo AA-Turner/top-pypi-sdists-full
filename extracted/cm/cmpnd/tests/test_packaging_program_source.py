@@ -21,6 +21,7 @@ from typing_extensions import TypedDict
 
 dspy = pytest.importorskip("dspy")
 
+import cmpnd  # noqa: E402
 from cmpnd import packaging  # noqa: E402
 from cmpnd.packaging import ProgramFiles, generate_program_files  # noqa: E402
 
@@ -221,6 +222,20 @@ class TestSignatureTypingImports(unittest.TestCase):
     """CMP-106: field annotations using `typing` constructs must carry
     their imports into the generated source (and the annotation must
     survive intact), so the rebuilt program isn't a NameError."""
+
+    def test_durable_output_survives_copied_and_reconstructed_signatures(self):
+        class Report(dspy.Signature):
+            title: str = dspy.InputField()
+            page: typing.Annotated[
+                str, cmpnd.Durable, pd.Field(json_schema_extra={"contentMediaType": "text/html"})
+            ] = dspy.OutputField()
+
+        for module in (dspy.Predict(Report), dspy.ChainOfThought(Report)):
+            with self.subTest(module=type(module).__name__):
+                rebuilt = _exec_program(generate_program_source(module))
+                page = rebuilt.predictors()[0].signature.output_fields["page"]
+                self.assertIn(cmpnd.Durable, page.metadata)
+                self.assertEqual(page.json_schema_extra["contentMediaType"], "text/html")
 
     def test_chain_of_thought_literal_output_field(self):
         """ChainOfThought over a rich signature hits the synthetic

@@ -227,7 +227,7 @@ def _diagnose(error: str, catalog: Any | None) -> dict[str, Any] | None:
         "advice": " ".join(advice_parts),
         "action": auto[0].action if auto else None,
         "cause": result.cause,
-        "remedies": [r.as_dict() for r in result.remedies],
+        "remedies": result.as_dict()["remedies"],
     }
 
 

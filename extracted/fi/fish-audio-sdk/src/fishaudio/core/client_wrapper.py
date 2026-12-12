@@ -9,7 +9,15 @@ import re
 import sys
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
+from collections.abc import (
+    AsyncGenerator,
+    Callable,
+    Generator,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from pathlib import Path
 from typing import IO, Any, NoReturn, Optional, TypeVar, Union
 from urllib.parse import quote
@@ -36,7 +44,9 @@ from fishaudio.exceptions import (
     _also_catchable_as,
 )
 
+from ._lost import OTHER, Lost, note, operation_of, tag
 from .models import (
+    _NOTES,
     M,
     _endpoint,
     _operation,
@@ -63,6 +73,17 @@ FileInput = Union[
 ]
 """A file to upload: a ``Path``, an open binary file, or a tuple of file name,
 content and optionally content type. The API needs the file's name."""
+
+MsgpackField = Callable[[str, Any], Any]
+"""Encodes one additional body field of a MessagePack body, by its name:
+returns the value to send, or raises TypeError."""
+
+
+Parts = Sequence[tuple[str, Any]]
+"""The files of a multipart form for ``send(parts=...)``, as ``(field, file)``
+pairs in order: a field may repeat and each file is sent as httpx takes it
+(bytes without a name are sent as ``upload``). Only the SDK's own calls that
+sent such a form before the shared core use it; ``files`` checks each file."""
 
 _STATUS_ERRORS: dict[int, type[APIError]] = {
     400: BadRequestError,
@@ -728,27 +749,112 @@ def _session_error(
     return error
 
 
-def iter_body(response: httpx.Response) -> Iterator[bytes]:
-    """``response.iter_bytes()``, with a connection that breaks off raising
-    ``APIConnectionError`` as on the request itself, with the response's
-    trace id."""
+def _body_error(
+    error: httpx.TransportError, response: httpx.Response
+) -> APIConnectionError:
+    """The error for a connection that broke or timed out while the body of
+    ``response`` was read: ``_transport_error``, with the response's trace
+    id, and for a write the sentence of its kind of call (``_lost.note``), as
+    a write whose body ``request()`` reads gets from ``send()``."""
+    mapped = _transport_error(error)
+    _stamp_trace_id(mapped, response.headers)
+    request = response.request
+    # A client that follows redirects answers with the last request's
+    # response: the note is that of the first, as in ``_endpoint``.
+    first = response.history[0].request if response.history else request
+    advice = (
+        _NOTES.get(request)
+        or _NOTES.get(first)
+        or note(OTHER, _endpoint(response), keyed=False)
+    )
+    # A 302 or 303 may turn the write into a GET: the first request says.
+    _warn_if_processed(mapped, first.method, True, advice)
+    return mapped
+
+
+def _chunks(response: httpx.Response) -> Generator[bytes, None, None]:
     try:
-        yield from response.iter_bytes()
+        for chunk in response.iter_bytes():
+            if chunk:
+                yield chunk
     except httpx.TransportError as e:
-        error = _transport_error(e)
-        _stamp_trace_id(error, response.headers)
-        raise error from e
+        raise _body_error(e, response) from e
+    finally:
+        response.close()
 
 
-async def aiter_body(response: httpx.Response) -> AsyncIterator[bytes]:
-    """``response.aiter_bytes()``, as ``iter_body``."""
+async def _achunks(response: httpx.Response) -> AsyncGenerator[bytes, None]:
     try:
         async for chunk in response.aiter_bytes():
-            yield chunk
+            if chunk:
+                yield chunk
     except httpx.TransportError as e:
-        error = _transport_error(e)
-        _stamp_trace_id(error, response.headers)
-        raise error from e
+        raise _body_error(e, response) from e
+    finally:
+        await response.aclose()
+
+
+class _Body:
+    """The chunks of ``iter_body``. Not a generator, so that ``close()``
+    before the first read also closes the response: a generator that never
+    started skips its ``finally``."""
+
+    def __init__(self, response: httpx.Response) -> None:
+        self._response = response
+        self._chunks = _chunks(response)
+
+    def __iter__(self) -> "_Body":
+        return self
+
+    def __next__(self) -> bytes:
+        return next(self._chunks)
+
+    def close(self) -> None:
+        try:
+            self._chunks.close()
+        finally:
+            self._response.close()
+
+
+class _AsyncBody:
+    """The chunks of ``aiter_body``; ``aclose()`` as ``_Body.close()``."""
+
+    def __init__(self, response: httpx.Response) -> None:
+        self._response = response
+        self._chunks = _achunks(response)
+
+    def __aiter__(self) -> "_AsyncBody":
+        return self
+
+    async def __anext__(self) -> bytes:
+        return await self._chunks.__anext__()
+
+    async def aclose(self) -> None:
+        try:
+            await self._chunks.aclose()
+        finally:
+            await self._response.aclose()
+
+
+def iter_body(response: httpx.Response) -> _Body:
+    """The body of a response that ``send(stream=True)`` returned, each chunk
+    as soon as httpx reads it (no empty chunk). The wait for the next bytes is
+    limited by the read timeout of the request, not the whole body. A
+    connection that breaks raises ``APIConnectionError``, one that times out
+    ``APITimeoutError``; for a write whose request may have reached the API,
+    the message ends with the sentence of its kind of call. The response
+    is closed when the body ends, an error is raised, or the iterator is
+    closed, also before its first read. An iterator that is dropped unread
+    without ``close()`` leaves the response open, as before: closing it from a
+    finalizer could take httpx's pool lock on a thread that already holds it."""
+    return _Body(response)
+
+
+def aiter_body(response: httpx.Response) -> _AsyncBody:
+    """``iter_body`` for ``AsyncClientWrapper.send(stream=True)``, closed with
+    ``aclose()``. A finalizer cannot await, so an unread iterator that is
+    dropped leaves the response open."""
+    return _AsyncBody(response)
 
 
 PRODUCT = f"fish-audio-python/{__version__}"
@@ -1016,6 +1122,27 @@ class BaseClientWrapper:
                 kwargs.pop("data", None)
                 kwargs["content"] = f"--{boundary}--\r\n".encode()
 
+    def _lost_note(
+        self,
+        method: str,
+        template: str,
+        lost: Optional[Lost],
+        idempotency_key: Optional[str],
+        request_options: Optional[RequestOptions],
+    ) -> str:
+        """The sentence for a lost connection on the write ``method
+        template``: of ``lost``, else of the operation's tag."""
+        lost = lost or tag(method, template)
+        keyed = lost.kind == "keyed" and (
+            _caller_idempotency_key(
+                idempotency_key,
+                request_options,
+                self.client.headers.get("Idempotency-Key"),
+            )
+            is not None
+        )
+        return note(lost, operation_of(method, template), keyed)
+
     def _prepare_send(
         self,
         path: str,
@@ -1025,6 +1152,10 @@ class BaseClientWrapper:
         body: Any,
         form: Optional[Mapping[str, Any]],
         files: Optional[Mapping[str, Any]],
+        parts: Optional[Parts],
+        msgpack: Optional[Mapping[str, Any]],
+        msgpack_field: Optional[MsgpackField],
+        headers: Optional[Mapping[str, str]],
         retry: Retry,
         idempotency_key: Optional[str],
         timeout: Optional[float],
@@ -1035,8 +1166,18 @@ class BaseClientWrapper:
         ``send``."""
         if body is OMIT:
             body = None
-        if body is not None and (form is not None or files is not None):
-            raise TypeError("A request has a JSON body or a form, not both")
+        if files is not None and not isinstance(files, Mapping):
+            raise TypeError(
+                "files takes a mapping of form field to file, such as "
+                '{"source": ("faq.md", content)}'
+            )
+        kinds = [
+            body is not None,
+            form is not None or files is not None or parts is not None,
+        ]
+        if sum(kinds) + (msgpack is not None) > 1:
+            raise TypeError("A request has one body: JSON, a form or MessagePack")
+        operation_headers: dict[str, str] = {}
         kwargs: dict[str, Any] = {}
         params = _given(query, none=False)
         if params:
@@ -1053,19 +1194,43 @@ class BaseClientWrapper:
                 name: _file_part(file)
                 for name, file in _given(files, none=False).items()
             }
+        elif parts is not None:
+            # Parts in order, a name may repeat; each file as httpx takes it.
+            kwargs["files"] = list(parts)
+        if msgpack is not None:
+            # Packed by request(), with the additional body fields over its
+            # top-level fields, each encoded by ``msgpack_field``. Known limit:
+            # packed again for each attempt, so with a retry class other than
+            # "never" a file among those fields would be read again (empty).
+            # No caller sends MessagePack with resends today.
+            kwargs["msgpack"] = dict(msgpack)
+            kwargs["msgpack_field"] = msgpack_field
+            operation_headers["Content-Type"] = "application/msgpack"
+        for name, value in (headers or {}).items():
+            _set_header(operation_headers, name, value)
         if retry == "idempotency":
             key = _idempotency_key(
                 idempotency_key,
                 request_options,
                 self.client.headers.get("Idempotency-Key"),
             )
-            kwargs["headers"] = {"Idempotency-Key": key}
+            _set_header(operation_headers, "Idempotency-Key", key)
+        if operation_headers:
+            kwargs["headers"] = operation_headers
         if timeout is not None:
             # For an operation slower than the client's default; never shorter.
             limits = default_timeout.as_dict()
             if limits["read"] is not None and limits["read"] < timeout:
                 kwargs["timeout"] = httpx.Timeout(**{**limits, "read": timeout})
         return _fill_path(path, path_params or {}), kwargs
+
+
+def _set_header(headers: dict[str, str], name: str, value: str) -> None:
+    """Set ``name`` in ``headers``, replacing it in any spelling: one value
+    per name."""
+    for given in [k for k in headers if k.lower() == name.lower()]:
+        del headers[given]
+    headers[name] = value
 
 
 def _given(values: Optional[Mapping[str, Any]], *, none: bool = True) -> dict[str, Any]:
@@ -1129,11 +1294,6 @@ def _fill_path(path: str, params: Mapping[str, Union[str, int]]) -> str:
     return path
 
 
-MsgpackField = Callable[[str, Any], Any]
-"""Encodes one additional body field of a MessagePack body, by its name:
-returns the value to send, or raises TypeError."""
-
-
 def _msgpack_body(
     payload: dict[str, Any],
     encode: Optional[MsgpackField],
@@ -1157,13 +1317,13 @@ def _msgpack_body(
     return ormsgpack.packb(payload)
 
 
-def _idempotency_key(
+def _caller_idempotency_key(
     key: Optional[str],
     request_options: Optional[RequestOptions],
     client_key: Optional[str],
-) -> str:
-    """The caller's key, as an argument, a header of the call or of the client,
-    or else a new one."""
+) -> Optional[str]:
+    """The caller's key, as an argument, a header of the call or of the
+    client, if there is one."""
     if key is OMIT:
         key = None
     if key is None and request_options:
@@ -1172,6 +1332,17 @@ def _idempotency_key(
                 key = value
     if key is None:
         key = client_key
+    return key
+
+
+def _idempotency_key(
+    key: Optional[str],
+    request_options: Optional[RequestOptions],
+    client_key: Optional[str],
+) -> str:
+    """The caller's key, as an argument, a header of the call or of the client,
+    or else a new one."""
+    key = _caller_idempotency_key(key, request_options, client_key)
     if key is None:
         return str(uuid.uuid4())
     if not key.strip():
@@ -1191,7 +1362,17 @@ _NOT_SENT = (
     httpx.ConnectTimeout,
     httpx.PoolTimeout,
     httpx.ProxyError,
+    # The URL has no scheme httpx can send to: no connection is opened.
+    httpx.UnsupportedProtocol,
+    # The client refused to send what it built, such as a header name that
+    # is not one. The request line and headers go first, so the API cannot
+    # have a whole request; only a body longer than its declared length,
+    # which the SDK's own bodies are not, fails after it is written.
+    httpx.LocalProtocolError,
 )
+"""The httpx errors for an attempt that did not reach the API. Every other
+TransportError (ReadError, WriteError, CloseError, RemoteProtocolError,
+ReadTimeout, WriteTimeout) may follow a request the API received."""
 
 
 def _without_body(response: httpx.Response) -> httpx.Response:
@@ -1217,17 +1398,17 @@ def _reached(error: FishAudioError) -> bool:
 _READS = ("GET", "HEAD", "OPTIONS")
 
 
-def _warn_if_processed(error: FishAudioError, method: str, reached: bool) -> None:
-    """Add to the message of a lost connection that the write may have been
-    done, unless the call is a read or no attempt reached the API."""
+def _warn_if_processed(
+    error: FishAudioError, method: str, reached: bool, advice: str
+) -> None:
+    """Add ``advice`` (``_lost.note``) to the message of a lost connection:
+    the write may have been done. Not for a read, nor when no attempt
+    reached the API."""
     if (
         isinstance(error, APIConnectionError)
         and reached
         and method.upper() not in _READS
     ):
-        advice = (
-            "The API may have processed the request: check before you send it again."
-        )
         error.args = (f"{str(error).rstrip('.')}. {advice}",)
 
 
@@ -1380,10 +1561,16 @@ class ClientWrapper(BaseClientWrapper):
         body: Any = None,
         form: Optional[Mapping[str, Any]] = None,
         files: Optional[Mapping[str, Any]] = None,
+        parts: Optional[Parts] = None,
+        msgpack: Optional[Mapping[str, Any]] = None,
+        msgpack_field: Optional[MsgpackField] = None,
+        headers: Optional[Mapping[str, str]] = None,
         retry: Retry = "never",
         idempotency_key: Optional[str] = None,
         timeout: Optional[float] = None,
         request_options: Optional[RequestOptionsLike] = None,
+        stream: bool = False,
+        lost: Optional[Lost] = None,
     ) -> httpx.Response:
         """
         Send one operation of the API, again if ``retry`` allows it.
@@ -1394,12 +1581,28 @@ class ClientWrapper(BaseClientWrapper):
             path_params: The ids, by name
             query: Query parameters. OMIT and None are not sent
             body: JSON body. At its top level OMIT is not sent; None is null
-            form: Form fields. OMIT and None are not sent
-            files: Files of a multipart form
+            form: Form fields. OMIT and None are not sent; a list is sent
+                as one field per item
+            files: Files of a multipart form, by field, each with its name
+            parts: Files of a multipart form in order (``Parts``)
+            msgpack: MessagePack body, with the additional body fields of
+                ``request_options`` over its top-level fields
+            msgpack_field: Encodes one additional field of ``msgpack``
+            headers: Headers of the operation, such as ``model``; they win
+                over those of ``request_options``
             retry: When the request is sent again
             idempotency_key: The caller's key, for ``retry="idempotency"``
             timeout: Seconds, for an operation slower than the client's default
             request_options: Request-level overrides
+            stream: Return once the response headers arrive and leave the
+                body for ``iter_body`` to read, which closes the response.
+                An error status still reads its body and raises here, so
+                ``retry`` resends it as without ``stream``. Once a 2xx has
+                arrived, ``send`` has returned: a break while the body is
+                read raises from ``iter_body`` and is never sent again
+            lost: What the message of a lost connection on a write says
+                to do (``_lost``). By default the tag of the operation in
+                ``_lost.LOST``, else ``OTHER``
 
         Raises:
             APIError: As ``request``, for the last attempt
@@ -1414,23 +1617,30 @@ class ClientWrapper(BaseClientWrapper):
             body=body,
             form=form,
             files=files,
+            parts=parts,
+            msgpack=msgpack,
+            msgpack_field=msgpack_field,
+            headers=headers,
             retry=retry,
             idempotency_key=idempotency_key,
             timeout=timeout,
             default_timeout=self._client.timeout,
             request_options=options,
         )
+        advice = self._lost_note(method, operation, lost, idempotency_key, options)
         resent = 0
         reached = False
         while True:
             try:
-                with _operation(operation):
-                    return self.request(method, path, request_options=options, **kwargs)
+                with _operation(operation, advice):
+                    return self.request(
+                        method, path, request_options=options, stream=stream, **kwargs
+                    )
             except (APIError, APIConnectionError) as error:
                 reached = reached or _reached(error)
                 delay = retry_delay(error, retry, resent)
                 if delay is None or resent >= _max_retries(options):
-                    _warn_if_processed(error, method, reached)
+                    _warn_if_processed(error, method, reached, advice)
                     raise
             time.sleep(delay)
             resent += 1
@@ -1582,10 +1792,16 @@ class AsyncClientWrapper(BaseClientWrapper):
         body: Any = None,
         form: Optional[Mapping[str, Any]] = None,
         files: Optional[Mapping[str, Any]] = None,
+        parts: Optional[Parts] = None,
+        msgpack: Optional[Mapping[str, Any]] = None,
+        msgpack_field: Optional[MsgpackField] = None,
+        headers: Optional[Mapping[str, str]] = None,
         retry: Retry = "never",
         idempotency_key: Optional[str] = None,
         timeout: Optional[float] = None,
         request_options: Optional[RequestOptionsLike] = None,
+        stream: bool = False,
+        lost: Optional[Lost] = None,
     ) -> httpx.Response:
         """
         Send one operation of the API, again if ``retry`` allows it.
@@ -1596,12 +1812,28 @@ class AsyncClientWrapper(BaseClientWrapper):
             path_params: The ids, by name
             query: Query parameters. OMIT and None are not sent
             body: JSON body. At its top level OMIT is not sent; None is null
-            form: Form fields. OMIT and None are not sent
-            files: Files of a multipart form
+            form: Form fields. OMIT and None are not sent; a list is sent
+                as one field per item
+            files: Files of a multipart form, by field, each with its name
+            parts: Files of a multipart form in order (``Parts``)
+            msgpack: MessagePack body, with the additional body fields of
+                ``request_options`` over its top-level fields
+            msgpack_field: Encodes one additional field of ``msgpack``
+            headers: Headers of the operation, such as ``model``; they win
+                over those of ``request_options``
             retry: When the request is sent again
             idempotency_key: The caller's key, for ``retry="idempotency"``
             timeout: Seconds, for an operation slower than the client's default
             request_options: Request-level overrides
+            stream: Return once the response headers arrive and leave the
+                body for ``aiter_body`` to read, which closes the response.
+                An error status still reads its body and raises here, so
+                ``retry`` resends it as without ``stream``. Once a 2xx has
+                arrived, ``send`` has returned: a break while the body is
+                read raises from ``aiter_body`` and is never sent again
+            lost: What the message of a lost connection on a write says
+                to do (``_lost``). By default the tag of the operation in
+                ``_lost.LOST``, else ``OTHER``
 
         Raises:
             APIError: As ``request``, for the last attempt
@@ -1616,25 +1848,30 @@ class AsyncClientWrapper(BaseClientWrapper):
             body=body,
             form=form,
             files=files,
+            parts=parts,
+            msgpack=msgpack,
+            msgpack_field=msgpack_field,
+            headers=headers,
             retry=retry,
             idempotency_key=idempotency_key,
             timeout=timeout,
             default_timeout=self._client.timeout,
             request_options=options,
         )
+        advice = self._lost_note(method, operation, lost, idempotency_key, options)
         resent = 0
         reached = False
         while True:
             try:
-                with _operation(operation):
+                with _operation(operation, advice):
                     return await self.request(
-                        method, path, request_options=options, **kwargs
+                        method, path, request_options=options, stream=stream, **kwargs
                     )
             except (APIError, APIConnectionError) as error:
                 reached = reached or _reached(error)
                 delay = retry_delay(error, retry, resent)
                 if delay is None or resent >= _max_retries(options):
-                    _warn_if_processed(error, method, reached)
+                    _warn_if_processed(error, method, reached, advice)
                     raise
             await anyio.sleep(delay)
             resent += 1

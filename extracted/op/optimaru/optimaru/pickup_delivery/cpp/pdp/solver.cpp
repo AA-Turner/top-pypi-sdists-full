@@ -22,6 +22,13 @@
 #include "optimaru/search/operators.hpp"
 #include "optimaru/utils/random.hpp"
 
+// A build's own moves (docs/extending.md, "A build's own moves"): its header
+// registers a MoveExtension for this use case's solution type, which every engine
+// below adds before it solves. This repository has none.
+#if __has_include("pdp/ext/moves.hpp")
+#include "pdp/ext/moves.hpp"
+#endif
+
 namespace pdp {
 
 namespace {
@@ -961,8 +968,9 @@ std::shared_ptr<const RequestGroups> requestGroupsOf(const PdpRoutePlan& plan) {
     return groups;
 }
 
-// The use case's own moves (in Python: config.custom_moves), one entry of the
-// step's move table beside the built-in strategies (optimaru::Solver::choose_move). To add a move:
+// The use case's own moves (in Python: config.custom_moves), each an entry of the
+// step's move table beside the small moves and the built-in strategies
+// (core/optimaru/search/move_table.hpp). To add a move:
 // write it in search/moves/ and register it here, behind a switch of the Config.
 // Here: the request-level operators both solve() overloads register. They read the
 // plan (which request a stop belongs to, the windows, the vehicle limits),

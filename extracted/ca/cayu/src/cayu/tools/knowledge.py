@@ -29,6 +29,7 @@ from cayu.knowledge._publication import (
     KnowledgePublicationScope,
     RetainedKnowledgePublicationOwner,
 )
+from cayu.knowledge._revision_rules import _complete_revision_material
 from cayu.knowledge.access import (
     KNOWLEDGE_NOT_ADMITTED_MESSAGE,
     knowledge_not_admitted,
@@ -102,7 +103,6 @@ from cayu.knowledge.records import (
     KnowledgeChunkConflict,
     KnowledgeConfirmation,
     KnowledgeEntry,
-    KnowledgeEvidenceResult,
     KnowledgeRevisionConflict,
     KnowledgeRevisionRef,
     KnowledgeStatus,
@@ -2955,29 +2955,7 @@ async def _corroboration_material(
     evidence_result = await _corroboration_read(
         evidence_factory, operation_registry=operation_registry
     )
-    if not isinstance(evidence_result, KnowledgeEvidenceResult):
-        return None
-    # A bounded read stops at its record or byte limit without saying so, and cuts the
-    # last chunk it can't fit. Copying a cut list forward would silently drop the rest, so
-    # refuse a read that reached either limit: below them nothing was cut.
-    chunk_bytes = sum(len(chunk.text.encode("utf-8")) for chunk in chunks)
-    if (
-        len(chunks) >= MAX_KNOWLEDGE_ACTIVATION_CHUNKS
-        or chunk_bytes > MAX_KNOWLEDGE_ACTIVATION_REQUEST_BYTES - 8
-        or [chunk.chunk_index for chunk in chunks] != list(range(len(chunks)))
-        or any(
-            chunk.entry_id != entry.id or chunk.entry_revision != entry.revision for chunk in chunks
-        )
-    ):
-        return None
-    if (
-        evidence_result.truncated
-        or evidence_result.entry_id != entry.id
-        or evidence_result.entry_revision != entry.revision
-        or evidence_result.total_evidence_known != len(evidence_result.evidence)
-    ):
-        return None
-    return chunks, list(evidence_result.evidence)
+    return _complete_revision_material(entry, chunks, evidence_result)
 
 
 def _corroboration_receipt_matches(
@@ -3674,6 +3652,22 @@ class _ScopedKnowledgeStoreHandle:
         if self._scope_is_store_bound:
             return await read(entry_id, **kwargs)
         return await read(entry_id, access_scope=self._access_scope, **kwargs)
+
+    async def read_check_renewals(self, entry_id, **kwargs):
+        read = getattr(self._store, "read_check_renewals", None)
+        if not callable(read):
+            return {}
+        if self._scope_is_store_bound:
+            return await read(entry_id, **kwargs)
+        return await read(entry_id, access_scope=self._access_scope, **kwargs)
+
+    async def record_check_renewals(self, entry_id, **kwargs):
+        record = getattr(self._store, "record_check_renewals", None)
+        if not callable(record):
+            raise NotImplementedError("This knowledge store doesn't record check renewals.")
+        if self._scope_is_store_bound:
+            return await record(entry_id, **kwargs)
+        return await record(entry_id, access_scope=self._access_scope, **kwargs)
 
     async def create_entry(self, entry, chunks=None):
         # Only a correction a knowledge check proposes for review is written this way.
@@ -4394,9 +4388,17 @@ def _check_arguments(
     session. A tool built with ``checks=False`` runs none; one built with ``flags=False``
     shows no flag a check raises."""
 
+    # The scope the tool reads with, for whom a flag's evidence may be shown to.
+    bound = getattr(store, "bound_access_scope", None)
+    scope = {"reader_scope": bound() if callable(bound) else None}
     if not enabled:
-        return {}
-    return {"knowledge": store, "session_id": ctx.session_id, "show_flags": flags is not False}
+        return scope
+    return {
+        "knowledge": store,
+        "session_id": ctx.session_id,
+        "show_flags": flags is not False,
+        **scope,
+    }
 
 
 # What a withheld item keeps of the entry's content: nothing. Its identity (id, revision,

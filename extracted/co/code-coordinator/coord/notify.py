@@ -20,6 +20,27 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+# #4398: a connect attempt to a worker's coord-agent that never completes the
+# TCP handshake (a transient SYN the far side never ACKs — e.g. a machine
+# briefly too loaded to accept new connections) must give up quickly. A bare
+# float `timeout=` applies the SAME budget to connect AND read/write/pool, so
+# giving a slow endpoint (a big `/logs` tail) more time to respond also gives
+# a slow-to-respond handshake that much longer before the call gives up.
+# Keeping the connect leg fixed and short, independent of the read budget,
+# bounds that — see `tests/test_notify.py::TestAgentConnectTimeout4398` for
+# the real (non-mocked) connect against an unroutable address this is
+# checked against.
+AGENT_CONNECT_TIMEOUT_SECS = 5.0
+
+
+def _agent_timeout(read_seconds: float) -> httpx.Timeout:
+    """Per-call timeout for a coord-agent request: a short, fixed connect
+    budget (``AGENT_CONNECT_TIMEOUT_SECS``) plus *read_seconds* for
+    read/write/pool — so a slow body can be given more time without also
+    extending how long a dead TCP handshake is tolerated."""
+    return httpx.Timeout(read_seconds, connect=AGENT_CONNECT_TIMEOUT_SECS)
+
+
 # Cache: machine_name → host. Populated by `run(config)` so post_transition →
 # _try_parse_and_post_review can fetch a remote agent's log via /logs/<id>
 # without threading the Config through every helper.
@@ -426,9 +447,13 @@ def _latest_turn_text_for_liveness(
 
         try:
             resp = httpx.get(
-                f"http://{host}:{AGENT_PORT}/logs/{assignment_id}", timeout=15.0
+                f"http://{host}:{AGENT_PORT}/logs/{assignment_id}",
+                timeout=_agent_timeout(15.0),
             )
             resp.raise_for_status()
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            log.debug("agent %s unreachable for /logs fetch: %s", host, exc)
+            return None
         except (httpx.HTTPError, httpx.TimeoutException):
             return None
         return latest_assistant_turn_text_from_text(resp.text[-65536:])
@@ -2385,9 +2410,14 @@ def post_stalled_pipeline_dispatch(
 
 def _agent_status(host: str, port: int = AGENT_PORT, timeout: float = 5.0) -> dict | None:
     try:
-        resp = httpx.get(f"http://{host}:{port}/status", timeout=timeout)
+        resp = httpx.get(
+            f"http://{host}:{port}/status", timeout=_agent_timeout(timeout)
+        )
         resp.raise_for_status()
         return resp.json()
+    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+        log.debug("agent %s:%s unreachable for /status: %s", host, port, exc)
+        return None
     except (httpx.HTTPError, httpx.TimeoutException):
         return None
 
@@ -4361,10 +4391,13 @@ def _fetch_raw_log_text_by_id(
         try:
             resp = httpx.get(
                 f"http://{host}:{AGENT_PORT}/logs/{assignment_id}",
-                timeout=15.0,
+                timeout=_agent_timeout(15.0),
             )
             resp.raise_for_status()
             return resp.text
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            log.debug("agent %s unreachable for /logs fetch: %s", host, exc)
+            return None
         except (httpx.HTTPError, httpx.TimeoutException):
             return None
     return None
@@ -5816,6 +5849,36 @@ def post_orphaned_review_findings(
             review_target = row.get("review_target")
             repo_github = row.get("repo_github") or ""
             issue_number = row.get("issue_number", 0)
+
+            # The stored `repo_github` column can be blank on an
+            # older/migrated row even though `repo_name` is always present
+            # (it's the dispatch-target validation key — see
+            # `_validate_dispatch_target`). Re-derive it from
+            # `coordinator.yml` the same way the original dispatch did
+            # (`repo.github`, e.g. `coord.review.dispatch_review`), rather
+            # than falling through to `gh` with an empty `--repo`: `gh`
+            # then tries to resolve the repo from the *ambient* git
+            # checkout, which fails outright in a cwd that isn't one (the
+            # coordinator process's own working directory, not a repo
+            # worktree).
+            if not repo_github:
+                repo_cfg = config.repo(row.get("repo_name") or "")
+                repo_github = getattr(repo_cfg, "github", None) or ""
+                if repo_github:
+                    log.info(
+                        "post_orphaned: %s had a blank repo_github column — "
+                        "re-resolved %r from coordinator.yml",
+                        aid, repo_github,
+                    )
+                else:
+                    log.warning(
+                        "post_orphaned: %s has no repo_github and repo_name "
+                        "%r is not in coordinator.yml — cannot post, "
+                        "releasing claim",
+                        aid, row.get("repo_name"),
+                    )
+                    release_review_post_claim(aid)
+                    continue
 
             pr_number: int | None = None
             if review_target:

@@ -59,6 +59,31 @@ class ToolNameCollisionError(ValueError):
     """
 
 
+class ApplicationFailure(Exception):  # noqa: N818 - Temporal's name for the failure it maps to
+    """A failure named by its class, and whether another attempt can succeed.
+
+    Host-neutral code raises it where it would raise Temporal's ``ApplicationError``: the
+    ``activity_errors`` helpers read its ``type`` and ``retryable`` as they read that error's.
+    A host maps it where Temporal would read it (the Workflows host: ``application_errors``). In
+    Workflow code it is a plain error, which fails the Workflow task: catch it there.
+    ``retryable`` has no default: ``ApplicationError`` is retried unless told otherwise,
+    so code moving from one to the other says which it means.
+    """
+
+    def __init__(self, message: str, *, retryable: bool) -> None:
+        super().__init__(message)
+        self.message = message
+        self.retryable = retryable
+
+    @property
+    def type(self) -> str:
+        return type(self).__name__
+
+    def __str__(self) -> str:
+        # As Temporal's ``ApplicationError`` reads, so a message built from either is the same.
+        return f"{self.type}: {self.message}"
+
+
 class UnboundCapabilityRouteError(ValueError):
     """A capability route has no handler.
 
@@ -79,6 +104,7 @@ class UnboundCapabilityRouteError(ValueError):
 
 __all__ = [
     "AgentConfigurationError",
+    "ApplicationFailure",
     "HarnessCommandRejectedError",
     "HarnessCompletionFailedError",
     "HarnessInterruptedError",

@@ -1,0 +1,27 @@
+//! A node's run history needs view on every current node, as each run's node list does.
+
+use uuid::Uuid;
+
+use crate::credentials::models::{AuditContext, DefaultRole};
+use crate::runs::models::NodeRunRecord;
+use crate::snapshots::main::reads::listing_read::listing_read;
+use crate::store::errors::ControlError;
+use crate::store::models::ControlStore;
+use crate::warehouse_history::_helpers::node_runs::node_runs_in;
+
+/// The runs that built one node in this target, newest first; a key no run built returns an empty list.
+pub async fn read_person_node_runs(
+    store: &ControlStore,
+    (context, credentials): (&AuditContext, Uuid),
+    (location_id, target, node_key): (Uuid, &str, &str),
+    (limit, default_role): (u32, DefaultRole),
+) -> Result<Vec<NodeRunRecord>, ControlError> {
+    let runs = listing_read(
+        store,
+        ((context, credentials), default_role),
+        (location_id, target),
+        |transaction| node_runs_in(transaction, (location_id, target, node_key), limit),
+    )
+    .await?;
+    Ok(runs)
+}

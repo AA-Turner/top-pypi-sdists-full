@@ -9,8 +9,7 @@ from fishaudio.core import (
     ClientWrapper,
     RequestOptionsLike,
 )
-from fishaudio.core.client_wrapper import _fill_path
-from fishaudio.core.models import _operation, json_object, no_content
+from fishaudio.core.models import json_object, no_content
 from fishaudio.types import PaginatedResponse, Visibility, Voice
 
 
@@ -20,10 +19,6 @@ def _filter_none(d: dict) -> dict:
 
 
 _VOICE_PATH = "/model/{voice_id}"
-
-
-def _voice_path(voice_id: str) -> str:
-    return _fill_path(_VOICE_PATH, {"voice_id": voice_id})
 
 
 def _default_sort(
@@ -183,6 +178,17 @@ class VoicesClient:
         """
         Create/clone a new voice.
 
+        The SDK never sends it again itself, also not after a lost connection,
+        408, 429 or 5xx, whatever ``request_options.max_retries`` says: the API
+        may have processed it. An ``httpx_client`` of your own that follows
+        redirects, runs an auth flow or has a transport that retries can still
+        send it again below the SDK.
+
+        When the connection breaks or times out after the request may
+        have reached the API, the ``APIConnectionError`` message ends
+        with "The API may have created the voice: list your voices
+        before you create it again, or you may get two."
+
         Args:
             title: Voice model name
             voices: List of audio file bytes for training
@@ -232,11 +238,12 @@ class VoicesClient:
             files.append(("cover_image", cover_image))
 
         # Make request
-        response = self._client.request(
+        response = self._client.send(
             "POST",
             "/model",
-            data=data,
-            files=files,
+            form=data,
+            parts=files,
+            retry="never",
             request_options=request_options,
         )
 
@@ -255,6 +262,17 @@ class VoicesClient:
     ) -> None:
         """
         Update voice metadata.
+
+        The SDK never sends it again itself, also not after a lost connection,
+        408, 429 or 5xx, whatever ``request_options.max_retries`` says: the API
+        may have processed it. An ``httpx_client`` of your own that follows
+        redirects, runs an auth flow or has a transport that retries can still
+        send it again below the SDK.
+
+        When the connection breaks or times out after the request may
+        have reached the API, the ``APIConnectionError`` message ends
+        with "The API may have applied the change; sending it again is
+        safe."
 
         Args:
             voice_id: Voice model ID
@@ -291,14 +309,16 @@ class VoicesClient:
             files.append(("cover_image", cover_image))
 
         # Make request
-        with _operation(_VOICE_PATH):
-            response = self._client.request(
-                "PATCH",
-                _voice_path(voice_id),
-                data=data,
-                files=files if files else None,
-                request_options=request_options,
-            )
+        response = self._client.send(
+            "PATCH",
+            _VOICE_PATH,
+            path_params={"voice_id": voice_id},
+            form=data,
+            # Without a cover image the form is sent urlencoded.
+            parts=files if files else None,
+            retry="never",
+            request_options=request_options,
+        )
         no_content(response)
 
     def delete(
@@ -310,6 +330,17 @@ class VoicesClient:
         """
         Delete a voice.
 
+        The SDK never sends it again itself, also not after a lost connection,
+        408, 429 or 5xx, whatever ``request_options.max_retries`` says: the API
+        may have processed it. An ``httpx_client`` of your own that follows
+        redirects, runs an auth flow or has a transport that retries can still
+        send it again below the SDK.
+
+        When the connection breaks or times out after the request may
+        have reached the API, the ``APIConnectionError`` message ends
+        with "It may already be deleted; sending it again is safe, and
+        returns 404 if it was."
+
         Args:
             voice_id: Voice model ID
             request_options: Request-level overrides
@@ -320,12 +351,13 @@ class VoicesClient:
             client.voices.delete("voice_id_here")
             ```
         """
-        with _operation(_VOICE_PATH):
-            response = self._client.request(
-                "DELETE",
-                _voice_path(voice_id),
-                request_options=request_options,
-            )
+        response = self._client.send(
+            "DELETE",
+            _VOICE_PATH,
+            path_params={"voice_id": voice_id},
+            retry="never",
+            request_options=request_options,
+        )
         no_content(response)
 
 
@@ -426,11 +458,12 @@ class AsyncVoicesClient:
         if cover_image is not OMIT and cover_image is not None:
             files.append(("cover_image", cover_image))
 
-        response = await self._client.request(
+        response = await self._client.send(
             "POST",
             "/model",
-            data=data,
-            files=files,
+            form=data,
+            parts=files,
+            retry="never",
             request_options=request_options,
         )
 
@@ -461,14 +494,16 @@ class AsyncVoicesClient:
         if cover_image is not OMIT and cover_image is not None:
             files.append(("cover_image", cover_image))
 
-        with _operation(_VOICE_PATH):
-            response = await self._client.request(
-                "PATCH",
-                _voice_path(voice_id),
-                data=data,
-                files=files if files else None,
-                request_options=request_options,
-            )
+        response = await self._client.send(
+            "PATCH",
+            _VOICE_PATH,
+            path_params={"voice_id": voice_id},
+            form=data,
+            # Without a cover image the form is sent urlencoded.
+            parts=files if files else None,
+            retry="never",
+            request_options=request_options,
+        )
         no_content(response)
 
     async def delete(
@@ -478,10 +513,11 @@ class AsyncVoicesClient:
         request_options: Optional[RequestOptionsLike] = None,
     ) -> None:
         """Delete a voice (async). See sync version for details."""
-        with _operation(_VOICE_PATH):
-            response = await self._client.request(
-                "DELETE",
-                _voice_path(voice_id),
-                request_options=request_options,
-            )
+        response = await self._client.send(
+            "DELETE",
+            _VOICE_PATH,
+            path_params={"voice_id": voice_id},
+            retry="never",
+            request_options=request_options,
+        )
         no_content(response)

@@ -33,6 +33,9 @@ _TRUTHY = {"1", "true", "yes", "on"}
 _METHOD_RE = re.compile(r"^[A-Z][A-Z0-9_-]*$")
 _MAX_OCCURRENCE = 10000
 _MAX_TIMEOUT_MS = 120000
+_SELECTOR_KEYS = {"method", "url", "occurrence", "flow_id"}
+# One URL part for a * in a match pattern: stops at / ? & #
+_URL_PART = "[^/?&#]+"
 
 # HAR paths the playground still emits for mobile -> their network.capture.v1 location.
 _HAR_ALIASES: dict[str, tuple[str, ...]] = {
@@ -382,10 +385,13 @@ def _capture_contract(contract: Any) -> tuple[dict, dict]:
     if contract["schema_version"] != CAPTURE_SCHEMA_VERSION:
         raise NetworkCaptureContractError("unsupported network capture schema_version")
     selector, wait = contract["selector"], contract["wait"]
-    if not isinstance(selector, dict) or set(selector) != {"method", "url", "occurrence", "flow_id"}:
+    if not isinstance(selector, dict) or set(selector) - {"url_pattern"} != _SELECTOR_KEYS:
         raise NetworkCaptureContractError(
-            "network capture selector must contain exactly method, url, occurrence, and flow_id"
+            "network capture selector must contain exactly method, url, occurrence, and flow_id "
+            "(url_pattern is optional)"
         )
+    if not isinstance(selector.get("url_pattern", ""), str):
+        raise NetworkCaptureContractError("network capture url_pattern must be a string")
     if not isinstance(wait, dict) or set(wait) != {"poll_interval_ms", "timeout_ms"}:
         raise NetworkCaptureContractError(
             "network capture wait must contain exactly poll_interval_ms and timeout_ms"
@@ -437,6 +443,26 @@ def _capture_contract(contract: Any) -> tuple[dict, dict]:
             "network capture timeout_ms must be greater than or equal to poll_interval_ms"
         )
     return selector, wait
+
+
+def _is_regex_pattern(url_pattern: str) -> bool:
+    return len(url_pattern) > 2 and url_pattern.startswith("/") and url_pattern.endswith("/")
+
+
+def _url_matches(call_url: Any, url: str, url_pattern: str = "") -> bool:
+    """True when a captured call's URL fits the step: a /regex/ found anywhere,
+    else the whole URL with each * as one part; no pattern means the exact url."""
+    if not url_pattern or url_pattern == url:
+        return call_url == url
+    if not isinstance(call_url, str):
+        return False
+    if _is_regex_pattern(url_pattern):
+        try:
+            return re.search(url_pattern[1:-1], call_url) is not None
+        except re.error:
+            return False
+    wildcard = _URL_PART.join(re.escape(part) for part in url_pattern.split("*"))
+    return re.fullmatch(wildcard, call_url) is not None
 
 
 def network_capture_capabilities() -> dict:
@@ -506,11 +532,20 @@ def network_capture_query(driver, *, contract: dict) -> dict:
     """Canonical ``network.capture.v1`` query API used by generated artifacts.
 
     ``contract`` is exactly ``{schema_version, selector, wait}``; occurrence is
-    zero-based and matching is exact for both method and URL.  A non-empty
-    ``flow_id`` selects the detail endpoint directly.
+    zero-based and matching is exact for both method and URL unless the selector
+    carries a ``url_pattern``: ``/regex/`` (searched) or the URL with ``*`` for one
+    part.  A non-empty ``flow_id`` selects the detail endpoint directly.
     """
     del driver
     selector, wait = _capture_contract(contract)
+    url_pattern = selector.get("url_pattern", "")
+    if url_pattern:
+        _log.info("[network_query] %s %s url_pattern=%r", selector["method"], selector["url"], url_pattern)
+        if _is_regex_pattern(url_pattern):
+            try:
+                re.compile(url_pattern[1:-1])
+            except re.error as exc:
+                _log.warning("[network_query] url_pattern is not a valid regex (%s), so no call can match", exc)
     kind, base = _provider()
     timeout = max(1, math.ceil(wait["timeout_ms"] / 1000))
     deadline = time.monotonic() + (wait["timeout_ms"] / 1000)
@@ -522,16 +557,17 @@ def network_capture_query(driver, *, contract: dict) -> dict:
         matches = [
             flow for flow in flows
             if flow["request"]["method"] == selector["method"]
-            and flow["request"]["url"] == selector["url"]
+            and _url_matches(flow["request"]["url"], selector["url"], url_pattern)
         ]
         if matches:
             return matches[-1]
         remaining = deadline - time.monotonic()
         if remaining > 0:
             time.sleep(min(wait["poll_interval_ms"] / 1000, remaining))
-    raise NetworkCaptureTimeout(
-        f"network capture did not observe {selector['method']!r} {selector['url']!r}"
-    )
+    observed = f"{selector['method']!r} {selector['url']!r}"
+    if url_pattern:
+        observed += f" (url_pattern {url_pattern!r})"
+    raise NetworkCaptureTimeout(f"network capture did not observe {observed}")
 
 
 def network_query(
@@ -545,6 +581,7 @@ def network_query(
     max_polling_time: int = 10,
     output_variable: str = "",
     description: str = "",
+    url_pattern: str = "",
 ) -> dict:
     """Legacy wrapper translating flat generated arguments to ``network.capture.v1``.
 
@@ -565,11 +602,12 @@ def network_query(
         occurrence = max(0, int(index) - 1)
     except (TypeError, ValueError) as exc:
         raise NetworkCaptureContractError("legacy polling times must be numeric") from exc
+    selector = {"method": method, "url": url, "occurrence": occurrence, "flow_id": network_log_id}
+    if url_pattern:
+        selector["url_pattern"] = url_pattern
     result = network_capture_query(driver, contract={
         "schema_version": CAPTURE_SCHEMA_VERSION,
-        "selector": {
-            "method": method, "url": url, "occurrence": occurrence, "flow_id": network_log_id,
-        },
+        "selector": selector,
         "wait": {"poll_interval_ms": poll_interval_ms, "timeout_ms": timeout_ms},
     })
     if output_variable:

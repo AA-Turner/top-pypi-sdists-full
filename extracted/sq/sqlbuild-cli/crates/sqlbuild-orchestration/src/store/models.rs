@@ -1,0 +1,533 @@
+//! Native database handles and bound values shared by control-plane operations.
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sqlbuild_recall::schema::models::ColumnType;
+use sqlbuild_recall::store::models::ConflictEvidence;
+use tokio::sync::broadcast;
+use uuid::Uuid;
+
+use crate::store::_helpers::postgres_pool::{dedicated_session, open_dedicated_session};
+use crate::store::_helpers::recall_rows::append_events;
+use crate::store::_helpers::writer_hold::{record_abandoned_postgres, record_abandoned_sqlite};
+use crate::store::constants::JSON_STATEMENT_BYTES;
+use crate::store::errors::ControlError;
+
+/// An installation's control store. Workers and locations never receive this handle.
+#[derive(Clone, Debug)]
+pub enum ControlStore {
+    Sqlite(SqliteStore),
+    Postgres(sqlx_postgres::PgPool),
+}
+
+/// A scheduler step whose writes need the lease, and the run it changes when it changes one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LeaseStep {
+    /// What the step does, as a phrase after "while", such as "advancing a job group run".
+    pub name: &'static str,
+    pub run_id: Option<Uuid>,
+}
+
+impl std::fmt::Display for LeaseStep {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.run_id {
+            Some(run_id) => write!(formatter, "{} {run_id}", self.name),
+            None => formatter.write_str(self.name),
+        }
+    }
+}
+
+/// A PostgreSQL session of this process's own for one purpose, outside the pool and the writer gate: it opens on first use with the pool's options, holds each statement and lock wait to `limit`, and is replaced after a statement on it fails.
+#[derive(Clone, Debug)]
+pub(crate) struct DedicatedSession {
+    pub(crate) pool: sqlx_postgres::PgPool,
+    pub(crate) limit: std::time::Duration,
+    pub(crate) session: Arc<tokio::sync::Mutex<Option<sqlx_postgres::PgConnection>>>,
+}
+
+impl DedicatedSession {
+    /// `statement` run on the session once no other caller uses it.
+    pub(crate) async fn run<T>(
+        &self,
+        statement: impl for<'c> FnOnce(
+            &'c mut sqlx_postgres::PgConnection,
+        ) -> futures_util::future::BoxFuture<
+            'c,
+            Result<T, sqlx_core::Error>,
+        >,
+    ) -> Result<T, ControlError> {
+        let mut session = self.session.lock().await;
+        let connection = match session.as_mut() {
+            Some(connection) => connection,
+            None => session.insert(open_dedicated_session(&self.pool, self.limit).await?),
+        };
+        let result = statement(connection).await;
+        if result.is_err() {
+            *session = None;
+        }
+        Ok(result?)
+    }
+}
+
+/// The connections a server's PostgreSQL pool may open, and whether its installation set them in `server.toml`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ControlPool {
+    pub connections: u32,
+    pub configured: bool,
+}
+
+impl ControlPool {
+    /// The size `configured` in `server.toml`, or else 10 connections plus 2 for each of the `workers` the server's launchers may run at once.
+    #[must_use]
+    pub fn for_server(configured: Option<std::num::NonZeroU32>, workers: usize) -> Self {
+        match configured {
+            Some(connections) => Self {
+                connections: connections.get(),
+                configured: true,
+            },
+            None => Self {
+                connections: crate::store::constants::POOL_CONNECTIONS.saturating_add(
+                    crate::store::constants::POOL_CONNECTIONS_PER_WORKER
+                        .saturating_mul(u32::try_from(workers).unwrap_or(u32::MAX)),
+                ),
+                configured: false,
+            },
+        }
+    }
+}
+
+/// A SQLite store's file, and an idle connection that keeps its WAL index between transactions.
+#[derive(Clone, Debug)]
+pub struct SqliteStore {
+    pub(crate) path: PathBuf,
+    pub(crate) _keeper: Arc<Mutex<rusqlite::Connection>>,
+}
+
+impl std::ops::Deref for SqliteStore {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl AsRef<Path> for SqliteStore {
+    fn as_ref(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// The first copy wins; duplicate events retain their original storage cursor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecallAppendOutcome {
+    pub inserted: bool,
+    pub storage_id: Option<i64>,
+    pub conflict: Option<ConflictEvidence>,
+}
+
+/// A control-plane fact shares Recall's durable sequencing and conflict handling.
+#[derive(Debug)]
+pub(crate) struct ControlEvent<'a> {
+    pub(crate) event_id: Uuid,
+    pub(crate) invocation_id: String,
+    pub(crate) event_type: &'a str,
+    pub(crate) producer: &'static str,
+    pub(crate) occurred_at: DateTime<Utc>,
+    pub(crate) run_id: Option<Uuid>,
+    pub(crate) payload: serde_json::Value,
+}
+
+/// A row whose location and target decide whether a person's target-scoped read may name it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum TargetRow {
+    Run(Uuid),
+    Trigger(Uuid),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TransactionMode {
+    Read,
+    Write,
+    /// A write with SQLite foreign keys off, so a migration can rebuild a referenced table; it checks them before commit.
+    Migrate,
+    /// A write that may run long, as publishing a large snapshot does: PostgreSQL holds it to the long statement and idle limits.
+    Publish,
+}
+
+/// An owned transaction; abandoning it rolls back, including when an async task is cancelled.
+#[derive(Debug)]
+pub(crate) struct ControlTransaction {
+    pub(crate) connection: Option<Connection>,
+    /// The store it began on, for reads that run in their own short transactions, such as a whole snapshot's nodes.
+    pub(crate) store: ControlStore,
+    pub(crate) now: DateTime<Utc>,
+    /// How it began: a read transaction never writes, and takes no turn on the writer gate.
+    pub(crate) mode: TransactionMode,
+    pub(crate) changes: BTreeSet<Change>,
+    pub(crate) notifications: Option<broadcast::Sender<ChangeMessage>>,
+    /// The longest writer hold it saw as it began: its own wait for the lock, or this process's current SQLite writer's turn.
+    pub(crate) seen_hold: std::time::Duration,
+}
+
+/// This process's turn to write one control store, and the holder its gate reports until it drops.
+#[derive(Debug)]
+pub(crate) struct WriterTurn {
+    pub(crate) _turn: tokio::sync::OwnedMutexGuard<()>,
+    pub(crate) holder: std::sync::Arc<WriterHolder>,
+}
+
+/// What holds a turn on the writer gate, since when, and since when it has held the database's writer lock; a lock hold longer than a location's progress ping interval is logged with the operation when the turn ends.
+#[derive(Debug)]
+pub(crate) struct WriterHolder {
+    /// The API route the writer serves, or `background work`.
+    pub(crate) operation: String,
+    pub(crate) taken: std::time::Instant,
+    /// Set once the writer has the database's writer lock, which another process may hold while this one has the turn.
+    pub(crate) locked: std::sync::OnceLock<std::time::Instant>,
+}
+
+impl Drop for WriterHolder {
+    fn drop(&mut self) {
+        let held: Option<std::time::Duration> = self.locked.get().map(std::time::Instant::elapsed);
+        if let Some(held) =
+            held.filter(|held| *held > crate::platform::constants::WORK_PROGRESS_INTERVAL)
+        {
+            crate::health::main::log_long_writer_hold::log_long_writer_hold(&self.operation, held);
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum Connection {
+    Sqlite(SqliteSession),
+    Postgres(PostgresSession),
+}
+
+/// When a writing transaction took the store's writer lock, on the database clock and on this process's.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WriterHold {
+    pub(crate) now: DateTime<Utc>,
+    pub(crate) taken: std::time::Instant,
+}
+
+/// A SQLite transaction's connection and, for a writer, its turn on this process's gate; dropped uncommitted after a long hold, it records the hold's end before the turn ends.
+#[derive(Debug)]
+pub(crate) struct SqliteSession {
+    pub(crate) connection: rusqlite::Connection,
+    /// Set while a writer may still commit or abandon its hold.
+    pub(crate) hold: Option<WriterHold>,
+    pub(crate) turn: Option<WriterTurn>,
+}
+
+/// A PostgreSQL transaction; dropped uncommitted after a long hold, it records the hold's end before the lock is let go.
+#[derive(Debug)]
+pub(crate) struct PostgresSession {
+    /// `None` only once it has finished.
+    pub(crate) transaction:
+        Option<sqlx_core::transaction::Transaction<'static, sqlx_postgres::Postgres>>,
+    /// Set while a writer may still commit or abandon its hold.
+    pub(crate) hold: Option<WriterHold>,
+    /// A writer's turn on this process's gate, held until the transaction ends.
+    pub(crate) turn: Option<WriterTurn>,
+}
+
+impl std::ops::Deref for SqliteSession {
+    type Target = rusqlite::Connection;
+
+    fn deref(&self) -> &rusqlite::Connection {
+        &self.connection
+    }
+}
+
+impl Drop for SqliteSession {
+    fn drop(&mut self) {
+        record_abandoned_sqlite(&self.connection, self.hold.take());
+    }
+}
+
+impl PostgresSession {
+    /// The open transaction.
+    pub(crate) fn transaction(
+        &mut self,
+    ) -> Result<
+        &mut sqlx_core::transaction::Transaction<'static, sqlx_postgres::Postgres>,
+        ControlError,
+    > {
+        self.transaction
+            .as_mut()
+            .ok_or_else(|| ControlError::Invalid("transaction has already finished".into()))
+    }
+}
+
+impl Drop for PostgresSession {
+    fn drop(&mut self) {
+        record_abandoned_postgres(self.hold.take(), self.transaction.take(), self.turn.take());
+    }
+}
+
+impl Connection {
+    /// The writer hold this transaction has not yet committed or abandoned.
+    pub(crate) fn hold(&self) -> Option<WriterHold> {
+        match self {
+            Connection::Sqlite(session) => session.hold,
+            Connection::Postgres(session) => session.hold,
+        }
+    }
+
+    /// A writer's turn on this process's gate.
+    pub(crate) fn turn(&self) -> Option<&WriterTurn> {
+        match self {
+            Connection::Sqlite(session) => session.turn.as_ref(),
+            Connection::Postgres(session) => session.turn.as_ref(),
+        }
+    }
+}
+
+impl ControlStore {
+    /// On PostgreSQL, this process's session for `purpose` outside the pool and the writer gate, its statements held to `limit`; a SQLite store has one writer, so it has none.
+    pub(crate) fn dedicated_session(
+        &self,
+        purpose: &'static str,
+        limit: std::time::Duration,
+    ) -> Option<DedicatedSession> {
+        match self {
+            Self::Postgres(pool) => Some(dedicated_session(pool, (purpose, limit))),
+            Self::Sqlite(_) => None,
+        }
+    }
+
+    /// The operation in this process holding the store's writer lock, and for how long; `None` while no writer here has it.
+    pub(crate) fn writer_holder(
+        &self,
+    ) -> Result<Option<(String, std::time::Duration)>, ControlError> {
+        crate::store::_helpers::writer_gate::current_writer(self)
+    }
+
+    /// A PostgreSQL store's host, port, database and options (such as its schema), or a SQLite store's file.
+    pub(crate) fn identity(&self) -> String {
+        match self {
+            ControlStore::Postgres(pool) => {
+                let options = pool.connect_options();
+                format!(
+                    "{}:{}/{}?{}",
+                    options.get_host(),
+                    options.get_port(),
+                    options.get_database().unwrap_or_default(),
+                    options.get_options().unwrap_or_default()
+                )
+            }
+            ControlStore::Sqlite(sqlite) => sqlite.path.display().to_string(),
+        }
+    }
+}
+
+impl ControlTransaction {
+    /// Append many new facts of one invocation in a fixed number of statements, however many there are: each event's storage ID, in the order given. Every event belongs to `invocation_id` and is new: one the store already holds is an error, since a retried fact is appended one at a time with its conflict evidence.
+    pub(crate) async fn append_control_events(
+        self,
+        (invocation_id, events): (&str, Vec<ControlEvent<'_>>),
+    ) -> Result<(Self, Vec<i64>), ControlError> {
+        append_events(self, (invocation_id, events)).await
+    }
+
+    /// Whether the store is PostgreSQL, for the few reads written differently there.
+    pub(crate) fn is_postgres(&self) -> bool {
+        matches!(self.connection, Some(Connection::Postgres(_)))
+    }
+
+    /// `column`, a compressed body, selected as hexadecimal text, never as bytes, which the store returns one JSON number per byte.
+    pub(crate) fn hex_column(&self, column: &str) -> String {
+        if self.is_postgres() {
+            format!("encode({column}, 'hex')")
+        } else {
+            format!("hex({column})")
+        }
+    }
+
+    /// `expression`, hexadecimal text such as a JSON field, as the bytes it spells, to store as a body.
+    pub(crate) fn unhex_value(&self, expression: &str) -> String {
+        if self.is_postgres() {
+            format!("decode({expression}, 'hex')")
+        } else {
+            format!("unhex({expression})")
+        }
+    }
+
+    /// `rows` in order, split so each part's JSON array, with its brackets and commas, is at most `JSON_STATEMENT_BYTES`; a larger row goes alone.
+    pub(crate) fn json_chunks(rows: Vec<Value>) -> Vec<Vec<Value>> {
+        let mut chunks: Vec<Vec<Value>> = Vec::new();
+        let mut bytes = 1;
+        for row in rows {
+            let size = row.to_string().len() + 1;
+            if chunks.is_empty() || bytes + size > JSON_STATEMENT_BYTES {
+                chunks.push(Vec::new());
+                bytes = 1;
+            }
+            bytes += size;
+            if let Some(chunk) = chunks.last_mut() {
+                chunk.push(row);
+            }
+        }
+        chunks
+    }
+
+    /// The rows of the JSON array `parameter` as a table `j` of `columns`, each with the PostgreSQL type it binds as; fields come from `json_cell`.
+    pub(crate) fn json_rows(&self, parameter: &str, columns: &[(&str, &str)]) -> String {
+        if self.is_postgres() {
+            let typed: Vec<String> = columns
+                .iter()
+                .map(|(column, kind)| format!("{column} {kind}"))
+                .collect();
+            format!(
+                "jsonb_to_recordset(CAST({parameter} AS JSONB)) AS j({})",
+                typed.join(", ")
+            )
+        } else {
+            let extracted: Vec<String> = columns
+                .iter()
+                .map(|(column, _)| format!("json_extract(value, '$.{column}') AS {column}"))
+                .collect();
+            format!(
+                "(SELECT {} FROM json_each({parameter})) AS j",
+                extracted.join(", ")
+            )
+        }
+    }
+
+    /// `parameter` as a field `json_rows` reads back as the value the parameter binds as: a time as the text SQLite stores, a JSON document as its own text on SQLite, as `Parameter::Json` stores it, and bytes as hexadecimal text to pass through `unhex_value`.
+    pub(crate) fn json_cell(&self, parameter: Parameter) -> Value {
+        match parameter {
+            Parameter::Null(_)
+            | Parameter::OptionalText(None)
+            | Parameter::OptionalId(None)
+            | Parameter::OptionalTime(None) => Value::Null,
+            Parameter::Text(text) | Parameter::OptionalText(Some(text)) => Value::String(text),
+            Parameter::Bytes(bytes) => Value::String(bytes.iter().fold(
+                String::with_capacity(bytes.len() * 2),
+                |mut text, byte| {
+                    let _ = write!(text, "{byte:02x}");
+                    text
+                },
+            )),
+            Parameter::Integer(value) => Value::from(value),
+            Parameter::Real(value) => Value::from(value),
+            Parameter::Boolean(value) => Value::Bool(value),
+            Parameter::Json(value) if self.is_postgres() => value,
+            Parameter::Json(value) => Value::String(value.to_string()),
+            Parameter::Id(id) | Parameter::OptionalId(Some(id)) => Value::String(id.to_string()),
+            Parameter::Time(time) | Parameter::OptionalTime(Some(time)) => {
+                Value::String(time.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
+            }
+        }
+    }
+
+    /// `column`, text to order by its bytes as SQLite does, never by the database's collation, which under a locale such as en_US ignores case and punctuation.
+    pub(crate) fn byte_order(&self, column: &str) -> String {
+        if self.is_postgres() {
+            format!("{column} COLLATE \"C\"")
+        } else {
+            column.to_owned()
+        }
+    }
+}
+
+/// Transaction-local invalidations, not another durable lifecycle or event log.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Change {
+    /// The run itself changed: queued, claimed, started, ended, cancelled, retried or acknowledged.
+    Run(Uuid),
+    /// Work inside the run moved on, such as a node finishing; run listings never hear of it.
+    RunProgress(Uuid),
+    Trigger(Uuid),
+    Snapshot(Uuid, String),
+    NodeStatus(Uuid, String),
+    /// A condition was acknowledged or withdrawn; the Overview reloads on the runs topic.
+    Attention(Uuid, String),
+    /// A location target checked in or reported health other than a warehouse sync, such as a load or connection check.
+    LocationHealth(Uuid, String),
+    /// A location target reported how its warehouse sync is going.
+    WarehouseSync(Uuid, String),
+    Credentials,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ChangeTopic {
+    Runs,
+    Run(Uuid),
+    Ticks,
+    Snapshot,
+    NodeStatus,
+    /// Only people's feeds carry it, so the pages they watch reload; a location knows its own health.
+    LocationHealth,
+    /// Only people's feeds carry it, like `LocationHealth`.
+    WarehouseSync,
+}
+
+/// Fixed-size routing payloads fit PostgreSQL NOTIFY even with long target labels.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ChangeMessage {
+    Changed {
+        location_id: Uuid,
+        target_hash: String,
+        topic: ChangeTopic,
+    },
+    CredentialsChanged,
+    Resync,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct ChangedScope {
+    pub(crate) location_id: Uuid,
+    pub(crate) target: String,
+}
+
+/// Parameters keep their PostgreSQL types; SQLite uses their corresponding storage classes.
+#[derive(Clone, Debug)]
+pub(crate) enum Parameter {
+    Null(ColumnType),
+    Text(String),
+    OptionalText(Option<String>),
+    Bytes(Vec<u8>),
+    Integer(i64),
+    Real(f64),
+    Json(serde_json::Value),
+    Boolean(bool),
+    Id(Uuid),
+    OptionalId(Option<Uuid>),
+    Time(DateTime<Utc>),
+    OptionalTime(Option<DateTime<Utc>>),
+}
+
+impl Parameter {
+    /// The PostgreSQL type `json_rows` reads this parameter's `json_cell` as; bytes are hexadecimal text.
+    pub(crate) fn postgres_type(&self) -> &'static str {
+        match self {
+            Self::Text(_)
+            | Self::OptionalText(_)
+            | Self::Bytes(_)
+            | Self::Null(ColumnType::Text | ColumnType::Blob) => "TEXT",
+            Self::Integer(_) | Self::Null(ColumnType::Integer) => "BIGINT",
+            Self::Real(_) | Self::Null(ColumnType::Real) => "DOUBLE PRECISION",
+            Self::Json(_) | Self::Null(ColumnType::Json) => "JSONB",
+            Self::Boolean(_) | Self::Null(ColumnType::Boolean) => "BOOLEAN",
+            Self::Id(_) | Self::OptionalId(_) => "UUID",
+            Self::Time(_) | Self::OptionalTime(_) | Self::Null(ColumnType::Timestamp) => {
+                "TIMESTAMPTZ"
+            }
+        }
+    }
+
+    /// Numbered placeholders for the parameters at these positions, such as an IN list.
+    pub(crate) fn placeholders(positions: std::ops::RangeInclusive<usize>) -> String {
+        positions
+            .map(|index| format!("${index}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+}

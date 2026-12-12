@@ -189,10 +189,14 @@ inline RingPtrs ring_ptrs(const TqDecodeMeta& m, const c10::optional<torch::Tens
     TORCH_CHECK(rs.scalar_type() == torch::kFloat32 && rs.is_contiguous()
                     && rs.numel() == 2 * rows * num_kv_heads,
                 "ring_s must be (2, rows, num_kv_heads) float32");
+    const int64_t want_tag = ring_w < 0 ? (rows + m.ring_map + (m.ring_map >> 5))
+                                        : (rows + m.ring_map);
     TORCH_CHECK(rt.scalar_type() == torch::kInt32 && rt.is_contiguous()
-                    && rt.numel() == rows + m.ring_map,
-                "ring_tag must be int32: one entry per ring row, then the chunk map");
-    TORCH_CHECK(ring_w >= 1 && ring_entries > 0, "s8 ring: w >= 1, entries > 0");
+                    && rt.numel() == want_tag,
+                "ring_tag must be int32: one entry per ring row, chunk map"
+                " (plus kept bitmap when ring_w == -1)");
+    TORCH_CHECK((ring_w >= 1 || ring_w == -1) && ring_entries > 0,
+                "s8 ring: w >= 1 (or -1 for arbitrary-position), entries > 0");
     r.q = rq.data_ptr<int8_t>();
     r.s = rs.data_ptr<float>();
     r.tag = rt.data_ptr<int32_t>();

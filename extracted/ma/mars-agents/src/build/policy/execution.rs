@@ -1,8 +1,9 @@
 use crate::build::bundle::ExecutionNetworkPolicy;
-use crate::build::policy::PolicySource::{Alias, Cli, Config, Overlay, Profile, Unset};
+use crate::build::policy::PolicySource::{Alias, Cli, Config, Inherited, Overlay, Profile, Unset};
 use crate::build::policy::list::MatchedPolicies;
 use crate::build::policy::{
-    PolicyInput, PolicyLayer, PolicySource, ResolvedField, matched_policy_string_override,
+    InheritedRank, PolicyInput, PolicyLayer, PolicySource, ResolvedField,
+    matched_policy_string_override,
 };
 use crate::config::{ComposedOverlay, Settings};
 use crate::models::ModelAlias;
@@ -32,6 +33,8 @@ pub(super) fn resolve_execution_policy(
 ) -> ExecutionResolution {
     let effort = effort_layer(
         input.effort_override,
+        input.inherited.effort,
+        input.inherited.rank,
         input.config_effort,
         input.profile,
         alias,
@@ -40,12 +43,16 @@ pub(super) fn resolve_execution_policy(
     );
     let approval = resolve_approval(
         input.approval_override,
+        input.inherited.approval.as_deref(),
+        input.inherited.rank,
         input.profile,
         overlay,
         matched_policy,
     );
     let sandbox = resolve_sandbox(
         input.sandbox_override,
+        input.inherited.sandbox.as_deref(),
+        input.inherited.rank,
         input.profile,
         overlay,
         matched_policy,
@@ -91,6 +98,9 @@ struct PolicyFieldLayers<T> {
     cli: Option<T>,
     overlay: Option<T>,
     profile: Option<T>,
+    /// Inherited from a source session; ranked above or below overlay/profile by `inherited_rank`.
+    inherited: Option<T>,
+    inherited_rank: InheritedRank,
     /// `[settings]` defaults: below every model policy, above the alias.
     settings: Option<T>,
     alias: Option<T>,
@@ -106,12 +116,18 @@ fn resolve_policy_field<T>(
     ) -> Option<ResolvedField<Option<T>>>,
     layers: PolicyFieldLayers<T>,
 ) -> ResolvedField<Option<T>> {
+    let (inherited_above, inherited_below) = match layers.inherited_rank {
+        InheritedRank::AboveProfile => (field_layer(Inherited, layers.inherited), None),
+        InheritedRank::BelowProfile => (None, field_layer(Inherited, layers.inherited)),
+    };
     [
         field_layer(Cli, layers.cli),
+        inherited_above,
         policy_override_by_source(matched_policy, key, PolicyLayer::Overlay),
         field_layer(Overlay, layers.overlay),
         policy_override_by_source(matched_policy, key, PolicyLayer::Profile),
         field_layer(Profile, layers.profile),
+        inherited_below,
         policy_override_by_source(matched_policy, key, PolicyLayer::Settings),
         field_layer(Config, layers.settings),
         field_layer(Alias, layers.alias),
@@ -146,10 +162,14 @@ fn alias_field<T>(value: Option<T>) -> ResolvedField<Option<T>> {
     resolved_field(value, source)
 }
 
-/// The effort the layers ask for. `config` is the caller's own configuration (Meridian's
-/// `primary.effort`), the `Config` layer below the Agent and the model policies.
+/// The effort the layers ask for. `inherited` sits above or below the Agent according to
+/// `inherited_rank`; `config` is the caller's own configuration (Meridian's `primary.effort`),
+/// the `Config` layer below the model policies.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn effort_layer(
     cli: Option<EffortRequest>,
+    inherited: Option<EffortRequest>,
+    inherited_rank: InheritedRank,
     config: Option<EffortRequest>,
     profile: &AgentProfile,
     alias: Option<&ModelAlias>,
@@ -164,6 +184,8 @@ pub(super) fn effort_layer(
             cli,
             overlay: overlay.and_then(|entry| entry.effort),
             profile: profile.effort,
+            inherited,
+            inherited_rank,
             settings: config,
             alias: alias.and_then(|entry| entry.default_effort),
         },
@@ -172,6 +194,8 @@ pub(super) fn effort_layer(
 
 pub(super) fn resolve_approval(
     cli: Option<&str>,
+    inherited: Option<&str>,
+    inherited_rank: InheritedRank,
     profile: &AgentProfile,
     overlay: Option<&ComposedOverlay>,
     matched_policy: &MatchedPolicies,
@@ -190,6 +214,8 @@ pub(super) fn resolve_approval(
                 .as_ref()
                 .map(ApprovalMode::as_str)
                 .map(str::to_string),
+            inherited: inherited.map(str::to_string),
+            inherited_rank,
             settings: None,
             alias: None,
         },
@@ -198,6 +224,8 @@ pub(super) fn resolve_approval(
 
 pub(super) fn resolve_sandbox(
     cli: Option<&str>,
+    inherited: Option<&str>,
+    inherited_rank: InheritedRank,
     profile: &AgentProfile,
     overlay: Option<&ComposedOverlay>,
     matched_policy: &MatchedPolicies,
@@ -216,6 +244,8 @@ pub(super) fn resolve_sandbox(
                 .as_ref()
                 .map(SandboxMode::as_str)
                 .map(str::to_string),
+            inherited: inherited.map(str::to_string),
+            inherited_rank,
             settings: None,
             alias: None,
         },
@@ -253,6 +283,8 @@ pub(super) fn resolve_network(
             cli: cli.mode.cloned(),
             overlay: overlay.and_then(|entry| entry.network.clone()),
             profile: profile.network.clone(),
+            inherited: None,
+            inherited_rank: InheritedRank::BelowProfile,
             settings: settings.and_then(|settings| settings.default_network.clone()),
             alias: None,
         },

@@ -389,6 +389,8 @@ impl ModelContext {
 
     /// Adds an instructions note right after the system prompt and the notes already there,
     /// ahead of the history, when every note sits there; otherwise before the next Turn.
+    /// A catalog note goes before the Runtime's notes there: a Session syncs its catalogs before
+    /// its first upsert, so a Session seeded with those notes sends them in the same order.
     pub(crate) fn push_initial_instructions(
         &mut self,
         mut message: StoredMessage,
@@ -412,10 +414,19 @@ impl ModelContext {
         {
             return self.push_before_next_turn(message);
         }
+        let position = if message.is_core_instructions() {
+            start
+                + self.messages[start..end]
+                    .iter()
+                    .take_while(|message| message.is_core_instructions())
+                    .count()
+        } else {
+            end
+        };
         message.turn_index = next.turn_index;
         message.turn_id.clone_from(&next.turn_id);
         normalize_images(&mut message);
-        self.messages.insert(end, message);
+        self.messages.insert(position, message);
         self.mark_replaced();
         Ok(())
     }

@@ -682,6 +682,70 @@ def _read_ci(cfg: Config, assignment) -> CiRead:
     return CiRead(story="\n".join(lines), pr_number=pr_number)
 
 
+@dataclass(frozen=True)
+class ConflictFixDoor:
+    """#4408: the live evidence behind the fifth, no-`--force` door.
+
+    *reason* is the live ``next_action_reason`` text (what's actually
+    conflicting). *target_branch* is the PR's real base (``truth.
+    target_branch``) — naming it explicitly, rather than falling back to
+    the repo's configured ``default_branch``, matters here because the PR
+    this door fires for may not even target ``default_branch``; merging
+    the wrong branch would not resolve the conflict `coord gates` reported.
+    """
+
+    reason: str
+    target_branch: str | None
+
+
+def _read_conflict_fix_door(cfg: Config, board, assignment) -> ConflictFixDoor | None:
+    """#4408: a fifth, no-`--force` door onto this command — review already
+    approved, test already passed, no red CI, no failed trust gate, but the
+    live reconciled verdict says this row's ``next_action`` is
+    ``conflict_fix`` (the PR itself reports CONFLICTING against its base,
+    e.g. a sibling merged ahead of it and moved the target branch).
+
+    Reuses the exact same reconciled verdict ``coord gates`` prints
+    (:func:`coord.entry_truth.reconcile_entry`) rather than re-deriving a
+    second PR-mergeability read here (#2096, "one question, one answer") —
+    so this can never disagree with what ``coord gates`` already told the
+    operator for the same row.
+
+    Returns a :class:`ConflictFixDoor` when the door is open, ``None``
+    otherwise — including every read failure, fail-closed like every other
+    door in this function (a missing repo, no ``github:`` slug, or a raised
+    exception from the live lookup all just mean "this door did not open",
+    never "the PR is conflicted").
+    """
+    repo = cfg.repo(assignment.repo_name)
+    if repo is None or not repo.github:
+        return None
+    try:
+        from coord import github_ops  # noqa: PLC0415
+        from coord.ci_github import GitHubCi  # noqa: PLC0415
+        from coord.entry_truth import NEXT_ACTION_CONFLICT_FIX, reconcile_entry  # noqa: PLC0415
+
+        truth = reconcile_entry(
+            board, cfg, assignment.repo_name, assignment.issue_number,
+            gh_ops=github_ops, ci_store=GitHubCi(),
+        )
+    except Exception:  # noqa: BLE001 — advisory read, never fatal
+        return None
+    if truth.next_action != NEXT_ACTION_CONFLICT_FIX:
+        return None
+    # #4408 (review, non-blocking): `reconcile_entry` reads the ISSUE's
+    # winning WORK row, not this specific *assignment* — if `assignment` is
+    # an older/superseded WORK row for the same issue, `truth.branch` can
+    # name a DIFFERENT branch than `assignment.branch`, and dispatching onto
+    # `assignment.branch` based on another branch's conflict would be
+    # wrong. Fail closed rather than open the door on a mismatch.
+    if truth.branch != assignment.branch:
+        return None
+    return ConflictFixDoor(
+        reason=truth.next_action_reason, target_branch=truth.target_branch,
+    )
+
+
 def _fix_from_review(
     cfg: Config,
     board,
@@ -881,10 +945,11 @@ def _fix_from_review(
     help=(
         "Dispatch a headless same-branch fix worker.\n\n"
         "ASSIGNMENT_ID is either a WORK assignment whose test gate FAILED "
-        "(or whose PR has red CI, or whose oracle-loop acceptance trust "
-        "gate FAILED — #2344), or a REVIEW assignment whose verdict was "
-        "request-changes. Either way the fix lands on the ORIGINAL branch and "
-        "updates the ORIGINAL PR — no new issue-N-* branch, no orphan PR."
+        "(or whose PR has red CI, whose oracle-loop acceptance trust gate "
+        "FAILED — #2344, or whose PR is live-CONFLICTING against its base "
+        "— #4408), or a REVIEW assignment whose verdict was request-changes. "
+        "Either way the fix lands on the ORIGINAL branch and updates the "
+        "ORIGINAL PR — no new issue-N-* branch, no orphan PR."
     )
 )
 @click.argument("assignment_id")
@@ -900,7 +965,9 @@ def _fix_from_review(
         "trust gate shows a failure — for when the caller knows the PR is red "
         "but the check missed it (ci_store not configured, a transient read "
         "error). Since #2091 the refusal names which of those it was, so "
-        "check the `note:` line before reaching for this. Does NOT override "
+        "check the `note:` line before reaching for this. NOT needed for a "
+        "row whose PR is live-CONFLICTING against its base (#4408) — that is "
+        "its own door, checked automatically with no flag. Does NOT override "
         "max_review_iterations or the #522 terminal-work guard."
     ),
 )
@@ -1072,7 +1139,7 @@ def fix(
             err=True,
         )
 
-    # #2051 (extended by #2344): none of the four doors (failed test
+    # #2051 (extended by #2344, #4408): none of the four doors (failed test
     # verdict, red CI, a failed acceptance trust gate, or the review-id door
     # handled above) is open.  `_read_ci` is read-only and
     # fail-quiet (see :class:`CiRead`) — a missing story means "no CI
@@ -1083,16 +1150,32 @@ def fix(
     # that caller's release valve; it is NOT a way to skip the #555 / #522 /
     # max_review_iterations guards, which sit elsewhere.
     forced_without_evidence = False
+    conflict_only = False
+    conflict_door: ConflictFixDoor | None = None
     if not test_failed and not acceptance_failed and ci_story is None:
-        if not force:
+        # #4408: a FIFTH door, checked before falling back to `--force` —
+        # review approved, test passed, no red CI, but the PR itself is
+        # live-CONFLICTING against a base that moved (another PR merged
+        # ahead of it). Nothing here is "failed" in the sense the other
+        # four doors check for, so the refusal below used to be the only
+        # outcome, and its own suggested escape (`--force`) was never
+        # documented for this purpose — it exists for the UNRELATED #555
+        # interactive-work exclusion and the "I attest the PR is red but
+        # the read missed it" case just below. This is independently
+        # confirmed live (not merely attested), so it needs no `--force`.
+        conflict_door = _read_conflict_fix_door(cfg, board, assignment)
+        if conflict_door is not None:
+            conflict_only = True
+        elif not force:
             click.echo(
                 f"error: assignment {assignment_id} test_state is "
                 f"{assignment.test_state!r} / smoke_test is "
                 f"{assignment.smoke_test!r} / acceptance_state is "
                 f"{assignment.acceptance_state!r}, expected a failed test "
                 "verdict (or red CI on its PR, a failed acceptance trust "
-                "gate, or a request-changes review id). If the PR is "
-                "actually red and this check missed it, re-run with --force.",
+                "gate, a CONFLICTING PR against its base, or a "
+                "request-changes review id). If the PR is actually red and "
+                "this check missed it, re-run with --force.",
                 err=True,
             )
             # #2091: say WHY there is no CI evidence.  Before this, six
@@ -1113,30 +1196,31 @@ def fix(
                     err=True,
                 )
             sys.exit(1)
-        if not guidance and uat_failed and assignment.uat_reason:
-            # #3208: the board already holds a full write-up of what's
-            # broken (`uat_reason` — the Gate-A/preview divergence detail a
-            # customer or operator recorded via `coord uat --failed`) — don't
-            # make the caller retype it.
-            guidance = assignment.uat_reason
-            click.echo(
-                f"  guidance: defaulted to uat_reason (#3208, {len(guidance)} "
-                "chars) — pass --guidance explicitly to override",
-            )
-        if not guidance:
-            # There's no failed verdict, CI read, uat_reason, or test-output
-            # file to brief the fix worker with — `--force` alone would
-            # dispatch it blind. Require the caller to say what's actually
-            # broken.
-            click.echo(
-                f"error: --force on assignment {assignment_id} also needs "
-                "--guidance — there's no failed test verdict, CI read, or "
-                "UAT reason to brief the fix worker with, so say what's "
-                "actually broken.",
-                err=True,
-            )
-            sys.exit(1)
-        forced_without_evidence = True
+        else:
+            if not guidance and uat_failed and assignment.uat_reason:
+                # #3208: the board already holds a full write-up of what's
+                # broken (`uat_reason` — the Gate-A/preview divergence detail a
+                # customer or operator recorded via `coord uat --failed`) — don't
+                # make the caller retype it.
+                guidance = assignment.uat_reason
+                click.echo(
+                    f"  guidance: defaulted to uat_reason (#3208, {len(guidance)} "
+                    "chars) — pass --guidance explicitly to override",
+                )
+            if not guidance:
+                # There's no failed verdict, CI read, uat_reason, or test-output
+                # file to brief the fix worker with — `--force` alone would
+                # dispatch it blind. Require the caller to say what's actually
+                # broken.
+                click.echo(
+                    f"error: --force on assignment {assignment_id} also needs "
+                    "--guidance — there's no failed test verdict, CI read, or "
+                    "UAT reason to brief the fix worker with, so say what's "
+                    "actually broken.",
+                    err=True,
+                )
+                sys.exit(1)
+            forced_without_evidence = True
 
     repo = cfg.repo(assignment.repo_name)
     if repo is None:
@@ -1144,11 +1228,25 @@ def fix(
         sys.exit(1)
 
     default_branch = repo.default_branch
+    # #4408 (nit): the PR this door fires for may not even target
+    # `default_branch` — `conflict_door.target_branch` is the PR's REAL
+    # base, straight off the same reconciled read that confirmed the
+    # conflict. Fall back to `default_branch` only if that field is itself
+    # unset (a reconciled row predating #4408, or a stub in a test).
+    conflict_target_branch = (
+        (conflict_door.target_branch if conflict_door else None) or default_branch
+    )
 
     # Load stored test output if available
     test_output = ""
     test_output_file = COORD_DIR / "test_output" / f"{assignment_id}.txt"
-    if ci_story is not None:
+    if conflict_only:
+        # #4408: the live reconciled `next_action_reason` IS the evidence
+        # for this door — nothing here is a test/CI/acceptance/UAT
+        # failure, so none of the fallbacks below (which all describe one
+        # of those) apply.
+        test_output = (conflict_door.reason if conflict_door else None) or ""
+    elif ci_story is not None:
         test_output = ci_story
     elif acceptance_failed and not test_failed:
         # #2344: the trust gate's own recorded reason is the evidence for
@@ -1233,8 +1331,31 @@ def fix(
     else:
         failure_body = test_output
 
-    guidance_text = guidance or "Fix the failing tests and push."
-    if forced_without_evidence and uat_failed and assignment.uat_reason:
+    guidance_text = guidance or (
+        # #4408 (review): a rebase would rewrite this branch's history, and
+        # this leg dispatches as an ordinary `type="work"` fix — it is NOT
+        # a `_HISTORY_REWRITE_TYPES` leg (`coord/agent.py`), so neither the
+        # worker's own `git push origin HEAD` (the ## Rules instruction
+        # below, unchanged for this door on purpose) nor the reap
+        # safety-net push would ever use `--force-with-lease`, and a plain
+        # push after a rebase is always rejected as non-fast-forward —
+        # silently stranding the fix off the PR (#2096). A MERGE needs
+        # neither: it adds a merge commit on top of what's already pushed,
+        # so the existing plain push keeps working.
+        f"Merge origin/{conflict_target_branch} into this branch (do NOT "
+        "rebase), resolve the conflicts, run the full project test command, "
+        "then push."
+        if conflict_only
+        else "Fix the failing tests and push."
+    )
+    if conflict_only:
+        # #4408: nothing failed — review approved, test passed — the PR is
+        # just CONFLICTING against a base that moved. Its own heading, not
+        # the generic "unverified" one below: this door is confirmed live,
+        # not merely attested via --force.
+        _what = "a merge conflict against the PR's base (next_action: conflict_fix)"
+        _failure_heading = "Merge conflict (merge needed)"
+    elif forced_without_evidence and uat_failed and assignment.uat_reason:
         # #3208: a real, board-recorded UAT failure — not the caller merely
         # attesting the PR is red — so give it its own heading rather than
         # the generic "unverified" one below.
@@ -1277,14 +1398,34 @@ def fix(
     else:
         _compliance_note = "\n"
 
+    # #4408 (nit): name the PR's real base for the diff/log commands too —
+    # for every other door this IS `default_branch`, but for the conflict
+    # door it is `conflict_target_branch` (falls back to `default_branch`
+    # only when the reconciled read didn't carry one).
+    _diff_base = conflict_target_branch if conflict_only else default_branch
+    if conflict_only:
+        # #4408: nothing failed, so "Fix the specific test failures" is
+        # misleading — this door's rule is "merge and resolve", not "fix a
+        # failure", and the push stays a plain push (see the guidance_text
+        # comment above for why this must never become a force push).
+        _rules_fix_line = (
+            f"- Merge origin/{conflict_target_branch} and resolve the "
+            "conflicts — do NOT rebase, and do NOT `git push --force`/"
+            "`--force-with-lease`"
+        )
+        _rules_verify_line = "- Run the full project test command before pushing\n"
+    else:
+        _rules_fix_line = "- Fix the specific test failures"
+        _rules_verify_line = ""
+
     briefing = (
         f"You are fixing {_what} for issue #{assignment.issue_number}: {assignment.issue_title}\n\n"
         f"The previous worker created branch {assignment.branch}. You are already on that branch.\n"
         f"Do NOT start over — work from the existing code.\n\n"
         f"## What was done\n"
         f"The previous worker's changes are already committed on this branch.\n"
-        f"Run `git fetch origin && git log --oneline origin/{default_branch}..HEAD` to see what was done.\n"
-        f"Run `git diff origin/{default_branch}...HEAD` to see the full diff.\n\n"
+        f"Run `git fetch origin && git log --oneline origin/{_diff_base}..HEAD` to see what was done.\n"
+        f"Run `git diff origin/{_diff_base}...HEAD` to see the full diff.\n\n"
         f"## {_failure_heading}\n"
         f"{failure_body}\n"
         f"{_compliance_note}"
@@ -1292,7 +1433,8 @@ def fix(
         f"{guidance_text}\n\n"
         f"## Rules\n"
         f"- Do NOT start over or rewrite from scratch\n"
-        f"- Fix the specific test failures\n"
+        f"{_rules_fix_line}\n"
+        f"{_rules_verify_line}"
         f"- Commit your fixes and push with git push origin HEAD"
     )
 

@@ -461,21 +461,38 @@ def round_anchor(started: datetime, *, round_minutes: int, zone) -> datetime:
     return local.replace(minute=minute, second=0, microsecond=0).astimezone(UTC)
 
 
+def next_clock_mark(now: datetime, *, step_minutes: int, zone) -> datetime:
+    """The first local clock time after ``now`` on a ``step_minutes`` grid.
+
+    ``step_minutes`` divides 60, so with 30 the marks are :00 and :30 of every
+    hour: 10:12 gives 10:30, and 10:30 exactly gives 11:00.
+    """
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+    local = now.astimezone(zone)
+    hour = local.replace(minute=0, second=0, microsecond=0)
+    passed = local.minute // step_minutes + 1
+    return (hour + timedelta(minutes=passed * step_minutes)).astimezone(UTC)
+
+
 def period_end(
     now: datetime, *, anchor: datetime, focus_minutes: int, break_minutes: int,
-    planned_end: datetime | None = None,
+    planned_end: datetime | None = None, stop_step_minutes: int = 0, zone=None,
 ) -> datetime:
     """When the period the timer is in ends.
 
-    With a planned end still ahead, that is the planned end. Otherwise it is
-    the end of the work in the current round, or the end of the break when
-    the timer is in one. Rounds count from ``anchor`` (the start, or the
-    clock minute before it).
+    With a planned end still ahead, that is the planned end. With a stop step
+    (the skill's ``timer_stop_step_minutes``), it is the next local clock mark
+    on that grid. Otherwise it is the end of the work in the current round,
+    or the end of the break when the timer is in one. Rounds count from
+    ``anchor`` (the start, or the clock minute before it).
     """
     if now.tzinfo is None:
         now = now.replace(tzinfo=UTC)
     if planned_end is not None and planned_end > now:
         return planned_end
+    if stop_step_minutes > 0:
+        return next_clock_mark(now, step_minutes=stop_step_minutes, zone=zone or UTC)
     focus = timedelta(minutes=max(1, focus_minutes))
     length = focus + timedelta(minutes=max(0, break_minutes))
     elapsed = max(timedelta(0), now - anchor)

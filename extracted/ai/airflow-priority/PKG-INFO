@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: airflow-priority
-Version: 1.7.0
+Version: 1.7.1
 Summary: Priority Tags for Airflow Dags
 Project-URL: Repository, https://github.com/airflow-laminar/airflow-priority
 Project-URL: Homepage, https://github.com/airflow-laminar/airflow-priority

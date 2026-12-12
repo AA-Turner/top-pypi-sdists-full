@@ -89,7 +89,9 @@ def create_noisy_signal(signal_fp, snr, noise_fp=None, offset=None):
     numpy array
         Noisy signal with specified SNR, between [-1,1] and zero mean.
     numpy array
-        Clean signal, untouched from WAV file.
+        Clean signal from the WAV file, scaled like the noisy signal. With
+        ``offset``, it is preceded by ``offset`` seconds of zeros so that it
+        is aligned with the noisy signal.
     numpy array
         Added noise such that specified SNR is met.
     int
@@ -133,6 +135,11 @@ def create_noisy_signal(signal_fp, snr, noise_fp=None, offset=None):
     noise_level = rms(noise[offset_samp:])
     noise_fact = signal_level / noise_level * 10 ** (-snr / 20)
     noise_weighted = noise * noise_fact
+
+    # delay the signal by the offset, the noise covers the whole output
+    clean_signal = np.pad(
+        clean_signal, [(offset_samp, 0)] + [(0, 0)] * (clean_signal.ndim - 1)
+    )
 
     # add signal and noise
     noisy_signal = clean_signal + noise_weighted
@@ -181,7 +188,13 @@ def to_float32(data):
         `data` as float32.
     """
 
-    if np.issubdtype(data.dtype, np.integer):
+    if np.issubdtype(data.dtype, np.unsignedinteger):
+        # Unsigned PCM (e.g. 8-bit WAV) is centered at 2 ** (bits - 1), not 0.
+        # ``np.iinfo(dtype).min`` is 0 here, so scaling by it would divide by
+        # zero and produce nan/inf.
+        midpoint = 2 ** (8 * data.dtype.itemsize - 1)
+        return (data.astype(np.float32) - midpoint) / midpoint
+    elif np.issubdtype(data.dtype, np.integer):
         max_val = abs(np.iinfo(data.dtype).min)
         return data.astype(np.float32) / max_val
     else:
@@ -194,7 +207,7 @@ def to_16b(signal):
     No clipping in performed, you are responsible to ensure signal is within
     the correct interval.
     """
-    return ((2**15 - 1) * signal).astype(np.int16)
+    return np.round((2**15 - 1) * signal).astype(np.int16)
 
 
 def clip(signal, high, low):
@@ -209,14 +222,36 @@ def clip(signal, high, low):
 
 def normalize(signal, bits=None):
     """
-    normalize to be in a given range. The default is to normalize the maximum
-    amplitude to be one. An optional argument allows to normalize the signal
-    to be within the range of a given signed integer representation of bits.
+    Normalize a signal to a given range.
+
+    By default, scale the maximum absolute amplitude to one. Integer inputs are
+    promoted to floating point so that the normalized values are not truncated.
+    A silent signal is returned unchanged.
+
+    Parameters
+    ----------
+    signal : numpy.ndarray
+        Signal to normalize.
+    bits : int, optional
+        Scale the signal to the range of a signed integer representation with
+        this number of bits.
+
+    Returns
+    -------
+    numpy.ndarray
+        The normalized signal.
     """
 
-    s = signal.copy()
+    if np.issubdtype(signal.dtype, np.integer):
+        s = signal.astype(float)
+    else:
+        s = signal.copy()
 
-    s /= np.abs(s).max()
+    peak = np.abs(s).max()
+    if peak == 0:
+        return s
+
+    s /= peak
 
     # if one wants to scale for bits allocated
     if bits is not None:
@@ -348,7 +383,7 @@ def time_dB(signal, Fs, bits=16):
     yticks[:n] = lsb - 1 + np.arange(0, n * div, div)
     yticks[n:] = -lsb + 1 - np.arange((n - 1) * div, -1, -div)
     yticklabels = np.zeros(2 * n)
-    yticklabels = range(0, -n * div, -div) + range(-(n - 1) * div, 1, div)
+    yticklabels = list(range(0, -n * div, -div)) + list(range(-(n - 1) * div, 1, div))
     plt.setp(plt.gca(), "yticks", yticks)
     plt.setp(plt.gca(), "yticklabels", yticklabels)
 

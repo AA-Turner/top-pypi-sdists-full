@@ -27,8 +27,8 @@ from agntspace.automation.capability_proposals import (
     write_proposal,
 )
 from agntspace.finance.duplicate_audit import (
-    find_duplicate_groups,
-    load_verified_transactions,
+    run_duplicate_audit,
+    unread_document_members,
     unresolved_summary,
 )
 
@@ -52,6 +52,12 @@ class DuplicateAuditDetector:
         self._ledger = ledger
         self._config = config or {}
         self._activity = None  # set by main.py wiring
+        # Set by main.py: the optical check reads receipt images through the
+        # work queue (one vision call per image, retried on failure).
+        self._work_queue = None
+        # Set by main.py: re-runs the arrival-time duplicate rules on rows
+        # that carry their labels, so a corrected rule clears its old labels.
+        self._receipt_ingest = None
 
     @property
     def enabled(self) -> bool:
@@ -75,6 +81,22 @@ class DuplicateAuditDetector:
         except Exception:  # pragma: no cover — broken YAML degrades to engine defaults
             return {}
 
+    async def _queue_image_reads(self, result, suppressed: set[str], cfg: dict) -> int:
+        """Queue optical reads for document groups not read yet, bounded per
+        run by ``optical.max_reads_per_cycle``. The verdicts change on the
+        next run once the reads are stored."""
+        if self._work_queue is None:
+            return 0
+        optical = cfg.get("optical") or {}
+        limit = int(optical.get("max_reads_per_cycle") or 0)
+        if limit <= 0:
+            return 0
+        queued = 0
+        for txn_id in unread_document_members(result, suppressed, limit=limit):
+            if await self._work_queue.enqueue("finance_identity_read", {"txn_id": txn_id, "force": False}) is not None:
+                queued += 1
+        return queued
+
     async def detect_and_propose(self) -> dict:
         """Scan the verified ledger; file/refresh/withdraw the summary card.
 
@@ -94,11 +116,16 @@ class DuplicateAuditDetector:
             report["error"] = "ledger_unavailable"
             return report
         try:
-            txns = await load_verified_transactions(self._ledger)
-            result = find_duplicate_groups(txns, self._audit_cfg())
+            if self._receipt_ingest is not None:
+                report["arrival_labels"] = await self._receipt_ingest.recheck_duplicate_flags()
+            cfg = self._audit_cfg()
+            result = await run_duplicate_audit(self._ledger, cfg)
             suppressed = {
                 s["group_key"] for s in await self._ledger.list_duplicate_suppressions()
             }
+            report["image_reads_queued"] = await self._queue_image_reads(
+                result, suppressed, cfg,
+            )
             summary = unresolved_summary(result, suppressed)
             report["groups_unresolved"] = summary["groups"]
             report["surplus"] = summary["surplus"]

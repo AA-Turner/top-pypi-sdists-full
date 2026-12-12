@@ -71,6 +71,23 @@ class Remedy:
         }
 
 
+_PROMPT_SIGNAL_MAX = 200  # arch:deterministic — input size bound, matches /remediation/explain
+
+
+def with_prompt_ref(remedy: dict[str, Any], ref: dict[str, str]) -> dict[str, Any]:
+    """Stamp a ``code`` remedy with where it came from in the catalog.
+
+    The UI hands this reference back to ``POST /api/coding-prompt``, which
+    rebuilds the prompt from the server's own catalog entry. The page never
+    sends the remedy text, so the prompt says exactly what the catalog says.
+    Non-code remedies are returned untouched.
+    """
+    if remedy.get("kind") != "code":
+        return remedy
+    clean = {k: str(v)[:_PROMPT_SIGNAL_MAX] for k, v in ref.items() if v}
+    return {**remedy, "prompt_ref": clean}
+
+
 @dataclass(frozen=True)
 class Remediation:
     """The full user-facing explanation of one failure."""
@@ -79,12 +96,23 @@ class Remediation:
     cause: str
     remedies: tuple[Remedy, ...] = ()
     matched: bool = True
+    # The signal the rule was rendered from. Not shown to anyone: it rides on
+    # each `code` remedy's `prompt_ref` so the coding-agent prompt can render
+    # the same rule again with the same placeholders (`unsupported_type:docx`
+    # must come back as ".docx", not "{ext}").
+    reason: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "rule_id": self.rule_id,
             "cause": self.cause,
-            "remedies": [r.as_dict() for r in self.remedies],
+            "remedies": [
+                with_prompt_ref(
+                    r.as_dict(),
+                    {"source": "remediation", "id": self.rule_id, "signal": self.reason},
+                )
+                for r in self.remedies
+            ],
             "matched": self.matched,
         }
 
@@ -397,7 +425,31 @@ class RemediationCatalog:
             for r in rule.remedies
         )
         return Remediation(
-            rule_id=rule.rule_id, cause=cause, remedies=remedies, matched=matched
+            rule_id=rule.rule_id,
+            cause=cause,
+            remedies=remedies,
+            matched=matched,
+            reason=reason,
+        )
+
+    def render_rule(
+        self, rule_id: str, reason: str = "", error_text: str = ""
+    ) -> Remediation | None:
+        """Render one rule by id, or None when the catalog has no such rule.
+
+        The coding-agent prompt uses this to rebuild the explanation a page
+        showed, from the reference that rode on its ``code`` remedy. Matching
+        is deliberately skipped: the rule was already chosen when the row was
+        annotated, and re-matching could pick a different one.
+        """
+        self._ensure_loaded()
+        rule = next((r for r in self._rules if r.rule_id == rule_id), None)
+        if rule is None:
+            return None
+        reason = str(reason or "").strip()
+        error_text = str(error_text or "").strip()
+        return self._render(
+            rule, reason, error_text, matched=rule.rule_id != _CATCH_ALL_ID
         )
 
     def _fill(
@@ -561,7 +613,7 @@ def annotate_remediation(
             log.exception("remediation: lookup failed for a row")
             continue
         row["cause"] = result.cause
-        row["remedies"] = [r.as_dict() for r in result.remedies]
+        row["remedies"] = result.as_dict()["remedies"]
         row["remediation_rule"] = result.rule_id
     return rows
 
@@ -571,4 +623,5 @@ __all__ = [
     "RemediationCatalog",
     "Remedy",
     "annotate_remediation",
+    "with_prompt_ref",
 ]

@@ -24,10 +24,11 @@ MODULE_PATH = "structures.models.owners"
 @patch(MODULE_PATH + ".STRUCTURES_FEATURE_CUSTOMS_OFFICES", False)
 class TestUpdateStarbasesEsi(TestCaseWithClearCache):
     @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
+    def setUpTestData(cls):
         cls.user = UserMainDefaultOwnerFactory()
-        cls.owner = OwnerFactory(user=cls.user, structures_last_update_at=None)
+        cls.owner = OwnerFactory(
+            user=cls.user, structures_last_update_at=None, characters=True
+        )
         cls.corporation_id = cls.owner.corporation.corporation_id
         EveEntityCorporationFactory(
             id=EveCorporationId.DED, name="DED"

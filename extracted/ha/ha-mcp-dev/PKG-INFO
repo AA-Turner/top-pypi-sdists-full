@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ha-mcp-dev
-Version: 9.6.0.dev3992
+Version: 10.0.0.dev4007
 Summary: Configure and automate Home Assistant with Claude, ChatGPT, and other AI assistants.
 Keywords: mcp,home-assistant,ai,automation,smart-home
 Author: Julien
@@ -52,46 +52,6 @@ Requires-Dist: cryptography>=48.0.0,<51
 Requires-Dist: pydantic-monty==0.0.18
 Requires-Dist: tzdata>=2024.1
 Requires-Dist: packaging>=24.0
-Requires-Dist: annotated-types<=0.8.0
-Requires-Dist: authlib<=1.9.11
-Requires-Dist: cachetools<=7.3.6
-Requires-Dist: certifi<=2026.11.20
-Requires-Dist: click<=8.1.8 ; sys_platform != 'emscripten'
-Requires-Dist: colorama<=0.4.6 ; sys_platform == 'win32'
-Requires-Dist: dnspython<=2.9.2
-Requires-Dist: docstring-parser<=0.18.0
-Requires-Dist: idna<=3.21
-Requires-Dist: jaraco-classes<=3.4.0
-Requires-Dist: jaraco-context<=6.1.2
-Requires-Dist: jaraco-functools<=4.6.0
-Requires-Dist: jeepney<=0.9.0 ; sys_platform == 'linux'
-Requires-Dist: joserfc<=1.8.0
-Requires-Dist: jsonschema<=4.26.0
-Requires-Dist: jsonschema-specifications<=2025.9.1
-Requires-Dist: keyring<=25.7.0
-Requires-Dist: markdown-it-py<=4.3.0
-Requires-Dist: mdurl<=0.1.2
-Requires-Dist: more-itertools<=11.2.1
-Requires-Dist: opentelemetry-api<=1.46.1
-Requires-Dist: packaging<=26.4
-Requires-Dist: platformdirs<=4.14.10
-Requires-Dist: psutil<=7.2.2
-Requires-Dist: pycparser<=3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
-Requires-Dist: pydantic-settings<=2.16.4
-Requires-Dist: pygments<=2.21.0
-Requires-Dist: python-dotenv<=1.2.4
-Requires-Dist: python-multipart<=0.0.34
-Requires-Dist: referencing<=0.37.0
-Requires-Dist: rich<=15.0.0
-Requires-Dist: rpds-py<=2026.9.1
-Requires-Dist: secretstorage<=3.5.0 ; sys_platform == 'linux'
-Requires-Dist: socksio<=1.0.0
-Requires-Dist: sse-starlette<=3.7.1
-Requires-Dist: starlette<=1.10.0
-Requires-Dist: typing-extensions<=4.16.0
-Requires-Dist: typing-inspection<=0.4.5
-Requires-Dist: tzdata<=2026.6
-Requires-Dist: uvicorn<=0.56.0 ; sys_platform != 'emscripten'
 Requires-Python: >=3.14, <3.15
 Project-URL: Homepage, https://github.com/homeassistant-ai/ha-mcp
 Project-URL: Bug Tracker, https://github.com/homeassistant-ai/ha-mcp/issues

@@ -35,6 +35,10 @@ if TYPE_CHECKING:
 SCHEMA_VERSION = 1
 EVALUATION_PREFIX = "evl_"
 TERMINAL = frozenset({"completed", "failed", "cancelled"})
+# `runs show`'s exit status for an evaluation that ended without a result: what `eval run`
+# exits with for a failed or cancelled one (its eval_run_failed and eval_run_cancelled
+# refusals, which exit as every `cayu cloud` refusal does).
+NO_RESULT_EXIT = 2
 # Cloud's bounds on one evaluation (its evaluation service contract).
 MAX_TRIALS = 10
 MAX_CONCURRENCY = 32
@@ -215,11 +219,18 @@ def run_isolated(
 
 
 def list_isolated(
-    client: CloudApiClient, application_id: str, *, limit: int, status: str | None
+    client: CloudApiClient,
+    application_id: str,
+    *,
+    limit: int,
+    status: str | None,
+    release_id: str | None = None,
 ) -> dict[str, Any]:
     """The Agent's newest ``limit`` evaluations, of ``status`` when given, in the shape `runs
     list` prints. Cloud filters by nothing but Release, so a status filter reads further pages
-    until it has ``limit`` runs or the list ends (at most ``MAX_PAGES`` pages)."""
+    until it has ``limit`` runs or the list ends (at most ``MAX_PAGES`` pages).
+    ``release_id`` is that Release filter. A finished run with a runner (a Compound mission's)
+    gets its runner results from its receipt: its status says only that each trial ended."""
 
     path = f"/v1/applications/{quote(application_id, safe='')}/evaluations"
     items: list[dict[str, Any]] = []
@@ -228,6 +239,8 @@ def list_isolated(
         query = {"limit": str(PAGE_LIMIT if status is not None else min(limit, PAGE_LIMIT))}
         if cursor is not None:
             query["cursor"] = cursor
+        if release_id is not None:
+            query["release_id"] = release_id
         page = client.request("GET", path, query=query)
         for item in page.get("items") or []:
             if isinstance(item, dict) and (status is None or item.get("status") == status):
@@ -238,7 +251,7 @@ def list_isolated(
             break
     return {
         "on": "isolated",
-        "items": [_listed(item) for item in items[:limit]],
+        "items": [_listed(client, application_id, item) for item in items[:limit]],
         "has_more": len(items) > limit or cursor is not None,
     }
 
@@ -254,6 +267,19 @@ def show_isolated(client: CloudApiClient, application_id: str, run_id: str) -> d
         "summary": None if receipt is None else receipt_summary(receipt),
         "receipt": receipt,
     }
+
+
+def shown_exit_status(shown: Mapping[str, Any]) -> int:
+    """What `runs show` exits with for an evaluation: 0 while it runs and once it has a result;
+    ``NO_RESULT_EXIT`` once it has ended without one (failed, cancelled, or completed with no
+    trial that produced a result), whatever the output format."""
+
+    status = shown["run"].get("status")
+    if status in {"failed", "cancelled"}:
+        return NO_RESULT_EXIT
+    if status == "completed" and _trial_lines(shown.get("receipt"))[0]:
+        return NO_RESULT_EXIT
+    return 0
 
 
 def cancel_isolated(client: CloudApiClient, application_id: str, run_id: str) -> dict[str, Any]:
@@ -308,6 +334,10 @@ def render_isolated_run(result: Mapping[str, Any]) -> str:
             + ("" if accuracy is None else f" (accuracy {accuracy:g})")
         )
         lines += _incomplete_lines(result.get("receipt"))
+        produced_nothing, trial_lines = _trial_lines(result.get("receipt"))
+        if produced_nothing:
+            lines[0] += ", no trial produced a result"
+        lines += trial_lines
     spend = _spend_line(run.get("spend"))
     if spend is not None:
         lines.append(spend)
@@ -346,6 +376,141 @@ def _incomplete_lines(receipt: Any) -> list[str]:
         )
         lines += [f"  {text}" for text in texts]
     return lines
+
+
+def _trial_lines(receipt: Any) -> tuple[bool, list[str]]:
+    """Whether no trial produced a result, and lines saying how the trials ended: how many of
+    those requested produced one, each runner that failed or left an output missing or empty,
+    each trial Cloud records an error for, and where the trials ran. Only what the receipt
+    holds is said: a receipt from a Cloud that records none of it adds nothing."""
+
+    if not isinstance(receipt, dict):
+        return False, []
+    execution = receipt.get("execution")
+    if not isinstance(execution, dict):
+        execution = {}
+    requested = receipt.get("trials_requested")
+    started = execution.get("infrastructure_attempt_count")
+    elapsed = execution.get("elapsed_milliseconds")
+    listed = receipt.get("runner_results")
+    results = (
+        [item for item in listed if isinstance(item, dict)] if isinstance(listed, list) else None
+    )
+    # The evaluation's run time is its one trial's when only one started and finished.
+    one_trial = (
+        _is_count(started)
+        and started == 1
+        and receipt.get("trials_finished") == 1
+        and results is not None
+        and len(results) == 1
+    )
+    lines: list[str] = []
+    produced: int | None = None
+    if results is not None:
+        # A runner's receipt: Cloud scores no case, so a trial produced a result when its
+        # runner exited 0 in time and left its report.
+        produced = 0
+        for result in results:
+            failed = _runner_failed(result)
+            gaps = _output_gaps(result.get("outputs"))
+            if not failed and not any(kind == "report" for kind, _ in gaps):
+                produced += 1
+            if failed or gaps:
+                lines.append(_runner_text(result, elapsed if one_trial else None))
+                lines += [f"  {text}" for _, text in gaps]
+    elif _is_count(scientific := execution.get("scientific_trial_count")) and scientific == 0:
+        produced = 0
+    shown = {result.get("trial") for result in results or []}
+    errors = receipt.get("diagnostics")
+    errors = errors.get("trial_errors") if isinstance(errors, dict) else None
+    for error in errors if isinstance(errors, list) else []:
+        if (
+            isinstance(error, dict)
+            and _is_count(error.get("trial"))
+            and error["trial"] not in shown
+        ):
+            code = error.get("code")
+            text = f"Trial {error['trial']}: error"
+            lines.append(text + (f" {_text(code)}" if isinstance(code, str) and code else ""))
+    short = _is_count(requested) and produced is not None and produced < requested
+    if produced is not None and (lines or produced == 0 or short):
+        line = f"Trials: {produced}" + (f" of {requested}" if _is_count(requested) else "")
+        line += " produced a result"
+        notes = [f"{started} started"] if _is_count(started) else []
+        if (duration := _duration(elapsed)) is not None and not one_trial:
+            notes.append(f"{duration} in all")
+        lines.insert(0, line + (f" ({', '.join(notes)})" if notes else ""))
+    versions = sorted(
+        {
+            runtime["cayu_version"]
+            for result in results or []
+            if isinstance(runtime := result.get("runtime"), dict)
+            and isinstance(runtime.get("cayu_version"), str)
+            and runtime["cayu_version"]
+        }
+    )
+    provider = receipt.get("provider")
+    ran_on = ([provider] if isinstance(provider, str) and provider else []) + [
+        f"Cayu {version}" for version in versions
+    ]
+    if ran_on:
+        lines.append("Ran on: " + _text(", ".join(ran_on)))
+    return produced == 0 and requested != 0, lines
+
+
+def _runner_failed(result: Mapping[str, Any]) -> bool:
+    code = result.get("exit_code")
+    return (type(code) is int and code != 0) or result.get("timed_out") is True
+
+
+def _runner_text(result: Mapping[str, Any], elapsed: object) -> str:
+    """``Trial 1: runner exited -9 (ended by signal 9), did not time out, after 61.2 s``."""
+
+    trial, code, timed_out = result.get("trial"), result.get("exit_code"), result.get("timed_out")
+    parts = []
+    if type(code) is int:
+        # A negative code is the runner's process ended by that signal, as POSIX reports it.
+        parts.append(f"runner exited {code}" + (f" (ended by signal {-code})" if code < 0 else ""))
+    if timed_out is True:
+        parts.append("timed out")
+    elif timed_out is False:
+        parts.append("did not time out")
+    if (duration := _duration(elapsed)) is not None:
+        parts.append(f"after {duration}")
+    label = f"Trial {trial}" if _is_count(trial) else "A trial"
+    return f"{label}: " + (", ".join(parts) or "runner")
+
+
+def _output_gaps(outputs: Any) -> list[tuple[object, str]]:
+    """Each output a runner left missing or empty, with its kind: ``report native-report.json:
+    missing``, ``cli_log cli.log: empty``."""
+
+    gaps: list[tuple[object, str]] = []
+    for output in outputs if isinstance(outputs, list) else []:
+        if not isinstance(output, dict):
+            continue
+        if output.get("state") == "missing":
+            gap = "missing"
+        elif output.get("bytes") == 0 and type(output.get("bytes")) is int:
+            gap = "empty"
+        else:
+            continue
+        kind, path = output.get("kind"), output.get("path")
+        name = " ".join(_text(value) for value in (kind, path) if isinstance(value, str) and value)
+        gaps.append((kind, f"{name or 'output'}: {gap}"))
+    return gaps
+
+
+def _duration(milliseconds: object) -> str | None:
+    if type(milliseconds) is not int or milliseconds < 0:
+        return None
+    seconds = milliseconds / 1000
+    if seconds < 60:
+        return f"{seconds:.1f} s"
+    minutes, seconds = divmod(int(seconds), 60)
+    if minutes < 60:
+        return f"{minutes} min {seconds} s"
+    return f"{minutes // 60} h {minutes % 60} min"
 
 
 def _reason_text(reason: Mapping[str, Any]) -> str:
@@ -415,10 +580,12 @@ def _is_count(value: object) -> bool:
     return type(value) is int and value >= 0
 
 
-def _listed(item: Mapping[str, Any]) -> dict[str, Any]:
+def _listed(client: CloudApiClient, application_id: str, item: Mapping[str, Any]) -> dict[str, Any]:
     suite = item.get("suite")
     if not isinstance(suite, dict):
         suite = {}
+    runner = item.get("runner")
+    runner_kind = runner.get("kind") if isinstance(runner, dict) else None
     return {
         "id": item.get("id"),
         "on": "isolated",
@@ -427,7 +594,45 @@ def _listed(item: Mapping[str, Any]) -> dict[str, Any]:
         "release_id": item.get("release_id"),
         "created_at": item.get("created_at"),
         "failure": item.get("failure"),
+        "trials": item.get("trials") if _is_count(item.get("trials")) else None,
+        "trials_finished": (
+            item.get("trials_finished") if _is_count(item.get("trials_finished")) else None
+        ),
+        "runner_kind": runner_kind if isinstance(runner_kind, str) else None,
+        "runner_results": (
+            _runner_results(client, application_id, item.get("id"))
+            if runner is not None and item.get("status") in TERMINAL
+            else None
+        ),
     }
+
+
+def _runner_results(
+    client: CloudApiClient, application_id: str, evaluation_id: object
+) -> list[dict[str, Any]] | None:
+    """Each trial's runner exit, as the run's receipt records it; None when it can't be read,
+    so one unreadable receipt leaves the rest of the list as it is."""
+
+    if not isinstance(evaluation_id, str) or not is_isolated_run(evaluation_id):
+        return None
+    try:
+        receipt = client.request(
+            "GET", _evaluation_path(application_id, evaluation_id) + "/receipt"
+        )
+    except CloudApiError:
+        return None
+    results = receipt.get("runner_results")
+    if not isinstance(results, list):
+        return None
+    return [
+        {
+            "trial": result.get("trial"),
+            "exit_code": result.get("exit_code"),
+            "timed_out": result.get("timed_out"),
+        }
+        for result in results
+        if isinstance(result, dict)
+    ]
 
 
 def _selected_release(

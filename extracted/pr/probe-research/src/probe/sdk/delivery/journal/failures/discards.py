@@ -276,12 +276,16 @@ class DiscardsMixin:
         target = self._discard_dir()
         moved = 0
         gone: list[dict] = []
-        credited: list[dict] = []
+        big_files: list[dict] = []
         with file_lock(self.append_lock):
-            if self.failed_dir.exists():
+            # A big file's letters too: shown and counted with the rest, so a person can drop them as the rest.
+            for folder in (self.failed_dir, self.multipart_failed_dir):
+                if not folder.exists():
+                    continue
                 target.mkdir(parents=True, exist_ok=True, mode=0o700)
+                credited: list[dict] = []
                 try:
-                    for path in sorted(self.failed_dir.iterdir()):
+                    for path in sorted(folder.iterdir()):
                         op = _read_op_file(path)
                         if op_id is not None:
                             if isinstance(op, dict):
@@ -297,15 +301,21 @@ class DiscardsMixin:
                         moved += 1
                         if isinstance(op, dict):
                             gone.append(op)
+                            if folder == self.multipart_failed_dir:
+                                big_files.append(op)
                         if marked is not None:
                             credited.append(marked)
                 finally:
-                    self._count_moved_settled_locked(credited, target, self.failed_dir)
+                    self._count_moved_settled_locked(credited, target, folder)
             if gone and should_set_aside_waiters:
                 # A discarded create's waiting writes are set aside with it (L-f), never held for it.
                 from probe.sdk.delivery.ops.awaited import set_aside_waiters
 
                 set_aside_waiters(self, gone)
+            if big_files:  # their staged copies, which `gc_blobs` never reads
+                from probe.sdk.artifact.storage_handlers import multipart as _multipart
+
+                _multipart.release_discarded(self, big_files)
             if moved:
                 self._write_status_locked()
                 self._record_dead_letters()

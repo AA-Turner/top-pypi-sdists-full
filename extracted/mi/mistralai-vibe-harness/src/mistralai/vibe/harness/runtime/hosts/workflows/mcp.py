@@ -19,6 +19,7 @@ from ...capabilities.models import (
 from ...capabilities.plugins.dynamic import DynamicCapabilityResult
 from ...capabilities.plugins.mcp import (
     MCP_SOURCE_UNAVAILABLE_ERRORS,
+    McpAnswerRefusedError,
     McpCapabilityHost,
     McpProcessReleaser,
     McpSourceFailureReason,
@@ -151,7 +152,8 @@ def non_retryable_mcp_list_error(error: McpSourceUnavailableError) -> Applicatio
 
     It keeps the type name and message the Workflow Host rebuilds the Runtime error from.
     """
-    if error.reason not in _NOT_RETRIED_REASONS:
+    # An answer the cap refused comes again as it was: no attempt can read it.
+    if error.reason not in _NOT_RETRIED_REASONS and not isinstance(error, McpAnswerRefusedError):
         return None
     # A host's own subclass travels as the registered class it extends: only those are rebuilt.
     registered = next(

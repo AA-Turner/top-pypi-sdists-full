@@ -5,12 +5,16 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import Context, ContextVar, copy_context
 from functools import wraps
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from cayu.knowledge.scopes import AgentKnowledgeLineage, AgentKnowledgeScope
+    from cayu.knowledge.scopes import (
+        AgentKnowledgeLineage,
+        AgentKnowledgeScope,
+        KnowledgeAccessScope,
+    )
     from cayu.sessions._access_rules import _SessionAccessBounds
 
 from cayu._resource_access_errors import ResourceAccessDenied
@@ -42,6 +46,60 @@ _agent_lineage: ContextVar[AgentKnowledgeLineage | None] = ContextVar(
 #: The action of the store operation running here (``runtime_knowledge_operation``).
 _operation_action: ContextVar[str | None] = ContextVar("knowledge_operation_action", default=None)
 
+#: The scopes the knowledge reads running here were made with, by their JSON, while
+#: ``recording_knowledge_reads`` records them.
+_read_scopes: ContextVar[dict[str, KnowledgeAccessScope] | None] = ContextVar(
+    "knowledge_read_scopes", default=None
+)
+
+
+async def resolve_read_scope(scope: KnowledgeAccessScope) -> KnowledgeAccessScope | None:
+    """What a read with ``scope`` admits here: ``scope`` narrowed by the agent lineage, the
+    session labels it pins and a member binding's read predicates, as each store operation
+    narrows it (``intersect_scope``, without recording it). ``None`` when nothing is
+    readable."""
+
+    from cayu.knowledge.scopes import KnowledgeAccessDenied
+    from cayu.resource_access import _active, effective_bounds, encode_scope
+    from cayu.sessions._access_rules import SessionAccessScope
+
+    action_token = _operation_action.set("read")
+    token = None
+    try:
+        execution = _active.get()
+        if execution is not None:
+            bounds = await effective_bounds(execution.binding, execution.policy, "knowledge")
+            token = _constraints.set(
+                tuple(
+                    dict.fromkeys(
+                        encode_scope(SessionAccessScope(read=bounds_scope.read))
+                        for bounds_scope in (bounds.admitted, bounds.current)
+                    )
+                )
+            )
+        return _intersect_scope(scope)
+    except (KnowledgeAccessDenied, ResourceAccessDenied):
+        return None
+    finally:
+        if token is not None:
+            _constraints.reset(token)
+        _operation_action.reset(action_token)
+
+
+@contextmanager
+def recording_knowledge_reads() -> Iterator[dict[str, KnowledgeAccessScope]]:
+    """Record the scope of every knowledge operation the enclosed work makes, and work it
+    starts as tasks, as each store narrows it (``intersect_scope``): what that work could
+    read. Only work outside the enclosed context, such as a child session another worker
+    runs, goes unrecorded."""
+
+    recorded: dict[str, KnowledgeAccessScope] = {}
+    token = _read_scopes.set(recorded)
+    try:
+        yield recorded
+    finally:
+        _read_scopes.reset(token)
+
 
 @contextmanager
 def agent_knowledge_scope(
@@ -64,6 +122,18 @@ def agent_knowledge_scope(
         yield
     finally:
         _agent_lineage.reset(token)
+
+
+def context_without_agent_knowledge_lineage() -> Context:
+    """A copy of the running context without the agent knowledge scopes of the sessions
+    whose work runs here, for work that must read knowledge with its own agent's scope
+    wherever it was started (an agent's recheck at use). A session run there still
+    narrows its own work by its own agent's scope; the copy keeps everything else, the
+    session labels and a member binding included."""
+
+    context = copy_context()
+    context.run(_agent_lineage.set, None)
+    return context
 
 
 def running_agent_knowledge_lineage() -> AgentKnowledgeLineage | None:
@@ -199,6 +269,14 @@ def validate_constraints(values):
 
 
 def intersect_scope(scope):
+    narrowed = _intersect_scope(scope)
+    recorded = _read_scopes.get()
+    if recorded is not None:
+        recorded.setdefault(narrowed.model_dump_json(), narrowed)
+    return narrowed
+
+
+def _intersect_scope(scope):
     lineage = _agent_lineage.get()
     if lineage:
         # Every action but a read writes, so it lands only in the agents' own namespace.

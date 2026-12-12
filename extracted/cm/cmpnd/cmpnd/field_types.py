@@ -37,6 +37,21 @@ REF_PREFIX = "#/$defs/"
 _REF_TEMPLATE = REF_PREFIX + "{model}"
 
 
+class Durable:
+    """Mark an outer DSPy output with Annotated[T, cmpnd.Durable] to retain it after result expiry."""
+
+
+def output_metadata(field: Any) -> dict[str, Any]:
+    """Schema keywords declared on an output field rather than its value type."""
+    keywords: dict[str, Any] = {}
+    if any(marker is Durable for marker in field.metadata):
+        keywords["x-cmpnd-durable"] = True
+    media_type = (field.json_schema_extra or {}).get("contentMediaType")
+    if isinstance(media_type, str):
+        keywords["contentMediaType"] = media_type
+    return keywords
+
+
 @dataclass(frozen=True)
 class FieldType:
     """One field's type: DSPy's spelling and pydantic's JSON Schema."""
