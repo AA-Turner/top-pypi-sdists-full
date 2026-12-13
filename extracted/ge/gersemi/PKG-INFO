@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: gersemi
-Version: 0.29.2
+Version: 0.30.0
 Summary: A formatter to make your CMake code the real treasure
 Author-email: Blank Spruce <blankspruce@protonmail.com>
 License: MPL-2.0
@@ -10,16 +10,16 @@ Classifier: Environment :: Console
 Classifier: Intended Audience :: Developers
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.8
 Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Topic :: Software Development :: Quality Assurance
-Requires-Python: >=3.8
+Requires-Python: >=3.9
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: pyyaml<7,>=5
@@ -202,7 +202,7 @@ You can use gersemi with a pre-commit hook by adding the following to `.pre-comm
 ```yaml
 repos:
 - repo: https://github.com/BlankSpruce/gersemi-pre-commit
-  rev: 0.29.2
+  rev: 0.30.0
   hooks:
   - id: gersemi
 ```
@@ -218,7 +218,7 @@ If you want to use extensions with pre-commit list them with [`additional_depend
 ```yaml
 repos:
 - repo: https://github.com/BlankSpruce/gersemi-pre-commit
-  rev: 0.29.2
+  rev: 0.30.0
   hooks:
   - id: gersemi
     additional_dependencies:
@@ -673,7 +673,10 @@ Seven_Samurai(
 )
 ```
 
-Otherwise `gersemi` will fallback to only fixing indentation of command name and it's closing parenthesis while preserving original formatting of arguments:
+Otherwise `gersemi` will fallback to fixing indentation of the command name and its closing parenthesis while preserving the arguments' layout relative to the command.
+When an argument line starts with the command's original indentation prefix, only that prefix is replaced with the configured indentation.
+Relative alignment is preserved, so argument lines may still contain spaces when using `--indent tabs`.
+Whitespace inside quoted and bracket arguments is preserved:
 ```cmake
 # before formatting of unknown command
   watch_david_fincher_movies(
@@ -685,10 +688,10 @@ Otherwise `gersemi` will fallback to only fixing indentation of command name and
 
 # after
 watch_david_fincher_movies(
-       "Se7en"
-       "The Game"
-         "Fight Club"
-       "Zodiac"     "The Curious Case of Benjamin Button"
+     "Se7en"
+     "The Game"
+       "Fight Club"
+     "Zodiac"     "The Curious Case of Benjamin Button"
 )
 ```
 If you find these limitations too strict let me know about your case.

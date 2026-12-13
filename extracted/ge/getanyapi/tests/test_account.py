@@ -14,9 +14,11 @@ from conftest import json_response, make_async_client, make_sync_client
 from getanyapi import (
     AnyAPIError,
     DiscoveryPricing,
+    FilePrice,
     FlatPricingOffer,
     LinearPricingOffer,
     NotFoundError,
+    RateOffer,
     agent_signup,
 )
 
@@ -281,6 +283,46 @@ def test_catalog_reads_published_per_1k_rate_without_multiplying() -> None:
     assert entry.pricing.from_offer.max_per1k_usd == 96.6
     assert entry.pricing.failover_max_per1k_usd == 96.6
     assert entry.lanes[0].pricing.max_per1k_usd == 96.6
+
+
+# Live youtube.video_download offer plus the filePrice the gateway is adding.
+VIDEO_DOWNLOAD_OFFER: dict[str, object] = {
+    "model": "linear",
+    "unit": "video minute",
+    "baseUsd": 0.00219,
+    "perUnitUsd": 0.00348,
+    "maxUsd": 30.12769,
+    "maxPer1kUsd": 30127.69,
+    "rates": {
+        "field": "quality",
+        "perUnitUsd": {"1080p": 0.04184, "360p": 0.00348, "480p": 0.00603, "720p": 0.02379},
+        "billedUnit": "video second",
+        "billedPerUnit": 60,
+        "addedBilledUnits": 1,
+    },
+    "filePrice": {"baseUsd": 0.00219, "perGbUsd": 0.12},
+}
+
+
+def test_catalog_reads_offer_rates_and_file_price_typed() -> None:
+    api = discovery_api()
+    pricing = cast("dict[str, object]", api["pricing"])
+    pricing["from"] = clone_record(VIDEO_DOWNLOAD_OFFER)
+    client, _ = make_sync_client(lambda _req: json_response(200, {"apis": [api]}))
+    entry = client.catalog()[0]
+    offer = entry.pricing.from_offer
+    assert isinstance(offer, LinearPricingOffer)
+    assert offer.rates == RateOffer(
+        field="quality",
+        per_unit_usd={"1080p": 0.04184, "360p": 0.00348, "480p": 0.00603, "720p": 0.02379},
+        billed_unit="video second",
+        billed_per_unit=60,
+        added_billed_units=1,
+    )
+    assert offer.file_price == FilePrice(base_usd=0.00219, per_gb_usd=0.12)
+    lane_offer = entry.lanes[0].pricing
+    assert lane_offer.file_price is None
+    assert not isinstance(lane_offer, LinearPricingOffer) or lane_offer.rates is None
 
 
 @pytest.mark.parametrize(

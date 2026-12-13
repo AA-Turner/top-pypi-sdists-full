@@ -7,8 +7,9 @@ class SyndicationChannelOauthProvider(StrEnum):
     META = "meta"
     PINTEREST = "pinterest"
     REDDIT = "reddit"
+    THREADS = "threads"
     TIKTOK = "tiktok"
-    VALUE_8 = ""
+    VALUE_9 = ""
     X = "x"
     YOUTUBE = "youtube"
 

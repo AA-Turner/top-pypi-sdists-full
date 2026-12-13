@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: lovia
-Version: 0.9.459
+Version: 0.9.477
 Summary: A lightweight and elegant Agent framework
 Project-URL: Homepage, https://github.com/cymoo/lovia
 Project-URL: Repository, https://github.com/cymoo/lovia
@@ -34,7 +34,8 @@ Requires-Dist: pytest>=8.0; extra == 'dev'
 Requires-Dist: python-dotenv>=1.0.0; extra == 'dev'
 Requires-Dist: python-multipart>=0.0.9; extra == 'dev'
 Requires-Dist: ruff>=0.5; extra == 'dev'
-Requires-Dist: sse-starlette>=2.1; extra == 'dev'
+Requires-Dist: sse-starlette>=2.1; (python_version < '3.11') and extra == 'dev'
+Requires-Dist: sse-starlette>=3.7.1; (python_version >= '3.11') and extra == 'dev'
 Requires-Dist: twine>=5.0; extra == 'dev'
 Requires-Dist: uvicorn[standard]>=0.27; extra == 'dev'
 Provides-Extra: docs
@@ -54,7 +55,8 @@ Requires-Dist: jinja2>=3.1; extra == 'web'
 Requires-Dist: mcp<3,>=1.18; extra == 'web'
 Requires-Dist: pypdf>=5.0; extra == 'web'
 Requires-Dist: python-multipart>=0.0.9; extra == 'web'
-Requires-Dist: sse-starlette>=2.1; extra == 'web'
+Requires-Dist: sse-starlette>=2.1; (python_version < '3.11') and extra == 'web'
+Requires-Dist: sse-starlette>=3.7.1; (python_version >= '3.11') and extra == 'web'
 Requires-Dist: truststore>=0.9; extra == 'web'
 Requires-Dist: tzdata; (platform_system == 'Windows') and extra == 'web'
 Requires-Dist: uvicorn[standard]>=0.27; extra == 'web'
@@ -187,7 +189,8 @@ still running in the background: two tasks and two commands.*
   message. A run keeps
   going when you close the tab; Stop ends a running command at once.
 - **Extensions (beta).** Settings → Extensions installs one from a GitHub
-  repository, a PyPI name or a local path. An extension can add pages, give
+  repository, a PyPI name or a local path, or one of the official ones it
+  lists. An extension can add pages, give
   the assistant tools, connect a chat app, or make model calls of its own on
   the configured model. It runs as lovia itself, so
   install only ones you trust.

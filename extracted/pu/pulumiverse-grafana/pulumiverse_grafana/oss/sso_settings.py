@@ -175,7 +175,7 @@ class SsoSettings(pulumi.CustomResource):
                  saml_settings: pulumi.Input[Optional[Union['SsoSettingsSamlSettingsArgs', 'SsoSettingsSamlSettingsArgsDict', 'outputs.SsoSettingsSamlSettings']]] = None,
                  __props__=None):
         """
-        Manages Grafana SSO Settings for OAuth2, SAML and LDAP. Support for LDAP is currently in preview, it will be available in Grafana starting with v11.3.
+        Manages Grafana SSO Settings for OAuth2, SAML and LDAP. LDAP support requires Grafana v11.3 or later.
 
         * [Official documentation](https://grafana.com/docs/grafana/latest/setup-grafana/configure-security/configure-authentication/)
         * [HTTP API](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/api-legacy/sso-settings/)
@@ -292,7 +292,7 @@ class SsoSettings(pulumi.CustomResource):
                  args: SsoSettingsArgs,
                  opts: Optional[pulumi.ResourceOptions] = None):
         """
-        Manages Grafana SSO Settings for OAuth2, SAML and LDAP. Support for LDAP is currently in preview, it will be available in Grafana starting with v11.3.
+        Manages Grafana SSO Settings for OAuth2, SAML and LDAP. LDAP support requires Grafana v11.3 or later.
 
         * [Official documentation](https://grafana.com/docs/grafana/latest/setup-grafana/configure-security/configure-authentication/)
         * [HTTP API](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/api-legacy/sso-settings/)
@@ -429,8 +429,6 @@ class SsoSettings(pulumi.CustomResource):
                 raise TypeError("Missing required property 'provider_name'")
             __props__.__dict__["provider_name"] = provider_name
             __props__.__dict__["saml_settings"] = saml_settings
-        alias_opts = pulumi.ResourceOptions(aliases=[pulumi.Alias(type_="grafana:index/ssoSettings:SsoSettings")])
-        opts = pulumi.ResourceOptions.merge(opts, alias_opts)
         super(SsoSettings, __self__).__init__(
             'grafana:oss/ssoSettings:SsoSettings',
             resource_name,

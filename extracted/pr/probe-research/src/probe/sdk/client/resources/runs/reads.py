@@ -74,7 +74,11 @@ class RunReadsMixin:
 
     # -- runs (read) --------------------------------------------------------
     def get_run(self, run_id: str) -> dict:
-        return self.transport.get(f"/v1/runs/{run_id}")
+        """``GET /v1/runs/{ref}``, a run id or petname, sent as one path segment: a `#` or `?` in it is the ref's,
+        never a fragment or query that cuts it short (`foo#x` is no name for run `foo`)."""
+        from urllib.parse import quote
+
+        return self.transport.get(f"/v1/runs/{quote(str(run_id), safe='')}")
 
     def get_run_failures(self, run_ids: list[str]) -> list[dict]:
         """Why each failed or crashed run failed (`GET /v1/runs/failures`, at most

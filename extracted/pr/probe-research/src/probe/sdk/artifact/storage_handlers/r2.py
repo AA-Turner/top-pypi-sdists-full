@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 from ... import errors
 from ...secret_gate import checked_upload
+from ..kept_coordinates import get_journal_dir, note_kept_coordinates
 
 #: Files per request: the server's `UPLOAD_MANY_MAX`.
 MANY_MAX = 100
@@ -163,6 +164,8 @@ def send(client: Any, run_id: str, items: list[Item], pool: Executor) -> dict[in
         return {}
     if not isinstance(answers, list) or len(answers) != len(live):
         return {}
+    sent = {"items": [items[i].body for i in live]}
+    note_kept_coordinates(get_journal_dir(client), sent, {"items": answers}, run=str(run_id))
     minted = {
         i: answer
         for i, answer in zip(live, answers)

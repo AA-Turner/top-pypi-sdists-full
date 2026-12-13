@@ -150,6 +150,83 @@ fn seed_with_nothing_left_after_the_target_dies_ends_cleanly() {
     assert!(!shown, "nothing to show");
 }
 
+/// A two-pane window `@1` (`%5` first in layout order, `%6` second and the
+/// daemon's `*`-marked active pane) as a fresh attach sees it.
+fn two_pane_seed_script() -> FakeScript {
+    let layout = "0000,80x23,0,0{40x23,0,0,5,40x23,40,0,6}";
+    let mut script = FakeScript::default();
+    let replies = &mut script.replies;
+    replies.insert("pane-info -t %5".to_string(), "%5 @1 40x23".to_string());
+    replies.insert("pane-info -t %6".to_string(), "%6 @1 40x23".to_string());
+    replies.insert("list-panes -t @1".to_string(), "%5 0 -\n%6 1 *".to_string());
+    replies.insert("list-windows -t $1".to_string(), "@1 * main".to_string());
+    replies.insert(
+        "list-workspaces".to_string(),
+        "+1: other active".to_string(),
+    );
+    replies.insert("list-sessions -t +1".to_string(), "$1: main".to_string());
+    replies.insert("list-sessions".to_string(), "$1: main".to_string());
+    for report in [
+        "refresh-client -t %5 -C 80x23",
+        "refresh-client -t %6 -C 80x23",
+    ] {
+        script.notify.insert(
+            report.to_string(),
+            format!("%layout-change @1 {layout} {layout} *"),
+        );
+    }
+    script
+}
+
+/// A fresh attach with an explicit pane target starts with THAT pane
+/// focused. The seed reported the target's size but never gave it to the
+/// renderer, which fell back to the window's first pane in layout order:
+/// the promote, kill, split and rename chords then acted on the wrong pane.
+#[test]
+fn a_fresh_seed_focuses_the_targeted_pane() {
+    let (rx, mut conn) = fake_daemon("seed-focus-pane", two_pane_seed_script());
+    let mut session = WindowSession::new(80, 25);
+    let shown = session
+        .seed(&mut conn, Some("%5"), &mut RecordingSink::default())
+        .expect("seed");
+    assert!(shown, "wire: {:?}", drained(&rx));
+    assert_eq!(session.renderer.focused(), Some(5), "the targeted pane");
+    let (_rx, mut conn) = fake_daemon("seed-focus-pane-second", two_pane_seed_script());
+    let mut session = WindowSession::new(80, 25);
+    session
+        .seed(&mut conn, Some("%6"), &mut RecordingSink::default())
+        .expect("seed");
+    assert_eq!(
+        session.renderer.focused(),
+        Some(6),
+        "the second pane in layout order, not the first"
+    );
+}
+
+/// A fresh attach with a window or session target focuses the daemon's
+/// `*`-marked active pane, the rule a re-seed already follows.
+#[test]
+fn a_fresh_seed_of_a_window_or_session_focuses_the_active_pane() {
+    for target in ["@1", "$1"] {
+        let mut script = two_pane_seed_script();
+        script.failing.insert(format!("pane-info -t {target}"));
+        if target == "@1" {
+            // A window id is neither a pane nor a session.
+            script.failing.insert("list-windows -t @1".to_string());
+        }
+        let (_rx, mut conn) = fake_daemon("seed-focus-active", script);
+        let mut session = WindowSession::new(80, 25);
+        session
+            .seed(&mut conn, Some(target), &mut RecordingSink::default())
+            .expect("seed");
+        assert_eq!(
+            session.renderer.focused(),
+            Some(6),
+            "{target}: the daemon's active pane"
+        );
+    }
+}
+
 /// A target that does not exist when the seed first asks stays an
 /// attach error: only a landing that vanished after it resolved walks
 /// to a survivor.
@@ -187,4 +264,92 @@ fn a_timed_out_pane_info_never_adopts_the_pane_as_a_window() {
     let err = resolve_window_and_pane(&mut conn, Some("%1"))
         .expect_err("a timed-out pane-info is not a window");
     assert!(err.contains("pane-info failed"), "{err}");
+}
+
+/// The window-name lookup both attach modes send: one `@N <name>` row per
+/// window the daemon lists.
+const WINDOW_NAMES: &str = "list-windows -F '#{window_id} #{window_name}'";
+
+/// The scripted probes a window NAME runs through: pane-info and
+/// `list-windows -t` refuse it (it is neither a pane nor a session), the
+/// lookup answers, and `panes` lists the resolved window.
+fn window_name_script(lookup: &str, panes: &str) -> FakeScript {
+    let mut script = FakeScript::default();
+    script.failing.insert("list-windows -t solo".to_string());
+    script
+        .replies
+        .insert(WINDOW_NAMES.to_string(), lookup.to_string());
+    script
+        .replies
+        .insert("list-panes -t solo".to_string(), panes.to_string());
+    script
+        .replies
+        .insert("list-panes -t @5".to_string(), panes.to_string());
+    script
+}
+
+/// `attach -t <window name>` in render mode resolves the name to the
+/// window's ID — the token the seed matches `%layout-change` against. The
+/// name used to ride through as the window token, so the seed waited for a
+/// `%layout-change <name>` no daemon sends and every attach by window name
+/// failed with "the daemon predates layout broadcast".
+#[test]
+fn a_window_name_target_resolves_to_the_windows_id() {
+    let (rx, mut conn) = fake_daemon(
+        "seed-window-name",
+        window_name_script("@0 main\n@5 solo", "%7 0 *"),
+    );
+    let (window, pane) =
+        resolve_window_and_pane(&mut conn, Some("solo")).expect("a window name resolves");
+    assert_eq!(
+        (window.as_str(), pane.as_str()),
+        ("@5", "%7"),
+        "the window token is the id, the pane its marked one"
+    );
+    let lines = drained(&rx);
+    assert!(
+        lines.contains(&"list-panes -t @5".to_string()),
+        "the panes come from the resolved window: {lines:?}"
+    );
+}
+
+/// A window name two windows hold refuses the attach naming both ids in
+/// id order — never a silent pick, and never the layout-change text.
+#[test]
+fn a_window_name_two_windows_hold_is_refused_with_both() {
+    let (rx, mut conn) = fake_daemon(
+        "seed-window-twin",
+        window_name_script("@3 solo\n@5 solo", "%7 0 *"),
+    );
+    let err =
+        resolve_window_and_pane(&mut conn, Some("solo")).expect_err("two windows hold the name");
+    assert_eq!(err, "ambiguous window target: solo (matching: @3, @5)");
+    assert!(
+        drained(&rx)
+            .iter()
+            .all(|line| !line.starts_with("list-panes")),
+        "a refused name lists nothing"
+    );
+}
+
+/// A name no window holds keeps the plain refusal, and a window ID never
+/// needs the lookup.
+#[test]
+fn an_unknown_window_name_refuses_and_an_id_skips_the_lookup() {
+    let mut script = window_name_script("@0 main", "%7 0 *");
+    script.failing.insert("list-windows -t nope".to_string());
+    script.failing.insert("list-panes -t nope".to_string());
+    script.failing.insert("list-windows -t @5".to_string());
+    let (rx, mut conn) = fake_daemon("seed-window-unknown", script);
+    let err = resolve_window_and_pane(&mut conn, Some("nope")).expect_err("no such window");
+    assert_eq!(err, "no such target: nope");
+    drained(&rx);
+
+    let (window, pane) =
+        resolve_window_and_pane(&mut conn, Some("@5")).expect("a window id resolves");
+    assert_eq!((window.as_str(), pane.as_str()), ("@5", "%7"));
+    assert!(
+        !drained(&rx).contains(&WINDOW_NAMES.to_string()),
+        "an id target never asks for the name listing"
+    );
 }

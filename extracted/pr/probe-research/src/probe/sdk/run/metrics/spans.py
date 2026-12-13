@@ -183,15 +183,20 @@ class SpanHandle(str):
         #
         # With no body exception the raise still propagates: there is nothing to
         # protect, and a caller closing a span deserves to hear it failed.
+        #
+        # Detached from the ambient unit: `_fields["coords"]` is already merged and fitted, and merging it over the
+        # unit again would fold a 9-coord unit a second time into a different `_more` (a 409, the close lost). Fitting
+        # a fitted map alone gives it back (O3).
         try:
-            self._run.span(
-                self._span_type,
-                id=str(self),
-                status="failed" if exc_type is not None else "completed",
-                ended_at=_now(),
-                attributes=self.attributes,
-                **self._fields,
-            )
+            with unit_context.detached():
+                self._run.span(
+                    self._span_type,
+                    id=str(self),
+                    status="failed" if exc_type is not None else "completed",
+                    ended_at=_now(),
+                    attributes=self.attributes,
+                    **self._fields,
+                )
         except BaseException as close_error:  # noqa: BLE001
             if exc_type is None:
                 raise

@@ -3,20 +3,23 @@
 import importlib.metadata
 from pathlib import Path
 
-from packaging.specifiers import SpecifierSet
+from packaging.specifiers import Specifier, SpecifierSet
 from packaging.version import Version
 from sphinx_pyproject import SphinxConfig
 
 _pyproject_file = Path(__file__).parent.parent.parent / "pyproject.toml"
+_config_overrides: dict[str, object] = {"version": None}
 _pyproject_config = SphinxConfig(
     pyproject_file=_pyproject_file,
-    config_overrides={"version": None},
+    config_overrides=_config_overrides,
 )
 
 project = _pyproject_config.name
 author = _pyproject_config.author
 
 extensions = [
+    "sphinx.ext.coverage",
+    "myst_parser",
     "sphinx.ext.autodoc",
     "sphinx.ext.napoleon",
     "sphinx.ext.intersphinx",
@@ -27,15 +30,15 @@ extensions = [
 ]
 
 # Render the unreleased ``newsfragments/`` entries into
-# ``docs/source/unreleased.rst`` so the Sphinx spelling, doc-build and
+# ``docs/source/unreleased.md`` so the Sphinx spelling, doc-build and
 # link-checking gates cover the prose before it is assembled into
-# CHANGELOG.rst at release time.
+# the versioned Markdown notes at release time.
 towncrier_draft_autoversion_mode = "draft"
 towncrier_draft_include_empty = True
 towncrier_draft_working_directory = f"{_pyproject_file.parent}"
 
 templates_path = ["_templates"]
-source_suffix = ".rst"
+source_suffix = {".rst": "restructuredtext", ".md": "markdown"}
 master_doc = "index"
 
 project_copyright = f"%Y, {author}"
@@ -52,6 +55,7 @@ copybutton_exclude = ".linenos, .gp"
 # https://setuptools-scm.readthedocs.io/en/latest/usage/#usage-from-sphinx.
 _version_string = importlib.metadata.version(distribution_name=project)
 _version = Version(version=_version_string)
+msg: str
 if _version.major == 0:
     msg = (
         f"The version is {_version_string}. "
@@ -64,16 +68,19 @@ if _version.major == 0:
 # GitHub release tags have the format YYYY.MM.DD, while Python requirement
 # versions may have the format YYYY.M.D for single digit months and days.
 _num_date_parts = 3
-release = ".".join(
+release: str = ".".join(
     [
         f"{part:02d}" if index < _num_date_parts else str(object=part)
         for index, part in enumerate(iterable=_version.release)
     ]
 )
 
-project_metadata = importlib.metadata.metadata(distribution_name=project)
+project_metadata: importlib.metadata.PackageMetadata = (
+    importlib.metadata.metadata(distribution_name=project)
+)
 requires_python = project_metadata["Requires-Python"]
-specifiers = SpecifierSet(specifiers=requires_python)
+specifiers: SpecifierSet = SpecifierSet(specifiers=requires_python)
+specifier: Specifier
 (specifier,) = specifiers
 if specifier.operator != ">=":
     msg = (
@@ -95,14 +102,14 @@ intersphinx_mapping = {
 }
 nitpicky = True
 warning_is_error = True
-# Ignore TypeVar references - Sphinx treats TypeVars as py:data internally
-# but references them as py:class in type annotations, causing false warnings.
-# See: https://github.com/sphinx-doc/sphinx/issues/10974
 nitpick_ignore = [
-    ("py:class", "click_compose.T"),
-    ("py:class", "click_compose.U"),
-    ("py:class", "click_compose.V"),
-    *[("py:class", f"click_compose._T{index}") for index in range(11)],
+    # Sphinx warns about references to local type parameters.
+    # https://github.com/sphinx-doc/sphinx/issues/14462
+    ("py:class", "Input"),
+    ("py:class", "Output"),
+    ("py:class", "T"),
+    ("py:class", "U"),
+    *[("py:class", f"T{index}") for index in range(11)],
 ]
 
 autoclass_content = "both"
@@ -133,3 +140,5 @@ rst_prolog = f"""
 .. |github-owner| replace:: adamtheturtle
 .. |github-repository| replace:: click-compose
 """
+
+coverage_modules = ["click_compose"]

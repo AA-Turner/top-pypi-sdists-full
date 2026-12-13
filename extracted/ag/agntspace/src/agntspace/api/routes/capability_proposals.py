@@ -3909,16 +3909,18 @@ async def _decide_lesson_loop(request: Request, kind: str, proposal_id: str, dec
     if not ok:
         raise HTTPException(status_code=404 if status == "not_found" else 500, detail=f"proposal not decided: {status}")
     slug = kind.replace("-", "_")
-    verb = "approved" if decision == "acknowledged" else "rejected"
+    verb, said, key = {
+        "acknowledged": ("approved", "Acknowledged", "approved"),
+        "expected": ("marked_expected", "Expected, not a mistake", "expected"),
+    }.get(decision, ("rejected", "Dismissed", "rejected"))
     await _emit_activity(
         request,
         category="agent",
         action=f"{slug}_proposal_{verb}",
-        summary=f"{'Acknowledged' if decision == 'acknowledged' else 'Dismissed'}: {proposal.title}",
+        summary=f"{said}: {proposal.title}",
         details={"proposal_id": proposal_id, "target": proposal.target, **details},
-        importance="medium" if decision == "acknowledged" else "low",
+        importance="low" if decision == "dismissed" else "medium",
     )
-    key = "approved" if decision == "acknowledged" else "rejected"
     return {key: proposal_id, "status": status, "target": proposal.target, **details}
 
 
@@ -3938,6 +3940,12 @@ async def approve_lesson_gap_proposal(request: Request, proposal_id: str) -> dic
 async def reject_lesson_gap_proposal(request: Request, proposal_id: str) -> dict[str, Any]:
     """Dismiss until the same failure happens again."""
     return await _decide_lesson_loop(request, "lesson-gap", proposal_id, "dismissed")
+
+
+@router.post("/lesson-gaps/proposals/{proposal_id}/expected")
+async def expected_lesson_gap_proposal(request: Request, proposal_id: str) -> dict[str, Any]:
+    """The failure is a check doing its job (a merge gate), not a mistake: no lesson is proposed for it again."""
+    return await _decide_lesson_loop(request, "lesson-gap", proposal_id, "expected")
 
 
 @router.get("/guards-not-held/proposals")

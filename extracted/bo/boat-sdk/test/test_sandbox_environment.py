@@ -61,6 +61,9 @@ class TestSandboxEnvironment(unittest.TestCase):
                     inbound = 'open', 
                     inbound_allow = [
                         ''
+                        ], 
+                    https_allow = [
+                        ''
                         ], ),
                 env_contents = '',
                 secret_files = [

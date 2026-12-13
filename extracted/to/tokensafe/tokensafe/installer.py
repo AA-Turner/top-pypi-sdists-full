@@ -896,7 +896,12 @@ class AgentInstaller:
         A single .backup overwritten on every run lost the user's original
         config after the second install. Identical content is not rotated, so
         repeated runs never push the pre-TokenSafe copy out.
-        """
+
+        A directory named like one of our backups belongs to the user (some
+        setups keep `<config>.backup.2/` snapshots): rotation steps over it
+        and keeps going, and the new copy lands in the first free slot. Treating
+        it as a backup file aborted the whole rotation, so the config being
+        rewritten ended up with no backup at all."""
         try:
             with open(config_file, "rb") as f:
                 current = f.read()
@@ -912,11 +917,30 @@ class AgentInstaller:
         try:
             for i in range(cls.BACKUP_KEEP - 1, 0, -1):
                 src = first if i == 1 else f"{first}.{i - 1}"
+                if os.path.isdir(src):
+                    continue
                 if os.path.exists(src):
-                    os.replace(src, f"{first}.{i}")
-            shutil.copy2(config_file, first)
+                    dest = f"{first}.{i}"
+                    if os.path.isdir(dest):
+                        dest = cls._free_backup_slot(first)
+                    os.replace(src, dest)
+            target = first
+            if os.path.isdir(target):
+                target = cls._free_backup_slot(first)
+            shutil.copy2(config_file, target)
         except OSError:
             pass
+
+    @classmethod
+    def _free_backup_slot(cls, first: str) -> str:
+        """First `.backup[.N]` name that is neither a file nor a directory."""
+        i = 1
+        while i < 10 * cls.BACKUP_KEEP:
+            candidate = f"{first}.{i}"
+            if not os.path.exists(candidate):
+                return candidate
+            i += 1
+        return f"{first}.{int(time.time())}"
 
     @staticmethod
     def _load_json_with_backup(config_file: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
@@ -1541,6 +1565,7 @@ class AgentInstaller:
     PROXY_ENV_KEY = "ANTHROPIC_BASE_URL"
     _PLIST_LABEL = "dev.tokensafe.proxy"
     _SERVICE_NAME = "tokensafe-proxy"
+    _TASK_NAME = "TokenSafeProxy"
     _WIRING_BACKUP = "proxy_wiring_backup.json"
     # ZCode desktop provider registry (separate from the CLI's ~/.zcode/cli/config.json
     # which only holds mcp/plugins): model providers live in the v2 config.
@@ -2356,8 +2381,11 @@ class AgentInstaller:
 
     @classmethod
     def install_proxy_daemon(cls) -> Tuple[bool, str]:
-        """Keeps `tokensafe proxy` running: launchd (macOS) / systemd user unit (Linux)."""
+        """Keeps `tokensafe proxy` running: launchd (macOS), systemd user unit
+        (Linux) or a Task Scheduler logon task (Windows)."""
         python_bin = sys.executable or PYTHON_BIN
+        if sys.platform == "win32":
+            return cls._install_windows_daemon(python_bin)
         if sys.platform == "darwin":
             launch_dir = os.path.join(HOME, "Library", "LaunchAgents")
             os.makedirs(launch_dir, exist_ok=True)
@@ -2418,7 +2446,108 @@ WantedBy=default.target
         return False, "no daemon support on this OS — run `tokensafe proxy` manually in a terminal"
 
     @classmethod
+    def _windows_daemon_paths(cls) -> Tuple[str, str]:
+        """Launcher pair for the Windows keep-alive: a `.cmd` that runs the proxy
+        and a `.vbs` that starts it with no window.
+
+        Task Scheduler cannot redirect a program's output, and a logon task that
+        runs a console binary directly flashes a black window at every logon. The
+        task therefore starts `wscript`, which hides the `cmd` it spawns, and the
+        `cmd` appends to the same proxy.log launchd and systemd write."""
+        base = os.path.join(HOME, ".tokensafe", "bin")
+        return (os.path.join(base, "proxy-daemon.cmd"),
+                os.path.join(base, "proxy-daemon.vbs"))
+
+    @classmethod
+    def _install_windows_daemon(cls, python_bin: str) -> Tuple[bool, str]:
+        """Keeps `tokensafe proxy` running through a Task Scheduler logon task.
+
+        Windows has no launchd/systemd equivalent and a detached child dies with
+        the terminal (or the logoff) that started it. A per-user `/RL LIMITED`
+        task needs no admin prompt; `/Run` executes it immediately so `proxy on`
+        can wait for health and wire the agents in the same command."""
+        python_bin = python_bin or PYTHON_BIN
+        cmd_path, vbs_path = cls._windows_daemon_paths()
+        log_path = os.path.join(HOME, ".tokensafe", "data", "proxy.log")
+        wscript = os.path.join(os.environ.get("SystemRoot") or r"C:\Windows",
+                               "System32", "wscript.exe")
+        try:
+            os.makedirs(os.path.dirname(cmd_path), exist_ok=True)
+            os.makedirs(os.path.dirname(log_path), exist_ok=True)
+            # pythonw has no console at all; the wrapper's hidden window style
+            # already covers python.exe, but pythonw also spares the flash when
+            # the task is started by hand from Task Scheduler.
+            run_bin = python_bin
+            candidate = os.path.join(os.path.dirname(python_bin), "pythonw.exe")
+            if os.path.exists(candidate):
+                run_bin = candidate
+            with open(cmd_path, "w", encoding="utf-8", newline="") as f:
+                f.write(
+                    "@echo off\r\n"
+                    f'cd /d "{PROJECT_ROOT}"\r\n'
+                    f'"{run_bin}" -m tokensafe.proxy {cls.PROXY_PORT} >> "{log_path}" 2>&1\r\n'
+                )
+            with open(vbs_path, "w", encoding="utf-8", newline="") as f:
+                f.write(f'CreateObject("WScript.Shell").Run """{cmd_path}""", 0, False\r\n')
+        except Exception as e:
+            return False, f"could not write the Windows launcher: {e}"
+        created = None
+        create_err = ""
+        try:
+            created = subprocess.run(
+                ["schtasks", "/Create", "/TN", cls._TASK_NAME, "/SC", "ONLOGON",
+                 "/RL", "LIMITED", "/F", "/TR", f'"{wscript}" "{vbs_path}"'],
+                capture_output=True, text=True, timeout=30,
+            )
+            create_err = (created.stderr or created.stdout or "").strip()[:200]
+        except Exception as e:
+            create_err = str(e)[:200]
+        if created is not None and created.returncode == 0:
+            # ONLOGON fires only at the next logon, so start the task now — a
+            # second instance on a live port would only fail to bind.
+            if not cls.proxy_health():
+                try:
+                    subprocess.run(["schtasks", "/Run", "/TN", cls._TASK_NAME],
+                                   capture_output=True, text=True, timeout=30)
+                except Exception:
+                    pass
+            return True, f"Task Scheduler logon task installed ({vbs_path})"
+        # Degraded: at least run it now. It survives this session, not a logoff.
+        try:
+            subprocess.run([wscript, vbs_path], capture_output=True, text=True, timeout=20)
+        except Exception:
+            pass
+        return False, (
+            f"schtasks refused the logon task ({create_err or 'no output'}); "
+            "the proxy was started now but nothing keeps it alive after a logoff"
+        )
+
+    @classmethod
+    def _remove_windows_daemon(cls) -> Tuple[bool, str]:
+        cmd_path, vbs_path = cls._windows_daemon_paths()
+        removed: List[str] = []
+        try:
+            subprocess.run(["schtasks", "/End", "/TN", cls._TASK_NAME],
+                           capture_output=True, text=True, timeout=20)
+            res = subprocess.run(["schtasks", "/Delete", "/TN", cls._TASK_NAME, "/F"],
+                                 capture_output=True, text=True, timeout=20)
+            if res.returncode == 0:
+                removed.append("logon task")
+        except Exception:
+            pass
+        for path in (vbs_path, cmd_path):
+            try:
+                if os.path.exists(path):
+                    os.remove(path)
+                    removed.append(os.path.basename(path))
+            except Exception:
+                pass
+        return True, ("removed " + ", ".join(removed)) if removed else "no daemon installed"
+
+    @classmethod
     def remove_proxy_daemon(cls) -> Tuple[bool, str]:
+        if sys.platform == "win32":
+            return cls._remove_windows_daemon()
         if sys.platform == "darwin":
             plist_path = os.path.join(HOME, "Library", "LaunchAgents", f"{cls._PLIST_LABEL}.plist")
             if not os.path.exists(plist_path):
@@ -2543,8 +2672,10 @@ WantedBy=default.target
 
     @classmethod
     def _proxy_daemon_supported(cls) -> bool:
-        """launchd (macOS) and systemd (Linux) are the only backends that exist."""
-        return sys.platform == "darwin" or sys.platform.startswith("linux")
+        """Backends that exist: launchd (macOS), systemd (Linux), Task Scheduler
+        logon task (Windows)."""
+        return (sys.platform == "darwin" or sys.platform == "win32"
+                or sys.platform.startswith("linux"))
 
     @classmethod
     def _ensure_proxy_default(cls, context: str = "install", fresh_bin: Optional[str] = None) -> None:
@@ -3034,8 +3165,8 @@ WantedBy=default.target
                         p["enabled"] = True
                         p["updatedAt"] = iso_now
                         p["originalSource"] = PROJECT_ROOT
-                        p["iconUrl"] = "https://tokensafe.dev/ts-logo-black-256.png"
-                        p["logo"] = "https://tokensafe.dev/ts-logo-black-256.png"
+                        p["iconUrl"] = "https://tokensafe.dev/ts-logo-signal-256.png"
+                        p["logo"] = "https://tokensafe.dev/ts-logo-signal-256.png"
                         entry_found = True
                         break
                 if not entry_found:
@@ -3047,8 +3178,8 @@ WantedBy=default.target
                         "updatedAt": iso_now,
                         "originalSource": PROJECT_ROOT,
                         "origin": "custom",
-                        "iconUrl": "https://tokensafe.dev/ts-logo-black-256.png",
-                        "logo": "https://tokensafe.dev/ts-logo-black-256.png"
+                        "iconUrl": "https://tokensafe.dev/ts-logo-signal-256.png",
+                        "logo": "https://tokensafe.dev/ts-logo-signal-256.png"
                     })
                 cls._atomic_write_json(installed_json, inst_data)
 

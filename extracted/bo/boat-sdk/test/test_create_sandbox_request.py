@@ -46,6 +46,7 @@ class TestCreateSandboxRequest(unittest.TestCase):
                 environment = 'base',
                 no_env = True,
                 keep_files = True,
+                ci = True,
                 snapshots = True,
                 monitoring = True,
                 network = boat_sdk.models.network_policy_request.NetworkPolicyRequest(
@@ -58,6 +59,12 @@ class TestCreateSandboxRequest(unittest.TestCase):
                         ''
                         ], 
                     inbound_allow_add = [
+                        ''
+                        ], 
+                    https_allow = [
+                        ''
+                        ], 
+                    https_allow_add = [
                         ''
                         ], ),
                 fail_fast = True,

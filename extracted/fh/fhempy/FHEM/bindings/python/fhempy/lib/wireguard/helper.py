@@ -32,7 +32,7 @@ import sys
 import tempfile
 import zlib
 
-HELPER_VERSION = 5
+HELPER_VERSION = 10
 # networks an "internet only" peer may not reach (home network, other
 # peers and sites, the router admin pages)
 PRIVATE_NETWORKS = (
@@ -68,10 +68,27 @@ MAX_NETWORKS = 64
 # puts their addresses into an nftables set), address ranges of services
 MAX_DOMAINS = 5000
 MAX_SERVICE_NETWORKS = 512
+MAX_DEVICES = 64
 DNSMASQ_DIR = "/etc/dnsmasq.d"
 # hotspot of NetworkManager (ipv4.method shared): its own dnsmasq
 NM_DNSMASQ_DIR = "/etc/NetworkManager/dnsmasq-shared.d"
+# transmit power of the hotspot: set by a NetworkManager dispatcher script
+# each time the hotspot starts (NetworkManager itself can't set it)
+NM_DISPATCHER_DIR = "/etc/NetworkManager/dispatcher.d"
+TXPOWER_SCRIPT = "90-fhempy-hotspot-power"
+TXPOWER_LEVELS = {
+    "high": ["auto"],  # the chip's own maximum (driver default)
+    "medium": ["fixed", "1500"],
+    "low": ["fixed", "1000"],
+    "minimum": ["fixed", "500"],
+}
 HOTSPOT_CONNECTION = "fhempy-hotspot"
+# delayed start of the hotspot after boot (it needs a lot of power)
+HOTSPOT_UNIT_DIR = "/etc/systemd/system"
+HOTSPOT_UNIT = "fhempy-hotspot"
+NM_CONNECTION = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$")
+TIMER = HOTSPOT_UNIT + ".timer"
+MAX_HOTSPOT_DELAY = 24 * 3600
 HOTSPOT_ADDRESS = "10.43.0.1/24"
 SSID = re.compile(r"^[^\x00-\x1f\x7f]{1,32}$")
 WIFI_PASSWORD = re.compile(r"^[\x20-\x7e]{8,63}$")
@@ -404,11 +421,47 @@ def client_list(values, maximum, what):
     return values
 
 
+CLIENT_MARKER = "# written by fhempy (module wireguard_client)"
+# a taken over tunnel keeps its name, its own file is kept here
+BACKUP_SUFFIX = ".conf.before-fhempy"
+
+
 def client_check_interface(name):
+    """fhempy's own tunnel (wgc...) or a tunnel to a server which fhempy
+    took over under its own name (e.g. wgfhempy of a site)"""
     name = str(name or "")
-    if not CLIENT_INTERFACE.match(name):
+    if CLIENT_INTERFACE.match(name):
+        return name
+    try:
+        name, path = other_tunnel(name)
+    except Invalid:
+        raise Invalid(f"invalid interface {name}") from None
+    if not tunnel_endpoint(read(path)):
         raise Invalid(f"invalid interface {name}")
     return name
+
+
+def client_backup_path(interface):
+    return os.path.join(CONFIG_DIR, interface + BACKUP_SUFFIX)
+
+
+def client_keep_original(interface, path):
+    """the file of a taken over tunnel, before fhempy writes it first"""
+    if CLIENT_INTERFACE.match(interface):
+        return
+    backup = client_backup_path(interface)
+    text = read(path)
+    if text and not text.startswith(CLIENT_MARKER) and not os.path.exists(backup):
+        write_private(backup, text)
+
+
+def client_restore_original(interface):
+    """the tunnel's own file again (taken over tunnels), True if restored"""
+    backup = client_backup_path(interface)
+    if CLIENT_INTERFACE.match(interface) or not os.path.isfile(backup):
+        return False
+    os.replace(backup, os.path.join(CONFIG_DIR, interface + ".conf"))
+    return True
 
 
 def client_config_path(interface):
@@ -481,11 +534,15 @@ def client_check_config(data):
         raise Invalid("invalid share_network")
     services = client_check_services(data.get("services"))
     hotspot = client_check_hotspot(data.get("hotspot"))
-    if (services or (hotspot and hotspot["all"])) and allowed != ["0.0.0.0/0"]:
-        raise Invalid("services and hotspot need AllowedIPs 0.0.0.0/0")
+    devices = client_check_devices(data.get("devices"))
+    if (services or devices or (hotspot and hotspot["all"])) and allowed != [
+        "0.0.0.0/0"
+    ]:
+        raise Invalid("services, devices and hotspot need AllowedIPs 0.0.0.0/0")
     return {
         "services": services,
         "hotspot": hotspot,
+        "devices": devices,
         "interface": client_check_interface(data.get("interface")),
         "private_key": check_key(data.get("private_key")),
         "addresses": addresses,
@@ -582,15 +639,40 @@ def client_check_hotspot(data):
     return {"interface": name, "all": everything}
 
 
+def client_check_devices(data):
+    """devices of this network whose internet goes through the VPN (they
+    use this computer as router), no addresses: all of them"""
+    if data is None:
+        return None
+    if not isinstance(data, dict):
+        raise Invalid("invalid devices")
+    addresses = list(
+        dict.fromkeys(
+            client_check_address(value)
+            for value in client_list(data.get("addresses"), MAX_DEVICES, "devices")
+        )
+    )
+    return {"addresses": addresses}
+
+
 def client_policy(config):
-    """only marked packets go through the tunnel (services, hotspot)"""
+    """only marked packets go through the tunnel (services, devices,
+    hotspot)"""
     hotspot = config.get("hotspot")
-    return bool(config.get("services") or (hotspot and hotspot["all"]))
+    return bool(
+        config.get("services") or config.get("devices") or (hotspot and hotspot["all"])
+    )
 
 
 def client_table(interface):
     """routing table and firewall mark of a tunnel, 51900-51989"""
     return 51900 + zlib.crc32(interface.encode()) % 90
+
+
+def client_rule_priority(interface):
+    """priority of the fwmark rule: before the main table (32766), else its
+    default route sends the marked packets out directly"""
+    return 5000 + client_table(interface) - 51900
 
 
 def client_nft_name(interface):
@@ -610,10 +692,20 @@ def client_nft(config):
         f"    {match} ip daddr @svc4 meta mark set {mark}",
         f"    {match} ip daddr @net4 meta mark set {mark}",
     ]
+    private = ", ".join(PRIVATE_NETWORKS)
+    devices = config.get("devices")
+    if devices is not None:
+        # everything of the devices which use this computer as router
+        # except local networks (prerouting: not this computer itself)
+        source = ""
+        if devices["addresses"]:
+            source = f"ip saddr {{ {', '.join(devices['addresses'])} }} "
+        rules.append(
+            f"    {match} {source}ip daddr != {{ {private} }} meta mark set {mark}"
+        )
     hotspot = config.get("hotspot")
     if hotspot and hotspot["all"]:
         # everything of the hotspot devices except local networks
-        private = ", ".join(PRIVATE_NETWORKS)
         rules.append(
             f'    iifname "{hotspot["interface"]}" fib daddr type != local '
             f"ip daddr != {{ {private} }} meta mark set {mark}"
@@ -660,11 +752,17 @@ def client_policy_rules(action, config, lan):
     ICMP redirects (they would tell the devices to bypass this computer)."""
     interface = config["interface"]
     table = client_table(interface)
+    priority = client_rule_priority(interface)
     if action == "I":
         rules = [
             "sysctl -q -w net.ipv4.conf.all.send_redirects=0",
+            # answers from the internet come in on the VPN (loose check)
+            "sysctl -q -w net.ipv4.conf.all.rp_filter=2 net.ipv4.conf.%i.rp_filter=2",
             f"nft -f {client_nft_path(interface)}",
-            f"ip rule add fwmark {table} table {table} priority {table}",
+            # the rule of helper versions before 10 (after the main table)
+            f"ip rule del fwmark {table} table {table} priority {table} "
+            "2>/dev/null || true",
+            f"ip rule add fwmark {table} table {table} priority {priority}",
             f"ip route add default dev %i table {table}",
         ]
         rules += [
@@ -674,7 +772,7 @@ def client_policy_rules(action, config, lan):
         ]
     else:
         rules = [
-            f"ip rule del fwmark {table} table {table} priority {table}",
+            f"ip rule del fwmark {table} table {table} priority {priority}",
             f"nft delete table inet {client_nft_name(interface)}",
         ]
     if lan:
@@ -690,12 +788,20 @@ def client_share_rules(action, config, lan):
     computer (it is their route), and the other side reaches the local
     network. NAT both ways: the other side needs no route to the local
     network, the local devices none back to the remote networks."""
+    if config["share_network"]:
+        incoming = f"iptables -{action} FORWARD -i %i -j ACCEPT"
+    else:
+        # only answers: the other side doesn't reach the network here
+        incoming = (
+            f"iptables -{action} FORWARD -i %i -m conntrack --ctstate "
+            "RELATED,ESTABLISHED -j ACCEPT"
+        )
     rules = [
-        f"iptables -{action} FORWARD -i %i -j ACCEPT",
+        incoming,
         f"iptables -{action} FORWARD -o %i -j ACCEPT",
         f"iptables -t nat -{action} POSTROUTING -o %i -j MASQUERADE",
     ]
-    if lan:
+    if lan and config["share_network"]:
         rules += [
             f"iptables -t nat -{action} POSTROUTING -s {net} -o {lan} -j MASQUERADE"
             for net in config["remote_networks"]
@@ -720,7 +826,7 @@ def client_render(config, lan=None, resolvconf=True):
     """wg-quick configuration, only from checked values"""
     peer = config["peer"]
     lines = [
-        "# written by fhempy (module wireguard_client), changes are overwritten",
+        CLIENT_MARKER + ", changes are overwritten",
         "[Interface]",
         f"PrivateKey = {config['private_key']}",
         "Address = " + ", ".join(config["addresses"]),
@@ -792,11 +898,14 @@ def client_cmd_apply(stdin):
     interface = config["interface"]
     if config["services"]:
         client_install_dnsmasq()
+    elif client_policy(config):
+        client_install_packages({"nft": "nftables"})
     if config["hotspot"] and not os.path.isdir(
         f"/sys/class/net/{config['hotspot']['interface']}"
     ):
         sys.exit(f"Wi-Fi {config['hotspot']['interface']} not found")
     path = client_config_path(interface)
+    client_keep_original(interface, path)
     old = read(path) + read(client_nft_path(interface))
     new = client_render(config, client_default_interface(), resolvconf)
     if client_policy(config):
@@ -964,6 +1073,10 @@ def client_cmd_hotspot_up(stdin):
 
 
 def client_cmd_hotspot_down():
+    hotspot_delay_off()
+    path = os.path.join(NM_DISPATCHER_DIR, TXPOWER_SCRIPT)
+    if os.path.exists(path):
+        os.remove(path)
     run(
         ["nmcli", "connection", "delete", HOTSPOT_CONNECTION],
         stdout=subprocess.DEVNULL,
@@ -972,20 +1085,151 @@ def client_cmd_hotspot_down():
     return 0
 
 
+def hotspot_unit_paths():
+    return (
+        os.path.join(HOTSPOT_UNIT_DIR, HOTSPOT_UNIT + ".service"),
+        os.path.join(HOTSPOT_UNIT_DIR, TIMER),
+    )
+
+
+def hotspot_delay_off():
+    """the timer of the delayed start away"""
+    service, timer = hotspot_unit_paths()
+    if not os.path.exists(timer):
+        return
+    if has_systemd():
+        run(
+            ["systemctl", "disable", "--now", "--quiet", TIMER],
+            stderr=subprocess.DEVNULL,
+        )
+    for path in (service, timer):
+        if os.path.exists(path):
+            os.remove(path)
+    if has_systemd():
+        run(["systemctl", "daemon-reload"])
+
+
+def hotspot_connection(name):
+    """the name of a NetworkManager hotspot as NetworkManager lists it (not
+    the text of the command line)"""
+    name = str(name or "")
+    if NM_CONNECTION.match(name):
+        code, out = client_nmcli("-f", "NAME,TYPE", "connection", "show")
+        for line in out.splitlines():
+            conn, _, kind = line.rpartition(":")
+            if (
+                conn == name
+                and kind == "802-11-wireless"
+                and NM_CONNECTION.match(conn)
+                and client_nm_mode(conn) == "ap"
+            ):
+                return conn
+    raise Invalid(f"no hotspot {name}")
+
+
+def hotspot_device(connection):
+    """the Wi-Fi interface of an active connection, None if not active"""
+    code, out = client_nmcli("-g", "GENERAL.DEVICES", "connection", "show", connection)
+    for name in wifi_interfaces():
+        if code == 0 and name in out.split():
+            return name
+    return None
+
+
+def client_cmd_hotspot_power(level, connection=HOTSPOT_CONNECTION):
+    """transmit power of the hotspot (iw), now and each time it starts"""
+    if level not in TXPOWER_LEVELS:
+        raise Invalid("power: " + ", ".join(TXPOWER_LEVELS))
+    power = TXPOWER_LEVELS[level]
+    connection = hotspot_connection(connection)
+    iw = shutil.which("iw", path=ENV["PATH"])
+    if iw is None:
+        client_install_packages({"iw": "iw"})
+        iw = shutil.which("iw", path=ENV["PATH"]) or "/usr/sbin/iw"
+    path = os.path.join(NM_DISPATCHER_DIR, TXPOWER_SCRIPT)
+    if level == "high":
+        if os.path.exists(path):
+            os.remove(path)
+    else:
+        text = (
+            "#!/bin/sh\n# written by fhempy (module wireguard_client)\n"
+            '[ "$2" = "up" ] || exit 0\n'
+            f'[ "$CONNECTION_ID" = "{connection}" ] || exit 0\n'
+            f'exec {iw} dev "$1" set txpower {" ".join(power)}\n'
+        )
+        os.makedirs(NM_DISPATCHER_DIR, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=NM_DISPATCHER_DIR, prefix=".fhempy")
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        # NetworkManager runs only scripts of root, executable for it
+        os.chmod(tmp, 0o700)
+        os.replace(tmp, path)
+    device = hotspot_device(connection)
+    if device:
+        code, out = output([iw, "dev", device, "set", "txpower", *power])
+        if code != 0:
+            print("the Wi-Fi chip doesn't accept this: " + out.strip()[-200:])
+    return 0
+
+
+def client_cmd_hotspot_delay(seconds, connection=HOTSPOT_CONNECTION):
+    """0: the hotspot starts with the computer (NetworkManager), else a
+    systemd timer starts it this many seconds after the boot"""
+    if not str(seconds).isdigit():
+        raise Invalid("invalid delay")
+    seconds = client_check_int(int(seconds), 0, MAX_HOTSPOT_DELAY, "delay")
+    connection = hotspot_connection(connection)
+    if seconds and not has_systemd():
+        sys.exit("a delayed start needs systemd")
+    autoconnect = "no" if seconds else "yes"
+    code, out = output(
+        ["nmcli", "connection", "modify", connection, "autoconnect", autoconnect]
+    )
+    if code != 0:
+        sys.exit("changing the hotspot failed: " + out.strip()[-200:])
+    hotspot_delay_off()
+    if not seconds:
+        return 0
+    nmcli = shutil.which("nmcli", path=ENV["PATH"]) or "/usr/bin/nmcli"
+    service, timer = hotspot_unit_paths()
+    # systemd reads them as root
+    write_private(
+        service,
+        "# written by fhempy (module wireguard_client)\n"
+        "[Unit]\nDescription=Wi-Fi hotspot of fhempy (delayed start)\n"
+        "After=NetworkManager.service\nWants=NetworkManager.service\n\n"
+        f"[Service]\nType=oneshot\nExecStart={nmcli} connection up {connection}\n",
+    )
+    write_private(
+        timer,
+        "# written by fhempy (module wireguard_client)\n"
+        "[Unit]\nDescription=Delayed start of the Wi-Fi hotspot of fhempy\n\n"
+        f"[Timer]\nOnBootSec={seconds}s\n\n[Install]\nWantedBy=timers.target\n",
+    )
+    run(["systemctl", "daemon-reload"])
+    run(["systemctl", "enable", "--quiet", TIMER])
+    return 0
+
+
+def client_install_packages(tools):
+    """tool -> package, installed with apt-get if missing"""
+    missing = [p for t, p in tools.items() if shutil.which(t, path=ENV["PATH"]) is None]
+    if not missing:
+        return
+    if shutil.which("apt-get", path=ENV["PATH"]) is None:
+        sys.exit("please install " + " ".join(missing))
+    run(["apt-get", "-q", "update"], stdout=subprocess.DEVNULL)
+    result = run(
+        ["apt-get", "-y", "-q", "install"] + missing, stdout=subprocess.DEVNULL
+    )
+    if result.returncode != 0:
+        sys.exit("apt-get install " + " ".join(missing) + " failed")
+
+
 def client_install_dnsmasq():
     """dnsmasq answers the DNS questions of the devices and puts the
     addresses of the services into the set (needs nftset support)"""
-    tools = {"dnsmasq": "dnsmasq", "nft": "nftables"}
-    missing = [p for t, p in tools.items() if shutil.which(t, path=ENV["PATH"]) is None]
-    if missing:
-        if shutil.which("apt-get", path=ENV["PATH"]) is None:
-            sys.exit("please install " + " ".join(missing))
-        run(["apt-get", "-q", "update"], stdout=subprocess.DEVNULL)
-        result = run(
-            ["apt-get", "-y", "-q", "install"] + missing, stdout=subprocess.DEVNULL
-        )
-        if result.returncode != 0:
-            sys.exit("apt-get install " + " ".join(missing) + " failed")
+    client_install_packages({"dnsmasq": "dnsmasq", "nft": "nftables"})
     code, out = output(["dnsmasq", "--version"])
     if code != 0 or "nftset" not in out or "no-nftset" in out:
         sys.exit("dnsmasq without nftset support (needs 2.87 or newer)")
@@ -1049,7 +1293,7 @@ def client_cmd_check(interface, address):
 
 def client_cmd_status(interface):
     """wg show dump of the interface, exit code 3 if it isn't running"""
-    code, out = output(["wg", "show", client_check_interface(interface), "dump"])
+    code, out = output(["wg", "show", any_tunnel(interface), "dump"])
     if code != 0:
         print("not running")
         return 3
@@ -1070,22 +1314,44 @@ def client_cmd_disconnect(interface):
     return client_stop(interface)
 
 
-def client_cmd_remove(interface):
-    client_stop(interface)
-    dns = os.path.exists(client_dnsmasq_path(interface))
-    for path in (
-        client_config_path(interface),
+def client_files(interface):
+    """files of fhempy for a tunnel besides its configuration"""
+    return [
         client_nft_path(interface),
         client_dnsmasq_path(interface),
         client_dnsmasq_path(interface, NM_DNSMASQ_DIR),
-    ):
+    ]
+
+
+def client_remove_files(interface, paths):
+    dns = os.path.exists(client_dnsmasq_path(interface))
+    for path in paths:
         try:
             os.remove(path)
         except FileNotFoundError:
             pass
     if dns:
         client_restart_dnsmasq()
-    return 0
+
+
+def client_cmd_restore(interface):
+    """a taken over tunnel runs with its own file again (take over failed)"""
+    client_check_interface(interface)
+    if client_restore_original(interface):
+        client_remove_files(interface, client_files(interface))
+    return client_start(interface, restart=True)
+
+
+def client_cmd_remove(interface):
+    """fhempy's tunnel is deleted, a taken over one runs with its own file
+    again as before the take over"""
+    client_stop(interface)
+    paths = client_files(interface)
+    restored = client_restore_original(interface)
+    if not restored and CLIENT_INTERFACE.match(interface):
+        paths.append(client_config_path(interface))
+    client_remove_files(interface, paths)
+    return client_start(interface, restart=False) if restored else 0
 
 
 # --- tunnels set up by hand (e.g. wg0): offered to wireguard_client to take
@@ -1093,19 +1359,28 @@ def client_cmd_remove(interface):
 
 
 def other_tunnel(name):
-    """a tunnel set up by hand: not the server, not one of fhempy's"""
+    """a tunnel set up by hand (or by the add_site of the wireguard module
+    on another computer): not the server here, not one of fhempy's
+    wireguard_client"""
     name = str(name or "")
-    if (
-        not IFNAME.match(name)
-        or name == INTERFACE
-        or CLIENT_INTERFACE.match(name)
-        or name.startswith(".")
-    ):
+    if not IFNAME.match(name) or CLIENT_INTERFACE.match(name) or name.startswith("."):
         raise Invalid(f"invalid tunnel {name}")
     path = os.path.join(CONFIG_DIR, name + ".conf")
     if os.path.islink(path) or not os.path.isfile(path):
         raise Invalid(f"no tunnel {name}")
+    # wgfhempy: a server of the wireguard module here has no Endpoint, a
+    # site set up by add_site connects to the server
+    if name == INTERFACE and not tunnel_endpoint(read(path)):
+        raise Invalid(f"{name} is the VPN server of this computer")
     return name, path
+
+
+def any_tunnel(name):
+    """a tunnel of wireguard_client or one which it uses as it is"""
+    try:
+        return client_check_interface(name)
+    except Invalid:
+        return other_tunnel(name)[0]
 
 
 def tunnel_endpoint(text):
@@ -1166,12 +1441,18 @@ def client_cmd_stop_other(name):
     return 0
 
 
-def client_cmd_start_other(name):
-    """undo: the take over failed"""
+def client_cmd_start_other(name, restart=False):
+    """starts a tunnel used as it is (also after a reboot), restart: the
+    server name is resolved again"""
     name, _ = other_tunnel(name)
     if has_systemd():
         run(["systemctl", "enable", "--quiet", "wg-quick@" + name])
-        return run(["systemctl", "start", "wg-quick@" + name]).returncode
+        action = "restart" if restart else "start"
+        return run(["systemctl", action, "wg-quick@" + name]).returncode
+    if client_interface_up(name):
+        if not restart:
+            return 0
+        run(["wg-quick", "down", name], stderr=subprocess.DEVNULL)
     return run(["wg-quick", "up", name]).returncode
 
 
@@ -1230,7 +1511,11 @@ def client_interfaces():
     return [
         n[: -len(".conf")]
         for n in names
-        if n.endswith(".conf") and CLIENT_INTERFACE.match(n[: -len(".conf")])
+        if n.endswith(".conf")
+        and (
+            CLIENT_INTERFACE.match(n[: -len(".conf")])
+            or read(os.path.join(CONFIG_DIR, n)).startswith(CLIENT_MARKER)
+        )
     ]
 
 
@@ -1254,7 +1539,10 @@ def main(argv):
             "client-apply|client-status IF|client-connect IF|"
             "client-disconnect IF|client-remove IF|client-list|"
             "client-export NAME|client-stop-other NAME|client-start-other NAME|"
-            "client-check IF IP|client-wifi|client-hotspot-up|client-hotspot-down"
+            "client-restart-other NAME|client-restore IF|"
+            "client-check IF IP|client-wifi|client-hotspot-up|client-hotspot-down|"
+            "client-hotspot-delay SECONDS [CONNECTION]|"
+            "client-hotspot-power high|medium|low|minimum [CONNECTION]"
         )
     cmd, args = argv[0], argv[1:]
     if cmd == "version":
@@ -1278,13 +1566,19 @@ def main(argv):
         "client-connect": client_cmd_connect,
         "client-disconnect": client_cmd_disconnect,
         "client-remove": client_cmd_remove,
+        "client-restore": client_cmd_restore,
         "client-export": client_cmd_export,
         "client-stop-other": client_cmd_stop_other,
         "client-start-other": client_cmd_start_other,
+        "client-restart-other": lambda name: client_cmd_start_other(name, True),
     }
     try:
         if cmd == "client-check" and len(args) == 2:
             return client_cmd_check(*args)
+        if cmd == "client-hotspot-delay" and len(args) in (1, 2):
+            return client_cmd_hotspot_delay(*args)
+        if cmd == "client-hotspot-power" and len(args) in (1, 2):
+            return client_cmd_hotspot_power(*args)
         if cmd in commands and not args:
             return commands[cmd]()
         if cmd in per_interface and len(args) == 1:

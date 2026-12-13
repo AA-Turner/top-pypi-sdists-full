@@ -272,7 +272,7 @@ const BORDERS_ROWS: &[SettingSpec] = &[
     SettingSpec::new(
         "border-lines",
         "line style",
-        SettingKind::Choice(&["herdr", "unicode", "double", "heavy", "ascii"]),
+        SettingKind::Choice(&["boxes", "unicode", "double", "heavy", "ascii"]),
         |v, _| FieldVal::Text(v.border_lines.clone()),
     ),
     SettingSpec::new("pane-borders", "pane boxes", SettingKind::Toggle, |v, _| {
@@ -299,6 +299,12 @@ const BORDERS_ROWS: &[SettingSpec] = &[
     SettingSpec::new("border-color", "border color", SettingKind::Hex, |v, _| {
         FieldVal::Text(v.border_color.clone())
     }),
+    SettingSpec::new(
+        "scrollbar-thumb-color",
+        "scrollbar thumb",
+        SettingKind::Hex,
+        |v, _| FieldVal::Text(v.scrollbar_thumb_color.clone()),
+    ),
     SettingSpec::new(
         "theme",
         "theme",
@@ -467,7 +473,7 @@ const KEYS_ROWS: &[SettingSpec] = &[
     }),
     SettingSpec::new(
         "break-pane",
-        "break pane out",
+        "promote pane to tab",
         SettingKind::Chord,
         |v, _| chord(v.management.break_pane),
     ),
@@ -552,6 +558,15 @@ const KEYS_ROWS: &[SettingSpec] = &[
         SettingKind::Chord,
         |v, _| chord(v.management.border_cycle),
     ),
+    SettingSpec::new(
+        "border-color-cycle",
+        "cycle border colors",
+        SettingKind::Chord,
+        |v, _| chord(v.management.border_color_cycle),
+    ),
+    SettingSpec::new("pane-color", "pane color", SettingKind::Chord, |v, _| {
+        chord(v.management.pane_color)
+    }),
     SettingSpec::new(
         "label-toggle",
         "toggle labels",
@@ -662,6 +677,9 @@ pub(super) struct SettingsValues {
     pub pane_gaps: u16,
     pub border_active_color: String,
     pub border_color: String,
+    /// The scrollbar thumb color in force (config `scrollbar-thumb-color`),
+    /// `#rrggbb`; empty = the accent at reduced intensity (dim).
+    pub scrollbar_thumb_color: String,
     pub theme: crate::mux::theme::ThemeSelection,
     pub scrollbar_gutter: bool,
     pub copy_mode_auto_exit: bool,
@@ -996,6 +1014,7 @@ impl WindowSession {
             pane_gaps: self.render_opts.pane_gaps,
             border_active_color: hex(self.render_opts.border_active),
             border_color: hex(self.render_opts.border_plain),
+            scrollbar_thumb_color: hex(self.render_opts.scrollbar_thumb),
             theme: self.theme.clone(),
             scrollbar_gutter: self.render_opts.scrollbar_gutter,
             copy_mode_auto_exit: self.modals.copy_mode_auto_exit,
@@ -1185,6 +1204,19 @@ impl WindowSession {
                 let Some(spec) = section.rows().get(selected) else {
                     return;
                 };
+                // The two border color rows pick from the color palette,
+                // which previews on the panes; its `custom…` entry opens
+                // the typed-hex prompt.
+                if matches!(spec.kind, SettingKind::Hex)
+                    && matches!(spec.key, "border-active-color" | "border-color")
+                {
+                    self.enter_color_palette(super::modal_palette::PaletteTarget::Setting {
+                        key: spec.key,
+                        label: spec.label,
+                        back,
+                    });
+                    return;
+                }
                 let values = self.settings_values();
                 match spec.kind {
                     SettingKind::Toggle => {
@@ -1473,13 +1505,14 @@ mod tests {
             sidebar_on_launch: true,
             sidebar_width: 31,
             agent_rows: SettingsValues::preset_rows("default"),
-            border_lines: "herdr".to_string(),
+            border_lines: "boxes".to_string(),
             agents_sort: "grouped".to_string(),
             pane_borders: false,
             show_label_in_border: true,
             pane_gaps: 0,
             border_active_color: String::new(),
             border_color: "#00ffff".to_string(),
+            scrollbar_thumb_color: String::new(),
             theme: crate::mux::theme::ThemeSelection {
                 theme: "Tokyo_Night".to_string(),
                 ..crate::mux::theme::ThemeSelection::default()
@@ -1717,7 +1750,7 @@ mod tests {
             .map(|r| r.text.as_str())
             .collect();
         assert!(rows[0].starts_with("   line style"), "{rows:?}");
-        assert!(rows[0].trim_end().ends_with("herdr"), "{rows:?}");
+        assert!(rows[0].trim_end().ends_with("boxes"), "{rows:?}");
         assert!(rows[4].starts_with(" \u{25B8} focus color"), "{rows:?}");
         assert!(rows[1].trim_end().ends_with("off"), "{rows:?}");
         assert!(rows[4].trim_end().ends_with("built-in"), "{rows:?}");

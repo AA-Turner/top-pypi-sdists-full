@@ -406,12 +406,28 @@ class LimitReachedError(RosError):
         self.plan: str | None = None
         #: Absent when the deployment configures no booking URL (self-host).
         self.booking_url: str | None = None
+        #: The run a ref named, on a `history_locked` refusal of a `/v1/runs/{ref}` read; absent on an older server.
+        self.run_id: str | None = None
         if isinstance(detail, dict):
             self.limit = detail.get("limit")
             self.current = detail.get("current")
             self.maximum = detail.get("maximum")
             self.plan = detail.get("plan")
             self.booking_url = detail.get("booking_url")
+            run_id = detail.get("run_id")
+            self.run_id = run_id if isinstance(run_id, str) and run_id else None
+
+
+#: The `limit` of a refusal for a run older than the team's retention window: its detail is locked, never its writes.
+HISTORY_LOCKED = "history_locked"
+
+
+def get_locked_run_id(exc: BaseException) -> str | None:
+    """The id of the run a ref named, when its read was refused only because the run is past the retention
+    window (writes to it are never locked), else None: a petname write to an old run lands on this id."""
+    if isinstance(exc, LimitReachedError) and exc.limit == HISTORY_LOCKED:
+        return exc.run_id
+    return None
 
 
 #: The server marks a refusal that a newer client would not have received with

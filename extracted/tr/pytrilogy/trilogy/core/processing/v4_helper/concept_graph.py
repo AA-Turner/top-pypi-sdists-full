@@ -26,7 +26,7 @@ from trilogy.core.enums import (
     FunctionType,
     Purpose,
 )
-from trilogy.core.models.author import SelectLineage, UnionSelectLineage
+from trilogy.core.models.author import SelectLineage
 from trilogy.core.models.build import (
     BuildAggregateWrapper,
     BuildConcept,
@@ -37,12 +37,14 @@ from trilogy.core.models.build import (
     BuildOperandArgs,
     BuildParenthetical,
     BuildRowsetItem,
-    BuildRowsetLineage,
     BuildSubselectComparison,
     BuildWhereClause,
+    counted_key,
     get_concept_arguments,
+    handle_content,
     is_grouping_identity,
     rollup_reaggregate,
+    rowset_of,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.processing.aggregate_rollup import (
@@ -55,8 +57,15 @@ from trilogy.core.processing.condition_utility import (
     padding_disjuncts,
 )
 from trilogy.core.processing.discovery_utility import get_upstream_concepts
-from trilogy.core.processing.node_generators.presence_probe import (
+from trilogy.core.processing.functional_dependency import (
+    minimize_build_grain,
+    origin_relation_stored,
+    strict_fd_determines,
+)
+from trilogy.core.processing.join_key_groups import (
     axis_scalar_reads,
+)
+from trilogy.core.processing.node_generators.presence_probe import (
     is_presence_probe,
     member_binding_datasources,
     probe_member_address,
@@ -81,9 +90,13 @@ from .edges import (
 )
 from .functional_dependency import (
     concept_attr_fd_closure,
-    minimize_build_grain,
-    origin_relation_stored,
-    strict_fd_determines,
+)
+from .labels import (
+    condition_label,
+    condition_stage_of_label,
+    is_condition_label,
+    label_scope,
+    stage_condition_label,
 )
 from .models import ConceptAttrs
 from .network_build import null_sensitive
@@ -108,21 +121,6 @@ from .union_arms import (
 UpstreamFetcher = Callable[[BuildConcept, BuildEnvironment], list[BuildConcept]]
 
 
-# Phase suffix appended to a label when a concept is reached via the WHERE
-# recursion. The same concept can appear once in the SELECT (blank) sub-graph
-# and once in the WHERE (condition) sub-graph; the suffix is what keeps them
-# distinct so we don't try to promote/demote a single shared node.
-PHASE_CONDITION_SUFFIX = "@condition"
-
-# A `then where` chain gives each stage's cross-row computations a distinct
-# input population (the rows passing the stages before it). Population is
-# identity: two gates over different populations must not share a node, a
-# bucket, or a feeder scan. Each cross-row-hosting stage after the first
-# therefore plans under a stage-qualified condition label, splitting its whole
-# lineage subtree (and its root_d1 feeder) from the other stages'.
-_STAGE_QUALIFIER_PREFIX = ":s"
-
-
 def _resolved(concept: BuildConcept, environment: BuildEnvironment) -> BuildConcept:
     """The environment's own build of `concept`, or `concept` when it has none."""
     return environment.concepts.get(concept.address, concept) or concept
@@ -131,7 +129,10 @@ def _resolved(concept: BuildConcept, environment: BuildEnvironment) -> BuildConc
 def _known_concepts(
     addresses: Iterable[str], environment: BuildEnvironment
 ) -> list[BuildConcept]:
-    return [environment.concepts[a] for a in addresses if a in environment.concepts]
+    """Sorted: grains and keys are sets, and the walk's order is the plan's."""
+    return [
+        environment.concepts[a] for a in sorted(addresses) if a in environment.concepts
+    ]
 
 
 def _own_concept(address: str, environment: BuildEnvironment) -> BuildConcept | None:
@@ -154,12 +155,6 @@ def _axis_reads(concept: BuildConcept, environment: BuildEnvironment) -> set[str
         )
         out.add(member or arg.address)
     return out
-
-
-def _rowset_of(concept: BuildConcept) -> str | None:
-    """The rowset `concept` is a handle of."""
-    lineage = concept.lineage
-    return lineage.rowset.name if isinstance(lineage, BuildRowsetItem) else None
 
 
 def _union_key_siblings(
@@ -250,7 +245,7 @@ def _walk_aggregate_grain_inputs(
     inner_grain = _inner_aggregate_grain(concept.lineage)
     for arg in concept.lineage.concept_arguments:
         if _function_of(arg, inner_grain):
-            collected.extend(_known_concepts(sorted(inner_grain), environment))
+            collected.extend(_known_concepts(inner_grain, environment))
         else:
             collected.extend(_walk_aggregate_grain_inputs(arg, environment, seen))
     return collected
@@ -267,55 +262,6 @@ def derived_key(concept: BuildConcept) -> bool:
         and lineage.operator == FunctionType.ALIAS
         and all(arg.purpose == Purpose.KEY for arg in lineage.concept_arguments)
     )
-
-
-def _split_condition_label(label: str) -> tuple[str, int | None] | None:
-    """Split a condition-phase label into its (scope, stage index) parts, or
-    None if it is not a condition-phase label at all. The stage index is None
-    for the plain `@condition` phase and an int for a stage-qualified
-    `@condition:s<N>` one. Sole parser of the label format."""
-    scope, sep, qualifier = label.partition(PHASE_CONDITION_SUFFIX)
-    if not sep:
-        return None
-    if not qualifier:
-        return scope, None
-    if qualifier.startswith(_STAGE_QUALIFIER_PREFIX):
-        stage = qualifier[len(_STAGE_QUALIFIER_PREFIX) :]
-        if stage.isdigit():
-            return scope, int(stage)
-    return None
-
-
-def _scope_and_phase(label: str) -> tuple[str, str]:
-    """Split a label into its (scope, phase) parts. scope is "" for the outer
-    query and the rowset name for rowset internals; phase is "blank" or
-    "condition" (including stage-qualified `@condition:s<N>` labels, which are
-    one phase here; callers that care about the stage ask for it by name)."""
-    parsed = _split_condition_label(label)
-    if parsed is None:
-        return label, "blank"
-    return parsed[0], "condition"
-
-
-def _condition_label(scope_label: str) -> str:
-    """Build the condition-phase label from a blank-phase label."""
-    return f"{scope_label}{PHASE_CONDITION_SUFFIX}"
-
-
-def stage_condition_label(scope_label: str, stage_index: int) -> str:
-    """The condition-phase label for a specific `then where` stage's cross-row
-    computations."""
-    return (
-        f"{scope_label}{PHASE_CONDITION_SUFFIX}"
-        f"{_STAGE_QUALIFIER_PREFIX}{stage_index}"
-    )
-
-
-def condition_stage_of_label(label: str) -> int | None:
-    """The `then where` stage index a condition-phase label is qualified with,
-    or None for the plain condition phase (and all non-condition labels)."""
-    parsed = _split_condition_label(label)
-    return parsed[1] if parsed else None
 
 
 def _effective_label(
@@ -338,7 +284,7 @@ def _effective_label(
         Derivation.ROOT,
         Derivation.UNION,
     ):
-        return _scope_and_phase(label)[0]
+        return label_scope(label)
     return label
 
 
@@ -354,8 +300,7 @@ def classify_depth(
 
     A `materialized_roots` concept is a datasource scan, not a row-shape
     barrier, so it never gets the d0 (barrier) tag."""
-    _, phase = _scope_and_phase(label)
-    if phase == "condition":
+    if is_condition_label(label):
         return DepthLabel.D1
     if (
         concept.address not in materialized_roots
@@ -447,7 +392,7 @@ def _upstream_labels(
     every other derivation hands its recursion label down unchanged."""
     if not is_union_concept(concept):
         return [label] * len(upstreams)
-    scope = _scope_and_phase(label)[0]
+    scope = label_scope(label)
     by_address = {
         arg.address: nest_scope(scope, arm_scope(identity))
         for arg, identity in zip(
@@ -473,7 +418,7 @@ def _arm_scopes_sourcing(
     arm's key). Empty means: walk under the blank scope as usual."""
     scopes_of: dict[str, set[str]] = defaultdict(set)
     for node_attrs in attrs.values():
-        scopes_of[node_attrs.address].add(_scope_and_phase(node_attrs.label)[0])
+        scopes_of[node_attrs.address].add(node_attrs.scope)
     shared: set[str] | None = None
     stack = [concept]
     seen: set[str] = set()
@@ -564,7 +509,7 @@ def _collapsible_anchor(concept: BuildConcept, environment: BuildEnvironment) ->
     rowset_name = lineage.rowset.name
     for addr in environment.statement_output_addresses or ():
         authored = environment.concepts.get(addr)
-        if authored is not None and _rowset_of(authored) == rowset_name:
+        if authored is not None and rowset_of(authored) == rowset_name:
             return False
     return True
 
@@ -587,7 +532,7 @@ def _rowset_local_grain_identity(
     consuming aggregate already groups BY: those are first-class row
     contributors whose canonical the co-grain siblings must keep sharing
     (redirecting breaks the zip's same-key narrowing evidence)."""
-    own_rowset = _rowset_of(grain_concept)
+    own_rowset = rowset_of(grain_concept)
     if own_rowset == rowset_name:
         return grain_concept
     if not _collapsible_anchor(grain_concept, environment):
@@ -596,7 +541,7 @@ def _rowset_local_grain_identity(
         return grain_concept
     for mate in sorted(_relation_mates(grain_concept.address, environment)):
         mate_concept = _own_concept(mate, environment)
-        if mate_concept is not None and _rowset_of(mate_concept) == rowset_name:
+        if mate_concept is not None and rowset_of(mate_concept) == rowset_name:
             return mate_concept
     return grain_concept
 
@@ -606,55 +551,7 @@ def _aggregate_by_rowsets(aggregate: BuildConcept) -> frozenset[str]:
     lineage = aggregate.lineage
     if not isinstance(lineage, BuildAggregateWrapper):
         return frozenset()
-    return frozenset(
-        by.lineage.rowset.name
-        for by in lineage.by
-        if isinstance(by.lineage, BuildRowsetItem)
-    )
-
-
-def _rowset_row_identity(
-    rowset: BuildRowsetLineage, environment: BuildEnvironment
-) -> list[BuildConcept]:
-    """A rowset's row identity expressed in its own members: the authored
-    select's grain, prefix-mapped into the rowset namespace.
-
-    Every member of one rowset shares this identity: an aggregate over any
-    member consumes the rowset's ROWS, so per-member inherited FD grains must
-    not stand in for it (they would split same-output-grain sums into sibling
-    aggregate buckets re-joined null-safe on the dim tuple, and dedup a
-    deliberately fanned-out member). Empty when the select is grainless or a
-    grain key has no member handle; callers fall back to the per-member
-    walk. A set op's identity is its key outputs (its arms' grain and a UNION
-    ALL's arm key)."""
-    if isinstance(rowset.select, UnionSelectLineage):
-        return [
-            member
-            for address in sorted(rowset.derived_concepts)
-            if (member := environment.concepts.get(address)) is not None
-            and member.purpose == Purpose.KEY
-        ]
-    # a renamed output (`s_cust as cust`) re-exposes its body column through
-    # a select alias; the grain is spelled in body columns
-    by_body: dict[str, BuildConcept] = {}
-    for address in sorted(rowset.derived_concepts):
-        member = environment.concepts.get(address)
-        if member is not None and isinstance(member.lineage, BuildRowsetItem):
-            content = member.lineage.content
-            body = (
-                content.lineage.concept_arguments[0].address
-                if isinstance(content.lineage, BuildFunction)
-                and content.lineage.operator == FunctionType.ALIAS
-                else content.address
-            )
-            by_body.setdefault(body, member)
-    out: list[BuildConcept] = []
-    for comp in sorted(rowset.select.grain.components):
-        member = by_body.get(comp) or environment.concepts.get(f"{rowset.name}.{comp}")
-        if member is None:
-            return []
-        out.append(member)
-    return out
+    return frozenset(n for by in lineage.by if (n := rowset_of(by)))
 
 
 def _scoped_canonical(
@@ -716,7 +613,7 @@ def _walk_scoped_aggregate_grain_inputs(
         # it) is read at its rowset's identity, as a bare one is
         out: list[BuildConcept] = []
         for c in inputs:
-            if isinstance(c.lineage, BuildRowsetItem):
+            if rowset_of(c) is not None:
                 out.extend(
                     _walk_scoped_aggregate_grain_inputs(aggregate, c, environment)
                 )
@@ -727,11 +624,11 @@ def _walk_scoped_aggregate_grain_inputs(
         return out
     # Counting a key counts its own values; anything else ranges over the
     # rowset's identity.
-    counted = _counted_key(aggregate)
+    counted = counted_key(aggregate)
     inputs = (
         []
         if counted is not None and counted.address == concept.address
-        else _rowset_row_identity(lineage.rowset, environment)
+        else environment.rowset_row_identity(lineage.rowset)
     )
     if inputs and environment.scoped_join_key_groups:
         inputs = [_scoped_canonical(c, environment) for c in inputs]
@@ -901,9 +798,7 @@ def _aggregate_relation_members(
         else []
     )
     candidates |= {arg.address for arg in read}
-    own_anchor_args = {
-        arg.address for arg in read if not isinstance(arg.lineage, BuildRowsetItem)
-    }
+    own_anchor_args = {arg.address for arg in read if rowset_of(arg) is None}
     row_identity = _row_identity_components(concept, environment)
     return frozenset(
         addr
@@ -948,15 +843,8 @@ def _where_keeps_padded_rows(
     }
     if axis & reads:
         return True
-    names = {n for a in axis if (n := _rowset_name_of(a, environment))}
-    return any(
-        _rowset_name_of(a, environment) in names for a in walk.null_holding_reads
-    )
-
-
-def _rowset_name_of(address: str, environment: BuildEnvironment) -> str | None:
-    concept = environment.concepts.get(address)
-    return _rowset_of(concept) if concept is not None else None
+    names = {n for a in axis if (n := environment.rowset_of(a))}
+    return any(environment.rowset_of(a) in names for a in walk.null_holding_reads)
 
 
 def _aggregate_axis_members(
@@ -1322,21 +1210,17 @@ def _unsourced_relation_mates(
         mate = _own_concept(address, environment)
         if (
             mate is None
-            or not isinstance(mate.lineage, BuildRowsetItem)
+            or rowset_of(mate) is None
             or address in demanded
             or (authored is not None and address in authored)
         ):
             return None
         return mate
 
-    def _anchor_rowset_name(address: str) -> str | None:
-        concept = environment.concepts.get(address)
-        return _rowset_of(concept) if concept is not None else None
-
     out: dict[str, BuildConcept] = {}
     anchor_rowset_counts: dict[str, int] = {}
     for anchor in set(subset_map.values()):
-        name = _anchor_rowset_name(anchor)
+        name = environment.rowset_of(anchor)
         if name is not None:
             anchor_rowset_counts[name] = anchor_rowset_counts.get(name, 0) + 1
     for canonical, members in environment.scoped_join_key_groups.items():
@@ -1352,9 +1236,9 @@ def _unsourced_relation_mates(
             member_anchor = subset_map.get(member)
             if (
                 member_anchor is not None
-                and not isinstance(member_concept.lineage, BuildRowsetItem)
+                and rowset_of(member_concept) is None
                 and anchor_rowset_counts.get(
-                    _anchor_rowset_name(member_anchor) or "", 0
+                    environment.rowset_of(member_anchor) or "", 0
                 )
                 == 1
             ):
@@ -1545,27 +1429,6 @@ def _function_of(concept: BuildConcept, keys: set[str]) -> bool:
     return all(_function_of(c, keys) for c in concept.concept_arguments)
 
 
-def _counted_key(concept: BuildConcept) -> BuildConcept | None:
-    """The key a COUNT counts: `count(order_id)`, or the content of
-    `count(order_id ? cond)`. Counting a key is counting at the key's grain."""
-    if not isinstance(concept.lineage, BuildAggregateWrapper):
-        return None
-    function = concept.lineage.function
-    if function.operator != FunctionType.COUNT or len(function.arguments) != 1:
-        return None
-    content = function.arguments[0]
-    if not isinstance(content, BuildConcept):
-        return None
-    if content.derivation == Derivation.FILTER and isinstance(
-        content.lineage, BuildFilterItem
-    ):
-        inner = content.lineage.content
-        if not isinstance(inner, BuildConcept):
-            return None
-        content = inner
-    return content if content.purpose == Purpose.KEY else None
-
-
 def _aggregate_distinct_rewritable(
     concept: BuildConcept,
     datasources: Sequence[BuildDatasource],
@@ -1585,7 +1448,7 @@ def _aggregate_distinct_rewritable(
     (`count(user_id)` beside post-fact sums must still count post-less
     users). A sibling whose stream binds the key partially is refused at the
     fold (`ConceptAttrs.aggregate_partial_keys`)."""
-    content = _counted_key(concept)
+    content = counted_key(concept)
     if content is None:
         return False
     if input_grain - out_grain != frozenset({content.address}):
@@ -1700,12 +1563,12 @@ def _rowset_key_handles(
     exposes the grain the value is computed at."""
     if concept.derivation != Derivation.BASIC or not concept.keys:
         return []
-    read_rowsets = {_rowset_of(u) for u in upstreams} - {None}
+    read_rowsets = {rowset_of(u) for u in upstreams} - {None}
     upstream_addrs = {u.address for u in upstreams}
     out: list[BuildConcept] = []
     for key in sorted(concept.keys - upstream_addrs):
         handle = environment.concepts.get(key)
-        if handle is not None and _rowset_of(handle) in read_rowsets:
+        if handle is not None and rowset_of(handle) in read_rowsets:
             out.append(handle)
     return out
 
@@ -1957,6 +1820,39 @@ def _grain_off_its_readers(
     return grain - readers if readers else grain
 
 
+def _node_boundary(concept: BuildConcept, environment: BuildEnvironment) -> str | None:
+    """The rowset boundary a concept node is planned inside: a handle's own
+    rowset, and the two non-handles only a boundary can compute.
+
+    Every handle of one rowset shares a row population (the rowset is one
+    sub-query, planned in full by `gen_rowset`), so the rowset grouping rule
+    buckets them into one boundary group, multiselect (merge/align) rowsets
+    included: their arms and any cross-arm HAVING resolve inside
+    `resolve_rowset`, and a per-grain split would leave FINAL unable to
+    source the rest. A demanded multiselect/union OUTPUT (the ORDER BY carry
+    of a union column the select groups away) has no source of its own but
+    the boundary wrapping it. A presence probe over a ROWSET member is
+    computed inside the member's boundary, before the merge reads the member
+    as the fused coalesce (never NULL)."""
+    if (name := rowset_of(concept)) is not None:
+        return name
+    if concept.derivation in (Derivation.TVF_UNION, Derivation.MULTISELECT):
+        return next(
+            (
+                name
+                for handle in environment.concepts.values()
+                if (content := handle_content(handle)) is not None
+                and content.address == concept.address
+                and (name := rowset_of(handle)) is not None
+            ),
+            None,
+        )
+    if is_presence_probe(concept.address):
+        member = probe_member_address(concept.address, environment)
+        return environment.rowset_of(member) if member else None
+    return None
+
+
 def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
     """Walk lineage from a concept toward its roots, under a fixed label.
 
@@ -2007,41 +1903,7 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
         grouping_mode = (
             grouping.mode if grouping is not None else AggregateGroupingMode.STANDARD
         )
-    # Rowset identity: every handle of one rowset shares a row population (the
-    # rowset is one sub-query, planned in full by `gen_rowset`), so the rowset
-    # grouping rule buckets them into a single boundary group by name. This
-    # holds for multiselect (merge/align) rowsets too: the arms and any
-    # cross-arm HAVING are resolved inside `resolve_rowset`, so the outer
-    # boundary must NOT fragment per-grain (each boundary would expose only a
-    # subset of handles, and the FINAL merge could not source the rest).
-    rowset_name = None
-    if isinstance(concept.lineage, BuildRowsetItem):
-        rowset_name = concept.lineage.rowset.name
-    elif concept.derivation in (Derivation.TVF_UNION, Derivation.MULTISELECT):
-        # A demanded multiselect/union OUTPUT itself (`local._combined_sort_k`,
-        # e.g. the ORDER-BY carry of a union column the select groups away)
-        # has no independent source: only the boundary wrapping the multiselect
-        # can produce it. Tag it with that rowset so it buckets into the
-        # boundary and `resolve_rowset` exposes it as a demanded content.
-        for handle_concept in environment.concepts.values():
-            hlineage = handle_concept.lineage
-            if (
-                isinstance(hlineage, BuildRowsetItem)
-                and hlineage.content.address == concept.address
-            ):
-                rowset_name = hlineage.rowset.name
-                break
-    elif is_presence_probe(concept.address):
-        # A presence probe over a ROWSET member has no datasource to pin to:
-        # its value must be computed INSIDE the member's rowset boundary,
-        # pre-merge (post-merge the member reads as the fused group coalesce,
-        # never NULL). Tag it with the member's rowset so the rowset grouping
-        # rule buckets it into that boundary and `resolve_rowset` discharges it
-        # as an obligation output.
-        member = probe_member_address(concept.address, environment)
-        member_concept = environment.concepts.get(member) if member else None
-        if member_concept is not None:
-            rowset_name = _rowset_of(member_concept)
+    boundary = _node_boundary(concept, environment)
     is_rename = (
         isinstance(concept.lineage, BuildFunction)
         and concept.lineage.operator == FunctionType.ALIAS
@@ -2120,7 +1982,7 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
         depth_label=classify_depth(concept, eff_label, root_like),
         grain_components=out_grain,
         grouping_mode=grouping_mode,
-        rowset_name=rowset_name,
+        boundary=boundary,
         aggregate_input_grain=aggregate_input_grain,
         aggregate_distinct_rewritable=(
             bool(aggregate_input_grain)
@@ -2136,7 +1998,7 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
         ),
         counted_key=(
             counted.address
-            if not reaggregated and (counted := _counted_key(concept))
+            if not reaggregated and (counted := counted_key(concept))
             else None
         ),
         aggregate_operator=(
@@ -2253,9 +2115,7 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
     # The `union join` axis an aggregate's input pairs on is read from every
     # side, so each side's scan parents the aggregate.
     upstream_addrs = {u.address for u in upstreams}
-    upstreams.extend(
-        _known_concepts(sorted(coalesced_axis - upstream_addrs), environment)
-    )
+    upstreams.extend(_known_concepts(coalesced_axis - upstream_addrs, environment))
     upstream_labels = _upstream_labels(concept, upstreams, label, environment)
     for upstream, upstream_walk_label in zip(upstreams, upstream_labels):
         # Substitute here too so the edge wires to the origin's node (the
@@ -2532,7 +2392,7 @@ def _constraint_crosses_rowset(
     boundary."""
     return (
         attrs[dst].derivation == Derivation.ROWSET
-        and attrs[src].rowset_name != attrs[dst].rowset_name
+        and attrs[src].boundary != attrs[dst].boundary
     )
 
 
@@ -2675,7 +2535,7 @@ def _lineage_leaves(concepts: list[BuildConcept]) -> list[BuildConcept]:
         if concept.address in seen:
             continue
         seen.add(concept.address)
-        if isinstance(concept.lineage, BuildRowsetItem) or concept.lineage is None:
+        if concept.lineage is None or rowset_of(concept) is not None:
             leaves.append(concept)
             continue
         stack.extend(concept.lineage.concept_arguments)
@@ -2700,8 +2560,8 @@ def _add_rowset_handle_relations(
             *(c for clause in conditions for c in clause.concept_arguments),
         ]
     )
-    rowsets = {_rowset_of(c) for c in _lineage_leaves(mandatory_list)} - {None}
-    if not rowsets or all(isinstance(c.lineage, BuildRowsetItem) for c in leaves):
+    rowsets = {rowset_of(c) for c in _lineage_leaves(mandatory_list)} - {None}
+    if not rowsets or all(rowset_of(c) is not None for c in leaves):
         return
     statement = _statement_scoped_relation_members(environment)
     for canonical, members in sorted(environment.scoped_join_key_groups.items()):
@@ -2711,7 +2571,7 @@ def _add_rowset_handle_relations(
         concepts = [
             c for addr in sorted(relation) if (c := environment.concepts.get(addr))
         ]
-        handles = [c for c in concepts if _rowset_of(c) in rowsets]
+        handles = [c for c in concepts if rowset_of(c) in rowsets]
         mates = [c for c in concepts if c.derivation == Derivation.ROOT]
         for handle in handles:
             handle_nid = node_id("", handle.address)
@@ -2922,7 +2782,7 @@ def build_concept_graph(
     for clause in conditions:
         for concept in clause.concept_arguments:
             resolved = _resolved(concept, environment)
-            base_label = staged_labels.get(resolved.address, _condition_label(""))
+            base_label = staged_labels.get(resolved.address, condition_label(""))
             # An argument sourced only inside union arms is a filter on those
             # arms' rows: walk it under each arm's scope so its atom hosts on
             # the arm's own scan (see `_arm_scopes_sourcing`).
@@ -2931,7 +2791,7 @@ def build_concept_graph(
                 (
                     stage_condition_label(scope, stage)
                     if stage is not None
-                    else _condition_label(scope)
+                    else condition_label(scope)
                 )
                 for scope in _arm_scopes_sourcing(resolved, environment, attrs)
             ] or [base_label]
@@ -3041,8 +2901,8 @@ def build_concept_graph(
             # A set the row also reads (`dx ? x in dx`) is planned twice: the
             # row's value, and the set under the condition phase.
             slabel = (
-                _condition_label(flabel)
-                if addr in row_read and _split_condition_label(flabel) is None
+                condition_label(flabel)
+                if addr in row_read and not is_condition_label(flabel)
                 else flabel
             )
             _add_concept(source, existence_walk, slabel)
@@ -3066,7 +2926,7 @@ def build_concept_graph(
         for cc in clause.concept_arguments:
             resolved = _resolved(cc, environment)
             sid = walk.node_of(
-                resolved, staged_labels.get(resolved.address, _condition_label(""))
+                resolved, staged_labels.get(resolved.address, condition_label(""))
             )
             if sid in graph:
                 sink_ids.add(sid)
@@ -3164,16 +3024,16 @@ def build_concept_graph(
     # `then where` stage qualifiers collapse into the one condition phase here
     # on purpose: the constraint is "filter inputs sit above the barrier",
     # which every stage's gate owes the barrier alike.
-    nodes_by_scope_phase: dict[tuple[str, str], list[str]] = {}
+    nodes_by_scope_phase: dict[tuple[str, bool], list[str]] = {}
     for n in graph.nodes:
-        scope, phase = _scope_and_phase(attrs[n].label)
-        nodes_by_scope_phase.setdefault((scope, phase), []).append(n)
+        key = (attrs[n].scope, attrs[n].is_condition)
+        nodes_by_scope_phase.setdefault(key, []).append(n)
     scopes_present = dict.fromkeys(scope for scope, _ in nodes_by_scope_phase)
     for scope in scopes_present:
-        condition_nodes = nodes_by_scope_phase.get((scope, "condition"), [])
+        condition_nodes = nodes_by_scope_phase.get((scope, True), [])
         d0_blank_nodes = [
             n
-            for n in nodes_by_scope_phase.get((scope, "blank"), [])
+            for n in nodes_by_scope_phase.get((scope, False), [])
             if attrs[n].depth_label == DepthLabel.D0
         ]
         for src in condition_nodes:
@@ -3198,13 +3058,13 @@ def build_concept_graph(
     # propagation, JOIN-key projection, strategy parent selection) can
     # treat existence siblings as side-channel, not JOIN partners.
     for existence_addr, row_addr in existence_arg_pairs:
-        existence_nid = node_id(_condition_label(""), existence_addr)
+        existence_nid = node_id(condition_label(""), existence_addr)
         # The row arg may be in either the blank or @condition phase
         # depending on whether it's also a SELECT output, or in a
         # stage-qualified condition phase when it's a later stage's cross-row
         # computation. Connect to whichever exists; the atom's host bucket
         # consumes from there.
-        row_candidates = ["", _condition_label("")]
+        row_candidates = ["", condition_label("")]
         if row_addr in staged_labels:
             row_candidates.append(staged_labels[row_addr])
         for candidate_label in row_candidates:
@@ -3231,7 +3091,7 @@ def build_concept_graph(
     #     (one feeding only a membership subselect's set still needs a host).
     mandatory_blank_ids = dict.fromkeys(node_id("", c.address) for c in mandatory_list)
     conditioned = _shown_filter_contents(mandatory_blank_ids, attrs, environment)
-    outer_condition_nodes = nodes_by_scope_phase.get(("", "condition"), [])
+    outer_condition_nodes = nodes_by_scope_phase.get(("", True), [])
     eligible = [
         src
         for src in outer_condition_nodes

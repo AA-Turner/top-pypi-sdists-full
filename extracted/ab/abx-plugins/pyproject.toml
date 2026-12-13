@@ -1,6 +1,6 @@
 [project]
 name = "abx-plugins"
-version = "1.14.11"
+version = "1.14.30"
 description = "ArchiveBox-compatible plugin suite (hooks, configs, binaries manifests)"
 authors = [{name = "Nick Sweeting"}, {name = "ArchiveBox"}]
 requires-python = ">=3.12,<3.15"
@@ -19,8 +19,8 @@ classifiers = [
     "Environment :: Console",
 ]
 dependencies = [
-    "abxbus==2.5.103",
-    "abxpkg==1.13.190",
+    "abxbus==2.5.105",
+    "abxpkg==1.13.208",
     "certifi>=2026.10.19",
     "imagesize>=2.0.0",
     "psutil>=7.2.1,!=7.2.2",
@@ -148,8 +148,8 @@ rules = { unresolved-import = "ignore" }
 [tool.codespell]
 # OT is oblivious transfer in the vendored TLSNotary cryptographic code.
 ignore-words-list = "abx,bu,wit,dont,cant,wont,re-use,re-used,re-using,re-usable,thats,doesnt,fith,FitH,doubleclick,administrar,te,fo,ot,cros"
-# Preserve exact upstream identifiers in the corresponding-source patch.
-skip = "*.json,abx_plugins/plugins/singlefile/patches/font-serialization.patch"
+# Generated lockfiles and corresponding-source patches preserve exact dependency identifiers.
+skip = "*.json,*/pnpm-lock.yaml,abx_plugins/plugins/singlefile/patches/font-serialization.patch"
 
 [tool.ty.src]
 exclude = ["abx_plugins/plugins/papersdl/papers-dl-patches/**"]

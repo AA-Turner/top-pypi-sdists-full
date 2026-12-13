@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from agntspace.activity.decisions import tool_call_failed
+from agntspace.agent import cloud_tools
 from agntspace.agent.current_agent import agent_scope
 from agntspace.agent.speculative_streaming import (
     resolve_speculation_config,
@@ -461,6 +462,8 @@ class Agent:
         self._registry = registry
         self._project_service = project_service
         self._local_mode = local_mode
+        # [agent] narrow_cloud_tools — set by main.py from config.toml (agent/cloud_tools.py).
+        self._narrow_cloud_tools = False
         self._cost_tracker = cost_tracker
         # Wired by main after all app-level services exist. When absent (unit
         # hosts and legacy embedders), chat routing remains byte-compatible.
@@ -2421,12 +2424,15 @@ class Agent:
         # the wide tool set. Fail-open: returns input unchanged when
         # narrowing didn't fire OR when any boundary check rejects.
         # What this message is about (local turns only; [] for a cloud model).
+        _preflight_narrowed = False
         _relevant_names: list[str] = []
         if tool_defs:
+            _before_preflight = len(tool_defs)
             if not _module_context:
                 tool_defs = self._narrow_tools_for_preflight_match(
                     user_message, tool_defs,
                 )
+            _preflight_narrowed = len(tool_defs or []) < _before_preflight
             _relevant_names = await self._relevant_tools_for_turn(
                 chat_model, user_message, tool_defs,
             )
@@ -2502,6 +2508,16 @@ class Agent:
                                {"user_words": word_count, "conversation_id": conversation_id},
                                importance="low")
         history = await self._memory.get_context_messages(conversation_id)
+        # Cloud turns: only the namespaces this turn is about, plus
+        # request_tools for the rest ([agent] narrow_cloud_tools).
+        _full_tool_defs = tool_defs
+        tool_defs = await self._narrow_tools_for_cloud(
+            chat_model, user_message, tool_defs,
+            history=list(history),
+            module=_module_context["module"] if _module_context else "",
+            skip=_preflight_narrowed,
+        )
+        valid_tools = {t["name"] for t in tool_defs} if tool_defs else set()
         from agntspace.security.prompt_guard import mark_prompt_scope_untrusted
 
         mark_prompt_scope_untrusted([_effective_system, *(m.content for m in history)])
@@ -2647,6 +2663,11 @@ class Agent:
                 # REST route uses — had no way out of an empty or echoed reply.
                 last_tool_results: dict[str, object] = {}
                 for _ in range(max_rounds):
+                    # Tools asked for with request_tools join from this round on.
+                    _wider = cloud_tools.widen(tool_defs, _full_tool_defs, self._namespace_resolver())
+                    if _wider is not None:
+                        tool_defs = _wider
+                        valid_tools = {t["name"] for t in tool_defs}
                     response = await self._llm.complete_with_tools(
                         messages=messages,
                         tools=tool_defs,
@@ -3416,6 +3437,12 @@ class Agent:
             # background, all of them able to resolve a local model, and until
             # 2026-09-12 all of them sent the full ~33,800-token schema to it.
             tool_defs = self._budget_tools_for_local(resolved_model, tool_defs)
+        # Cloud task runs: only the namespaces the task is about, plus
+        # request_tools for the rest ([agent] narrow_cloud_tools).
+        _full_tool_defs = tool_defs
+        tool_defs = await self._narrow_tools_for_cloud(
+            resolved_model, task, tool_defs, skip=bool(agent_key),
+        )
         valid_tools = {t["name"] for t in tool_defs} if tool_defs else set()
 
         # P2: a response_schema request bypasses the tool loop entirely — the
@@ -3454,6 +3481,11 @@ class Agent:
             try:
                 max_rounds = 5
                 for _ in range(max_rounds):
+                    # Tools asked for with request_tools join from this round on.
+                    _wider = cloud_tools.widen(tool_defs, _full_tool_defs, self._namespace_resolver())
+                    if _wider is not None:
+                        tool_defs = _wider
+                        valid_tools = {t["name"] for t in tool_defs}
                     response = await self._llm.complete_with_tools(
                         messages=messages,
                         tools=tool_defs,
@@ -4227,12 +4259,15 @@ class Agent:
         # the wide tool set. Fail-open: returns input unchanged when
         # narrowing didn't fire OR when any boundary check rejects.
         # What this message is about (local turns only; [] for a cloud model).
+        _preflight_narrowed = False
         _relevant_names: list[str] = []
         if tool_defs:
+            _before_preflight = len(tool_defs)
             if not _module_context:
                 tool_defs = self._narrow_tools_for_preflight_match(
                     user_message, tool_defs,
                 )
+            _preflight_narrowed = len(tool_defs or []) < _before_preflight
             _relevant_names = await self._relevant_tools_for_turn(
                 chat_model, user_message, tool_defs,
             )
@@ -4243,6 +4278,16 @@ class Agent:
                 module=_module_context["module"] if _module_context else "",
                 relevant=_relevant_names,
             )
+
+        # Cloud turns: only the namespaces this turn is about, plus
+        # request_tools for the rest ([agent] narrow_cloud_tools).
+        _full_tool_defs = tool_defs
+        tool_defs = await self._narrow_tools_for_cloud(
+            chat_model, user_message, tool_defs,
+            history=list(history) if isinstance(history, list) else None,
+            module=_module_context["module"] if _module_context else "",
+            skip=bool(agent_key) or _preflight_narrowed,
+        )
 
         # Build set of valid tool names for hallucination detection
         valid_tools = {t["name"] for t in tool_defs} if tool_defs else set()
@@ -4720,6 +4765,11 @@ class Agent:
                     # is pure prose) streams for real.
                     _round_emitted = 0
                     response = None
+                    # Tools asked for with request_tools join from this round on.
+                    _wider = cloud_tools.widen(tool_defs, _full_tool_defs, self._namespace_resolver())
+                    if _wider is not None:
+                        tool_defs = _wider
+                        valid_tools = {t["name"] for t in tool_defs}
                     async for _rc in self._llm.stream_with_tools(
                         messages=messages,
                         tools=tool_defs,
@@ -6762,6 +6812,60 @@ class Agent:
             relevant=relevant,
             force_local=force_local,
         )
+
+    async def _narrow_tools_for_cloud(
+        self,
+        model: str | None,
+        user_message: str,
+        tool_defs: list[dict] | None,
+        *,
+        history: list | None = None,
+        module: str = "",
+        skip: bool = False,
+    ) -> list[dict] | None:
+        """The tools a CLOUD turn is offered when ``[agent] narrow_cloud_tools``
+        is on (``agent/cloud_tools.py``), and the start of the turn's
+        ``request_tools`` record. Off, local, or ``skip`` (a bot thread or a
+        preflight skill match already chose a small set): the list is returned
+        without ``request_tools`` and no request can widen the turn.
+        """
+        from agntspace.agent import cloud_tools
+
+        narrowed = bool(
+            tool_defs and self._narrow_cloud_tools and not skip and not self._turn_is_local(model)
+        )
+        cloud_tools.begin_turn(narrowed=narrowed)
+        if not narrowed:
+            return cloud_tools.without_request_tool(tool_defs)
+        cfg = cloud_tools.load_config(getattr(self, "_skill_loader", None))
+        past = cloud_tools.int_setting(cfg, "history_user_turns", 3)
+        texts = [user_message]
+        if past and history:
+            users = [
+                m.content for m in history
+                if getattr(m, "role", "") == "user" and isinstance(getattr(m, "content", None), str)
+            ]
+            texts.extend(users[-past:])
+        extra: list[str] = []
+        semantic = cloud_tools.int_setting(cfg, "semantic_candidates", 0)
+        if semantic and user_message:
+            try:
+                extra = await self._semantic_tool_index().candidates(user_message, tool_defs, semantic)
+            except Exception:
+                log.debug("cloud tool narrowing: semantic candidates unavailable", exc_info=True)
+        top_k = cfg.get("top_k")
+        out = cloud_tools.narrow(
+            tool_defs,
+            resolver=self._namespace_resolver(),
+            texts=texts,
+            module=module,
+            extra_names=extra,
+            top_k=cloud_tools.int_setting(cfg, "top_k", 3) if top_k is not None else None,
+        )
+        log.debug(
+            "cloud tool narrowing: %d of %d tools offered", len(out or []), len(tool_defs or []),
+        )
+        return out
 
     def _turn_is_local(self, model: str | None) -> bool:
         """Whether this turn's model is served locally.

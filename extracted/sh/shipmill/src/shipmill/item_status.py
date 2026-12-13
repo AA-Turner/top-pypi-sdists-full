@@ -10,11 +10,11 @@ import json
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
 from shipmill import doctor, label_registry
+from shipmill import start as predicate
 from shipmill.agents import Filler, Login
 from shipmill.autonomy import HOLD_LABEL, Autonomy, Source, StageKind, StageLevel
 from shipmill.classify import DEFAULT_REF, Detected
@@ -27,7 +27,6 @@ from shipmill.item_links import (
     FAILED,
     PENDING,
     Holds,
-    ItemRef,
     Links,
     OpenPull,
     Reach,
@@ -39,6 +38,7 @@ from shipmill.item_links import (
     waiters,
 )
 from shipmill.land_window import LandWindow
+from shipmill.model import Condition, Holder, ItemRef, Kind, Step, Who
 from shipmill.policy import Policy
 from shipmill.pr_plan import _gate as _pr_gate
 from shipmill.status import (
@@ -48,6 +48,7 @@ from shipmill.status import (
     Issue,
     Pull,
     Row,
+    _row_numbers,
     gh_read,
     github,
     parked,
@@ -56,8 +57,6 @@ from shipmill.status import (
     to_merge,
     waiting,
 )
-from shipmill.triage_states import Holder as Holder  # spec 127: the state table's types, read here as before
-from shipmill.triage_states import Step as Step
 from shipmill.triage_states import issue_bucket, stage_of
 from shipmill.version import PATTERN, TAG_PREFIX, Version
 
@@ -85,39 +84,11 @@ PAUSE_CAUSES = {
 }
 
 
-class Kind(StrEnum):
-    ISSUE = "issue"
-    PULL = "pull"
-
-
 SAID = {Kind.ISSUE: "an issue", Kind.PULL: "a pull request"}
-
-
-class Who(StrEnum):
-    """Who clears a condition: the maintainer, an agent (a gate tick), a person (an assignee or
-    the reporter), or an event (a check finishing, the window opening, an item closing)"""
-
-    MAINTAINER = "maintainer"
-    AGENT = "agent"
-    PERSON = "person"
-    EVENT = "event"
-
-    @property
-    def text(self) -> str:
-        return {"maintainer": "the maintainer", "agent": "an agent", "person": "a person", "event": "an event"}[
-            self.value
-        ]
 
 
 # S-117-2: the kind of the step a gate session takes on an item of each stage it works
 STAGE_STEP = {StageKind.TRIAGE: Step.TRIAGE, StageKind.FIX: Step.BUILD, StageKind.LAND: Step.LAND}
-# S-094-4: a condition's holder from its who, unless the condition names another
-WHO_HOLDER = {
-    Who.MAINTAINER: Holder.MAINTAINER,
-    Who.AGENT: Holder.AGENT,
-    Who.PERSON: Holder.PEOPLE,
-    Who.EVENT: Holder.NOBODY,
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +149,9 @@ class PullDetail:
     # #2271: a spec pull request whose answer doesn't take every recommendation (D-49), read
     # only for the item `status --item` explains (read_spec_answer)
     revise: bool = False
+    # #2625: the url of the answer the merge gate counts on its newest question, read only for
+    # the item `status --item` explains (read_pull_answer)
+    answer: str | None = None
 
 
 def parse_pull_detail(text: str) -> PullDetail:
@@ -210,7 +184,7 @@ query($owner: String!, $name: String!, $number: Int!) {
     pullRequest(number: $number) {
       files(first: 100) { nodes { path changeType } }
       comments(last: 100) {
-        nodes { body createdAt authorAssociation author { __typename login } }
+        nodes { body createdAt url authorAssociation author { __typename login } }
         pageInfo { hasPreviousPage }
       }
     }
@@ -229,78 +203,95 @@ def spec_answer_departs(text: str, number: int, bot_login: str | None, maintaine
     refuses (relay_refusal) not counted, its whole_reply against takes_recommended. False for any
     other pull request, and while its question has no counted answer"""
     gate = _pr_gate()
-    rt = gate.retro()
+    node = _answer_node(text, number)
     try:
-        node = json.loads(text)["data"]["repository"]["pullRequest"]
         files = {str(f["path"]): str(f["changeType"]).lower() for f in node["files"]["nodes"]}
-    except (json.JSONDecodeError, KeyError, TypeError) as exc:
+    except (KeyError, TypeError) as exc:
         raise ReleaseError(f"gh api graphql gave no files and comments of pull request #{number}: {exc!r}") from None
     if not gate.added_specs({"statuses": files}, number, None):
         return False
+    found = _gate_answer(node, number, bot_login, maintainers)
+    if found is None:
+        return False
+    reply, question = found
+    said = gate.whole_reply(reply, frozenset({bot_login}) if bot_login else frozenset())
+    return said is None or not gate.retro().takes_recommended(question, said)
+
+
+def _answer_node(text: str, number: int) -> dict[str, Any]:
+    """The pull request's node in SPEC_ANSWER_QUERY's answer"""
+    try:
+        node = json.loads(text)["data"]["repository"]["pullRequest"]
+    except (json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise ReleaseError(f"gh api graphql gave no files and comments of pull request #{number}: {exc!r}") from None
+    if not isinstance(node, dict):
+        raise ReleaseError(f"gh api graphql gave no files and comments of pull request #{number}: {node!r}")
+    return node
+
+
+def _gate_answer(
+    node: dict[str, Any], number: int, bot_login: str | None, maintainers: Sequence[Filler]
+) -> tuple[dict[str, Any], str] | None:
+    """The answer pr_gate.py's acceptance counts on the pull request's newest needs-decision
+    question, and that question's body: retro.py's newest_answer_at after its newest_question, a
+    relay naming another comment than the question skipped (#2625), a relay of the bot's it
+    refuses (relay_refusal) not counted, a withdrawn question skipped and a repeat read by the
+    answer to the question it repeats (retro.py's live and answered_before, D-182); None while
+    the question has no counted answer"""
+    gate = _pr_gate()
+    rt = gate.retro()
     try:
         comments, _ = gate.comments_of(node, f"#{number}")
     except gate.GateError as exc:
         raise ReleaseError(str(exc)) from None
     bots = frozenset({bot_login}) if bot_login else frozenset()
+    comments = rt.live(comments, bots)  # D-182: a withdrawn question is skipped
     asked = gate.newest_question(comments, bots)
     if asked is None:
-        return False
-    later = comments[asked + 1 :]
+        return None
     mine = frozenset(f.key for f in maintainers if isinstance(f, Login))
-    answer = rt.newest_answer_at(later, bots, mine)
+    # D-182, #2737: a repeat of an answered question at the same head is read by that question's
+    # answer; at another head the gate judges coverage, which this read can't, so it names none
+    before = rt.answered_before(comments, asked, bots, mine)
+    if before is not None and rt.head_of(str(comments[before]["body"])) == rt.head_of(str(comments[asked]["body"])):
+        asked = before  # at the same head the gate's coverage of the answer is the repeat's own
+    later = comments[asked + 1 :]
+    answer = rt.newest_answer_at(later, bots, mine, rt.comment_id(comments[asked]))
     if answer is None:
-        return False
+        return None
     reply, question = later[answer[0]], str(comments[asked]["body"])
     if gate.by_bots(reply, bots) and rt.relay_refusal(question, rt.parse_relay(str(reply["body"]))) is not None:
-        return False  # pr_gate.py counts no answer: the question stays open
-    said = gate.whole_reply(reply, bots)
-    return said is None or not rt.takes_recommended(question, said)
+        return None  # pr_gate.py counts no answer: the question stays open
+    return reply, question
+
+
+def counted_answer(text: str, number: int, bot_login: str | None, maintainers: Sequence[Filler]) -> str | None:
+    """#2625: the url of the answer pr_gate.py's acceptance counts on pull request #number's
+    newest needs-decision question (_gate_answer), from SPEC_ANSWER_QUERY's answer; None while
+    there is none, or for one read without its url"""
+    found = _gate_answer(_answer_node(text, number), number, bot_login, maintainers)
+    url = None if found is None else found[0].get("url")
+    return url if isinstance(url, str) and url else None
 
 
 def read_spec_answer(
     repo: str, number: int, bot_login: str | None, maintainers: Sequence[Filler], run: StateRunner
 ) -> bool:
     """#2271: spec_answer_departs from one GraphQL read of the pull request's files and comments"""
+    return read_pull_answer(repo, number, bot_login, maintainers, run)[0]
+
+
+def read_pull_answer(
+    repo: str, number: int, bot_login: str | None, maintainers: Sequence[Filler], run: StateRunner
+) -> tuple[bool, str | None]:
+    """spec_answer_departs (#2271) and counted_answer (#2625) from one GraphQL read of the pull
+    request's files and comments"""
     owner, name = repo.split("/")
     cmd = ["gh", "api", "graphql", "-f", f"query={SPEC_ANSWER_QUERY}"]
     cmd += ["-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}"]
     said = gh_read(cmd, run, f"gh api graphql for #{number}'s answer")
-    return spec_answer_departs(said, number, bot_login, maintainers)
-
-
-@dataclass(frozen=True, slots=True)
-class Condition:
-    reason: str
-    who: Who
-    clears: str
-    held: bool = False  # spec 091: the gate's record holds it (GATE_RETRY, GATE_IDLE, GATE_PAUSED)
-    where: Holder | None = None  # S-094-4: a holder other than its who's
-    step: Step | None = None  # S-117-1: the kind of step that clears it
-
-    def __post_init__(self) -> None:
-        """S-117-1: a condition the maintainer, an agent or a person clears names its step kind,
-        and one an event clears or the gate's record holds names none"""
-        stepped = self.who is not Who.EVENT and not self.held
-        if stepped and self.step is None:
-            raise ValueError(f"a condition {self.who.text} clears needs its step kind: {self.reason!r}")
-        if not stepped and self.step is not None:
-            raise ValueError(f"a condition an event clears or the gate holds has no step kind: {self.reason!r}")
-
-    @property
-    def holder(self) -> Holder:
-        """S-094-4: attention when the gate's record holds it, else where, else its who's"""
-        if self.held:
-            return Holder.ATTENTION
-        return self.where if self.where is not None else WHO_HOLDER[self.who]
-
-    def record(self) -> dict[str, str | None]:
-        return {
-            "reason": self.reason,
-            "who": self.who.value,
-            "clears": self.clears,
-            "holder": self.holder.value,
-            "step_kind": None if self.step is None else self.step.value,  # S-117-3
-        }
+    departs = spec_answer_departs(said, number, bot_login, maintainers)
+    return departs, counted_answer(said, number, bot_login, maintainers)
 
 
 @dataclass(frozen=True, slots=True)
@@ -313,6 +304,8 @@ class Explanation:
     links: Links | None = None  # #1473: step, blocks, and closes, when read
     merge: Merger | None = None  # S-104-6: a pull request item's own merge: line, when read
     own: OpenPull | None = None  # S-104-10: a pull request item's own state, its one entry in --json's pulls
+    answer: str | None = None  # #2625: the url of the answer the merge gate counts, when read
+    start: StartRead | None = None  # S-130-15: the start predicate's answer, None for an explanation built without it
 
     @property
     def url(self) -> str:
@@ -324,6 +317,8 @@ class Explanation:
             lines += [f"  why:  {c.reason}", f"        clears: {c.who.text} ({c.clears})"]
         if self.merge is not None:
             lines.append(f"  merge:   {self.merge.reads}")
+        if self.answer is not None:
+            lines.append(f"  answer:  the merge gate counts {self.answer}")
         if self.links is not None:
             lines += self.links.lines()
         return "\n".join(lines) + "\n"
@@ -446,12 +441,24 @@ def closed_opportunity_waits(note: str) -> Condition:
     )
 
 
+def kept_waits(condition: str) -> Condition:
+    """#2266: an opportunity issue the maintainer answered "keep it open until <condition>" waits
+    on that condition, an event, never on the maintainer's accept or decline, until a request
+    product intake groups into it edits its body (triage_state.py then drops the note)"""
+    return Condition(
+        f"triaged as opportunity: waits until {condition}",
+        Who.EVENT,
+        "the condition being met: product intake grouping a request into it brings it back to you to accept or decline",
+    )
+
+
 def accepts(facts: Facts, issue: Issue) -> str | None:
     """S-094-6: the verdict the maintainer accepts or declines on the issue: a plan, or an
     opportunity issue itself (labelled opportunity or goal-plan, #1643); None for any other,
     and for an opportunity accepted by the goal its accept names (#2009, #2068): its goal, or
-    its goal proposal, holds it, as explain reads it"""
-    if issue.state != "TRIAGED" or issue.verdict not in ("opportunity", "plan"):
+    its goal proposal, holds it, as explain reads it; #2266: and for one kept open on a
+    condition, which holds it"""
+    if issue.state != "TRIAGED" or issue.verdict not in ("opportunity", "plan") or issue.kept is not None:
         return None
     if issue.verdict == "opportunity" and issue.number in opportunity_states(facts):
         return None
@@ -494,6 +501,8 @@ def grouped_state(facts: Facts, number: int) -> tuple[str, str]:
     if goal_state is not None:
         return f"was {opportunity_condition(facts, goal_state).reason.removeprefix(OPPORTUNITY_PREFIX)}", "moving on"
     own = next((i for i in facts.issues if i.number == number), None)
+    if own is not None and own.kept is not None:  # #2266: kept open on a condition
+        return f"waits until {own.kept}", "meeting its condition"
     if own is None or (own.state == "TRIAGED" and own.verdict == "opportunity"):
         return "waits on the maintainer's answer", "accepted or declined"
     if own.state == "TRIAGED" and own.verdict == "won't fix":
@@ -1515,6 +1524,90 @@ def idle_wait(facts: Facts, on: str) -> Condition:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class StartRead:
+    """S-130-15: whether an issue is a candidate for build work (it carries a start record,
+    S-130-11), and every clause of the start predicate that holds it, in their order"""
+
+    candidate: bool
+    holds: tuple[predicate.Held, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.holds and not self.candidate:
+            raise ValueError("only a candidate for build work is held by the start predicate")
+
+    def record(self) -> dict[str, object]:
+        if not self.candidate:
+            return {"candidate": False}
+        return {
+            "candidate": True,
+            "holds": [
+                {"clause": h.clause.value, "reason": h.reason, "clears": h.clears, "holder": h.holder}
+                for h in self.holds
+            ],
+        }
+
+
+NO_CANDIDATE = StartRead(False)
+# S-130-15: a held clause's holder as a condition's who, where, and step kind; an item's own ref
+# (the blocker, spec, and revert clauses on this repo's item) is an event's, as a waits-on condition
+HELD_AS: dict[str, tuple[Who, Holder | None, Step | None]] = {
+    predicate.MAINTAINER: (Who.MAINTAINER, None, Step.DECIDE),
+    predicate.AGENT: (Who.AGENT, None, Step.LAND),
+    predicate.ELSEWHERE: (Who.EVENT, Holder.ELSEWHERE, None),
+    predicate.NOBODY: (Who.EVENT, None, None),
+}
+# S-130-16: the holders queue places a held candidate on itself, each a line of its own
+HELD_ON = {
+    predicate.MAINTAINER: Holder.MAINTAINER,
+    predicate.AGENT: Holder.AGENT,
+    predicate.ELSEWHERE: Holder.ELSEWHERE,
+    predicate.NOBODY: Holder.NOBODY,
+}
+
+
+def start_facts(facts: Facts) -> predicate.Facts:
+    """S-130-15, S-130-16: what the start predicate's clauses read, from status's own reads and
+    built by the code the walk builds its with (start.gather): the open pull requests with their
+    heads and needs-decision labels, the items waiting on the maintainer's answer counted as the
+    walk counts them (the numbers of watch_state.py's NEEDS_DECISION rows, as questions_room
+    does, so an answered question no longer counts) against [agents] questions, and [agents]
+    wip against the agents' issues triage_state.py --wip counts in progress. Neither status nor
+    queue reads claims, so the claim clause holds nothing here;
+    nor the list read, whose blocked-by relations and Depends on lines the start record's
+    blocker holds carry (S-130-11)"""
+    asked = waiting(facts)
+    named = frozenset([*asked.issues, *asked.pulls])
+    pulls = tuple(predicate.OpenPull(p.number, p.branch, p.fork, p.asked) for p in facts.pulls)
+    waits = sorted(set(_row_numbers(facts.rows, "NEEDS_DECISION")))
+    agents = facts.gate.agents
+    room = None
+    if agents is not None and agents.wip is not None:
+        opened = (i for i in facts.issues if i.state not in CLOSED_STATES and not i.closed)
+        room = predicate.Room(agents.wip, tuple(sorted(i.number for i in opened if i.flight)))
+    questions = None if agents is None else agents.questions
+    return predicate.gather(facts.repo, pulls, named, questions=questions, waiting=waits, wip=room)
+
+
+def start_read(facts: Facts, issue: Issue, found: predicate.Facts | None = None) -> StartRead:
+    """S-130-15: the start predicate's answer for the issue, from found (start_facts' when None)"""
+    if issue.start is None:
+        return NO_CANDIDATE
+    read = start_facts(facts) if found is None else found
+    return StartRead(True, predicate.holds(predicate.Candidate(issue.number, issue.start), read, facts.now))
+
+
+def held_condition(held: predicate.Held) -> Condition:
+    """S-130-15: a clause that holds a candidate as its condition, with its holder and clears"""
+    if held.holder in HELD_AS:
+        who, where, step = HELD_AS[held.holder]
+    elif predicate.ITEM.fullmatch(held.holder) is not None:
+        who, where, step = Who.EVENT, None, None  # this repo's item: placed as the item it waits on
+    else:
+        raise ReleaseError(f"the start predicate's {held.clause} clause names {held.holder!r}, which holds nothing")
+    return Condition(held.reason, who, held.clears, where=where, step=step)
+
+
 def gate_conditions(facts: Facts, number: int, kind: Kind, stage: str | None) -> list[Condition]:
     """S-088-9: the gate's work is the rows it starts a session on (their agent mark), and the
     open pull requests unless land is observe (gate.decide); an item it handed to a session that
@@ -1628,12 +1721,17 @@ def landing_conditions(facts: Facts, ready: Sequence[OpenPull], window: LandWind
 
 
 def issue_conditions(
-    facts: Facts, issue: Issue, ready: Sequence[OpenPull] = (), window: LandWindow | None = None
+    facts: Facts,
+    issue: Issue,
+    ready: Sequence[OpenPull] = (),
+    window: LandWindow | None = None,
+    start: StartRead = NO_CANDIDATE,
 ) -> list[Condition]:
     """S-088-6, S-088-8: the issue's triage_state.py state and its note; S-106-25: a project
     head's state first, a goal proposal's, and an open plan's answer date (#2100); #2309: a held
     head with a ready pull request that closes it (ready, from the item's own read) reads that
-    pull request in place of its hold"""
+    pull request in place of its hold. S-130-15: a candidate the start predicate holds reads
+    one condition per clause that holds it, in place of its state's"""
     product = projects(facts)
     head = product.heads.get(issue.number)
     found = None if head is None else head_condition(facts, head, product)
@@ -1645,6 +1743,8 @@ def issue_conditions(
     proposal = goal_states(facts)[1].get(issue.number)
     if proposal is not None:
         return [goal_condition(facts, proposal)]
+    if start.holds:
+        return [held_condition(h) for h in start.holds]
     dated = plan_states(facts).get(issue.number) if issue.state not in ("TRIAGED", "NEEDS_DECISION") else None
     if dated is not None and dated["state"] is not None:
         # #2100: a plan open for an answer that triage reads otherwise (BLOCKED on its children,
@@ -1894,6 +1994,8 @@ def read_state(facts: Facts, issue: Issue) -> list[Condition]:
             return [answered_waits(facts)]
         if issue.verdict == "opportunity" and not issue.proposal:  # #1643: a request handed to intake
             return grouped_waits(facts, issue) or [INTAKE_WAITS]
+        if issue.kept is not None:  # #2266: the maintainer answered "keep it open until ..."
+            return [kept_waits(issue.kept)]
         reason, who, clears, step = VERDICT_WAITS[issue.verdict]
         return [
             Condition(
@@ -2224,9 +2326,10 @@ def explain(
     else:
         stage = stage_of(issue.state)  # S-127-8: from its state's step, not from its bucket
     conditions = repo_conditions(facts, stage if shown in ("to triage", "to build", "to land") else None)
+    start = NO_CANDIDATE if issue is None else start_read(facts, issue)
     if issue is not None:  # #2309: the ready pull requests that close it, from the item's own read
         ready = () if reach is None else tuple(p for p in reach.read.pulls if not p.draft)
-        conditions += issue_conditions(facts, issue, ready, window)
+        conditions += issue_conditions(facts, issue, ready, window, start)
     merge = None
     own = None
     if pull is not None and detail is not None:
@@ -2245,7 +2348,8 @@ def explain(
                 (),
                 checks,
             )
-    conditions += gate_conditions(facts, ref.number, kind, stage)
+    if not start.holds:  # S-130-12: the gate hands no held candidate, so it neither takes it up nor reads it idle
+        conditions += gate_conditions(facts, ref.number, kind, stage)
     if not conditions:
         conditions.append(
             Condition(
@@ -2253,7 +2357,9 @@ def explain(
             )
         )
     links = None if reach is None else _links(facts, ItemRef(facts.repo, ref.number), reach, merge_read)
-    return Explanation(facts.repo, ref.number, kind, shown, tuple(dict.fromkeys(conditions)), links, merge, own)
+    answer = None if detail is None else detail.answer
+    found = tuple(dict.fromkeys(conditions))
+    return Explanation(facts.repo, ref.number, kind, shown, found, links, merge, own, answer, start)
 
 
 def _links(facts: Facts, item: ItemRef, reach: Reach, merge_read: MergeRead | None = None) -> Links:

@@ -6,18 +6,14 @@ import json
 import re
 from contextlib import nullcontext
 from pathlib import Path
-from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
 
 from nab.cli import run
 from nab.config.model import read_pyproject_config
-from nab_index.client import WheelFile
+from nab_provider.index.files import WheelFile
 from nab_test_support.coordinator import make_coordinator
-
-if TYPE_CHECKING:
-    from _pytest.capture import CaptureFixture
 
 
 def _scoped_entry(surface: str, selector: str, body: str) -> str:
@@ -56,7 +52,7 @@ def _apply_remedy(body: str, diagnostic: str) -> str:
 @pytest.mark.parametrize("verbosity", [[], ["-v"]])
 def test_scoped_remedy_admits_the_refused_wheel(
     hermetic_roots: Path,
-    capsys: CaptureFixture[str],
+    capsys: pytest.CaptureFixture[str],
     version: str,
     covered: tuple[str, ...],
     *,

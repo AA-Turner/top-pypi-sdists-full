@@ -15,6 +15,7 @@ from ...foundation.request_identity.surface import Surface
 from ...foundation.safe_warn import safe_warn as _diagnostics
 from .. import errors
 from .journal.journal import Journal
+from ..artifact.kept_coordinates import warn_recorded_kept
 from .ops.ignored_points import warn_recorded_ignored
 from .status_fields import StatusField
 from .journal.failures.dead_letters import cap_causes, count_cause, get_refusal_reason, make_dead_letter
@@ -275,8 +276,12 @@ class DeliveryNoticesMixin:
         count_cause(self.__dict__.setdefault("_dead_lettered_by_cause", {}), entry)
         self._count_lost_run(entry.get("run_ref"))
 
-    def _count_drop_cause(self, cause: DropCause, run_ref: object) -> None:
-        """One write dropped before the outbox, by cause and run (alerts 12-07 T3), and on this thread's count."""
+    def _count_drop_cause(self, cause: DropCause, run_ref: object, call: Any = None) -> None:
+        """One write dropped before the outbox, by cause and run (alerts 12-07 T3), on this thread's count and on
+        the call that made it (``call``: its `CallWrites`, default the enclosing block)."""
+        from .sender.call_writes import WriteOutcome, count_call_write
+
+        count_call_write(WriteOutcome.DROPPED, call)
         _thread_drops.count = get_thread_drop_count() + 1
         self.__dict__.setdefault("_dropped_by_cause", Counter())[str(cause)] += 1
         self._count_lost_run(run_ref, "_dropped_by_run")
@@ -291,6 +296,9 @@ class DeliveryNoticesMixin:
         """A write this process set aside itself (`QueuedSink.set_aside`): lost until a person retries it,
         so counted as a dead letter now, and not again when the poll reads its letter. Said with what to
         do in the notice's own fix (`SET_ASIDE`); the detail is only which write, so no cut drops it."""
+        from .sender.call_writes import WriteOutcome, count_call_write
+
+        count_call_write(WriteOutcome.REFUSED)  # not resent: this call's write is not taken
         try:
             self.__dict__.setdefault("_set_aside_ids", set()).add(str(entry.get("op_id")))
             self._count_dead_letter(entry)
@@ -305,8 +313,10 @@ class DeliveryNoticesMixin:
 
     def _record_refused_write(self, op: dict, exc: BaseException) -> None:
         """A write the journal refused for good before queueing it (`errors.ForeignRunWrite`): lost
-        as a dead letter is, so counted and said as one, never as a full outbox's drop."""
-        self.refused_writes = getattr(self, "refused_writes", 0) + 1
+        as a dead letter is, so counted and said as one, never as a full outbox's drop, and on the call that made it."""
+        from .sender.call_writes import WriteOutcome, count_call_write
+
+        count_call_write(WriteOutcome.REFUSED)
         try:
             entry = make_dead_letter(op, error=str(exc), reason=get_refusal_reason(exc), exc=exc)
             self._count_dead_letter(entry)
@@ -407,6 +417,8 @@ class DeliveryNoticesMixin:
             self._say_team_slowed(status)
             # Points the drain recorded as ignored (steps already written with other values), once per key.
             warn_recorded_ignored(self.journal.dir, self._my_runs)
+            # Files the drain recorded as keeping their first coordinate over the one logged, once per file.
+            warn_recorded_kept(self.journal.dir, self._my_runs)
             if not force and now - self._reported_at >= self.DELIVERY_REPORT_SECONDS:
                 self._report_delivery()
         except Exception:  # noqa: BLE001 -- a notice may never break a write

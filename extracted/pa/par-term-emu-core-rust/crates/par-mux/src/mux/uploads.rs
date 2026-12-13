@@ -70,13 +70,29 @@ pub const UPLOAD_STALE_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 pub fn staging_dir() -> PathBuf {
     #[cfg(unix)]
     {
-        crate::mux::ipc::uid_socket_dir().join("par-mux-uploads")
+        crate::mux::ipc::uid_socket_dir().join(STAGING_DIR_NAME)
     }
 
     #[cfg(windows)]
     {
-        std::env::temp_dir().join("par-mux-uploads")
+        std::env::temp_dir().join(STAGING_DIR_NAME)
     }
+}
+
+/// The staging directory's name under its parent.
+const STAGING_DIR_NAME: &str = "par-mux-uploads";
+
+/// Make `socket_dir` (the per-UID directory the control socket lives in)
+/// and the staging directory under it exist, each private to this user.
+/// Either can be missing: a daemon started with an explicit `--socket`
+/// never creates the per-UID directory otherwise, and every upload verb
+/// failed on it.
+#[cfg(unix)]
+fn ensure_staging_dirs(socket_dir: &Path) -> std::io::Result<()> {
+    for dir in [socket_dir.to_path_buf(), socket_dir.join(STAGING_DIR_NAME)] {
+        crate::mux::ipc::ensure_owned_socket_dir(&dir)?;
+    }
+    Ok(())
 }
 
 /// One in-flight upload: a spool file chunks append to, the declared
@@ -132,7 +148,7 @@ pub fn begin(filename: &str, total_bytes: u64) -> Result<u64, String> {
         // or non-directory, a foreign owner, or any group/other access —
         // the same contract the control socket's per-UID directory
         // enforces. The chmod error propagates; it is never discarded.
-        crate::mux::ipc::ensure_owned_socket_dir(&staging_dir())
+        ensure_staging_dirs(&crate::mux::ipc::uid_socket_dir())
             .map_err(|err| format!("the upload staging directory is not safe to use: {err}"))?;
     }
     #[cfg(windows)]
@@ -242,20 +258,23 @@ pub fn chunk(id: u64, data: &[u8]) -> Result<(), String> {
 /// staging slot, and return the materialized path for the caller to paste.
 /// The file is left in place — the pane app owns it once it has the path.
 /// A commit whose bytes never reached the declared total is refused and
-/// cleaned up.
+/// the upload stays open, so the staged bytes are not lost and the rest
+/// can follow.
 pub fn commit(id: u64) -> Result<PathBuf, String> {
     let mut registry = registry().lock();
     sweep(&mut registry, Instant::now());
+    if let Some(upload) = registry.uploads.get(&id) {
+        if upload.written != upload.declared_total {
+            return Err(format!(
+                "upload {id} is incomplete: {} of {} bytes; it stays open for the remaining \
+                 chunks",
+                upload.written, upload.declared_total
+            ));
+        }
+    }
     let Some(mut upload) = registry.uploads.remove(&id) else {
         return Err(format!("no such upload: {id}"));
     };
-    if upload.written != upload.declared_total {
-        let _ = std::fs::remove_file(&upload.path);
-        return Err(format!(
-            "upload {id} is incomplete: {} of {} bytes",
-            upload.written, upload.declared_total
-        ));
-    }
     if upload.file.flush().is_err() || upload.file.sync_all().is_err() {
         let _ = std::fs::remove_file(&upload.path);
         return Err(format!("upload {id} could not be flushed to disk"));
@@ -369,10 +388,12 @@ fn sweep_stale_files(dir: &Path, max_age: Duration) -> usize {
     removed
 }
 
-/// A `upload-begin` filename must be a bare file name: path components
-/// are stripped (a client cannot point the paste outside the staging
-/// directory), control characters and Windows-reserved punctuation are
-/// refused, and the name is length-capped.
+/// An `upload-begin` filename is kept as a bare file name and made
+/// inert: path components are stripped (a client cannot point the paste
+/// outside the staging directory), and every character that is not a
+/// letter, a digit, a dot, a dash, or an underscore becomes `_`. The name
+/// is part of a path pasted into a pane, so nothing in it may read as
+/// shell syntax: `$(id).png` once ran its command when Enter followed.
 fn sanitize_name(raw: &str) -> Result<String, String> {
     let name = Path::new(raw)
         .file_name()
@@ -387,15 +408,16 @@ fn sanitize_name(raw: &str) -> Result<String, String> {
             MAX_UPLOAD_NAME_BYTES
         ));
     }
-    if name
+    Ok(name
         .chars()
-        .any(|c| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*' | '\\'))
-    {
-        return Err(
-            "upload filename must not contain control characters or <>:\"|?*\\".to_string(),
-        );
-    }
-    Ok(name.to_string())
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect())
 }
 
 #[cfg(test)]
@@ -434,6 +456,21 @@ mod tests {
             .read_to_end(&mut buf)
             .expect("read");
         buf
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn staging_creates_the_missing_parent_and_leaf_with_private_modes() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = tempfile::tempdir().expect("scratch temp directory");
+        let parent = root.path().join("par-mux-test");
+        ensure_staging_dirs(&parent).expect("create both staging directories");
+        for dir in [&parent, &parent.join(STAGING_DIR_NAME)] {
+            let metadata = std::fs::metadata(dir).expect("created directory");
+            assert!(metadata.is_dir());
+            assert_eq!(metadata.permissions().mode() & 0o777, 0o700);
+        }
     }
 
     // One test fn on purpose: the registry is a process-global, so
@@ -503,14 +540,16 @@ mod tests {
         let err = begin("one-too-many.bin", 1).unwrap_err();
         assert!(err.contains("too many uploads"), "unexpected: {err}");
 
-        // An incomplete commit is refused and cleaned up.
+        // An incomplete commit leaves the staged bytes available for a retry.
         init();
         let id = begin("partial.bin", 4).expect("begin");
         chunk(id, b"ab").expect("chunk");
         let err = commit(id).unwrap_err();
-        assert!(err.contains("incomplete"), "unexpected: {err}");
-        let path = staging_dir().join(format!("upload-{id:06}-partial.bin"));
-        assert!(!path.exists(), "the refused upload's spool file is gone");
+        assert!(err.contains("stays open"), "unexpected: {err}");
+        chunk(id, b"cd").expect("append the remaining bytes");
+        let path = commit(id).expect("commit after the final chunk");
+        assert_eq!(read_path(&path), b"abcd");
+        std::fs::remove_file(path).expect("remove committed test file");
 
         // Abort deletes the spool file and invalidates the id.
         init();
@@ -537,13 +576,34 @@ mod tests {
         assert!(!path.exists(), "the sweep deleted the spool file");
 
         // Filename sanitization: path components are stripped (never a
-        // traversal), hostile names are refused, long names are refused.
+        // traversal), and every character that is not a letter, digit,
+        // dot, dash, or underscore becomes an underscore, so the pasted
+        // path carries no shell syntax.
         init();
         let id = begin("/etc/passwd", 0).expect("begin");
         let path = commit(id).expect("commit");
         assert_eq!(path.parent(), Some(staging_dir().as_path()));
         assert!(path.to_string_lossy().ends_with("upload-000001-passwd"));
-        for bad in ["..", ".", "", "a<b", "a|b", "a\nb"] {
+        for (raw, inert) in [
+            ("photo 1.png", "photo_1.png"),
+            ("$(id).png", "__id_.png"),
+            ("`id`.txt", "_id_.txt"),
+            ("a'b\"c;d&e|f.png", "a_b_c_d_e_f.png"),
+            ("a\nb", "a_b"),
+            ("caf\u{e9}.pdf", "caf\u{e9}.pdf"),
+            ("a\u{200b}b", "a_b"),
+        ] {
+            assert_eq!(sanitize_name(raw).unwrap(), inert, "{raw:?}");
+        }
+        init();
+        let id = begin("$(id)`x` (1).png", 0).expect("begin");
+        let hostile = commit(id).expect("commit");
+        let pasted = hostile.to_string_lossy().into_owned();
+        for syntax in ['$', '(', ')', '`', ' ', ';', '&', '|', '\'', '"'] {
+            assert!(!pasted.contains(syntax), "{pasted:?} carries {syntax:?}");
+        }
+        let _ = std::fs::remove_file(&hostile);
+        for bad in ["..", ".", ""] {
             assert!(sanitize_name(bad).is_err(), "{bad:?} must be refused");
         }
         let long = "x".repeat(MAX_UPLOAD_NAME_BYTES + 1);

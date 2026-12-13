@@ -103,9 +103,9 @@ def _pick_ansible_python_interpreter(installer_module: str) -> str:
         projected = env_provider._link_loaded_binary(candidate.name, candidate)
         if _interpreter_has_module(str(projected), "apt_pkg"):
             return str(projected)
-    raise RuntimeError(
-        "EnvProvider could not resolve a Python interpreter with apt_pkg",
-    )
+    # Ansible's apt module installs its own bindings and respawns under the
+    # distro interpreter when neither Python can import them yet.
+    return sys.executable
 
 
 ANSIBLE_INSTALL_PLAYBOOK_TEMPLATE = """
@@ -224,14 +224,16 @@ def ansible_package_install(
                     [
                         sudo_bin,
                         "-n",
-                        "--preserve-env=PATH,HOME,LOGNAME,USER,TMPDIR,ANSIBLE_INVENTORY_UNPARSED_WARNING,ANSIBLE_LOCALHOST_WARNING,ANSIBLE_HOME,ANSIBLE_PYTHON_INTERPRETER",
+                        "--preserve-env=PATH,HOME,LOGNAME,USER,TMPDIR,ANSIBLE_INVENTORY_UNPARSED_WARNING,ANSIBLE_LOCALHOST_WARNING,ANSIBLE_HOME,ANSIBLE_PYTHON_INTERPRETER,PYTHONDONTWRITEBYTECODE",
                         "--",
                         *cmd,
                     ],
                     capture_output=True,
                     text=True,
                     cwd=temp_dir,
-                    env=env,
+                    # The controller imports from the caller's environment.
+                    # Root must not leave caches the caller cannot remove.
+                    env={**env, "PYTHONDONTWRITEBYTECODE": "1"},
                     timeout=timeout,
                 )
                 if sudo_proc.returncode == 0:

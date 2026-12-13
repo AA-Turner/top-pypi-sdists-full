@@ -1582,19 +1582,28 @@ class Grammar:
     def _over_fractions(self, i: int) -> list[Parse]:
         """A cardinal, a word that reads "a/b" aloud, and a second cardinal:
         the first is the numerator and the second the denominator. The word
-        belongs to the denominator part."""
-        if not self.lex.fraction_over:
-            return []
+        belongs to the denominator part. A phrase of ``fraction_over_one`` or
+        ``fraction_over_two`` has no numerator before it: it stands for one or two."""
         found = []
-        for top in self.cardinals(i):
-            if top[-1].decimal or not _sum(top).is_whole() or not self._is_word(top[-1].end, self.lex.fraction_over):
+        for count, phrases in (("1", self.lex.fraction_over_one), ("2", self.lex.fraction_over_two)):
+            for phrase in phrases:
+                if self._is_phrase(i, phrase):
+                    found += self._over_denominators(i, i + len(phrase), count, ())
+        for top in self.cardinals(i) if self.lex.fraction_over else ():
+            if top[-1].decimal or not _sum(top).is_whole():
                 continue
-            count = _piece(Role.COUNT, i, top[-1].end, _sum(top))
-            found += [Parse(run[-1].end, Rational(_whole(_sum(top)), _whole(_sum(run))),
-                            parts=count + _piece(Role.DENOMINATOR, top[-1].end, run[-1].end, _sum(run)))
-                      for run in self.cardinals(top[-1].end + 1)
-                      if not run[-1].decimal and _sum(run).is_whole() and _whole(_sum(run)) != "0"]
+            end = top[-1].end
+            for phrase in self.lex.fraction_over:
+                if self._is_phrase(end, phrase):
+                    found += self._over_denominators(end, end + len(phrase), _whole(_sum(top)), _piece(Role.COUNT, i, end, _sum(top)))
         return found
+
+    def _over_denominators(self, start: int, at: int, numerator: str, count: Pieces) -> list[Parse]:
+        """The parses of ``numerator`` over each cardinal that starts at ``at``; the phrase from ``start`` joins the denominator."""
+        return [Parse(run[-1].end, Rational(numerator, _whole(_sum(run))),
+                      parts=count + _piece(Role.DENOMINATOR, start, run[-1].end, _sum(run)))
+                for run in self.cardinals(at)
+                if not run[-1].decimal and _sum(run).is_whole() and _whole(_sum(run)) != "0"]
 
     def _parts_of_fractions(self, i: int) -> list[Parse]:
         """The denominator first: "তিন ভাগের দুই ভাগ" is 2/3, a cardinal, a
@@ -1824,7 +1833,7 @@ class Grammar:
                 parts = before + _piece(Role.SCALE if scale.exponent >= THOUSAND else Role.COUNT, j, j + 1,
                                         ONE.scaled(scale.exponent))
             else:
-                value = _ordinal_scale_value(run, scale.exponent)
+                value = self._scaled_count(run, scale.exponent, not self._readings(j, "denominator"))
                 if value is None:
                     continue
                 parts = _times_power(before, j, scale.exponent)
@@ -1881,6 +1890,36 @@ class Grammar:
                 if _room_for(value, entry.value):
                     found += self._ordinal_rest(j + 1, value + Rational(entry.value), False,
                                                 _add_count(parts, j, j + 1, Rational(entry.value)))
+        if self.lex.scale_ordinal_after_count and self.lex.ordinal_style == "every_word":
+            found += self._ordinal_group_rest(j, value, parts)
+        return found
+
+    def _scaled_count(self, run: tuple[Group, ...], exponent: int, whole: bool) -> Rational | None:
+        """The value of a scale ordinal after the cardinal ``run``. Where a count may stand before it, a run
+        that its last group cannot multiply is the count, unless the scale word is also a denominator:
+        "τρεις χιλιάδες εκατόν πενήντα εννέα τρισεκατομμυριοστός" is 3159 x 10^12."""
+        value = _ordinal_scale_value(run, exponent)
+        if value is None and whole and self.lex.scale_ordinal_after_count and run:
+            return _sum(run).scaled(exponent)
+        return value
+
+    def _ordinal_group_rest(self, j: int, value: Rational, parts: Pieces) -> list[Parse]:
+        """A scale ordinal, with or without a count, that follows a scale ordinal and fits below it:
+        "οκτώ εκατομμυριοστός εξακόσια εβδομήντα δύο χιλιοστός" is 8672000th."""
+        found = []
+        for scale in self._readings(j, "ordinal_scale"):
+            added = ONE.scaled(scale.exponent)
+            if not scale.plural and _room_for(value, added.numerator):
+                found += self._ordinal_rest(j + 1, value + added, False, _times_power(parts, j, scale.exponent))
+        for run in self.cardinals(j):
+            end = run[-1].end
+            if run[-1].decimal:
+                continue
+            for scale in self._readings(end, "ordinal_scale"):
+                added = self._scaled_count(run, scale.exponent, not self._readings(end, "denominator"))
+                if not scale.plural and added is not None and _room_for(value, added.numerator):
+                    found += self._ordinal_rest(end + 1, value + added,
+                                                False, parts + _times_power(_run_parts(run), end, scale.exponent))
         return found
 
     def digit_ordinal(self, i: int) -> list[Parse]:

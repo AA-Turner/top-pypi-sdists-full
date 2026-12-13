@@ -13,13 +13,14 @@ from xsdata.utils.dates import (
     format_time,
     parse_date_args,
     validate_date,
+    validate_offset,
     validate_time,
 )
 
 xml_duration_re = re.compile(
     r"^([-]?)P"
-    r"(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)D)?"
-    r"(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(.\d+)?)S)?)?$"
+    r"(?:([0-9]+)Y)?(?:([0-9]+)M)?(?:([0-9]+)D)?"
+    r"(?:T(?:([0-9]+)H)?(?:([0-9]+)M)?(?:([0-9]+(\.[0-9]+)?)S)?)?$"
 )
 
 DS_YEAR = 31556926.0
@@ -89,6 +90,7 @@ class XmlDate(NamedTuple):
         assert month is not None
         assert day is not None
         validate_date(year, month, day)
+        validate_offset(offset)
         return cls(year, month, day, offset)
 
     @classmethod
@@ -214,6 +216,7 @@ class XmlDateTime(NamedTuple):
 
         validate_date(year, month, day)
         validate_time(hour, minute, second, fractional_second)
+        validate_offset(offset)
 
         return cls(year, month, day, hour, minute, second, fractional_second, offset)
 
@@ -409,6 +412,7 @@ class XmlTime(NamedTuple):
         assert fractional_second is not None
 
         validate_time(hour, minute, second, fractional_second)
+        validate_offset(offset)
         return cls(hour, minute, second, fractional_second, offset)
 
     @classmethod
@@ -531,7 +535,15 @@ class XmlDuration(UserString):
     """
 
     def __init__(self, value: str) -> None:
-        """Initialize with the given string."""
+        """Initialize with the given string.
+
+        Leading and trailing XML whitespace is dropped, as the
+        xs:duration whiteSpace facet is collapse.
+        """
+        if not isinstance(value, str):
+            raise ValueError("Value must be string")
+
+        value = value.strip(" \t\n\r")
         super().__init__(value)
         self._interval = self._parse_interval(value)
 
@@ -572,9 +584,6 @@ class XmlDuration(UserString):
 
     @classmethod
     def _parse_interval(cls, value: str) -> TimeInterval:
-        if not isinstance(value, str):
-            raise ValueError("Value must be string")
-
         if len(value) < 3 or value.endswith("T"):
             raise ValueError(f"Invalid format '{value}'")
 
@@ -678,6 +687,7 @@ class XmlPeriod(UserString):
                 year, offset = parse_date_args(value, DateFormat.G_YEAR)
 
         validate_date(0, month or 1, day or 1)
+        validate_offset(offset)
 
         return TimePeriod(year=year, month=month, day=day, offset=offset)
 

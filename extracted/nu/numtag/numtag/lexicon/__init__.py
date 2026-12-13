@@ -356,7 +356,12 @@ class Lexicon:
     point_decimal: bool = False
     # A word between a numerator and a denominator cardinal, as "a/b" is
     # read aloud: eu "zati" in "hiru zati lau" (3/4).
-    fraction_over: frozenset[str] = frozenset()
+    # An item may hold several words (ar "أجزاء من").
+    fraction_over: tuple[tuple[str, ...], ...] = ()
+    # A phrase that stands for the numerator itself, before the denominator
+    # cardinal: ar "جزء من" is one part of it, "جزءان من" two parts.
+    fraction_over_one: tuple[tuple[str, ...], ...] = ()
+    fraction_over_two: tuple[tuple[str, ...], ...] = ()
     # Denominator first: bn "ভাগের" after the denominator cardinal and "ভাগ"
     # after the numerator, "তিন ভাগের দুই ভাগ" (2/3); "শতকরা" stands for a
     # denominator of 100 before the numerator, "শতকরা দশ ভাগ" (10/100).
@@ -558,13 +563,19 @@ class Lexicon:
         return frozenset(w for w, entries in self.readings.items() if any(e.role == "half" for e in entries))
 
     @cached_property
+    def fraction_over_starts(self) -> frozenset[str]:
+        """The first word of each phrase that starts a fraction with no numerator before it."""
+        return frozenset(phrase[0] for phrase in (*self.fraction_over_one, *self.fraction_over_two))
+
+    @cached_property
     def fraction_words(self) -> frozenset[str]:
         """Every word that a fraction needs at least one of. A parts-of or
         per-hundred fraction closes with a ``fraction_part`` word, so its
         other words ("में", "से") need no place here."""
         return frozenset(w for w, entries in self.readings.items()
                          if any(e.role in ("denominator", "denominator_prefix") for e in entries)) \
-            | self.denominator_particles | self.part_nouns | self.fraction_over | self.fraction_part
+            | self.denominator_particles | self.part_nouns | self.fraction_part \
+            | {word for phrase in (*self.fraction_over, *self.fraction_over_one, *self.fraction_over_two) for word in phrase}
 
     @cached_property
     def unaccented_number_words(self) -> dict[str, str]:
@@ -709,6 +720,8 @@ DEFAULT_WORDS = {
     "clock_after": [],
     "ordinal_particle": [],
     "fraction_over": [],
+    "fraction_over_one": [],
+    "fraction_over_two": [],
     "fraction_parts_of": [],
     "fraction_part": [],
     "fraction_per_hundred": [],
@@ -748,7 +761,8 @@ VARIANT_KEYS = frozenset(("ruleset", "reason", "source", "names"))
 DECIMAL_CASE_KEYS = frozenset(("numerator", "one", "other", "whole"))
 DECIMAL_KEYS = frozenset(("word", "variant_word", "places", "read", "variant_read", "whole_ruleset", "by_case",
                           "fraction_limit", "source"))
-SCIENTIFIC_KEYS = frozenset(("times", "source"))
+SCIENTIFIC_KEYS = frozenset(("times", "source", "mantissa", "exponent", "after", "variants"))
+SCIENTIFIC_VARIANT_KEYS = frozenset(("names", "exponent", "after", "source"))
 FRACTION_KEYS = frozenset((
     "limit",
     "named",
@@ -771,6 +785,7 @@ FRACTION_KEYS = frozenset((
     "mixed_for_ordinals",
     "numerator",
     "variant_words",
+    "variant_named",
     "scale_words",
     "source",
 ))
@@ -901,7 +916,13 @@ def _check_writer(lang: str, writer: dict) -> None:
             for key in spec.keys() - {"whole"}:
                 if spec[key] not in writer["rulesets"]:
                     raise ValueError(f"{lang}: decimal case {case!r} names the unknown rule set {spec[key]!r}")
-    _refuse(lang, "scientific", writer.get("scientific", {}), SCIENTIFIC_KEYS)
+    scientific = writer.get("scientific", {})
+    _refuse(lang, "scientific", scientific, SCIENTIFIC_KEYS)
+    for alt in scientific.get("variants", []):
+        _refuse(lang, "a scientific variant", alt, SCIENTIFIC_VARIANT_KEYS)
+    for name in [scientific.get("exponent"), *(alt.get("exponent") for alt in scientific.get("variants", []))]:
+        if name is not None and name not in writer["rulesets"]:
+            raise ValueError(f"{lang}: the scientific block names the unknown rule set {name!r}")
     fraction = writer.get("fraction") or {}
     _refuse(lang, "fraction", fraction, FRACTION_KEYS)
     for key in ("ruleset", "numerator"):
@@ -1187,7 +1208,9 @@ def load(lang: str, scale: Scale | None = None) -> Lexicon:
         clock_after=frozenset(w.casefold() for w in words["clock_after"]),
         ambiguous_words=frozenset(ambiguous_words),
         ordinal_particles=frozenset(words["ordinal_particle"]),
-        fraction_over=frozenset(words["fraction_over"]),
+        fraction_over=tuple(tuple(p.split()) for p in words["fraction_over"]),
+        fraction_over_one=tuple(tuple(p.split()) for p in words["fraction_over_one"]),
+        fraction_over_two=tuple(tuple(p.split()) for p in words["fraction_over_two"]),
         fraction_parts_of=tuple(tuple(p.split()) for p in words["fraction_parts_of"]),
         fraction_part=frozenset(words["fraction_part"]),
         fraction_per_hundred=frozenset(words["fraction_per_hundred"]),

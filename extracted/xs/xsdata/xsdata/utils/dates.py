@@ -30,7 +30,9 @@ def calculate_offset(obj: datetime.time | datetime.datetime) -> int | None:
     if offset is None:
         return None
 
-    return int(offset.total_seconds() // 60)
+    minutes = int(offset.total_seconds() // 60)
+    validate_offset(minutes)
+    return minutes
 
 
 def format_date(year: int, month: int, day: int) -> str:
@@ -116,6 +118,15 @@ def validate_time(hour: int, minute: int, second: int, franctional_second: int) 
         raise ValueError("Fractional second must be in 0..999999999")
 
 
+def validate_offset(offset: int | None) -> None:
+    """Validate the timezone offset minutes are in -14:00..+14:00.
+
+    https://www.w3.org/TR/xmlschema11-2/#nt-tzFrag
+    """
+    if offset is not None and not -840 <= offset <= 840:
+        raise ValueError("Offset must be in -14:00..+14:00")
+
+
 SIMPLE_TWO_DIGITS_FORMATS = ("d", "m", "H", "M")
 
 
@@ -175,6 +186,10 @@ class DateTimeParser:
     def peek(self) -> str:
         """Return the current evaluated character of the datetime string."""
         return self.value[self.vidx]
+
+    def has_digit(self) -> bool:
+        """Return whether the next character is an ASCII digit."""
+        return self.has_more() and "0" <= self.peek() <= "9"
 
     def skip(self, char: str) -> None:
         """Validate and skip over the given char."""
@@ -237,25 +252,32 @@ class DateTimeParser:
         """Parse the given number of digits."""
         start = self.vidx
         self.vidx += digits
-        return int(self.value[start : self.vidx])
+        raw = self.value[start : self.vidx]
+        if len(raw) != digits or not (raw.isascii() and raw.isdigit()):
+            raise ValueError
+
+        return int(raw)
 
     def parse_minimum_digits(self, min_digits: int) -> int:
         """Parse until the next character is not a digit."""
         start = self.vidx
-        self.vidx += min_digits
+        self.parse_digits(min_digits)
 
-        while self.has_more() and self.peek().isdigit():
+        while self.has_digit():
             self.vidx += 1
 
         return int(self.value[start : self.vidx])
 
     def parse_fixed_digits(self, max_digits: int) -> int:
-        """Parse a fixed number of digits."""
+        """Parse one up to max_digits digits, right padded with zeros."""
         start = self.vidx
         just = max_digits
-        while max_digits and self.has_more() and self.peek().isdigit():
+        while max_digits and self.has_digit():
             self.vidx += 1
             max_digits -= 1
+
+        if self.vidx == start:
+            raise ValueError
 
         return int(self.value[start : self.vidx].ljust(just, "0"))
 
@@ -271,10 +293,13 @@ class DateTimeParser:
 
         if ctrl in ("-", "+"):
             self.vidx += 1
-            offset = self.parse_digits(2) * 60
+            hours = self.parse_digits(2)
             self.skip(":")
-            offset += self.parse_digits(2)
-            offset *= -1 if ctrl == "-" else 1
-            return offset
+            minutes = self.parse_digits(2)
+            if minutes > 59:
+                raise ValueError
+
+            offset = hours * 60 + minutes
+            return -offset if ctrl == "-" else offset
 
         raise ValueError

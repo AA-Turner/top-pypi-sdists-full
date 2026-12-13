@@ -9,13 +9,12 @@ training process sends itself (a sync client) warns at once (`warn_ignored_point
 
 from __future__ import annotations
 
-import json
 import threading
 from pathlib import Path
 
-from ....foundation.durable.durable import SYNC_NONE, write_text_atomic
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ... import routes
+from ...answer_records import load_records, to_answer, update_records
 
 #: The journal file a drain records ignored points in (run, kind, key -> count and step range).
 IGNORED_POINTS_FILE = "ignored_points.json"
@@ -26,7 +25,6 @@ IGNORED_POINTS_FILE = "ignored_points.json"
 _WARNED: set[tuple[str, str, str]] = set()
 _WARNED_MAX = 1000
 _WARNED_LOCK = threading.Lock()
-_RECORD_LOCK = threading.Lock()
 
 
 def warn_ignored_points(method: str, path: str, answer: object) -> None:
@@ -43,26 +41,12 @@ def record_ignored(journal_dir: Path, method: str, path: str, response: object) 
     """A drain's send: keep what its answer (a response or a parsed body) ignored in the journal, for the training
     process to warn about, and warn here too (a drain in the training process itself). Never raises."""
     try:
-        answer = _to_answer(response)
+        answer = to_answer(response)
         entries = _read_ignored(method, path, answer)
         if not entries:
             return
-        with _RECORD_LOCK:
-            file = Path(journal_dir) / IGNORED_POINTS_FILE
-            recorded = _load_recorded(file)
-            for run, entry in entries:
-                name = _record_key(run, entry)
-                known = recorded.get(name)
-                if known is None and len(recorded) >= _WARNED_MAX:
-                    continue
-                count, first, last = int(entry.get("count", 0)), int(entry.get("first_step", 0)), int(entry.get("last_step", 0))
-                if known is not None:
-                    count += int(known.get("count", 0))
-                    first, last = min(first, int(known.get("first_step", first))), max(last, int(known.get("last_step", last)))
-                recorded[name] = {"run": run, "kind": entry.get("kind") or "model", "key": entry.get("key") or "",
-                                  "count": count, "first_step": first, "last_step": last}  # fmt: skip
-            write_text_atomic(file, json.dumps(recorded, separators=(",", ":")) + "\n", mode=0o600, sync=SYNC_NONE)
-        warn_ignored_points(method, path, answer)
+        warn_ignored_points(method, path, answer)  # first: a busy record lock must not silence this warning
+        update_records(Path(journal_dir) / IGNORED_POINTS_FILE, lambda recorded: _add_ignored(recorded, entries))
     except Exception:  # noqa: BLE001 -- see the docstring
         return
 
@@ -73,21 +57,11 @@ def warn_recorded_ignored(journal_dir: Path, runs: set[str]) -> None:
     try:
         if not runs:
             return
-        for entry in _load_recorded(Path(journal_dir) / IGNORED_POINTS_FILE).values():
+        for entry in load_records(Path(journal_dir) / IGNORED_POINTS_FILE).values():
             if entry.get("run") in runs:
                 _warn_once(str(entry["run"]), entry)
     except Exception:  # noqa: BLE001 -- see the docstring
         return
-
-
-def _to_answer(response: object) -> object:
-    """A parsed body from a response (`content` + `json()`), or the value itself when it is one already."""
-    if isinstance(response, dict) or response is None:
-        return response
-    try:
-        return response.json() if getattr(response, "content", None) else None
-    except Exception:  # noqa: BLE001 -- a body that is not JSON says nothing
-        return None
 
 
 def _read_ignored(method: str, path: str, answer: object) -> list[tuple[str, dict]]:
@@ -104,12 +78,19 @@ def _record_key(run: str, entry: dict) -> str:
     return f"{run}\t{entry.get('kind') or 'model'}\t{entry.get('key') or ''}"
 
 
-def _load_recorded(file: Path) -> dict[str, dict]:
-    try:
-        recorded = json.loads(file.read_text())
-    except (OSError, ValueError):
-        return {}
-    return {k: v for k, v in recorded.items() if isinstance(v, dict)} if isinstance(recorded, dict) else {}
+def _add_ignored(recorded: dict[str, dict], entries: list[tuple[str, dict]]) -> None:
+    """Fold ``entries`` into the record: counts add up, step ranges widen; a new key past the bound is dropped."""
+    for run, entry in entries:
+        name = _record_key(run, entry)
+        known = recorded.get(name)
+        if known is None and len(recorded) >= _WARNED_MAX:
+            continue
+        count, first, last = int(entry.get("count", 0)), int(entry.get("first_step", 0)), int(entry.get("last_step", 0))
+        if known is not None:
+            count += int(known.get("count", 0))
+            first, last = min(first, int(known.get("first_step", first))), max(last, int(known.get("last_step", last)))
+        recorded[name] = {"run": run, "kind": entry.get("kind") or "model", "key": entry.get("key") or "",
+                          "count": count, "first_step": first, "last_step": last}  # fmt: skip
 
 
 def _warn_once(run: str, entry: dict) -> None:

@@ -2452,6 +2452,10 @@ async function closeTargetAndWait(
     if (event.targetId === targetId) resolveDestroyed();
   };
   connection.on("Target.targetDestroyed", onDestroyed);
+  let phase = "target_lookup";
+  const timeoutError = new Error(
+    `Timed out waiting for Chrome target ${targetId} to close`,
+  );
   try {
     return await withTimeout(
       async () => {
@@ -2459,20 +2463,26 @@ async function closeTargetAndWait(
         if (!targetInfos.some((target) => target.targetId === targetId))
           return false;
         if (page) {
+          phase = "page_close";
           await page.close();
         } else {
+          phase = "close_ack";
           const result = await connection.send("Target.closeTarget", {
             targetId,
           });
           if (!result.success)
             throw new Error(`Could not close Chrome target ${targetId}`);
         }
+        phase = "target_destroyed";
         await destroyed;
         return true;
       },
       timeoutMs,
-      `Timed out waiting for Chrome target ${targetId} to close`,
+      timeoutError,
     );
+  } catch (error) {
+    if (error === timeoutError) error.message += ` (phase=${phase})`;
+    throw error;
   } finally {
     connection.off("Target.targetDestroyed", onDestroyed);
   }
@@ -6120,12 +6130,21 @@ async function waitForNavigationComplete(
 ) {
   const { navigationFile } = getChromeSessionPaths(chromeSessionDir);
   const pollInterval = 100;
-  const deadline = Date.now() + timeoutMs;
+  const deadline = performance.now() + timeoutMs;
   let lastParseError = null;
 
-  while (Date.now() < deadline) {
+  // The final polling interval must not extend the caller's navigation budget.
+  const poll = () => {
+    const remaining = deadline - performance.now();
+    if (remaining > 0) {
+      return new Promise((resolve) => setTimeout(resolve, Math.min(pollInterval, remaining)));
+    }
+  };
+
+  // An existing marker is usable even when there is no time left to wait.
+  do {
     if (!fs.existsSync(navigationFile)) {
-      await new Promise((resolve) => setTimeout(resolve, pollInterval));
+      await poll();
       continue;
     }
 
@@ -6150,12 +6169,12 @@ async function waitForNavigationComplete(
     } catch (error) {
       if (error instanceof SyntaxError) {
         lastParseError = error;
-        await new Promise((resolve) => setTimeout(resolve, pollInterval));
+        await poll();
         continue;
       }
       throw error;
     }
-  }
+  } while (performance.now() < deadline);
 
   if (lastParseError) {
     throw new Error(

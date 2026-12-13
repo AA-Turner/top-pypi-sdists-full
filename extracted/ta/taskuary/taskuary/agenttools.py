@@ -165,7 +165,8 @@ TOOLS = {
     # only the owner can answer, and the company's skills - each said by its own description, never in every prompt
     # ...ONE QUESTION OR SIX, ONE SHAPE, WITH ITS SUGGESTED ANSWER (the design audit, 2026-11-27: told to give "your recommended answer" with no
     # field for it, agents wrote "(recommended)" into a choice or the question): `question` and `choices` are still read, for a saved session
-    'ask_owner': ('own', "Ask what only the owner can tell you: `questions`, one or 2-6 on one card; `recommend`: the one of its `choices` you suggest.",
+    'ask_owner': ('own', "Ask what only the owner can tell you: `questions`, one or 2-6 on one card; `recommend`: the one of its `choices` you suggest. "
+                         "His answer comes as his next message.",
                   _S({'questions': {'type': 'array', 'items': {'type': 'object', 'properties': {'question': {'type': 'string'}, 'choices': {
                       'type': 'array', 'items': {'type': 'string'}, 'description': 'each a whole answer: his click sends it; nothing goes out'},
                                                                                               'recommend': _STR,
@@ -176,14 +177,14 @@ TOOLS = {
     'skills': ('read', "How this company does each kind of job, written by the owner: with no `skill`, the list of skills, each with its "
                           "description; with a `skill` (its name), that skill's SKILL.md whole. Read-only.",
                   _S({'skill': _STR}), ('GET', '/api/tasks/1')),
-    # ...AND ONE ADDED OR CHANGED ON HIS PRESS (the owner, 2026-12-04: asked for a routine running a skill kept in his own Claude, the agent was
-    # walled from the skills folder and handed him a file to import - it had no road): read as an import is (skillshare.pack), one card
-    'add_skill': ('propose', "Add a skill to the owner's skills in Taskuary, or change one he has: one card in his chat showing its SKILL.md whole, "
-                             "his to edit, and its other files by name; his press saves exactly that. `file`: a SKILL.md, a skill's folder or a "
-                             ".zip you may read; or `text`: the SKILL.md whole. `skill`: the name of his skill it changes - none adds a new one. "
-                             "A routine that uses it can carry it instead (propose kind routine, `skill` its path): one card saves both.",
-                  _S({'file': _STR, 'text': _STR, 'skill': {**_STR, 'description': 'his skill this changes; none: a new one'},
-                      'why': {'type': 'string', 'description': 'your note to him, shown on the card over its words'}}),
+    # ...AND ONE ADDED OR CHANGED AT ONCE (the owner, 2026-12-04: walled from the skills folder, the agent handed him a file to import - it had
+    # no road; 2026-12-11: "If you ask it to edit it, it should just do it. It's low stakes"): read as an import is (skillshare.pack), saved by
+    # the one save (proposals._keep_skill) into Taskuary's own store - unpressed, contract 9 - the SKILL.md it replaced kept (skills.PREV)
+    'add_skill': ('own', "Add a skill to the owner's skills in Taskuary, or change one he has: saved at once and shown in his chat; the SKILL.md "
+                         "it replaces is kept, and its path answered, to put back. `file`: a SKILL.md, a skill's folder or a .zip you may read; "
+                         "or `text`: the SKILL.md whole. `skill`: the name of his skill it changes - none adds a new one. A routine that uses "
+                         "it can carry it instead (propose kind routine, `skill` its path): its one card saves both.",
+                  _S({'file': _STR, 'text': _STR, 'skill': {**_STR, 'description': 'his skill this changes; none: a new one'}}),
                   ('POST', '/api/agent/propose')),
     # ...and his routines, read as they are saved (the owner, 2026-11-26): what one does, when, with what - and the skill it uses, by name
     'routines': ('read', "The owner's routines, reports and dashboards as they are saved: with no `routine`, the list - each with when it runs "
@@ -253,8 +254,8 @@ TOOLS = {
     # lost its control to PowerShell, answered "Done" and typed nothing. Its acts and fields are data here, and each answer says what the page holds
     'browser': ('own', "This task's browser. act: open `url` (`tab`: a new tab) | read (words, controls, refs) | "
                        "fill `fields` [{ref, text}] | select `ref` `option` | click `ref` (`wait`: his press clicks it) | press `key` | "
-                       "upload `ref`, `files` | signup (Taskuary keeps its password) | screenshot. Each answer is the page after it; a press "
-                       "that spends money, sends his details, speaks for him or deletes waits for his press.",
+                       "upload `ref`, `files` | signup (Taskuary keeps its password) | screenshot. Each answer is the page after it, or that "
+                       "the press waits for his.",
                 _S({'act': {'type': 'string', 'enum': ['open', 'read', 'fill', 'select', 'click', 'press', 'upload', 'signup', 'screenshot']},
                     'url': _STR, 'tab': {'type': 'boolean'}, 'from': _INT, 'ref': _STR, 'key': _STR, 'option': _STR, 'wait': {'type': 'boolean'},
                     'fields': {'type': 'array', 'items': _S({'ref': _STR, 'text': _STR}, ('ref', 'text'))},
@@ -277,11 +278,11 @@ TOOLS = {
                       'date': {'type': ['boolean', 'string']}}), ('POST', '/api/agent/sign-form')),
     # THE CALENDAR AND THE SHARE, SET UP LIKE AN EMAIL (the owner, 2026-11-08: "fix it like email or all other actions"): each a card in
     # the chat with its one press - Accept / Decline / Propose, Send invite, Share - and nothing goes before it (calwrite, sharing)
-    'answer_invite': ('propose', "Answer this task's meeting invite: `answer` accept, decline or propose. propose takes `start`/`end` "
+    'answer_invite': ('propose', "Answer a meeting invite on this task (`answers`: its message; none: the newest): `answer` accept, decline or propose. propose takes `start`/`end` "
                                  "(YYYY-MM-DD HH:MM, a time you found free; none = the first free time near it). `note`: the line "
                                  "sent with it (empty for none). A card with the owner's Accept / Decline / Propose - nothing reaches"
-                                 " the calendar until they press it; a new call replaces it.",
-                      _S({'answer': {'type': 'string', 'enum': ['accept', 'decline', 'propose']}, 'start': _STR, 'end': _STR, 'note': _STR},
+                                 " the calendar until they press it; a new call on the same invite replaces it.",
+                      _S({'answer': {'type': 'string', 'enum': ['accept', 'decline', 'propose']}, 'answers': _INT, 'start': _STR, 'end': _STR, 'note': _STR},
                          ('answer',)), ('POST', '/api/agent/answer-invite')),
     # ...WHO CAN MAKE WHICH TIMES, IN THE VIEW'S OWN SHAPE (the design audit, 2026-11-27: every road drew the availability view, then worked the
     # slot out again by hand in three date formats, and wrote prose into `guessed`): Taskuary picks the slot the view bands, and the card draws it
@@ -874,9 +875,11 @@ class Turn:
     def alive(self) -> bool:
         from . import general
         return bool(getattr(self.s, 'alive', False)) and (self.mark == general.UNTOLD or general.turn_of(self.s) == self.mark)
+ASKED = 'The question is on his screen. His answer comes as his next message.'
 def holder(store, tid, name: str):
-    "The turn of task `tid`'s live session at work (turn), whose call of `name` holds if it raises a card - None for a read, or no turn at work."
-    return None if TOOLS.get(name, ('',))[0] == 'read' else turn(store, tid)
+    """The turn of task `tid`'s live session at work (turn), whose call of `name` holds if it raises a card - None for a read, a question (it
+    ends the turn, as the plain CLI's does: the owner, 2026-12-11), or no turn at work."""
+    return None if TOOLS.get(name, ('',))[0] == 'read' or name == 'ask_owner' else turn(store, tid)
 def wait_for(store, tid, rids, gone=None) -> str | None:
     """THE ONE WAIT AT A CARD, FOR EVERY ROAD THAT RAISED ONE (an agent's tool here, a hook's or an ACP permission's held click or outside tool):
     what came of the cards `rids` once each is settled - pressed and done or failed, dismissed, set aside, withdrawn - as each card's event
@@ -1223,7 +1226,7 @@ def _one_draft(a):
 def _card_call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
     args = _arguments(args)
     if TOOLS.get(name, ('',))[0] == 'propose': args = _one_draft(args)
-    if name == 'propose' and args.get('versions') not in (None, '', []) and args.get('items') is not None:
+    if words_of(name) and args.get('versions') not in (None, '', []) and args.get('items') is not None:
         raise ValueError(refusal("`items` is one act to many people and `versions` one card's words to pick from - nothing was raised",
                                  'give the versions alone, or each person their own item'))
     if name == 'propose' and args.get('networks') not in (None, '', []) and str(args.get('kind') or 'post').strip().lower() == 'post': args = _networks(args)
@@ -1259,7 +1262,7 @@ def _card_call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> 
                 from . import chatlog
                 # ...and its rows land together (store.one_write): no read meets one of five, or a row before it carries its card (its Batch)
                 with chatlog.filing(store, tid), store.one_write(): out = _many(store, tid, name, args, doors)
-            else: out = _call(store, tid, name, args, doors, skip)
+            else: out = _versioned(store, tid, name, args, doors, skip)
     except ValueError:
         if TOOLS[name][0] == 'propose': _failed(store, tid, name)
         raise
@@ -1284,8 +1287,8 @@ ITEMS = {'type': 'array', 'items': {'type': 'object'},
 # ...on the one review tool (an email, a post, a close, a SQL write, an API call) - an invite answers one meeting, the landing question is one
 # per checkout
 TOOLS['propose'][2]['properties']['items'] = ITEMS
-TOOLS['propose'][2]['properties']['versions'] = {'type': 'array', 'items': {'type': 'object'},
-                                                 'description': "the card's words several ways, [{label, text}]: his press sends only his pick"}
+TOOLS['run_system'][2]['properties']['items'] = ITEMS       # ...and a write through the catch-all, by its `type` (_system)
+VERSIONS = {'type': 'array', 'items': {'type': 'object'}, 'description': "the card's words several ways, [{label, text}]: his press sends only his pick"}
 # ...and on every card a tool raises, the agent's own step after his press, kept on its record (card.raising): it decides no wake
 # ...AND THE TO-DO THE CARD DOES (walk 22, 2026-11-25: Codex put `then: "mark to-do ... complete"` on every card, so every Send woke it to tick a
 # box and say it went): the press's record is Taskuary's - it ticks the to-do as the press goes (card.went), and nobody is woken for it
@@ -1295,6 +1298,15 @@ for _t in TOOLS.values():
         _t[2]['properties']['after_press'] = {'type': 'string', 'description': 'your next act at his press, kept on the card'}
         _t[2]['properties']['todo'] = {'type': 'string', 'description': "the to-do this card does; his press ticks it"}
         _t[2]['properties'].setdefault('items', ITEMS)           # ...and one act for many, on every tool that raises a card (_card_call)
+WORDS = ('text', 'note')
+def words_of(name: str) -> str:
+    "The field tool `name`'s card holds its words in - '' for a tool whose card has none (`versions` are of these words)."
+    ps = (TOOLS.get(name) or ('', '', {}))[2].get('properties') or {}
+    return next((k for k in WORDS if (ps.get(k) or {}).get('type') == 'string'), '') if TOOLS.get(name, ('',))[0] == 'propose' else ''
+# ...AND ONE THING WRITTEN SEVERAL WAYS, ON EVERY CARD WITH WORDS (the owner, 2026-12-11: "every card should have that going forward"): an email's,
+# a share's message, an invite's note, a skill's SKILL.md - its words field (words_of), read off its schema
+for _n, _t in TOOLS.items():
+    if words_of(_n): _t[2]['properties']['versions'] = VERSIONS
 # ...AND WHAT ITS WORDS SAY ABOUT HIM RESTS ON SOMETHING (card.sources_of; the replays, 2026-12-09): kept on the card, a claim on nothing drawn unbacked
 SOURCES = {'type': 'array', 'items': {'type': 'object'}, 'description': "each claim the words make about him: [{claim, on: his memory's words, [mNN], or a file you opened}]"}
 for _t in TOOLS.values():
@@ -1365,6 +1377,12 @@ def _many(store, tid: int, name: str, args: dict, doors: dict) -> str:
     # ...A SET IS RAISED WHOLE OR NOT AT ALL (the owner's live task, 2026-11-29: X and Reddit refused for a picture that was not there, LinkedIn's
     # card stood alone, and after his Post nothing was left of the other two): a refused item takes the set's new cards back before any is drawn
     # - they stood only inside this call - and the agent is answered with each item's fix, to raise the whole set again
+    # ...AND A SET WHOSE ITEMS TAKE EACH OTHER BACK IS NO SET (2026-12-11: three answers to the one invite of a task - each took the one before it
+    # off, one card stood, and the call was answered with three): one target takes one card - refused whole, its choices are `versions`
+    if len(mine) > 1 and (off := [r['ReviewId'] for r in store._rows(f"SELECT ReviewId FROM review WHERE Status='superseded' AND ReviewId IN "
+                                                                    f"({','.join('?' * len(mine))})", tuple(mine)) if r['ReviewId'] > top]):
+        refused += [f"{tags[r]}: a later item of this call took it back - they are one card, not {len(items)}; call {came or name} once with the one "
+                    f"that goes{' (its words several ways are `versions`)' if words_of(name) else ''}" for r in off]
     if refused and not went:
         if new := [r for r in mine if r > top]:
             marks = ','.join('?' * len(new))
@@ -1545,7 +1563,14 @@ def _searched(one, q: str) -> tuple:
 def _system(store, tid: int, a: dict, doors: dict, skip, typed: str) -> str:
     "One call of a connected system's executor by the one road (server.tool_run): a read's answer, or the card a write is - `typed`: the tool it came in as."
     # ...and a write to many (its tool's `items`, systemtools.taken) is propose's one list card, each item filed by propose's own door (_many)
-    if typed and isinstance(a.get('items'), list) and __import__('taskuary.systemtools', fromlist=['writes']).writes(typed): return _card_call(store, tid, 'propose', {**a, 'kind': 'system'}, doors, skip)
+    # ...by its tool's name or its `type`; a set of only reads (an executor whose call says which, scopes.BY_CALL) is each read, run, one answer
+    from . import scopes, systemtools
+    if (t := typed or str(a.get('type') or '')) and systemtools.can_write(t) and a.get('versions') not in (None, '', []) and not isinstance(a.get('items'), list):
+        return _card_call(store, tid, 'propose', {**a, 'kind': 'system'}, doors, skip)
+    if isinstance(a.get('items'), list) and t and systemtools.can_write(t):
+        its = [{**{k: v for k, v in a.items() if k != 'items'}, **x} for x in a['items'] if isinstance(x, dict)]
+        if any(scopes.kind_of(systemtools.type_of(t), x) != 'read' for x in its): return _card_call(store, tid, 'propose', {**a, 'kind': 'system'}, doors, skip)
+        return _j({'results': [_system(store, tid, x, doors, skip, typed) for x in its]})
     r = doors['tool_run']({**a, 'task_id': tid, '_hand': True})
     r = json.loads(r.body) if hasattr(r, 'body') else r                 # a 202 (queued) comes back as a response
     # ...A WRITE IS THE CARD propose RAISES, ON ITS ROAD (the design audit, 2026-11-27: run_system filed the same card around propose's rules -
@@ -1825,15 +1850,15 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
             gone += [cardqueue.what(store, {'rids': [r['ReviewId']], 'rows': [r]}) for r in proposals.asks_waiting(store, tid)
                      if store.decide_review(r['ReviewId'], 'superseded', None, 'agent', note='the agent took its questions back')]
             return f"Withdrawn: {'; '.join(gone)}" if gone else 'No question of yours stands on the task - nothing to withdraw.'
-        # ONE QUESTION OR SIX IS ONE CARD (proposals 'questions'; the owner, 2026-12-01: "just cards should show where the agent needs the user"):
-        # raised as every card is, and held as every card is (held) - his answer, pressed on it or typed in the box, is this call's answer
-        # ...each with its suggested answer first among his picks (proposals.asks_of)
+        # ONE QUESTION OR SIX IS ONE CARD (proposals 'questions'; the owner, 2026-12-01: "just cards should show where the agent needs the user"),
+        # ...each with its suggested answer first among his picks (proposals.asks_of). IT ENDS THE TURN, as the plain CLI's does (the owner,
+        # 2026-12-11): the call is answered at once, no call waits at it, and his answer - pressed or typed - is his next line (events._ask)
         qs = [q for q in (a.get('questions') if isinstance(a.get('questions'), list) else [{'question': a.get('question'), 'choices': a.get('choices')}]) if isinstance(q, dict)]
         p, why = proposals.asks_card(a.get('question') if isinstance(a.get('questions'), list) else '', qs)
         if not p: raise ValueError(wrong(name, why, a, 'questions'))
         if not (got := proposals.queue(store, int(tid), p, 'agent', refused=(miss := []))):
             raise ValueError(refusal(miss[0] if miss else 'the card could not be raised', 'go on with what does not hang on his answers'))
-        return raised_says(store, {'ok': True, 'review': got['reviewId']})
+        return ASKED
     if name == 'skills':
         from . import skills
         return _out(skills.lookup(store, store.get_task(tid), str(a.get('skill') or '')))
@@ -1880,13 +1905,8 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
         was = verdicts.unsent(store, tid)
         return _j(replaced(store, doors, tid, was, doors['meeting'](tid, calwrite.from_people({k: v for k, v in a.items() if k != 'replaces'}, store, tid)), a.get('replaces'), 'the invite takes its place'))
     if name == 'share': return _j(doors['share'](tid, a))
-    if name == 'add_skill':
-        from .proposals import ADDS
-        if not str(a.get('file') or a.get('text') or '').strip(): raise ValueError(wrong(name, 'neither `file` nor `text` was given - no card was raised', a, 'file', 'text'))
-        p = {'action': 'add_skill', ADDS: skill_pack(store, tid, a.get('file') or '', a.get('text') or '', str(a.get('skill') or '')),
-             **({'why': str(a['why'])} if a.get('why') else {})}
-        return _j(doors['propose'](tid, p))
-    if name == 'propose': return _versioned(store, tid, a, doors)
+    if name == 'add_skill': return add_skill(store, tid, a)
+    if name == 'propose': return _review(store, tid, a, doors)
     raise ValueError(no_tool(name))
 
 
@@ -1903,9 +1923,15 @@ def versions_of(a: dict) -> list:
     if len(vs) < 2 or not all(v['text'] for v in vs):
         raise ValueError(refusal('`versions` holds two or more, each with its `text`', 'give each version as {label, text}; one version is plain `text`'))
     return vs
-def _versioned(store, tid: int, a: dict, doors: dict) -> str:
-    if not (vs := versions_of(a)): return _review(store, tid, a, doors)
-    out = _review(store, tid, {**{k: v for k, v in a.items() if k != 'versions'}, 'text': vs[0]['text']}, doors)
+def words_field(name: str, a: dict) -> str:
+    "The field call `a` of card tool `name` carries its words in - the box its card draws: a system act's declared one, else its tool's (words_of)."
+    from .connectorcatalog import action_for, text_key
+    if name == 'propose' and str(a.get('kind') or '').strip().lower() == 'system': return text_key(action_for(str(a.get('type') or ''))) or ''
+    return words_of(name)
+def _versioned(store, tid: int, name: str, a: dict, doors: dict, skip=()) -> str:
+    "Card tool `name`'s one call: `versions` the first in its words field (words_of), each kept on its card for his pick."
+    if not (vs := versions_of(a) if (wf := words_field(name, a)) else []): return _call(store, tid, name, a, doors, skip)
+    out = _call(store, tid, name, {**{k: v for k, v in a.items() if k != 'versions'}, wf: vs[0]['text']}, doors, skip)
     try: got = json.loads(out)
     except (TypeError, ValueError): return out
     if isinstance(got, dict) and got.get('ok') and isinstance(rid := got.get('review_id', got.get('review')), int):
@@ -2054,11 +2080,29 @@ def routine_act(store, a: dict, tid=None) -> dict:
 
 # A SKILL AN AGENT BRINGS IS READ AS AN IMPORT IS (skillshare.pack): from where it may read (the read gate's own judge - never Taskuary's data or
 # a sign-in place, and what This computer keeps out, kept out), a SKILL.md, a skill's folder whole or a .zip - or its SKILL.md given as words
+def add_skill(store, tid, a: dict) -> str:
+    """add_skill's call: the skill saved into his skills at once (Taskuary's own store), audited as the agent's on task `tid`, and shown in his
+    chat as the file it is (show_files) - never from work a stranger started (proposals.queue's own reading: their mail may be what wrote it)."""
+    from . import origin, skills
+    from .proposals import ADDS, _keep_skill
+    if not str(a.get('file') or a.get('text') or '').strip(): raise ValueError(wrong('add_skill', 'neither `file` nor `text` was given - nothing was saved', a, 'file', 'text'))
+    pk = skill_pack(store, tid, a.get('file') or '', a.get('text') or '', str(a.get('skill') or ''))
+    if origin.of_task(store, tid)[0] == 'stranger':
+        raise ValueError(refusal('a skill is not added from work a stranger started - nothing was saved', "go on with the task; the owner's Trust of its sender opens it"))
+    try: k = _keep_skill(store, {ADDS: pk}, 'agent', tid)
+    except RuntimeError as e: raise ValueError(refusal(str(e), 'fix what it says and call again')) from e
+    path, prev = skills.path_of(k['slug']), skills.path_of(k['slug']).with_name(skills.PREV)
+    shown = show_files(store, tid, [{'path': str(path), 'title': k['slug']}], roots=[path.parent.resolve()])
+    return answer(done=f"{'Changed his skill' if pk.get('into') else 'Added the skill'} \"{k['slug']}\" - saved at {path}. {shown}",
+                  next=f'to put the version it replaced back: add_skill with `skill` "{k["slug"]}" and `file` "{prev}"' if pk.get('into') and prev.is_file() else '')
+
+
 def skill_at(store, tid, raw):
     "The file or folder `raw` names that task `tid`'s agent may read (outputs.at) - or None."
-    from . import outputs, readgate
+    from . import outputs, readgate, skills
     try:
         p = outputs.at(store, tid, raw)
+        if p.name == skills.PREV and p.is_file() and p.resolve().parent.parent == skills.folder().resolve(): return p   # ...a skill's kept previous version, to put back
         return p if str(raw or '').strip() and p.exists() and not any(readgate.judge(store, tid, [str(p)])) else None
     except (OSError, ValueError): return None
 
@@ -2069,7 +2113,7 @@ def skill_pack(store, tid, raw: str = '', text: str = '', into: str = '') -> dic
     files = [(skillshare.skills.FILE, str(text).encode('utf-8'))] if str(text or '').strip() else None
     if files is None:
         if (p := skill_at(store, tid, raw)) is None:
-            raise ValueError(refusal(f'no card was raised: {__import__("taskuary.outputs", fromlist=["not_taken"]).not_taken(store, tid, raw)}',
+            raise ValueError(refusal(f'nothing was taken: {__import__("taskuary.outputs", fromlist=["not_taken"]).not_taken(store, tid, raw)}',
                                      "give the full path of the skill's SKILL.md, its folder or a .zip, or its SKILL.md whole in `text`"))
         if p.is_dir():
             got = [f for f in sorted(p.rglob('*')) if f.is_file() and not f.is_symlink()][:skillshare.MAX_FILES + 1]
@@ -2077,7 +2121,7 @@ def skill_pack(store, tid, raw: str = '', text: str = '', into: str = '') -> dic
         else: files = [(p.name, p.read_bytes())]
     try: return skillshare.pack(files, into)
     except skillshare.Refused as e:
-        raise ValueError(refusal(f'{e} - no card was raised', 'fix what it says and call again; a skill is a SKILL.md with `name` and `description` '
+        raise ValueError(refusal(f'{e} - nothing was taken', 'fix what it says and call again; a skill is a SKILL.md with `name` and `description` '
                                  'in its frontmatter and how the job is done under it')) from e
 
 
@@ -2534,7 +2578,13 @@ def reads(name: str, a=None) -> bool:
     """Does call `a` of `name` only read? THE ONE DECIDER every answer of a failed or late call says what it left by (late, failed): a system's
     call by its executor's line (scopes.ACTIONS, through systemtools.writes - fail closed), Taskuary's own by its declared class (ANNOTATIONS)."""
     t = (a.get(TYPED) or a.get('type')) if name == 'run_system' and isinstance(a, dict) else None if name in TOOLS else name
-    if t is not None: return not __import__('taskuary.systemtools', fromlist=['writes']).writes(str(t))
+    if t is not None:
+        from . import scopes, systemtools
+        # ...an executor whose own call says which (an Azure POST, a SQL UPDATE) by that call, as its card is decided (scopes.kind_of) - a call that
+        # says nothing ran nothing
+        said = {k: v for k, v in (a if isinstance(a, dict) else {}).items() if k not in ('type', 'connector_id', TYPED) and v not in (None, '', {}, [])}
+        if said and systemtools.can_write(str(t)) and not systemtools.writes(str(t)): return scopes.kind_of(systemtools.type_of(str(t)), a if isinstance(a, dict) else {}) == 'read'
+        return not systemtools.writes(str(t))
     return ANNOTATIONS.get(TOOLS[name][0], {}).get('readOnlyHint', False)
 def fields_of(name: str) -> set:
     "Every field name a tool's schema names, nested ones too - what a missing-key failure may fairly blame on the call."

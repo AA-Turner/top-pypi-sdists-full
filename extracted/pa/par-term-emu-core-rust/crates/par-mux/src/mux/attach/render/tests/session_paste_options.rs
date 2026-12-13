@@ -30,6 +30,36 @@ fn next_window_name_bumps_past_conflicts() {
     );
 }
 
+/// A tab name counts as taken when another tab of the roster SHOWS it:
+/// compared the way the strip paints it (whitespace collapsed) and
+/// case-sensitively, and never against the tab being renamed itself.
+#[test]
+fn window_name_taken_reads_the_strip_as_shown() {
+    use super::super::super::window_name_taken;
+    let windows = vec![
+        ("@0".to_string(), "main".to_string()),
+        ("@3".to_string(), "my notes".to_string()),
+    ];
+    assert!(window_name_taken(&windows, "my notes", None));
+    assert!(
+        window_name_taken(&windows, "  my   notes ", None),
+        "as the strip shows it: inner whitespace collapsed"
+    );
+    assert!(
+        !window_name_taken(&windows, "My Notes", None),
+        "case-sensitive"
+    );
+    assert!(!window_name_taken(&windows, "my notes 2", None));
+    assert!(
+        window_name_taken(&windows, "my notes", Some("@0")),
+        "another tab may not take it"
+    );
+    assert!(
+        !window_name_taken(&windows, "my notes", Some("@3")),
+        "the tab's own name is free for itself"
+    );
+}
+
 /// A name crossing the wire spelled so the daemon's quoting grammar
 /// keeps it one word: unconditional single quotes, embedded quotes
 /// via the `'\''` idiom.
@@ -274,6 +304,7 @@ fn render_options_round_trip_through_the_renderer() {
         sidebar_width: 17,
         border_active: Some(RtColor::Rgb(1, 2, 3)),
         border_plain: Some(RtColor::Rgb(4, 5, 6)),
+        scrollbar_thumb: Some(RtColor::Rgb(7, 8, 9)),
     };
     assert_eq!(PaneRenderer::with_options(80, 24, &opts).options(), opts);
     assert_eq!(

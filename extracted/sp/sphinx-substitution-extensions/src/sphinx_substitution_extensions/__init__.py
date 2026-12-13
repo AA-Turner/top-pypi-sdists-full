@@ -1,16 +1,25 @@
 """Custom Sphinx extensions."""
 
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterator, Mapping
+from dataclasses import dataclass, field
 from importlib.metadata import version
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, TypeAlias
-from unittest.mock import patch
+from typing import (
+    ClassVar,
+    Literal,
+    Protocol,
+    TypeGuard,
+    override,
+    runtime_checkable,
+)
 
 from beartype import beartype
+from beartype.door import TypeHint
 from docutils.nodes import (
     Element,
     Node,
     Text,
+    TextElement,
     document,
     reference,
     substitution_definition,
@@ -23,7 +32,6 @@ from docutils.parsers.rst.directives.misc import Include as DocutilsInclude
 from docutils.parsers.rst.roles import code_role
 from docutils.parsers.rst.states import Inliner, RSTState
 from docutils.statemachine import StringList
-from myst_parser.config.main import MdParserConfig
 from myst_parser.mdit_to_docutils.base import DocutilsRenderer
 from myst_parser.mocking import MockInliner, MockState
 from sphinx import addnodes
@@ -35,7 +43,6 @@ from sphinx.environment import BuildEnvironment
 from sphinx.errors import SphinxError
 from sphinx.roles import XRefRole
 from sphinx.util.typing import ExtensionMetadata
-from typing_extensions import TypeAliasType, override
 
 from sphinx_substitution_extensions.shared import (
     CONTENT_SUBSTITUTION_OPTION_NAME,
@@ -46,45 +53,57 @@ from sphinx_substitution_extensions.shared import (
     SUBSTITUTION_OPTION_NAME,
 )
 
-# Keep the legacy static alias to preserve complete type information.
-if TYPE_CHECKING:
-    SubstitutionValue: TypeAlias = (
-        str
-        | int
-        | float
-        | list["SubstitutionValue"]
-        | dict[str, "SubstitutionValue"]
-    )
-else:
-    SubstitutionValue = TypeAliasType(
-        "SubstitutionValue",
-        str
-        | int
-        | float
-        | list["SubstitutionValue"]
-        | dict[str, "SubstitutionValue"],
-    )
-Substitutions: TypeAlias = dict[str, SubstitutionValue]
+type SubstitutionValue = (
+    str | int | float | list[SubstitutionValue] | dict[str, SubstitutionValue]
+)
+type Substitutions = dict[str, SubstitutionValue]
 
 # Avoid Any-valued converter results until our minimum Sphinx includes
 # https://github.com/sphinx-doc/sphinx/pull/14672.
-OptionSpec: TypeAlias = dict[str, Callable[[str], object]]
+type OptionSpec = dict[str, Callable[[str], object]]
+
+
+def _is_list_or_tuple(
+    value: object, /
+) -> TypeGuard[list[object] | tuple[object, ...]]:
+    """Identify the containers that can hold MyST delimiters."""
+    return isinstance(value, (list, tuple))
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Delimiters:
+    """Opening and closing markers for a substitution."""
+
+    opening: str
+    closing: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class _MystSubstitutions:
+    """Document-local settings for MyST substitutions."""
+
+    delimiters: _Delimiters
+    enable_extensions: Collection[str]
+    substitutions: Mapping[str, SubstitutionValue]
 
 
 @beartype
-def _delimiter_pair(*, value: object) -> tuple[str, str]:
+def _delimiter_pair(*, value: object) -> _Delimiters:
     """Return a validated pair of string delimiters."""
-    assert isinstance(value, (list, tuple))
-    assert isinstance(value[0], str)
-    assert isinstance(value[1], str)
-    assert value[2:] == value[:0]
-    return value[0], value[1]
+    assert _is_list_or_tuple(value)
+    delimiters = value
+    opening = delimiters[0]
+    assert isinstance(opening, str)
+    closing = delimiters[1]
+    assert isinstance(closing, str)
+    assert delimiters[2:] == delimiters[:0]
+    return _Delimiters(opening=opening, closing=closing)
 
 
 @beartype
 def _get_myst_config(
     *, context: Inliner | MockInliner | MockState | RSTState
-) -> MdParserConfig | None:
+) -> _MystSubstitutions | None:
     """Get the effective MyST configuration from a parsing context."""
     if isinstance(context, (MockInliner, MockState)):
         # MyST merges front matter into a document-local configuration before
@@ -94,9 +113,14 @@ def _get_myst_config(
         # substitutions inside directives, but its proposed PR registers them
         # only after directives have run:
         # https://github.com/executablebooks/MyST-Parser/pull/966
-        renderer = vars(context)["_renderer"]
+        renderer: object = vars(context)["_renderer"]
         assert isinstance(renderer, DocutilsRenderer)
-        return renderer.md_config
+        config = renderer.md_config
+        return _MystSubstitutions(
+            delimiters=_delimiter_pair(value=config.sub_delimiters),
+            enable_extensions=config.enable_extensions,
+            substitutions=config.substitutions,
+        )
 
     return None
 
@@ -166,38 +190,66 @@ def _flatten_substitutions(
     return result
 
 
+def _is_source_suffix_mapping(
+    value: object, /
+) -> TypeGuard[Mapping[str, str]]:
+    """Identify Sphinx's normalized mapping of suffixes to file types."""
+    return TypeHint(hint=Mapping[str, str]).is_bearable(obj=value)
+
+
+def _markdown_suffixes(*, config: Config) -> set[str]:
+    """Find the filename suffixes that Sphinx treats as Markdown."""
+    source_suffixes: object = config["source_suffix"]
+    assert _is_source_suffix_mapping(source_suffixes)
+    return {
+        key.lstrip(".")
+        for key, value in source_suffixes.items()
+        if value == "markdown"
+    }
+
+
+def _is_extension_collection(value: object, /) -> TypeGuard[Collection[str]]:
+    """Identify the configured MyST extension names."""
+    return TypeHint(hint=Collection[str]).is_bearable(obj=value)
+
+
+def _is_substitution_mapping(
+    value: object, /
+) -> TypeGuard[Mapping[str, SubstitutionValue]]:
+    """Identify a MyST mapping of substitution names to supported
+    values.
+    """
+    return TypeHint(hint=Mapping[str, SubstitutionValue]).is_bearable(
+        obj=value
+    )
+
+
 @beartype
 def _get_delimiter_pairs(
     *,
     env: BuildEnvironment,
     config: Config,
-    myst_config: MdParserConfig | None,
-) -> set[tuple[str, str]]:
+    myst_config: _MystSubstitutions | None,
+) -> set[_Delimiters]:
     """Get the delimiter pairs for substitution."""
-    markdown_suffixes = {
-        key.lstrip(".")
-        for key, value in config.source_suffix.items()
-        if value == "markdown"
-    }
+    markdown_suffixes = _markdown_suffixes(config=config)
 
     # Use `| |` on reST as it is the default substitution syntax.
     # Use `| |` on MyST for backwards compatibility as this is what we
     # originally shipped with.
-    delimiter_pairs = {("|", "|")}
+    delimiter_pairs = {_Delimiters(opening="|", closing="|")}
     parser_supported_formats = set(env.parser.supported)
     if len(parser_supported_formats.intersection(markdown_suffixes)) > 0:
         if myst_config is None:
-            configured_delimiters: object = config.myst_sub_delimiters
+            configured_delimiters: object = config["myst_sub_delimiters"]
+            delimiters = _delimiter_pair(value=configured_delimiters)
         else:
-            configured_delimiters = myst_config.sub_delimiters
-        opening_delimiter, closing_delimiter = _delimiter_pair(
-            value=configured_delimiters,
+            delimiters = myst_config.delimiters
+        delimiter_pairs.add(
+            _Delimiters(
+                opening=delimiters.opening * 2, closing=delimiters.closing * 2
+            )
         )
-        new_delimiter_pair = (
-            opening_delimiter + opening_delimiter,
-            closing_delimiter + closing_delimiter,
-        )
-        delimiter_pairs = {*delimiter_pairs, new_delimiter_pair}
 
     return delimiter_pairs
 
@@ -208,20 +260,20 @@ def _get_substitution_defs(
     env: BuildEnvironment,
     config: Config,
     substitution_defs: dict[str, substitution_definition],
-    myst_config: MdParserConfig | None,
+    myst_config: _MystSubstitutions | None,
 ) -> dict[str, str]:
     """Get the substitution definitions from the environment."""
-    markdown_suffixes = {
-        key.lstrip(".")
-        for key, value in config.source_suffix.items()
-        if value == "markdown"
-    }
+    markdown_suffixes = _markdown_suffixes(config=config)
 
     parser_supported_formats = set(env.parser.supported)
     if len(parser_supported_formats.intersection(markdown_suffixes)) > 0:
         if myst_config is None:
-            enable_extensions = config.myst_enable_extensions
-            substitutions = dict(config.myst_substitutions)
+            configured_extensions: object = config["myst_enable_extensions"]
+            configured_substitutions: object = config["myst_substitutions"]
+            assert _is_extension_collection(configured_extensions)
+            assert _is_substitution_mapping(configured_substitutions)
+            enable_extensions = configured_extensions
+            substitutions = dict(configured_substitutions)
         else:
             enable_extensions = myst_config.enable_extensions
             substitutions = dict(myst_config.substitutions)
@@ -243,15 +295,14 @@ def _apply_substitutions(
     *,
     text: str,
     substitution_defs: dict[str, str],
-    delimiter_pairs: set[tuple[str, str]],
+    delimiter_pairs: set[_Delimiters],
 ) -> str:
     """Apply substitutions to text using the given delimiter pairs."""
     new_text = text
     for name, replacement in substitution_defs.items():
         for delimiter_pair in delimiter_pairs:
-            opening_delimiter, closing_delimiter = delimiter_pair
             new_text = new_text.replace(
-                f"{opening_delimiter}{name}{closing_delimiter}",
+                f"{delimiter_pair.opening}{name}{delimiter_pair.closing}",
                 replacement,
             )
     return new_text
@@ -273,7 +324,8 @@ def _should_apply_substitutions(
         return False
     if yes_flag in options:
         return True
-    return bool(config.substitutions_default_enabled)
+    enabled: object = config["substitutions_default_enabled"]
+    return bool(enabled)
 
 
 @beartype
@@ -282,7 +334,7 @@ def _process_node(
     node: Element,
     source_path: Path | None,
     substitution_defs: dict[str, str],
-    delimiter_pairs: set[tuple[str, str]],
+    delimiter_pairs: set[_Delimiters],
 ) -> None:
     """Recursively process nodes to apply substitutions."""
     if (
@@ -324,9 +376,11 @@ def _process_node(
 def _substitute_hyperlink_targets(
     app: Sphinx,
     doctree: document,
+    /,
 ) -> None:
     """Replace placeholders in hyperlink targets."""
-    if not app.config.substitutions_hyperlink_targets_enabled:
+    enabled: object = app.config["substitutions_hyperlink_targets_enabled"]
+    if not bool(enabled):
         return
 
     substitution_defs = _get_substitution_defs(
@@ -357,10 +411,6 @@ def _substitute_hyperlink_targets(
 @beartype
 class SubstitutionCodeBlock(CodeBlock):
     """Similar to CodeBlock but replaces placeholders with variables."""
-
-    option_spec: ClassVar[OptionSpec] = OptionSpec(CodeBlock.option_spec)
-    option_spec[SUBSTITUTION_OPTION_NAME] = directives.flag
-    option_spec[NO_SUBSTITUTION_OPTION_NAME] = directives.flag
 
     @override
     def run(self) -> list[Node]:
@@ -403,6 +453,28 @@ class SubstitutionCodeBlock(CodeBlock):
         return super().run()
 
 
+# Preserve the inherited attribute type while giving this directive its own
+# option dictionary.
+SubstitutionCodeBlock.option_spec = {
+    **CodeBlock.option_spec,
+    SUBSTITUTION_OPTION_NAME: directives.flag,
+    NO_SUBSTITUTION_OPTION_NAME: directives.flag,
+}
+
+
+@dataclass(frozen=True, kw_only=True)
+class _RoleResult:
+    """Nodes and messages produced by a markup role."""
+
+    nodes: list[Node]
+    messages: list[system_message]
+
+    def __iter__(self) -> Iterator[list[Node] | list[system_message]]:
+        """Provide nodes and messages in the order the parser unpacks."""
+        yield self.nodes
+        yield self.messages
+
+
 @beartype
 class SubstitutionCodeRole:
     """Custom role for substitution code."""
@@ -412,20 +484,23 @@ class SubstitutionCodeRole:
         "language": directives.unchanged,
     }
 
-    def __call__(
+    # Vulture reports this method as unused when self is positional-only.
+    # https://github.com/jendrikseipp/vulture/pull/444
+    def __call__(  # noqa: V103
         self,
         typ: str,
         rawtext: str,
         text: str,
         lineno: int,
         inliner: Inliner | MockInliner,
+        /,
         *,
         options: dict[str, object] | None = None,
         content: list[str] | None = None,
-    ) -> tuple[list[Node], list[system_message]]:
+    ) -> _RoleResult:
         """Replace placeholders with given variables."""
         settings = inliner.document.settings
-        env: object = settings.env
+        env: object = vars(settings)["env"]
         assert isinstance(env, BuildEnvironment)
         myst_config = _get_myst_config(context=inliner)
         substitution_defs = _get_substitution_defs(
@@ -463,7 +538,7 @@ class SubstitutionCodeRole:
             new_inliner.document = inliner.document
             inliner = new_inliner
 
-        return code_role(
+        nodes, messages = code_role(
             typ,
             rawtext=rawtext,
             text=text,
@@ -472,6 +547,7 @@ class SubstitutionCodeRole:
             options={} if options is None else options,
             content=[] if content is None else content,
         )
+        return _RoleResult(nodes=nodes, messages=messages)
 
 
 @beartype
@@ -480,12 +556,6 @@ class SubstitutionLiteralInclude(LiteralInclude):
     Similar to LiteralInclude but replaces placeholders with
     variables.
     """
-
-    option_spec: ClassVar[OptionSpec] = OptionSpec(LiteralInclude.option_spec)
-    option_spec[CONTENT_SUBSTITUTION_OPTION_NAME] = directives.flag
-    option_spec[PATH_SUBSTITUTION_OPTION_NAME] = directives.flag
-    option_spec[NO_CONTENT_SUBSTITUTION_OPTION_NAME] = directives.flag
-    option_spec[NO_PATH_SUBSTITUTION_OPTION_NAME] = directives.flag
 
     @override
     def run(self) -> list[Node]:
@@ -558,6 +628,17 @@ class SubstitutionLiteralInclude(LiteralInclude):
         return nodes_list
 
 
+# Preserve the inherited attribute type while giving this directive its own
+# option dictionary.
+SubstitutionLiteralInclude.option_spec = {
+    **LiteralInclude.option_spec,
+    CONTENT_SUBSTITUTION_OPTION_NAME: directives.flag,
+    PATH_SUBSTITUTION_OPTION_NAME: directives.flag,
+    NO_CONTENT_SUBSTITUTION_OPTION_NAME: directives.flag,
+    NO_PATH_SUBSTITUTION_OPTION_NAME: directives.flag,
+}
+
+
 @beartype
 class SubstitutionInclude(Include):
     """
@@ -578,20 +659,27 @@ class SubstitutionInclude(Include):
         *,
         env: BuildEnvironment,
         substitution_defs: dict[str, str],
-        delimiter_pairs: set[tuple[str, str]],
+        delimiter_pairs: set[_Delimiters],
     ) -> list[Node]:
         """Apply substitutions after existing include-read listeners."""
         include_read_emitted = False
-        _relative_path, absolute_path = env.relfn2path(
-            filename=self.arguments[0],
-        )
-        current_include_path = Path(absolute_path).resolve()
+        include_argument = self.arguments[0]
+        if include_argument.startswith("<") and include_argument.endswith(">"):
+            current_include_path = (
+                self.standard_include_path / include_argument[1:-1]
+            ).resolve()
+        else:
+            _relative_path, absolute_path = env.relfn2path(
+                filename=include_argument,
+            )
+            current_include_path = Path(absolute_path).resolve()
 
         def substitute_include_content(
             _app: Sphinx,
             relative_path: Path,
             _parent_docname: str,
             content: list[str],
+            /,
         ) -> None:
             """Substitute content changed by earlier listeners."""
             included_path = (env.srcdir / relative_path).resolve()
@@ -631,7 +719,7 @@ class SubstitutionInclude(Include):
     @override
     def run(self) -> list[Node]:
         """Replace placeholders in the path and/or included content."""
-        env: object = self.state.document.settings.env
+        env: object = vars(self.state.document.settings)["env"]
 
         if env is None:
             return list(DocutilsInclude.run(self=self))
@@ -682,52 +770,11 @@ class SubstitutionInclude(Include):
         if not should_apply_content_substitutions:
             return list(super().run())
 
-        if "include-read" in env.events.listeners:
-            return self._run_with_include_read(
-                env=env,
-                substitution_defs=substitution_defs,
-                delimiter_pairs=delimiter_pairs,
-            )
-
-        original_insert_input = self.state_machine.insert_input
-
-        def insert_substituted_input(
-            input_lines: list[str],
-            source: str,
-        ) -> None:
-            """Insert included lines after applying substitutions."""
-            substituted_lines = [
-                _apply_substitutions(
-                    text=line,
-                    substitution_defs=substitution_defs,
-                    delimiter_pairs=delimiter_pairs,
-                )
-                for line in input_lines
-            ]
-            original_insert_input(
-                input_lines=substituted_lines,
-                source=source,
-            )
-
-        # ``Include.run`` only queues these lines.  Nested includes are parsed
-        # after it returns, when this patch has already been removed.
-        with patch.object(
-            target=self.state_machine,
-            attribute="insert_input",
-            new=insert_substituted_input,
-        ):
-            nodes_list = list(super().run())
-
-        for node in nodes_list:
-            assert isinstance(node, Element)
-            _process_node(
-                node=node,
-                source_path=None,
-                substitution_defs=substitution_defs,
-                delimiter_pairs=delimiter_pairs,
-            )
-
-        return nodes_list
+        return self._run_with_include_read(
+            env=env,
+            substitution_defs=substitution_defs,
+            delimiter_pairs=delimiter_pairs,
+        )
 
 
 @beartype
@@ -746,7 +793,7 @@ class SubstitutionImage(Image):
     @override
     def run(self) -> list[Node]:
         """Replace placeholders with given variables in the image path."""
-        env: object = self.state.document.settings.env
+        env: object = vars(self.state.document.settings)["env"]
         assert isinstance(env, BuildEnvironment)
         config: Config = env.config
         myst_config = _get_myst_config(context=self.state)
@@ -784,50 +831,92 @@ class SubstitutionImage(Image):
 
 
 @beartype
-class SubstitutionXRefRole(XRefRole):
-    """Custom role for XRefs."""
+@dataclass(frozen=True, eq=False, repr=False)
+class SubstitutionXRefRole:
+    """Apply substitutions to the title and target of a download role."""
 
-    @override
-    def create_xref_node(self) -> tuple[list[Node], list[system_message]]:
-        """Override parent method to set classes.
+    fix_parens: bool = False
+    lowercase: bool = False
+    nodeclass: type[Element] | None = None
+    innernodeclass: type[TextElement] | None = None
+    warn_dangling: bool = False
+    options: dict[str, object] = field(
+        init=False, default_factory=dict[str, object]
+    )
+    """Role options extended by Docutils during registration."""
 
-        This is a bit of a hack because it assumes that the role name
-        will be `substitution-<class_name>` and that we want to remove
-        the `substitution-`.
-        """
-        for index, class_name in enumerate(iterable=self.classes):
-            self.classes[index] = class_name.removeprefix("substitution-")
-
-        return super().create_xref_node()
-
-    @override
-    def process_link(
+    # Vulture reports this method as unused when self is positional-only.
+    # https://github.com/jendrikseipp/vulture/pull/444
+    def __call__(  # noqa: V103
         self,
-        env: BuildEnvironment,
-        refnode: Element,
-        has_explicit_title: bool,
-        title: str,
-        target: str,
-    ) -> tuple[str, str]:
-        """
-        Override parent method to replace placeholders with given
-        variables.
-        """
-        assert isinstance(env, BuildEnvironment)
-        myst_config = _get_myst_config(context=self.inliner)
+        name: str,
+        rawtext: str,
+        text: str,
+        lineno: int,
+        inliner: Inliner | MockInliner,
+        /,
+        *,
+        options: dict[str, object] | None = None,
+        content: list[str] | None = None,
+    ) -> _RoleResult:
+        """Build a reference and substitute its title and target."""
+        if isinstance(inliner, Inliner):
+            sphinx_inliner = inliner
+        else:
+            # The Sphinx role uses MyST's MockInliner at runtime.
+            sphinx_inliner = Inliner()
+            sphinx_inliner.document = inliner.document
+            sphinx_inliner.reporter = inliner.reporter
+        role = XRefRole(
+            fix_parens=self.fix_parens,
+            lowercase=self.lowercase,
+            nodeclass=self.nodeclass,
+            innernodeclass=self.innernodeclass,
+            warn_dangling=self.warn_dangling,
+        )
+        nodes, messages = role(
+            name=name,
+            rawtext=rawtext,
+            text=text,
+            lineno=lineno,
+            inliner=sphinx_inliner,
+            options=options,
+            content=[] if content is None else content,
+        )
+        for node in nodes:
+            if isinstance(node, role.nodeclass) and "reftarget" in node:
+                self._substitute(role=role, node=node, inliner=inliner)
+        return _RoleResult(nodes=nodes, messages=messages)
+
+    @staticmethod
+    def _substitute(
+        *,
+        role: XRefRole,
+        node: Element,
+        inliner: Inliner | MockInliner,
+    ) -> None:
+        """Replace the label and target using document substitutions."""
+        env = role.env
+        myst_config = _get_myst_config(context=inliner)
         substitution_defs = _get_substitution_defs(
             env=env,
             config=env.config,
-            substitution_defs=self.inliner.document.substitution_defs,
+            substitution_defs=inliner.document.substitution_defs,
             myst_config=myst_config,
         )
-
         delimiter_pairs = _get_delimiter_pairs(
             env=env,
             config=env.config,
             myst_config=myst_config,
         )
-
+        title = role.title
+        target = role.target
+        if role.lowercase:
+            target = target.lower()
+        if role.fix_parens:
+            title, target = role.update_title_and_target(
+                title=title, target=target
+            )
         title = _apply_substitutions(
             text=title,
             substitution_defs=substitution_defs,
@@ -838,21 +927,41 @@ class SubstitutionXRefRole(XRefRole):
             substitution_defs=substitution_defs,
             delimiter_pairs=delimiter_pairs,
         )
-
-        # Use the default implementation to process the link
-        # as it handles whitespace in target text.
-        return super().process_link(
+        title, target = role.process_link(
             env=env,
-            refnode=refnode,
-            has_explicit_title=has_explicit_title,
+            refnode=node,
+            has_explicit_title=role.has_explicit_title,
             title=title,
             target=target,
         )
+        node["reftarget"] = target
+        label = node[0]
+        assert isinstance(label, Element)
+        label["classes"] = [
+            class_name.removeprefix("substitution-")
+            for class_name in role.classes
+        ]
+        label.children = []
+        label += Text(data=title)
 
 
-@beartype
-def setup(app: Sphinx) -> ExtensionMetadata:
-    """Add the custom directives to Sphinx."""
+@runtime_checkable
+class _ConfigRegistrar(Protocol):
+    """Sphinx's configuration registration interface for this
+    extension.
+    """
+
+    def add_config_value(
+        self, *, name: str, default: object, rebuild: Literal["html"]
+    ) -> None:
+        """Register a configuration value that requires an HTML
+        rebuild.
+        """
+        raise NotImplementedError(name, default, rebuild)
+
+
+def _register_config(*, app: _ConfigRegistrar) -> None:
+    """Register the extension's configuration values."""
     app.add_config_value(name="substitutions", default=[], rebuild="html")
     app.add_config_value(
         name="substitutions_hyperlink_targets_enabled",
@@ -864,6 +973,12 @@ def setup(app: Sphinx) -> ExtensionMetadata:
         default=False,
         rebuild="html",
     )
+
+
+@beartype
+def setup(app: Sphinx, /) -> ExtensionMetadata:
+    """Add the custom directives to Sphinx."""
+    _register_config(app=app)
     directives.register_directive(
         name="code-block",
         directive=SubstitutionCodeBlock,

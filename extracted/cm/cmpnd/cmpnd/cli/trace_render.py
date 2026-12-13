@@ -304,6 +304,17 @@ def _header(trace: dict[str, Any], span_total: int, color: bool, arrivals: bool 
         duration_clock(trace.get("duration_ns")),
         f"{span_total} spans",
     ]
+    if trace.get("lifecycle") == "open":
+        first = _parse_ts(trace.get("canonical_arrived_at"))
+        span = _parse_ts(trace.get("last_span_arrived_at"))
+        if first is not None:
+            activity = max(first, span) if span is not None else first
+            stale = activity < datetime.datetime.now(datetime.UTC) - datetime.timedelta(minutes=15)
+            meta.append("Stale" if stale else "In progress")
+        else:
+            meta.append("Open")
+    elif trace.get("lifecycle") == "closed":
+        meta.append("Finished")
     if _int(trace.get("total_tokens")) > 0:
         meta.append(f"{_int(trace.get('total_tokens'))} tokens")
     line1 = (program + "  " + _paint(tid, "grey", color)).rstrip()

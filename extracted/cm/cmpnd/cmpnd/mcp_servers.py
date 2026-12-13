@@ -59,6 +59,7 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import inspect
 import json
 import keyword
 import logging
@@ -69,7 +70,7 @@ from collections.abc import AsyncGenerator, Callable, Coroutine, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, NoReturn
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn
 from urllib.parse import parse_qsl, quote, quote_plus, urlencode, urlsplit, urlunsplit
 
 import httpx
@@ -240,6 +241,7 @@ class McpToolReference:
     credential_name: str | None = None
     placement: str | None = None
     placement_fields: Mapping[str, str] = field(default_factory=dict)
+    result_mode: Literal["text", "structured"] = field(default="text", compare=False)
 
 
 def mcp_tool_reference(tool: object) -> McpToolReference | None:
@@ -529,6 +531,8 @@ class _SessionHost:
         loop = self._loop
 
         async def _cmpnd_mcp_call(*args: Any, **kwargs: Any) -> Any:
+            if asyncio.get_running_loop() is loop:
+                return await func(*args, **kwargs)
             return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(func(*args, **kwargs), loop))
 
         return _cmpnd_mcp_call
@@ -1112,12 +1116,32 @@ def _tool_from_pinned(pinned: PinnedTool, reference: McpToolReference, unavailab
     return tool
 
 
+def mcp_tool(
+    url: str,
+    name: str,
+    auth: Bearer | OAuthClientCredentials | QueryParam | None = None,
+    *,
+    credential_name: str | None = None,
+    timeout_s: float = 30.0,
+    result_mode: Literal["text", "structured"] = "text",
+) -> dspy.Tool:
+    """Select exactly one tool by name from the tools `mcp_tools` makes available."""
+    tools = mcp_tools(url, auth, credential_name=credential_name, timeout_s=timeout_s, result_mode=result_mode)
+    matches = [tool for tool in tools if tool.name == name]
+    if not matches:
+        raise ValueError(f"no MCP tool named {name!r} is available at {url}")
+    if len(matches) > 1:
+        raise ValueError(f"ambiguous MCP tool name {name!r} at {url}")
+    return matches[0]
+
+
 def mcp_tools(
     url: str,
     auth: Bearer | OAuthClientCredentials | QueryParam | None = None,
     *,
     credential_name: str | None = None,
     timeout_s: float = 30.0,
+    result_mode: Literal["text", "structured"] = "text",
 ) -> list[dspy.Tool]:
     """Connect to an MCP server and return its tools, ready for `dspy.ReAct`.
 
@@ -1142,6 +1166,7 @@ def mcp_tools(
             Optional. When supplied, deploy verifies that the organization's registered
             server binding uses the same name. Serve resolves the deployed credential
             from that binding and never from this client field.
+        result_mode: Use DSPy's text conversion or prefer structured content when present.
         timeout_s: How long to wait for the server to answer — connecting,
             initializing and listing its tools — and, for OAuth, on the token
             endpoint. A tool call the returned tools make later is answered on the
@@ -1157,6 +1182,8 @@ def mcp_tools(
         $ export EXA_PROD=…
         >>> tools = cmpnd.mcp_tools("https://mcp.exa.ai/mcp")
     """
+    if result_mode not in {"text", "structured"}:
+        raise ValueError(f"Unsupported MCP result mode: {result_mode!r}")
     base_url = _refuse_a_credential_in_the_url(url)
 
     server = _server_from_file(base_url)
@@ -1191,6 +1218,7 @@ def mcp_tools(
                 credential_name=credential_name,
                 placement=auth.placement,
                 placement_fields=auth.registry_fields(),
+                result_mode=result_mode,
             )
 
         return _live_tools(base_url, auth, pinned, explicit, timeout_s)
@@ -1201,7 +1229,9 @@ def mcp_tools(
         assert registry_unconfigured
 
         def bare(tool_name: str) -> McpToolReference:
-            return McpToolReference(server_url=base_url, tool_name=tool_name, credential_name=credential_name)
+            return McpToolReference(
+                server_url=base_url, tool_name=tool_name, credential_name=credential_name, result_mode=result_mode
+            )
 
         return _live_tools(base_url, None, None, bare, timeout_s)
 
@@ -1214,6 +1244,7 @@ def mcp_tools(
             credential_name=credential_name if credential_name is not None else (stated.credential_name or None),
             placement=stated.placement or None,
             placement_fields=dict(stated.placement_fields),
+            result_mode=result_mode,
         )
 
     found, unavailable = _auth_from_environment(stated)
@@ -1257,6 +1288,13 @@ def _live_tools(
             raise ConnectionError(f"cmpnd.mcp_tools could not open a session to {base_url}: {described}") from None
 
     host = _SessionHost.shared()
+
+    class SessionTool(dspy.Tool):
+        def __call__(self, **kwargs: Any) -> Any:
+            # DSPy's acall owns argument parsing and callbacks. Run it on the session
+            # loop without enabling async conversion for unrelated DSPy tools.
+            return host.run(self.acall(**kwargs))
+
     tools: list[dspy.Tool] = []
     for server_tool in server_tools:
         if pinned is not None and str(server_tool.name) not in pinned:
@@ -1264,9 +1302,16 @@ def _live_tools(
         # DSPy's own conversion, not ours: it owns the JSON-schema-to-`args` mapping and
         # the result mapping, and a second implementation here would be a second thing
         # to keep in step with the MCP specification.
-        tool = dspy.Tool.from_mcp_tool(session, server_tool)
-        tool.func = host.marshalled(tool.func)
-        setattr(tool, MCP_REFERENCE_ATTR, reference(str(tool.name)))
+        ref = reference(str(server_tool.name))
+        if ref.result_mode == "structured":
+            if "result_mode" not in inspect.signature(dspy.Tool.from_mcp_tool).parameters:
+                raise ValueError("Structured MCP results require DSPy 3.3.1 or later")
+            converted = dspy.Tool.from_mcp_tool(session, server_tool, result_mode="structured")
+        else:
+            converted = dspy.Tool.from_mcp_tool(session, server_tool)
+        tool = SessionTool.model_construct(**vars(converted))
+        tool.func = host.marshalled(converted.func)
+        setattr(tool, MCP_REFERENCE_ATTR, ref)
         tools.append(tool)
     return tools
 

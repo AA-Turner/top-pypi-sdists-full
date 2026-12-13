@@ -637,6 +637,31 @@ void write_bound(
 }
 
 /**
+ * Prefix the label of a bound found by a sub-algorithm with 'prefix', which
+ * identifies the sub-algorithm, e.g. "TS" + "q 32" gives "TS q 32".
+ */
+inline std::string prefix_label(
+        const std::string& prefix,
+        const std::string& label)
+{
+    if (prefix.empty())
+        return label;
+    if (label.empty())
+        return prefix;
+    return prefix + " " + label;
+}
+
+/**
+ * Label of a solution or a bound of an instance reduced by a reduction: the
+ * one found on the reduced instance, or "reduction" if none was found, e.g.
+ * when the reduction solves the whole instance.
+ */
+inline std::string reduction_label(const std::string& label)
+{
+    return (label.empty())? "reduction": label;
+}
+
+/**
  * Output stucture for packing optimization algorithms.
  */
 template <typename Instance, typename Solution>
@@ -657,6 +682,7 @@ struct Output: optimizationtools::Output
     {
         return nlohmann::json {
             {"Solution", solution_pool.best().to_json()},
+            {"SolutionLabel", solution_pool.best_label()},
             {"Time", time}
         };
     }
@@ -709,6 +735,28 @@ struct Parameters: optimizationtools::Parameters
      * up encoded in the final file name.
      */
     std::string mps_prefix;
+
+    /**
+     * Prefix of the files to export the instances of the 'PricingType::Dual'
+     * pricing calls of the column generation algorithm to, before solving
+     * each one (left empty, the default, to not export anything).
+     *
+     * The instances are written to '<prefix>_<number>.json', numbered from 0
+     * in the order of the calls, with the knapsack goal and cutoff of the
+     * call.
+     */
+    std::string dual_pricing_instances_prefix;
+
+    /**
+     * Path of the file to write the messages of the column generation
+     * algorithm to (left empty, the default, to not write anything).
+     *
+     * They are the messages of its limited discrepancy search, with the
+     * iterations of the column generation at its root node. With the
+     * sequential feasibility scheme, the messages of the successive calls
+     * are written one after the other.
+     */
+    std::string column_generation_messages_path;
 };
 
 template <typename Instance>

@@ -148,6 +148,7 @@ fn install(dir: &std::path::Path, source: &str, trust: bool) -> Result<String, S
         version: manifest.version.clone(),
         source: source.to_string(),
         installed_unix_ms: now_unix_ms(),
+        manifest_sha256: Some(par_mux::mux::plugins::manifest_digest(&text)),
     });
     write_installations(dir, &records)?;
     out.push_str(&format!(
@@ -185,6 +186,8 @@ fn list(dir: &std::path::Path) -> Result<String, String> {
 }
 
 fn remove(dir: &std::path::Path, name: &str) -> Result<String, String> {
+    // The name comes off the command line and names a directory to delete.
+    par_mux::mux::plugins::validate_plugin_name(name)?;
     let mut records = read_installations(dir)?;
     let before = records.len();
     records.retain(|record| record.name != name);
@@ -202,6 +205,7 @@ fn remove(dir: &std::path::Path, name: &str) -> Result<String, String> {
 }
 
 fn update(dir: &std::path::Path, name: &str, trust: bool) -> Result<String, String> {
+    par_mux::mux::plugins::validate_plugin_name(name)?;
     let records = read_installations(dir)?;
     let record = records
         .iter()

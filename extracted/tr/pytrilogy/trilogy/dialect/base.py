@@ -85,6 +85,7 @@ from trilogy.core.models.build import (
     BuildSubselectComparison,
     BuildSubselectItem,
     BuildWindowItem,
+    body_column,
     rollup_reaggregate,
 )
 from trilogy.core.models.core import (
@@ -249,13 +250,6 @@ def _aggregates_a_constant(function: Any) -> bool:
     )
 
 
-def _content(c: BuildConcept) -> BuildConcept:
-    """A rowset handle's body column (`s.o0` computed here is a `count`)."""
-    while isinstance(c.lineage, BuildRowsetItem):
-        c = c.lineage.content
-    return c
-
-
 def _aggregates_rows(cte: Any) -> bool:
     """A CTE computing an aggregate over the rows it reads, including a
     summary column it re-sums to a coarser grain."""
@@ -264,7 +258,7 @@ def _aggregates_rows(cte: Any) -> bool:
     rolled = {c.address for c in cte.rollup_concepts}
     return any(
         (
-            _content(c).derivation == Derivation.AGGREGATE
+            body_column(c).derivation == Derivation.AGGREGATE
             and (c.address in rolled or not cte.source_map.get(c.address))
         )
         # a value over a partial this CTE re-sums (`count(id) - max(h)`)
@@ -453,8 +447,7 @@ def _is_build_row_tuple(x: Any) -> bool:
 
 def _constant_column(c: BuildConcept) -> bool:
     """A constant, a rowset's column of one, or a scalar over constants."""
-    while isinstance(c.lineage, BuildRowsetItem):
-        c = c.lineage.content
+    c = body_column(c)
     if c.derivation == Derivation.BASIC and isinstance(c.lineage, BuildFunction):
         args = c.lineage.rendered_concept_arguments
         return bool(args) and all(_constant_column(a) for a in args)
@@ -2510,12 +2503,16 @@ class BaseDialect:
     def render_semi_join_filter(self, cte: CTE, semi: SemiJoinFilter) -> str:
         """A generated semi-join restriction as ``probe IN (SELECT member FROM
         feeder)``. The probe renders in ``cte``'s scope; the member is a plain
-        column of the feeder CTE, which is referenced by name."""
+        column of the feeder CTE, which is referenced by name, or rendered in
+        place when the filter carries it (``semi.source``)."""
         q = self.QUOTE_CHARACTER
         probes = [self.render_expr(probe, cte) for probe, _ in semi.keys]
         members = [f"{q}{member.safe_address}{q}" for _, member in semi.keys]
-        self.used_map[semi.feeder].update(member.address for _, member in semi.keys)
         left = probes[0] if len(probes) == 1 else f"({', '.join(probes)})"
+        if semi.source is not None:
+            inline = self.render_cte(semi.source, auto_sort=False).statement
+            return f"{left} in ({inline})"
+        self.used_map[semi.feeder].update(member.address for _, member in semi.keys)
         return f"{left} in (select {', '.join(members)} from {q}{semi.feeder}{q})"
 
     def render_non_finite(self, value: float) -> str:

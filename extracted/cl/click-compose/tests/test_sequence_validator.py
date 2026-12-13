@@ -1,5 +1,7 @@
 """Tests for sequence_validator functionality."""
 
+from textwrap import dedent
+
 import click
 from click.testing import CliRunner
 from hypothesis import given
@@ -9,9 +11,7 @@ from click_compose import sequence_validator
 
 
 def _identity(
-    ctx: click.Context | None,
-    param: click.Parameter | None,
-    value: int,
+    ctx: click.Context | None, param: click.Parameter | None, value: int, /
 ) -> int:
     """Return value unchanged."""
     del ctx, param
@@ -19,9 +19,7 @@ def _identity(
 
 
 def _double(
-    ctx: click.Context | None,
-    param: click.Parameter | None,
-    value: int,
+    ctx: click.Context | None, param: click.Parameter | None, value: int, /
 ) -> int:
     """Double the value."""
     del ctx, param
@@ -29,7 +27,7 @@ def _double(
 
 
 @given(items=st.lists(elements=st.integers()))
-def test_identity_preserves_values(items: list[int]) -> None:
+def test_identity_preserves_values(*, items: list[int]) -> None:
     """Sequence_validator with identity returns the same values."""
 
     @click.command()
@@ -39,7 +37,10 @@ def test_identity_preserves_values(items: list[int]) -> None:
         type=int,
         callback=sequence_validator(validator=_identity),
     )
-    def cmd(nums: tuple[int, ...]) -> None:
+    def cmd(
+        *,
+        nums: tuple[int, ...],
+    ) -> None:
         """Test command."""
         for num in nums:
             click.echo(message=num)
@@ -56,7 +57,7 @@ def test_identity_preserves_values(items: list[int]) -> None:
 
 
 @given(items=st.lists(elements=st.integers()))
-def test_maps_function_over_elements(items: list[int]) -> None:
+def test_maps_function_over_elements(*, items: list[int]) -> None:
     """Sequence_validator(f)(items) == [f(item) for item in items]."""
 
     @click.command()
@@ -66,7 +67,10 @@ def test_maps_function_over_elements(items: list[int]) -> None:
         type=int,
         callback=sequence_validator(validator=_double),
     )
-    def cmd(nums: tuple[int, ...]) -> None:
+    def cmd(
+        *,
+        nums: tuple[int, ...],
+    ) -> None:
         """Test command."""
         for num in nums:
             click.echo(message=num)
@@ -83,7 +87,7 @@ def test_maps_function_over_elements(items: list[int]) -> None:
 
 
 @given(items=st.lists(elements=st.integers()))
-def test_preserves_length(items: list[int]) -> None:
+def test_preserves_length(*, items: list[int]) -> None:
     """Output length matches input length."""
 
     @click.command()
@@ -93,7 +97,10 @@ def test_preserves_length(items: list[int]) -> None:
         type=int,
         callback=sequence_validator(validator=_identity),
     )
-    def cmd(nums: tuple[int, ...]) -> None:
+    def cmd(
+        *,
+        nums: tuple[int, ...],
+    ) -> None:
         """Test command."""
         click.echo(message=len(nums))
 
@@ -108,7 +115,7 @@ def test_preserves_length(items: list[int]) -> None:
 
 
 @given(items=st.lists(elements=st.integers()))
-def test_preserves_order(items: list[int]) -> None:
+def test_preserves_order(*, items: list[int]) -> None:
     """Element order is preserved."""
 
     @click.command()
@@ -118,7 +125,10 @@ def test_preserves_order(items: list[int]) -> None:
         type=int,
         callback=sequence_validator(validator=_identity),
     )
-    def cmd(nums: tuple[int, ...]) -> None:
+    def cmd(
+        *,
+        nums: tuple[int, ...],
+    ) -> None:
         """Test command."""
         click.echo(message=",".join(str(object=n) for n in nums))
 
@@ -143,23 +153,24 @@ def test_empty_sequence() -> None:
         type=int,
         callback=sequence_validator(validator=_identity),
     )
-    def cmd(nums: tuple[int, ...]) -> None:
+    def cmd(
+        *,
+        nums: tuple[int, ...],
+    ) -> None:
         """Test command."""
         click.echo(message=f"Count: {len(nums)}")
 
     runner = CliRunner()
     result = runner.invoke(cli=cmd, args=[])
     assert result.exit_code == 0
-    assert "Count: 0" in result.output
+    assert result.output == "Count: 0\n"
 
 
 def test_sequence_validator_with_validation() -> None:
     """Validation errors are raised for individual elements."""
 
     def validate_positive(
-        ctx: click.Context | None,
-        param: click.Parameter | None,
-        value: int,
+        ctx: click.Context | None, param: click.Parameter | None, value: int, /
     ) -> int:
         """Validate that value is positive."""
         del ctx, param
@@ -175,7 +186,10 @@ def test_sequence_validator_with_validation() -> None:
         type=int,
         callback=sequence_validator(validator=validate_positive),
     )
-    def cmd(nums: tuple[int, ...]) -> None:
+    def cmd(
+        *,
+        nums: tuple[int, ...],
+    ) -> None:
         """Test command."""
         for num in nums:
             click.echo(message=num)
@@ -194,16 +208,21 @@ def test_sequence_validator_with_validation() -> None:
         cli=cmd, args=["--nums", "1", "--nums", "-5", "--nums", "3"]
     )
     assert result.exit_code != 0
-    assert "Must be positive" in result.output
+    assert result.output == dedent(
+        text="""\
+        Usage: cmd [OPTIONS]
+        Try 'cmd --help' for help.
+
+        Error: Invalid value for '--nums': Must be positive
+        """
+    )
 
 
 def test_sequence_validator_with_type_conversion() -> None:
     """Validators can convert types for each element."""
 
     def to_string(
-        ctx: click.Context | None,
-        param: click.Parameter | None,
-        value: int,
+        ctx: click.Context | None, param: click.Parameter | None, value: int, /
     ) -> str:
         """Convert value to string."""
         del ctx, param
@@ -216,7 +235,10 @@ def test_sequence_validator_with_type_conversion() -> None:
         type=int,
         callback=sequence_validator(validator=to_string),
     )
-    def cmd(nums: tuple[str, ...]) -> None:
+    def cmd(
+        *,
+        nums: tuple[str, ...],
+    ) -> None:
         """Test command."""
         for num in nums:
             click.echo(message=num)

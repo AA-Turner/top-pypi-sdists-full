@@ -1,4 +1,87 @@
-# opencode: launch, terminal and input work; no screen rules ship yet, so state stays "unknown".
-# Add rules in ~/.config/muxtower/runtimes/opencode.toml (see claude-code.toml for the format).
+# OpenCode (the `opencode` TUI). Each pane muxtower starts serves OpenCode's own API on 127.0.0.1, which muxtower
+# links to (sources/opencode/, `[server]`): while that link is up, its state, requests, conversation and Stop come
+# from there. The screen rules below are the fallback while it is down, and for panes muxtower did not start.
+# Override by copying this file to ~/.config/muxtower/runtimes/opencode.toml.
 name = "opencode"
+label = "OpenCode"
 binary = "opencode"
+prompt_args = ["--prompt={prompt}"]
+# Its conversations, once a pane has ended: read from its own database (sessions/transcript_formats.py)
+transcript = "opencode-db"
+# Started again (an archived or interrupted session): its conversation, by the `ses_…` its link said it showed.
+resume = ["--session"]
+# Its slash commands (/compact, /new, /sessions…) are its TUI's: typed into its terminal, not sent over the link.
+slash_via_terminal = true
+
+# Nothing on screen says idle for sure when no rule matches: the link (or a rule) says.
+default_state = "unknown"
+# Its input box: its bottom edge ("╹▀▀▀…"), under the agent and model line. While it shows, no dialog is up. On
+# the start screen it sits mid-screen (with the logo above it), after a turn at the bottom.
+prompt = '╹▀{20,}'
+prompt_last_lines = 16
+
+# The API its TUI serves: port 0 is 4096, or a free one when that is taken; found through /proc, never guessed.
+[server]
+protocol = "opencode"
+args = ["--port", "0", "--hostname", "127.0.0.1"]
+password_env = "OPENCODE_SERVER_PASSWORD"
+username = "opencode"
+
+# A busy OpenCode may not end on the hangup when its pane closes: SIGTERM, then SIGKILL, by recorded PID, to the
+# processes running as `binary` (and a wrapper between them and the pane), never to what OpenCode started.
+[stop]
+grace_seconds = 5
+escalate = true
+
+# The fallback rules (while the link is down, and for panes muxtower did not start), after OpenCode 1.18's
+# screens. Tried in order, first match wins.
+
+[[rules]]
+# Its permission box at the bottom ("△ Permission required", what it would run, then "Allow once   Allow
+# always   Reject"). Only in the lines that box takes: the conversation may say the words (a 403 explained).
+# Its choices are one row whose selection shows only in colour, so none are read off the screen: approving it
+# away from the terminal goes through the link.
+name = "permission"
+state = "needs_permission"
+pattern = 'Permission\s+required'
+last_lines = 12
+
+[[rules]]
+# "esc interrupt" in its status line, the last line, while a turn runs (beside "ctrl+p commands").
+name = "working"
+state = "busy"
+pattern = 'esc\s+interrupt'
+last_lines = 3
+
+[[rules]]
+# "ctrl+p commands" ends its status line: with nothing at work (the rule above did not match), it waits for the
+# owner. On the start screen that line sits under the box mid-screen, with a tip and the folder below it.
+name = "idle"
+state = "idle"
+pattern = 'ctrl\+p\s+commands'
+last_lines = 16
+
+[context]
+# What its permission box asks about: the command ("$ ls"), else its heading ("# Shell command").
+detail = [
+  '(?m)^[ \t]*┃[ \t]+(\$[ \t][^\n]+)',
+  '(?m)^[ \t]*┃[ \t]+#[ \t]+([^\n]+)',
+]
+
+[mcp_env]
+OPENCODE_CONFIG_CONTENT = """
+{
+  "mcp": {
+    "muxtower": {
+      "type": "remote",
+      "url": "{mcp_url}",
+      "oauth": false,
+      "headers": {"Authorization": "Bearer {env:MUXTOWER_MCP_TOKEN}"}
+    }
+  }
+}
+"""
+
+# The owner's own OPENCODE_CONFIG_CONTENT is kept: muxtower's entry goes into its "mcp" object.
+[mcp_env_merge]
+OPENCODE_CONFIG_CONTENT = "mcp"

@@ -26,6 +26,7 @@ import pytest
 
 dspy = pytest.importorskip("dspy")
 
+import cmpnd  # noqa: E402
 from cmpnd import configuration, mcp_servers  # noqa: E402
 
 
@@ -76,6 +77,46 @@ def dialled(monkeypatch: pytest.MonkeyPatch) -> _Recorder:
     recorder = _Recorder()
     monkeypatch.setattr(mcp_servers, "_connect", recorder)
     return recorder
+
+
+def test_named_tool_requires_exactly_one_match(dialled):
+    url = "https://mcp.example.test/mcp"
+    with pytest.raises(ValueError, match="missing"):
+        cmpnd.mcp_tool(url, "missing")
+    dialled._tools.append(_SEARCH)
+    with pytest.raises(ValueError, match="ambiguous.*web_search"):
+        cmpnd.mcp_tool(url, "web_search")
+    with pytest.raises(ValueError, match="result mode"):
+        cmpnd.mcp_tools(url, result_mode="json")
+
+
+@pytest.mark.parametrize(
+    "fields, expected", [({}, "fallback"), ({"structuredContent": {}}, {}), ({"structuredContent": {"n": 3}}, {"n": 3})]
+)
+def test_one_tool_direct_async_and_in_rlm(dialled, fields, expected):
+    types = pytest.importorskip("mcp.types")
+    url = "https://mcp.example.test/mcp"
+    result = types.CallToolResult.model_validate({"content": [{"type": "text", "text": "fallback"}], **fields})
+
+    async def call(name, arguments):
+        assert (name, arguments) == ("web_search", {"q": "sky"})
+        return result
+
+    dialled.session.call_tool = call
+    with dspy.context(allow_tool_async_sync_conversion=False):
+        tool = cmpnd.mcp_tool(url, "web_search", result_mode="structured")
+        assert isinstance(tool, dspy.Tool)
+        assert tool(q="sky") == expected
+        assert asyncio.run(tool.acall(q="sky")) == expected
+        rlm = dspy.RLM("question -> answer", tools=[tool])
+        invoke = rlm._make_interpreter_tool(rlm.tools["web_search"])
+        answer = invoke(q="sky")
+        assert (asyncio.run(answer) if asyncio.iscoroutine(answer) else answer) == expected
+        assert cmpnd.mcp_tool(url, "web_search")(q="sky") == "fallback"
+        assert not dspy.settings.allow_tool_async_sync_conversion
+        result.isError = True
+        with pytest.raises(RuntimeError, match="fallback"):
+            tool(q="sky")
 
 
 class TestUrlRefusal:

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: sharepoint-to-text
-Version: 2.0.1
+Version: 3.0.0
 Summary: Text extraction library for typical file formats found in SharePoint repositories
 Project-URL: Homepage, https://github.com/Horsmann/sharepoint-to-text
 Project-URL: Documentation, https://github.com/Horsmann/sharepoint-to-text#readme
@@ -18,11 +18,11 @@ Classifier: Intended Audience :: Science/Research
 Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Communications :: Email
 Classifier: Topic :: Office/Business
 Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
@@ -30,7 +30,7 @@ Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Topic :: Text Processing
 Classifier: Topic :: Text Processing :: Indexing
 Classifier: Typing :: Typed
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Requires-Dist: charset-normalizer<4,>=3.5.1
 Requires-Dist: defusedxml<1,>=0.7.1
 Requires-Dist: mail-parser<5,>=4.1.4
@@ -38,7 +38,7 @@ Requires-Dist: msg-parser>=1.2.0
 Requires-Dist: olefile>=0.47
 Requires-Dist: openpyxl<4,>=3.1.5
 Requires-Dist: pycryptodome>=3.23.0
-Requires-Dist: pypdf<7,>=6.16.1
+Requires-Dist: pypdf<8,>=7.3.1
 Requires-Dist: pyxlsb<2,>=1.0.10
 Requires-Dist: xlrd<3,>=2.0.2
 Description-Content-Type: text/markdown
@@ -54,6 +54,8 @@ API does not expose format-specific result classes or direct extractor
 functions.
 
 ## Installation
+
+Supports Python 3.11–3.15.
 
 ```bash
 uv add sharepoint-to-text
@@ -638,10 +640,30 @@ Set `ignore_images=True` when image content is unnecessary. Process
 
 ## Development Validation
 
+Python 3.11 or newer is required for the library and development toolchain.
+
 ```bash
 uv run pytest
 uv run mypy .
+uv run pre-commit run --all-files
 ```
+
+## Manual Dependency Updates
+
+Once the workflow is on the default branch, open **Actions → Update uv lock
+dependencies → Run workflow** and select the default branch. The workflow upgrades
+all packages in `uv.lock` within the constraints in `pyproject.toml`, validates the
+result on Python 3.12, and opens or refreshes a single pull request against the
+default branch. If there are no changes, no new pull request is created.
+
+Enable **Settings → Actions → General → Workflow permissions → Allow GitHub
+Actions to create and approve pull requests**. No additional secret is required.
+Validation runs inside the update workflow because pull requests created with
+`GITHUB_TOKEN` may not automatically trigger the usual CI workflows.
+
+This manual workflow complements the scheduled Dependabot updates. To run
+Dependabot itself immediately, use **Insights → Dependency graph → Dependabot →
+Check for updates** for the uv ecosystem.
 
 ## Additional Documentation
 

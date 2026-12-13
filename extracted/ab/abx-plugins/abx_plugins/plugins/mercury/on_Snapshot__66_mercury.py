@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
+from abxpkg import PnpmProvider
+
 from abx_plugins.plugins.base.utils import (
     find_article_html_source,
     preserve_article_image_dimensions,
@@ -36,7 +38,6 @@ from abx_plugins.plugins.base.utils import (
 # Extractor metadata
 PLUGIN_NAME = "mercury"
 BIN_NAME = "mercury-parser"
-BIN_PROVIDERS = "env,npm"
 PLUGIN_DIR = Path(__file__).resolve().parent.name
 HTML_FILE = "content.html"
 TEXT_FILE = "content.txt"
@@ -187,6 +188,13 @@ def load_mercury_config(environ: dict[str, str] | None = None) -> MercuryConfig:
     )
 
 
+def _parser_module(binary: str) -> Path:
+    # The package's API lives beside its entry point, not beside pnpm's launcher.
+    entrypoint = Path(binary).resolve()
+    entrypoint = PnpmProvider.host_projection_target(entrypoint) or entrypoint
+    return entrypoint.parent / "dist" / "mercury.js"
+
+
 def parse_captured_html(
     url: str,
     source_html: str,
@@ -195,7 +203,7 @@ def parse_captured_html(
     timeout: int,
 ) -> subprocess.CompletedProcess[str]:
     """Run the installed Postlight API against the already captured DOM."""
-    parser_module = Path(binary).resolve().parent / "dist" / "mercury.js"
+    parser_module = _parser_module(binary)
     if not parser_module.is_file():
         raise RuntimeError(
             "Postlight parser module is unavailable for captured HTML parsing",
@@ -279,7 +287,7 @@ def extract_mercury(url: str, config, output_dir: Path) -> tuple[str, str]:
                 )
             )
         ):
-            parser_module = Path(binary).resolve().parent / "dist" / "mercury.js"
+            parser_module = _parser_module(binary)
             if parser_module.is_file():
                 fallback = subprocess.run(
                     [

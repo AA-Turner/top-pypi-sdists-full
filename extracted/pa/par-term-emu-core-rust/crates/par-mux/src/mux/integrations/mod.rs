@@ -96,6 +96,33 @@ pub fn heal_hook_assets() {
     }
 }
 
+/// An install that did nothing on purpose: the agent is not installed (no
+/// config directory) or the user's own config forbids the install. The bulk
+/// flags print it as `skipped (...)` and keep their failure exit status for
+/// real errors, the line the [`ConfigHookArm`] arms already drew.
+#[derive(Debug)]
+pub struct InstallSkipped(String);
+
+impl std::fmt::Display for InstallSkipped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for InstallSkipped {}
+
+/// The skip as an `io::Error`, so the installers keep their `io::Result`
+/// shape and the message text.
+pub(crate) fn install_skipped(reason: String) -> io::Error {
+    io::Error::other(InstallSkipped(reason))
+}
+
+/// Whether `err` is an [`InstallSkipped`] rather than a failure.
+pub fn is_install_skipped(err: &io::Error) -> bool {
+    err.get_ref()
+        .is_some_and(|inner| inner.is::<InstallSkipped>())
+}
+
 /// Read-only install state of one agent session hook. Never writes anything.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentHookStatus {
@@ -124,8 +151,13 @@ pub enum AssetCurrency {
     Absent,
     /// Byte-identical to the bundled asset.
     Current,
-    /// Present but different from the bundled asset — an older build's copy.
+    /// Present but different from the bundled asset — an older build's copy,
+    /// or (when the version markers are equal) a locally modified one.
     Outdated,
+    /// A file sits at the install path that carries no par-mux integration
+    /// marker: the user's own file, which par-mux neither overwrites nor
+    /// removes (PM-069).
+    Foreign,
 }
 
 /// What the status surfaces know about one bundled asset: its currency
@@ -161,6 +193,20 @@ impl AssetState {
         }
     }
 
+    /// [`AssetState::at`] for an asset whose ownership marker `marker` must
+    /// be present: a readable file without it is the user's own and grades
+    /// [`AssetCurrency::Foreign`] instead of a stale copy of ours.
+    pub(crate) fn at_owned(path: &std::path::Path, bundled: &str, marker: &str) -> AssetState {
+        match fs::read_to_string(path) {
+            Ok(content) if !content.contains(marker) => AssetState {
+                currency: AssetCurrency::Foreign,
+                installed_version: None,
+                bundled_version: parse_integration_version(bundled),
+            },
+            _ => AssetState::at(path, bundled),
+        }
+    }
+
     /// The Absent state for an asset that cannot be read.
     pub(crate) fn absent(bundled: &str) -> AssetState {
         AssetState {
@@ -172,14 +218,23 @@ impl AssetState {
 
     /// The value the status surfaces show for this asset, given whether
     /// its integration is registered/installed at all: `v2` when current,
-    /// `v1 → v2 outdated` when a stale copy sits at the path, `not
-    /// installed` when there is nothing to grade.
+    /// `v1 → v2 outdated` when a stale copy sits at the path, `v2 modified
+    /// (bundled v2)` when the versions agree but the bytes do not, `foreign`
+    /// for a file par-mux does not own, `not installed` when there is
+    /// nothing to grade.
     pub fn display(&self, installed: bool) -> String {
+        if self.currency == AssetCurrency::Foreign {
+            return "foreign (a file par-mux does not manage sits at the install path)".to_string();
+        }
         if !installed {
             return "not installed".to_string();
         }
         let bundled = self.bundled_version.as_deref().unwrap_or("?");
         match self.currency {
+            AssetCurrency::Outdated if self.installed_version == self.bundled_version => {
+                format!("v{bundled} modified (bundled v{bundled})")
+            }
+            AssetCurrency::Foreign => unreachable!("returned above"),
             AssetCurrency::Absent => {
                 format!("asset missing (bundled v{bundled})")
             }
@@ -1395,10 +1450,12 @@ fn append_to_container(
 /// Only what the hook installers need: write bytes to a sibling temp
 /// file, fsync, then rename over the target, preserving the target mode
 /// when it exists (0o600 for a new file) and fsyncing the parent dir
-/// best-effort so the rename survives a crash.
+/// best-effort so the rename survives a crash. A config a dotfiles manager
+/// symlinks is written through the link: the file it names is replaced and
+/// the link stays.
 mod atomic {
     use std::io;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -1408,6 +1465,8 @@ mod atomic {
         path: &Path,
         contents: &str,
     ) -> io::Result<()> {
+        let resolved = resolve_symlink_leaf(path)?;
+        let path = resolved.as_path();
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)?;
         }
@@ -1430,29 +1489,74 @@ mod atomic {
         Ok(())
     }
 
+    /// The file `path` names once its symlink chain is followed.
+    #[cfg_attr(not(unix), allow(unused_variables))]
+    fn resolve_symlink_leaf(path: &Path) -> io::Result<PathBuf> {
+        #[cfg(not(unix))]
+        return Ok(path.to_path_buf());
+        #[cfg(unix)]
+        {
+            let mut current = path.to_path_buf();
+            for _ in 0..16 {
+                match std::fs::read_link(&current) {
+                    Ok(destination) => {
+                        current = if destination.is_absolute() {
+                            destination
+                        } else {
+                            current.parent().unwrap_or(Path::new("")).join(destination)
+                        };
+                    }
+                    // Not a link, or nothing there yet: the path itself.
+                    Err(_) => return Ok(current),
+                }
+            }
+            Err(io::Error::other(format!(
+                "{}: too many levels of symbolic links",
+                path.display()
+            )))
+        }
+    }
+
     #[cfg_attr(not(unix), allow(unused_variables))]
     fn write_staged(temp_path: &Path, target: &Path, contents: &str) -> io::Result<()> {
         use std::io::Write as _;
-        let mut file = std::fs::File::create(temp_path)?;
+        let mut file = create_private(temp_path)?;
         file.write_all(contents.as_bytes())?;
         file.sync_all()?;
         #[cfg(unix)]
-        preserve_mode(target, &file)?;
+        keep_target_mode(target, &file)?;
         Ok(())
     }
 
-    /// Give the staged file the target current mode before the rename
-    /// replaces it: `symlink_metadata` deliberately, so a symlink target
-    /// keeps the link own mode, not the mode of what it pointed at.
+    /// The staged file starts owner-only: a config that holds hook commands
+    /// is private until the target it replaces says otherwise.
     #[cfg(unix)]
-    fn preserve_mode(target: &Path, staged: &std::fs::File) -> io::Result<()> {
+    fn create_private(path: &Path) -> io::Result<std::fs::File> {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)
+    }
+
+    #[cfg(not(unix))]
+    fn create_private(path: &Path) -> io::Result<std::fs::File> {
+        std::fs::File::create(path)
+    }
+
+    /// Give the staged file the target's mode before the rename replaces
+    /// it, without the group and other write bits. The metadata follows
+    /// symlinks and the leaf is already resolved, so a link's own 0o777
+    /// mode is never the one copied.
+    #[cfg(unix)]
+    fn keep_target_mode(target: &Path, staged: &std::fs::File) -> io::Result<()> {
         use std::os::unix::fs::PermissionsExt as _;
-        let mode = std::fs::symlink_metadata(target)
-            .ok()
-            .map(|meta| meta.permissions().mode())
-            .filter(|mode| *mode != 0o600);
-        if let Some(mode) = mode {
-            staged.set_permissions(std::fs::Permissions::from_mode(mode))?
+        if let Ok(meta) = std::fs::metadata(target) {
+            staged.set_permissions(std::fs::Permissions::from_mode(
+                meta.permissions().mode() & !0o022,
+            ))?;
         }
         Ok(())
     }
@@ -1462,6 +1566,96 @@ mod atomic {
             if let Ok(dir) = std::fs::File::open(parent) {
                 let _ = dir.sync_all();
             }
+        }
+    }
+
+    #[cfg(all(test, unix))]
+    mod tests {
+        use super::*;
+        use std::os::unix::fs::PermissionsExt as _;
+
+        fn mode_of(path: &Path) -> u32 {
+            std::fs::metadata(path)
+                .expect("metadata")
+                .permissions()
+                .mode()
+                & 0o777
+        }
+
+        /// A config a dotfiles manager symlinks is written through: the
+        /// link stays, its target gains the contents, and the target keeps
+        /// its own mode — never the link's 0o777.
+        #[test]
+        fn a_symlinked_config_is_written_through_the_link() {
+            let root = tempfile::tempdir().expect("temp dir");
+            let dots = root.path().join("dots");
+            let config = root.path().join("config");
+            std::fs::create_dir_all(&dots).unwrap();
+            std::fs::create_dir_all(&config).unwrap();
+            let target = dots.join("settings.json");
+            std::fs::write(&target, "{}\n").unwrap();
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+            let link = config.join("settings.json");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+
+            save_string_atomic_preserving_mode(&link, "{\"hooks\":[]}\n").unwrap();
+
+            assert!(
+                std::fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink(),
+                "the link stays a link"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&target).unwrap(),
+                "{\"hooks\":[]}\n",
+                "the target is what changed"
+            );
+            assert_eq!(mode_of(&target), 0o644, "the target keeps its mode");
+
+            // A relative link resolves against the link's own directory.
+            std::fs::remove_file(&link).unwrap();
+            std::os::unix::fs::symlink("../dots/settings.json", &link).unwrap();
+            save_string_atomic_preserving_mode(&link, "{}\n").unwrap();
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), "{}\n");
+
+            // A link whose target does not exist yet creates the target.
+            let fresh_link = config.join("fresh.toml");
+            std::os::unix::fs::symlink(dots.join("fresh.toml"), &fresh_link).unwrap();
+            save_string_atomic_preserving_mode(&fresh_link, "model = \"x\"\n").unwrap();
+            assert!(fresh_link
+                .symlink_metadata()
+                .unwrap()
+                .file_type()
+                .is_symlink());
+            assert_eq!(mode_of(&dots.join("fresh.toml")), 0o600);
+        }
+
+        /// A file that holds hook commands is private: a new file is
+        /// 0o600, an existing one keeps its mode, and neither is ever
+        /// group- or world-writable afterwards.
+        #[test]
+        fn a_written_config_is_never_writable_by_others() {
+            let root = tempfile::tempdir().expect("temp dir");
+            let path = root.path().join("settings.json");
+            save_string_atomic_preserving_mode(&path, "{}\n").unwrap();
+            assert_eq!(mode_of(&path), 0o600, "a new file is owner-only");
+
+            save_string_atomic_preserving_mode(&path, "{}\n").unwrap();
+            assert_eq!(mode_of(&path), 0o600, "0o600 is kept, not widened");
+
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).unwrap();
+            save_string_atomic_preserving_mode(&path, "{}\n").unwrap();
+            assert_eq!(
+                mode_of(&path),
+                0o644,
+                "group and other write bits are dropped"
+            );
+
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+            save_string_atomic_preserving_mode(&path, "{}\n").unwrap();
+            assert_eq!(mode_of(&path), 0o640, "every other bit is kept");
         }
     }
 }
@@ -1532,6 +1726,49 @@ mod tests {
             bundled_version: Some("2".to_string()),
         };
         assert_eq!(outdated.display(true), "v1 \u{2192} v2 outdated");
+
+        // Equal versions with different bytes is a local edit, not an
+        // upgrade: "v4 -> v4 outdated" read as a bug (PM-068).
+        let modified = AssetState {
+            currency: AssetCurrency::Outdated,
+            installed_version: Some("2".to_string()),
+            bundled_version: Some("2".to_string()),
+        };
+        assert_eq!(modified.display(true), "v2 modified (bundled v2)");
+
+        let foreign = AssetState {
+            currency: AssetCurrency::Foreign,
+            installed_version: None,
+            bundled_version: Some("2".to_string()),
+        };
+        assert!(
+            foreign.display(false).starts_with("foreign"),
+            "{}",
+            foreign.display(false)
+        );
+    }
+
+    /// A readable file without the ownership marker grades Foreign, not a
+    /// stale copy of ours (PM-069).
+    #[test]
+    fn an_unmarked_file_grades_foreign() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("asset");
+        let bundled = "// PAR_MUX_INTEGRATION_ID=x\n// PAR_MUX_INTEGRATION_VERSION=2\n";
+        std::fs::write(&path, "// my own file\n").expect("writes");
+        assert_eq!(
+            AssetState::at_owned(&path, bundled, "PAR_MUX_INTEGRATION_ID=x").currency,
+            AssetCurrency::Foreign
+        );
+        std::fs::write(
+            &path,
+            "// PAR_MUX_INTEGRATION_ID=x\n// PAR_MUX_INTEGRATION_VERSION=1\n",
+        )
+        .expect("writes");
+        assert_eq!(
+            AssetState::at_owned(&path, bundled, "PAR_MUX_INTEGRATION_ID=x").currency,
+            AssetCurrency::Outdated
+        );
     }
 
     /// The settings dialog's update button selects only INSTALLED

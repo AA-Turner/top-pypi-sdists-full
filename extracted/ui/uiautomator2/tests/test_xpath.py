@@ -9,7 +9,7 @@ from unittest.mock import Mock
 import pytest
 from PIL import Image
 
-from uiautomator2.xpath import XMLElement, XPath, XPathElementNotFoundError, XPathEntry, XPathSelector, \
+from uiautomator2.xpath import PageSource, XMLElement, XPath, XPathElementNotFoundError, XPathEntry, XPathSelector, \
     convert_to_camel_case, is_xpath_syntax_ok, safe_xmlstr, str2bytes, strict_xpath
 
 mock = Mock()
@@ -249,3 +249,90 @@ def test_strict_xpath_endswith_matches_content_desc():
     assert len(XPathEntry(m)("%bar").all()) == 1
 
 
+
+
+def test_xml_element_parent_returns_nearest_matching_ancestor():
+    # parent(xpath) walked the ancestors from the root down and returned the
+    # outermost match, and it also looked at the element itself.
+    source = PageSource.parse(
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<hierarchy rotation="0">'
+        '<node index="0" class="android.widget.FrameLayout" resource-id="row" bounds="[0,0][100,100]">'
+        '<node index="0" class="android.widget.LinearLayout" resource-id="row" bounds="[0,0][100,50]">'
+        '<node index="0" class="android.widget.TextView" text="Item" resource-id="row" bounds="[0,0][50,20]" />'
+        '</node>'
+        '</node>'
+        '</hierarchy>'
+    )
+    el = source.find_elements("//*[@text='Item']")[0]
+
+    assert el.parent("@row").bounds == (0, 0, 100, 50)
+    assert el.parent("//*").bounds == (0, 0, 100, 50)
+    assert el.parent("//android.widget.FrameLayout").bounds == (0, 0, 100, 100)
+    assert el.parent("//android.widget.TextView") is None
+    assert el.parent("//*[@resource-id='missing']") is None
+    assert el.parent().bounds == (0, 0, 100, 50)
+
+
+def _rows_source(count: int) -> PageSource:
+    rows = "".join(
+        f'<node index="{i}" text="row{i}" resource-id="android:id/row" class="TextView" content-desc="" '
+        f'bounds="[0,{i * 10}][100,{i * 10 + 10}]" />'
+        for i in range(count)
+    )
+    return PageSource.parse(
+        '<?xml version="1.0" encoding="UTF-8"?><hierarchy rotation="0">'
+        f'<node index="0" text="" class="FrameLayout" content-desc="" bounds="[0,0][100,{count * 10}]">{rows}</node>'
+        '</hierarchy>'
+    )
+
+
+def test_xpath_or_keeps_document_order():
+    source = _rows_source(30)
+    selector = XPathSelector("row29") | XPathSelector("@android:id/row")
+    texts = [el.text for el in selector.all(source)]
+    assert texts == ["row%d" % i for i in range(30)]
+
+    entry = XPathEntry(mock)
+    assert (entry("row29", source) | entry("row3", source) | entry("row7", source)).get(timeout=0).text == "row3"
+
+
+def test_xpath_and_keeps_document_order():
+    source = _rows_source(30)
+    selector = XPathSelector("@android:id/row") & XPathSelector("//TextView")
+    texts = [el.text for el in selector.all(source)]
+    assert texts == ["row%d" % i for i in range(30)]
+
+
+def test_xpath_and_keeps_only_the_matches_of_both_sides():
+    source = _rows_source(30)
+    selector = XPathSelector("@android:id/row") & XPathSelector("row7")
+    assert [el.text for el in selector.all(source)] == ["row7"]
+
+    selector = XPathSelector("//TextView") & (XPathSelector("row9") | XPathSelector("row2"))
+    assert [el.text for el in selector.all(source)] == ["row2", "row9"]
+
+
+def test_xpath_and_or_of_attribute_values():
+    # an xpath that ends in an attribute gives strings instead of nodes: AND and OR
+    # still return each value once, now in the order of the nodes they come from
+    source = _rows_source(30)
+    selector = XPathSelector("//*[@text='row4']/@text") | XPathSelector("//*[@text='row1']/@text")
+    assert [str(el.elem) for el in selector.all(source)] == ["row1", "row4"]
+
+    selector = XPathSelector("//TextView/@resource-id") | XPathSelector("//*[@text='row1']/@resource-id")
+    assert [str(el.elem) for el in selector.all(source)] == ["android:id/row"]
+
+    selector = XPathSelector("//TextView/@text") & XPathSelector("//*[@text='row4' or @text='row1']/@text")
+    assert [str(el.elem) for el in selector.all(source)] == ["row1", "row4"]
+
+    selector = XPathSelector("//TextView/@resource-id") & XPathSelector("//TextView/@resource-id")
+    assert [str(el.elem) for el in selector.all(source)] == ["android:id/row"]
+
+
+def test_xpath_or_document_order_uses_the_given_source():
+    # the node positions are cached on the PageSource, two dumps must not share them
+    small, large = _rows_source(3), _rows_source(30)
+    selector = XPathSelector("row2") | XPathSelector("row0")
+    assert [el.text for el in selector.all(small)] == ["row0", "row2"]
+    assert [el.text for el in selector.all(large)] == ["row0", "row2"]

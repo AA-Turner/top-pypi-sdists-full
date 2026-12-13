@@ -20,24 +20,26 @@ import json
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator
 from typing import Any, ClassVar, Dict, List, Optional
+from typing_extensions import Annotated
 from typing import Optional, Set
 from typing_extensions import Self
 from pydantic_core import to_jsonable_python
 
 class SandboxNetwork(BaseModel):
     """
-    The sandbox's outbound network policy.
+    The sandbox's outbound, direct access and managed HTTPS settings.
     """ # noqa: E501
     mode: StrictStr
     allow: List[StrictStr] = Field(description="The canonical entries. Empty unless mode is `allow`.")
-    status: StrictStr = Field(description="`enforced`: the sandbox's host confirmed this policy. `pending`: saved, and not on the host yet. A running sandbox keeps its previous rules until then; a stopped one gets this policy before its next start. `none`: the mode is `open`.")
-    inbound: Optional[StrictStr] = Field(default=None, description="Who can connect to the sandbox. `open`: anyone on the internet. `boat-only`: only boat, and the addresses of `inboundAllow`; the host drops every other connection to the sandbox. `status` covers both directions.")
+    status: StrictStr = Field(description="`enforced` means boat confirmed all configured limits. `pending` means boat still needs to apply or confirm a change. A stopped sandbox gets its policy before its next start. `none` means that no network limit applies.")
+    inbound: Optional[StrictStr] = Field(default=None, description="Who can connect to the sandbox. `open`: anyone on the internet. `boat-only`: only boat, and the addresses of `inboundAllow`; the host drops every other connection to the sandbox. `status` covers all network settings.")
     inbound_allow: Optional[List[StrictStr]] = Field(default=None, description="The public addresses that can connect directly to the sandbox when `inbound` is `boat-only`: SSH and raw ports. The canonical entries. Only when the request has `include=inboundAllow` on a network policy route. It is then always an array, and empty when there is no list. The sandbox object never holds it.", alias="inboundAllow")
-    pending_reason: Optional[StrictStr] = Field(default=None, description="Only with status `pending`. `host`: the host has not confirmed the policy yet. `transfer`: the host enforces the policy, and a restore or a snapshot still runs. Until it ends, the storage servers of boat stay reachable over TLS.", alias="pendingReason")
+    https_allow: Optional[Annotated[List[StrictStr], Field(max_length=50)]] = Field(default=None, description="Canonical source IPs and CIDR ranges for all managed HTTPS port URLs. An empty array means no HTTPS source limit. Private URLs still require a token. Only present on a network policy route with `include=httpsAllow`.", alias="httpsAllow")
+    pending_reason: Optional[StrictStr] = Field(default=None, description="Only with status `pending`. `host`: the host or HTTPS gateway has not confirmed the policy yet. `transfer`: the host enforces the policy, and a restore or a snapshot still runs. Until it ends, the storage servers of boat stay reachable over TLS.", alias="pendingReason")
     api_bound: Optional[StrictBool] = Field(default=None, description="True when this sandbox reaches the boat API only as itself, with the credentials boat put in it. boat refuses every other key, sign-in or session from inside it with 403 `sandbox_bound`. Every sandbox that starts restricted is bound, and boat binds a running sandbox when it gets `deny` or `allow`. False on a running sandbox that boat could not bind while it ran (it started before this feature): its next start binds it. Null while the sandbox has no machine, or while boat prepares one.", alias="apiBound")
     source: Optional[StrictStr] = Field(default=None, description="Where the policy comes from. `environment`: the policy of its environment version. `sandbox`: a policy set on this sandbox. `default`: neither sets one, so the sandbox is open.")
     updated_at: Optional[datetime] = Field(description="When the policy was last set, or null if never.", alias="updatedAt")
-    __properties: ClassVar[List[str]] = ["mode", "allow", "status", "inbound", "inboundAllow", "pendingReason", "apiBound", "source", "updatedAt"]
+    __properties: ClassVar[List[str]] = ["mode", "allow", "status", "inbound", "inboundAllow", "httpsAllow", "pendingReason", "apiBound", "source", "updatedAt"]
 
     @field_validator('mode')
     def mode_validate_enum(cls, value):
@@ -149,6 +151,7 @@ class SandboxNetwork(BaseModel):
             "status": obj.get("status"),
             "inbound": obj.get("inbound"),
             "inboundAllow": obj.get("inboundAllow"),
+            "httpsAllow": obj.get("httpsAllow"),
             "pendingReason": obj.get("pendingReason"),
             "apiBound": obj.get("apiBound"),
             "source": obj.get("source"),

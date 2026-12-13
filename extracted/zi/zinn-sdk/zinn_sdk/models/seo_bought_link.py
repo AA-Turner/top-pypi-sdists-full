@@ -33,6 +33,9 @@ class SeoBoughtLink:
             state (SeoBoughtLinkState): `ordered` until the seller placed it.
             source_status (str): The order status on Zinn Hub®
             live_url (str): The page the link sits on; empty until placed.
+            placed_at (str): When the seller placed it, as Zinn Hub® reports it (ISO 8601); empty until placed.
+            delivery_state (str): Zinn Hub®'s delivery state of the link itself (`delivered`, ...); empty when it sends
+                none.
             monitor (None | SeoBoughtLinkMonitorType0): The last monthly check, null before the first one (same shape as a
                 planned link's).
     """
@@ -48,6 +51,8 @@ class SeoBoughtLink:
     state: SeoBoughtLinkState
     source_status: str
     live_url: str
+    placed_at: str
+    delivery_state: str
     monitor: None | SeoBoughtLinkMonitorType0
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -76,6 +81,10 @@ class SeoBoughtLink:
 
         live_url = self.live_url
 
+        placed_at = self.placed_at
+
+        delivery_state = self.delivery_state
+
         monitor: dict[str, Any] | None
         if isinstance(self.monitor, SeoBoughtLinkMonitorType0):
             monitor = self.monitor.to_dict()
@@ -97,6 +106,8 @@ class SeoBoughtLink:
                 "state": state,
                 "source_status": source_status,
                 "live_url": live_url,
+                "placed_at": placed_at,
+                "delivery_state": delivery_state,
                 "monitor": monitor,
             }
         )
@@ -130,6 +141,10 @@ class SeoBoughtLink:
 
         live_url = d.pop("live_url")
 
+        placed_at = d.pop("placed_at")
+
+        delivery_state = d.pop("delivery_state")
+
         def _parse_monitor(data: object) -> None | SeoBoughtLinkMonitorType0:
             if data is None:
                 return data
@@ -157,6 +172,8 @@ class SeoBoughtLink:
             state=state,
             source_status=source_status,
             live_url=live_url,
+            placed_at=placed_at,
+            delivery_state=delivery_state,
             monitor=monitor,
         )
 

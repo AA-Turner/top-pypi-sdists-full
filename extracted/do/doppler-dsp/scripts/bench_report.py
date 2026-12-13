@@ -44,6 +44,7 @@ import glob
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -150,9 +151,134 @@ def load_published(root=PUBLISHED):
 # ── publish (stamp a release) ────────────────────────────────────────────────
 
 
-def _build_info():
-    """(compiler, flags) for the current build, from compile_commands.json."""
-    db = "compile_commands.json"
+def build_dir_name() -> str:
+    """The build directory the make run builds into, as make names it.
+
+    ``make ci-run`` passes ``BUILD_DIR=build-ci`` on the command line, and
+    make hands that to every recipe's environment, so the compile database
+    is under ``build-ci``. A host run has no ``BUILD_DIR`` and gets the
+    Makefile's default, ``build``. One reader for both (#3709).
+
+    Examples
+    --------
+    >>> build_dir_name() == (os.environ.get("BUILD_DIR") or "build")
+    True
+    """
+    return os.environ.get("BUILD_DIR") or "build"
+
+
+def run_root(repo=".", env=None) -> str:
+    """Where a bench run's timing, raw and fragment files go.
+
+    Every bench script takes its run root from here, and the Makefile hands
+    the same value to them as ``DOPPLER_BENCH_RUN_DIR`` (``BENCH_RUN_DIR``, so
+    the Python and the recipe write one place). Inside ``make ci-run`` it is
+    ``build-ci/bench-runs``; unset, it is ``build/bench-runs``.
+
+    Parameters
+    ----------
+    repo : str
+        The directory a relative run root is taken under.
+    env : str, optional
+        The run-root value; read from ``DOPPLER_BENCH_RUN_DIR`` when None.
+
+    Examples
+    --------
+    >>> import os
+    >>> run_root("/w", "") == os.path.normpath(
+    ...     os.path.join("/w", "build", "bench-runs")
+    ... )
+    True
+    >>> run_root("/w", "build-ci/bench-runs") == os.path.normpath(
+    ...     os.path.join("/w", "build-ci", "bench-runs")
+    ... )
+    True
+    """
+    rel = (
+        env if env is not None else os.environ.get("DOPPLER_BENCH_RUN_DIR", "")
+    )
+    # normpath, once: a path written with "/" in the env (build-ci/bench-runs)
+    # would otherwise come out mixed on Windows, and every caller joins under
+    # this one (#3709).
+    return os.path.normpath(
+        os.path.join(repo, rel or os.path.join("build", "bench-runs"))
+    )
+
+
+def compiler_refusal(info: dict, build_dir=None) -> str | None:
+    """The refusal for builds whose compiler was not recorded, or None.
+
+    A build whose compile database is missing or empty yields ``("", "")``
+    from ``build_info``. Writing that as the compiler is how a measurement
+    reached the published set with no compiler on it (#3709), so every
+    caller that records a compiler asks this first and refuses on the
+    message it returns.
+
+    Parameters
+    ----------
+    info : dict
+        ``{build: (compiler, flags)}`` for every build the run records.
+    build_dir : str, optional
+        The directory the compile databases were read from, named in the
+        refusal. ``build_dir_name()`` when None. The interleaver passes the
+        worktree's ``build``, which is the one it reads (#3709).
+
+    Returns
+    -------
+    str or None
+        ``REFUSED: no compiler recorded for ...`` naming the builds, or None
+        when every build has a compiler. The caller prefixes its own name.
+
+    Examples
+    --------
+    >>> compiler_refusal({"portable": ("cc 1.0", "-O2")}) is None
+    True
+    >>> "native" in compiler_refusal({"native": ("", "")})
+    True
+    """
+    empty = [b for b, (compiler, _) in info.items() if not compiler]
+    if not empty:
+        return None
+    return (
+        "REFUSED: no compiler recorded for "
+        f"{', '.join(empty)}: compile_commands.json is missing or empty "
+        f"under {build_dir or build_dir_name()}/. An empty compiler is "
+        "refused, not "
+        "recorded (#3709)."
+    )
+
+
+def build_info(tree=".", build_dir=None):
+    """(compiler, flags) from ``<tree>/<build_dir>/compile_commands.json``.
+
+    The database is read from the build directory the make run used, not
+    from a hard-coded ``build`` or the working directory: in ``make ci-run``
+    it is under ``build-ci``, and both lookups missed it, returned ``""`` for
+    the compiler, and recorded that as the measurement's compiler (#3709).
+    The caller refuses an empty compiler; this function does not decide that.
+
+    Parameters
+    ----------
+    tree : str
+        The source tree (a worktree, or the checkout).
+    build_dir : str, optional
+        The build directory name; ``build_dir_name()`` when None.
+
+    Returns
+    -------
+    tuple of (str, str)
+        ``(compiler, flags)``; ``("", "")`` when the database is missing,
+        empty, or names no core source.
+
+    Examples
+    --------
+    >>> import tempfile
+    >>> build_info(tempfile.mkdtemp())
+    ('', '')
+    """
+    db = os.path.join(
+        tree, build_dir or build_dir_name(), "compile_commands.json"
+    )
     if not os.path.exists(db):
         return "", ""
     with open(db) as fh:
@@ -214,6 +340,85 @@ def publishable(snapshot: dict) -> dict:
     return snapshot
 
 
+#: `doppler_meta` keys a group's fragment adds to the published shape (#3668).
+#: `group` names the rows, `machine` is the box's declared label, `commit`
+#: and `toolchain` are what the assembler compares across groups.
+FRAGMENT_META_KEYS = ("group", "machine", "commit", "toolchain")
+
+
+def hostname_problems(doc, hostname=None, path="$") -> list:
+    """Paths in ``doc`` that name the measuring machine's host, at any depth.
+
+    A key ``UNPUBLISHED_MACHINE_KEYS`` names is a hostname wherever it sits,
+    and so is a string that CONTAINS this machine's hostname: a ``uname -a``
+    line or a path holds it inside a longer value. The second test catches a
+    hostname stored under a key nobody named, which is how one reached a
+    public file before (#3545). Only the machine that wrote the document
+    knows its own name, so the check runs on the writer's side. Names under
+    three characters are not matched by value, since they occur in ordinary
+    text; the key test still applies to them.
+
+    >>> hostname_problems({"a": [{"x": "box-7"}]}, hostname="box-7")
+    ["$.a[0].x: names this machine's hostname"]
+    >>> hostname_problems({"u": "Linux box-7 6.18 x86_64"}, hostname="box-7")
+    ["$.u: names this machine's hostname"]
+    >>> hostname_problems({"machine_info": {"node": "h"}}, hostname="zz")
+    ['$.machine_info.node: key "node" records a hostname']
+    >>> hostname_problems({"group": "box-a", "commit": "8a72c5f92"}, "box-7")
+    []
+    """
+    import socket
+
+    if hostname is None:
+        hostname = socket.gethostname()
+    out = []
+    if isinstance(doc, dict):
+        for k, v in doc.items():
+            where = f"{path}.{k}"
+            if k in UNPUBLISHED_MACHINE_KEYS or k == "hostname":
+                out.append(f'{where}: key "{k}" records a hostname')
+            out.extend(hostname_problems(v, hostname, where))
+    elif isinstance(doc, list):
+        for i, v in enumerate(doc):
+            out.extend(hostname_problems(v, hostname, f"{path}[{i}]"))
+    elif isinstance(doc, str) and len(hostname) >= 3 and hostname in doc:
+        out.append(f"{path}: names this machine's hostname")
+    return out
+
+
+def fragment_meta(
+    meta: dict, group: str, machine: str, commit: str, toolchain: dict
+) -> dict:
+    """``meta`` (a ``collect_meta`` record) with the fragment keys set.
+
+    The toolchain is the record the assembler compares across groups; a
+    difference in it is refused unless `benchmarks/machines.toml` declares
+    it (#3668). A key the record already holds is replaced, not doubled.
+
+    >>> m = fragment_meta(
+    ...     {"commit": "8a72c5f92"},
+    ...     "box-a",
+    ...     "box-a",
+    ...     "8a72c5f92",
+    ...     {"compiler": "gcc 16.2.1"},
+    ... )
+    >>> sorted(m)
+    ['commit', 'group', 'machine', 'toolchain']
+    >>> m["toolchain"]["compiler"]
+    'gcc 16.2.1'
+    """
+    out = dict(meta)
+    out.update(
+        {
+            "group": group,
+            "machine": machine,
+            "commit": commit,
+            "toolchain": dict(toolchain),
+        }
+    )
+    return out
+
+
 def published_machine_problems(root: str = ".") -> list:
     """Every published set after ``LAST_SET_WITH_NODE`` whose snapshot
     still records a key ``UNPUBLISHED_MACHINE_KEYS`` names (#3545).
@@ -263,8 +468,93 @@ def published_machine_problems(root: str = ".") -> list:
     return bad
 
 
+PROFILE_PATH = "/sys/firmware/acpi/platform_profile"
+
+
+def platform_profile(path=None, environ=None):
+    """The ACPI platform profile this run is measured under, or None.
+
+    The one reader for both the gate (`machine_not_ready`) and the record
+    (`collect_meta`), so the two cannot disagree. A profile file that exists
+    is read; a file that cannot be read gives ``""``, which the gate refuses.
+    A container cannot see ``/sys/firmware``, so the host sends what it read
+    as ``BENCH_PLATFORM_PROFILE`` (``make ci-bench-*``), and ``absent`` when
+    it has no file. ``absent``, and no value at all, both mean the machine has
+    no profile knob, and come back as None (#3709).
+
+    Parameters
+    ----------
+    path : str, optional
+        The profile file; ``PROFILE_PATH`` when None.
+    environ : mapping, optional
+        The environment to read ``BENCH_PLATFORM_PROFILE`` from; ``os.environ``
+        when None.
+
+    Examples
+    --------
+    >>> import os, tempfile
+    >>> d = tempfile.mkdtemp()
+    >>> f = os.path.join(d, "profile")
+    >>> _ = open(f, "w", encoding="utf-8").write("performance\\n")
+    >>> platform_profile(f, environ={})
+    'performance'
+    >>> gone = os.path.join(d, "no-file")
+    >>> platform_profile(gone, environ={"BENCH_PLATFORM_PROFILE": "powersave"})
+    'powersave'
+    >>> platform_profile(gone, environ={"BENCH_PLATFORM_PROFILE": "absent"})
+    >>> platform_profile(gone, environ={}) is None
+    True
+    """
+    path = PROFILE_PATH if path is None else path
+    env = os.environ if environ is None else environ
+    if os.path.exists(path):
+        return _readfile(path)
+    value = env.get("BENCH_PLATFORM_PROFILE")
+    return None if value in (None, "absent") else value
+
+
+def cmake_cache_value(build_dir, key):
+    """The value of ``key`` in ``<build_dir>/CMakeCache.txt``, or None.
+
+    CMake writes a cache entry as ``KEY:TYPE=VALUE``. This is the one reader:
+    the interleaver reads a worktree's build with it, and `build_variant` reads
+    a build's flavour with it, so they cannot disagree on what the cache says.
+
+    Examples
+    --------
+    >>> import os, tempfile
+    >>> d = tempfile.mkdtemp()
+    >>> cache = os.path.join(d, "CMakeCache.txt")
+    >>> with open(cache, "w", encoding="utf-8") as fh:
+    ...     _ = fh.write("DOPPLER_NATIVE:BOOL=ON\\n")
+    >>> cmake_cache_value(d, "DOPPLER_NATIVE")
+    'ON'
+    >>> cmake_cache_value(d, "DOPPLER_MISSING") is None
+    True
+    >>> cmake_cache_value(os.path.join(d, "absent"), "DOPPLER_NATIVE") is None
+    True
+    """
+    try:
+        with open(
+            os.path.join(build_dir, "CMakeCache.txt"), encoding="utf-8"
+        ) as fh:
+            for line in fh:
+                name, _, rest = line.partition(":")
+                if name == key and "=" in rest:
+                    return rest.partition("=")[2].strip()
+    except OSError:
+        return None
+    return None
+
+
 def collect_meta(
-    machine, compiler, flags, commit, measured_at, pinned_cpus=None
+    machine,
+    compiler,
+    flags,
+    commit,
+    measured_at,
+    pinned_cpus=None,
+    interpreter_changed=None,
 ):
     """Reproducibility metadata for a published snapshot — what you want when a
     regression appears: when it ran, which commit, the compiler + flags, the
@@ -299,8 +589,7 @@ def collect_meta(
         # The ACPI platform profile sets the package power limit; it is NOT the
         # governor. v0.56.0's first measurement ran at governor `performance`
         # under profile `balanced`, and nothing here recorded it.
-        "platform_profile": _readfile("/sys/firmware/acpi/platform_profile")
-        or None,
+        "platform_profile": platform_profile() or None,
         # The affinity the MEASUREMENT ran under, when it was narrowed: a
         # published number is not comparable without knowing which core class
         # produced it. None means unpinned (see `fastest_cpus`).
@@ -310,7 +599,163 @@ def collect_meta(
         "numpy": numpy_v,
         "glibc": " ".join(platform.libc_ver()).strip(),
         "cmake": cmake_v,
+        # Set when this release was deliberately measured on another
+        # interpreter than the last published set (BENCH_PYTHON_CHANGE=1):
+        # {"from": {...}, "to": {...}, "since": "v0.88.0"}, the two
+        # interpreters as machine_info names them. None otherwise, and
+        # absent from sets published before this key existed.
+        "interpreter_changed": interpreter_changed,
     }
+
+
+#: The make spelling of the override: `make bench-interleaved VERSION=X
+#: BENCH_PYTHON_CHANGE=1`, or the same on `make bench-publish`.
+PYTHON_CHANGE_ENV = "BENCH_PYTHON_CHANGE"
+
+
+def python_identity(python: str) -> dict:
+    """The interpreter at ``python``, as machine_info names it.
+
+    pytest-benchmark writes ``platform.python_version()`` and
+    ``platform.python_compiler()`` into every snapshot's machine_info, so
+    asking the interpreter directly gives the same two strings with no
+    second source of them. ``python_compiler`` carries a trailing space
+    (``'Clang 22.1.3 '``); it is compared exactly, as recorded.
+
+    >>> import sys
+    >>> identity = python_identity(sys.executable)
+    >>> identity["python_version"] == __import__("platform").python_version()
+    True
+    """
+    r = subprocess.run(
+        [
+            python,
+            "-c",
+            "import json, platform; print(json.dumps({"
+            "'python_version': platform.python_version(),"
+            "'python_compiler': platform.python_compiler()}))",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(r.stdout)
+
+
+def last_published_interpreter(exclude: str, root: str = PUBLISHED):
+    """The interpreter the newest published set was measured with.
+
+    ``exclude`` is the version being measured or published, so a set's own
+    earlier copy is not its own baseline. The newest other version wins,
+    whatever its number relative to ``exclude``: the question is what the
+    page's most recent numbers came from. Returns None when there is no
+    other set, or none of its snapshots records an interpreter -- the first
+    set ever has nothing to change from.
+
+    >>> last_published_interpreter("v9.9.9", root="/nonexistent") is None
+    True
+    """
+    if not os.path.isdir(root):
+        return None
+    versions = [
+        v
+        for v in os.listdir(root)
+        if v != exclude and _version_key(v) is not None
+    ]
+    if not versions:
+        return None
+    newest = max(versions, key=_version_key)
+    for name in ("native.json", "portable.json"):
+        path = os.path.join(root, newest, name)
+        if not os.path.exists(path):
+            continue
+        with open(path) as fh:
+            machine = json.load(fh).get("machine_info", {})
+        found = {
+            "python_version": machine.get("python_version"),
+            "python_compiler": machine.get("python_compiler"),
+        }
+        if any(found.values()):
+            return {**found, "since": newest}
+    return None
+
+
+def check_interpreters(
+    identities: dict, version: str, override: bool, root=None
+):
+    """Decide whether every build may be measured as ``version``.
+
+    ``identities`` maps each build (``portable``, ``native``) to the
+    interpreter its own ``.venv`` runs, so each build is checked against the
+    last published set, and a refusal names the build. The builds must also
+    agree with each other: a set whose two halves were made on different
+    interpreters is not one comparison, and it refuses even under the
+    override. Returns ``(interpreter_changed, refusal)`` as
+    :func:`check_interpreter` does.
+
+    >>> same = {"python_version": "3.13.13", "python_compiler": "Clang 22"}
+    >>> check_interpreters(
+    ...     {"portable": same, "native": same},
+    ...     "v1.0.0",
+    ...     False,
+    ...     root="/nonexistent",
+    ... )
+    (None, None)
+    """
+    change = None
+    for build, identity in identities.items():
+        record, refusal = check_interpreter(identity, version, override, root)
+        if refusal:
+            return None, f"the {build} build's .venv: {refusal}"
+        change = change or record
+    seen = {
+        build: f"{i['python_version']} ({i['python_compiler']})"
+        for build, i in identities.items()
+    }
+    if len(set(seen.values())) > 1:
+        pairs = "; ".join(f"{b} is {v}" for b, v in seen.items())
+        return None, (
+            f"the builds were made with different interpreters ({pairs}), "
+            "so they are not one comparison and the set refuses; both builds "
+            "must use one interpreter."
+        )
+    return change, None
+
+
+def check_interpreter(current: dict, version: str, override: bool, root=None):
+    """Decide whether ``current`` may be measured or stamped as ``version``.
+
+    The one gate both release call sites use: bench_interleaved.py before
+    its passes, and bench_report.py's publish before it stamps a set. A set
+    measured on one interpreter and compared with numbers from another is
+    not a comparison, so a difference refuses -- unless ``override`` says
+    the change is intended, and then it is recorded in doppler_meta.
+
+    Returns ``(interpreter_changed, refusal)``: the record to write (None
+    when nothing changed or there is nothing to change from) and the one
+    sentence that refuses (None when it may proceed).
+
+    >>> same = {"python_version": "3.13.13", "python_compiler": "Clang 22"}
+    >>> check_interpreter(same, "v1.0.0", False, root="/nonexistent")
+    (None, None)
+    """
+    last = last_published_interpreter(version, root or PUBLISHED)
+    if last is None:
+        return None, None
+    before = (last["python_version"], last["python_compiler"])
+    after = (current["python_version"], current["python_compiler"])
+    if before == after:
+        return None, None
+    since = last.pop("since")
+    change = {"from": last, "to": dict(current), "since": since}
+    if override:
+        return change, None
+    return None, (
+        f"{version} would be measured on Python {after[0]} ({after[1]}) "
+        f"but {since} was measured on Python {before[0]} ({before[1]}), so "
+        "its numbers are not comparable; to publish the interpreter change "
+        f"on purpose, run again with {PYTHON_CHANGE_ENV}=1."
+    )
 
 
 def _cpu_ranges(cpus):
@@ -336,7 +781,7 @@ def _cpu_ranges(cpus):
 
 def machine_not_ready(
     cpu_sysfs="/sys/devices/system/cpu",
-    profile_path="/sys/firmware/acpi/platform_profile",
+    profile_path=PROFILE_PATH,
     loadavg_path="/proc/loadavg",
     max_load=1.0,
 ):
@@ -388,8 +833,15 @@ def machine_not_ready(
             f"governor is {'/'.join(sorted(govs))}: "
             "sudo cpupower frequency-set -g performance"
         )
-    profile = _readfile(profile_path)
-    if profile and profile != "performance":
+    # The same reader the record uses (platform_profile). A profile that reads
+    # empty is a refusal: the machine cannot say what it is set to (#3709).
+    profile = platform_profile(profile_path)
+    if profile == "":
+        problems.append(
+            "platform profile reads empty: the machine cannot say what it is "
+            "set to"
+        )
+    elif profile not in (None, "performance"):
         problems.append(
             f"platform profile is {profile}: powerprofilesctl set performance"
         )
@@ -399,6 +851,165 @@ def machine_not_ready(
             f"1-minute load is {load[0]} (>= {max_load}): stop what is "
             "running (docker ps) and wait for the machine to settle"
         )
+    return problems
+
+
+# How many times with-deadline.sh runs a pull that fails for any reason
+# other than its deadline expiring (rc 124). A deadline expiry is not retried:
+# the wrapper stops, because a killed package manager keeps its lock. Both
+# facts are stated in the refusal, so the message matches what ran.
+PULL_TRIES = 2
+
+
+def bench_ready(
+    uv_bin,
+    uv_version,
+    image,
+    pull_deadline=1200,
+    *,
+    which=shutil.which,
+    run=subprocess.run,
+    out=print,
+):
+    r"""Prove the uv a benchmark run will run, and the bench image, and say so.
+
+    This is the one check ``make bench-ready`` runs. A bench target puts the
+    pinned uv's directory first on PATH for the whole run (the ``export PATH``
+    on the measuring targets in the Makefile), so every ``uv`` a recipe runs,
+    and every nested ``make``, ``uv run`` and child process, resolves the
+    same file. The check proves that: the uv ``which`` finds on PATH is
+    ``uv_bin``, and ``uv_bin`` reports the pin. Both must hold, because a uv
+    at the pin that is not the one PATH resolves is not the one measured.
+
+    The image is pulled by digest under ``scripts/with-deadline.sh``, the
+    wrapper every network pull here uses. A pull that succeeds has the
+    digest's bytes locally; that is the image proof, because a digest cannot
+    name other bytes.
+
+    Each check prints one line: ``ok`` when it passes, or ``REFUSED`` with
+    what was found and what is wanted, so the reader sees which check failed
+    and why, without a traceback.
+
+    Parameters
+    ----------
+    uv_bin : str
+        The absolute path of the uv the bench environment puts first:
+        ``BENCH_UV_BIN/uv``.
+    uv_version : str
+        The pin: ``pyproject.toml``'s ``[tool.uv] required-version``. Empty
+        is refused, because an empty pin would accept any uv that fails to
+        report a version.
+    image : str
+        The bench image reference, ``CI_IMAGE_2610`` from
+        ``.github/ci-images.env``. Empty when that pin is missing.
+    pull_deadline : int, optional
+        Seconds one pull attempt may take before ``with-deadline.sh`` ends
+        it.
+    which, run, out
+        The PATH lookup, the subprocess runner and the printer. The tests
+        inject stubs for all three; the make target uses the defaults.
+
+    Returns
+    -------
+    list of str
+        One ``REFUSED`` entry per failed check. An empty list means the box
+        may run a benchmark.
+
+    Examples
+    --------
+    A uv at the pin that PATH resolves, but no pinned image: the uv line
+    passes, the image line refuses, and nothing is pulled.
+
+    >>> def run(cmd, **kw):
+    ...     if cmd[-1] == "--version":
+    ...         return subprocess.CompletedProcess(cmd, 0, "uv 9.9.9\n", "")
+    ...     raise AssertionError("nothing else may run without a pin")
+    >>> problems = bench_ready(  # doctest: +ELLIPSIS
+    ...     "/no/uv", "9.9.9", "", run=run, which=lambda n: "/no/uv", out=print
+    ... )
+    bench-ready: ok uv 9.9.9 at /no/uv, the uv PATH resolves to
+    bench-ready: REFUSED image: found no pin, wanted CI_IMAGE_2610 ...
+    >>> problems  # doctest: +ELLIPSIS
+    ['REFUSED image: found no pin, wanted CI_IMAGE_2610 ...']
+    """
+    problems = []
+    if not uv_version:
+        problems.append(
+            "REFUSED uv: found no pin version, wanted the one in "
+            "pyproject.toml's [tool.uv] required-version"
+        )
+    resolved = which("uv")
+    on_path = resolved is not None and os.path.realpath(
+        resolved
+    ) == os.path.realpath(uv_bin)
+    if not on_path:
+        problems.append(
+            f"REFUSED uv: found {resolved or 'none'} on PATH, wanted {uv_bin}"
+        )
+    try:
+        got = run(
+            [uv_bin, "--version"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        ).stdout.split()[1]
+    except (
+        OSError,
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+        IndexError,
+    ):
+        got = ""
+    if uv_version and got == uv_version:
+        if on_path:
+            out(
+                f"bench-ready: ok uv {got} at {uv_bin}, the uv PATH "
+                "resolves to"
+            )
+    else:
+        problems.append(
+            f"REFUSED uv: found {got or 'none'} at {uv_bin}, "
+            f"wanted {uv_version or 'a pin'}"
+        )
+    if not image:
+        problems.append(
+            "REFUSED image: found no pin, wanted CI_IMAGE_2610 in "
+            ".github/ci-images.env"
+        )
+    elif which("docker") is None:
+        problems.append(
+            "REFUSED docker: found none on PATH, wanted docker to pull "
+            f"{image}"
+        )
+    else:
+        wrapper = Path(__file__).resolve().parent / "with-deadline.sh"
+        pulled = run(
+            [
+                "sh",
+                str(wrapper),
+                str(pull_deadline),
+                str(PULL_TRIES),
+                "docker",
+                "pull",
+                image,
+            ]
+        )
+        if pulled.returncode == 0:
+            out(f"bench-ready: ok image {image}")
+        elif pulled.returncode == 124:
+            problems.append(
+                f"REFUSED image: pull of {image} exceeded the "
+                f"{pull_deadline}s deadline; with-deadline.sh does not "
+                "retry a deadline expiry"
+            )
+        else:
+            problems.append(
+                f"REFUSED image: pull of {image} failed (rc "
+                f"{pulled.returncode}); retried up to {PULL_TRIES} attempts"
+            )
+    for line in problems:
+        out(f"bench-ready: {line}")
     return problems
 
 
@@ -466,20 +1077,55 @@ def fastest_cpus(sysfs="/sys/devices/system/cpu"):
     >>> fastest_cpus(root)
     [0, 1, 3]
     """
+    classes = cpu_classes(sysfs)
+    return classes[0] if len(classes) >= 2 else None
+
+
+def cpu_classes(sysfs="/sys/devices/system/cpu") -> list:
+    """Every core class of the machine, fastest first: ``[[cpu, ...], ...]``.
+
+    The split `fastest_cpus` takes, for all of its classes rather than the
+    top one: a ceiling per CPU first (classes are the distinct ceilings,
+    highest first), else the prefcore ranking, cut wherever two adjacent
+    ranks fall below `RANK_CLASS_RATIO`. A machine that splits nowhere is one
+    class of every CPU that reads, and a machine that reads nothing has no
+    classes. `fastest_cpus` is the first class when there are two or more.
+
+    >>> import os, tempfile
+    >>> root = tempfile.mkdtemp()
+    >>> for n, rank in enumerate([202, 208, 129, 196, 129]):
+    ...     d = os.path.join(root, f"cpu{n}", "cpufreq")
+    ...     os.makedirs(d)
+    ...     _ = open(os.path.join(d, "cpuinfo_max_freq"), "w").write("4310000")
+    ...     f = os.path.join(d, "amd_pstate_prefcore_ranking")
+    ...     _ = open(f, "w").write(str(rank))
+    >>> cpu_classes(root)
+    [[0, 1, 3], [2, 4]]
+    >>> root = tempfile.mkdtemp()
+    >>> for n in range(3):
+    ...     d = os.path.join(root, f"cpu{n}", "cpufreq")
+    ...     os.makedirs(d)
+    ...     _ = open(os.path.join(d, "cpuinfo_max_freq"), "w").write("4310000")
+    >>> cpu_classes(root)  # uniform: one class of all of them
+    [[0, 1, 2]]
+    """
     ceilings = _per_cpu(sysfs, "cpuinfo_max_freq")
     if len(set(ceilings.values())) >= 2:
-        top = max(ceilings.values())
-        return sorted(n for n, khz in ceilings.items() if khz == top)
+        groups: dict = {}
+        for n, khz in ceilings.items():
+            groups.setdefault(khz, []).append(n)
+        return [sorted(groups[khz]) for khz in sorted(groups, reverse=True)]
     ranks = _per_cpu(sysfs, "amd_pstate_prefcore_ranking")
-    floor = None
+    if not ranks:
+        return [sorted(ceilings)] if ceilings else []
     levels = sorted(set(ranks.values()), reverse=True)
+    cuts = [[levels[0]]]
     for above, below in zip(levels, levels[1:]):
         if below < RANK_CLASS_RATIO * above:
-            floor = above
-            break
-    if floor is None:
-        return None
-    return sorted(n for n, rank in ranks.items() if rank >= floor)
+            cuts.append([below])
+        else:
+            cuts[-1].append(below)
+    return [sorted(n for n, r in ranks.items() if r in lv) for lv in cuts]
 
 
 #: Two adjacent prefcore ranks are one core class when the lower is at least
@@ -541,7 +1187,7 @@ def missing_components(c_report: dict, bench_dir: str = BENCH_SRC) -> list:
     return sorted(want - have)
 
 
-def cmd_publish(version, build) -> int:
+def cmd_publish(version, build, python_change=False) -> int:
     """Stamp this machine's ``make bench`` output into published/v<ver>/.
 
     Refuses, publishing nothing, unless the run is whole: the newest snapshot
@@ -583,7 +1229,27 @@ def cmd_publish(version, build) -> int:
             " part of the set; publish a full `make bench`."
         )
         return 1
-    compiler, flags = _build_info()
+    compiler, flags = build_info()
+    refusal = compiler_refusal({build: (compiler, flags)})
+    if refusal:
+        print(f"publish: {refusal}")
+        return 1
+    # The interpreter the snapshot itself recorded, checked against the last
+    # published set before anything is written (#3648): a set measured
+    # another way cannot be stamped.
+    with open(latest) as fh:
+        recorded = json.load(fh).get("machine_info", {})
+    change, refusal = check_interpreter(
+        {
+            "python_version": recorded.get("python_version"),
+            "python_compiler": recorded.get("python_compiler"),
+        },
+        ver,
+        python_change,
+    )
+    if refusal:
+        print(f"refusing to publish: {refusal}")
+        return 1
     dst = os.path.join(PUBLISHED, ver)
     os.makedirs(dst, exist_ok=True)
     for src_name, out_name in (
@@ -601,6 +1267,7 @@ def cmd_publish(version, build) -> int:
             flags,
             _git_short_sha(),
             data.get("datetime", ""),
+            interpreter_changed=change,
         )
         with open(os.path.join(dst, out_name), "w") as fh:
             json.dump(publishable(data), fh, indent=1)
@@ -1255,15 +1922,29 @@ def resolve_renames(table: dict) -> dict:
 
 
 def canon(rid: str, renames: dict) -> str:
-    """The ID a row has now: its family renamed through ``renames``.
+    """The ID a row has now: its family renamed through ``renames``, then
+    the row itself, when the table names it.
+
+    A family entry (``c:acq = c:correlator``) renames every row of the
+    family; a row entry (``c:correlator::op5M_U50k_t8_nc254 =
+    c:correlator::op5M_U50k_nc254[threads=8]``) renames one row, after its
+    family has been resolved, so a row published under an older family name
+    reaches its newest name too.
 
     >>> canon("c:acq::op5M_nc1", {"c:acq": "c:correlator"})
     'c:correlator::op5M_nc1'
     >>> canon("c:fft::x", {"c:acq": "c:correlator"})
     'c:fft::x'
+    >>> table = {
+    ...     "c:acq": "c:correlator",
+    ...     "c:correlator::op_t8": "c:correlator::op[threads=8]",
+    ... }
+    >>> canon("c:acq::op_t8", table)
+    'c:correlator::op[threads=8]'
     """
     fam, sep, row = rid.partition("::")
-    return renames.get(fam, fam) + sep + row
+    now = renames.get(fam, fam) + sep + row
+    return renames.get(now, now)
 
 
 def rename_problems(root: str, renames: dict, releases: list) -> list:
@@ -1276,9 +1957,16 @@ def rename_problems(root: str, renames: dict, releases: list) -> list:
     has ``native/benchmarks/<component>/``, a Python module's rows come
     from some ``src/doppler/*/benchmarks/bench_<module>.py``. And no
     release recorded two rows that the table makes one.
+
+    A row entry names one row on each end (``<family>::<row>``, one suite):
+    ``old`` was published by some release, under its family's newest name,
+    and ``new``'s family is built now. Whether a bench still writes the old
+    row is not read from the source, since a row's name is made when the
+    bench runs; a row written under both names is caught where the rows
+    are read, as a row the table makes one.
     """
     bad = []
-    published, collide = set(), set()
+    published, published_rows, collide = set(), set(), set()
     for v, builds, _ in releases:
         for suites in builds.values():
             seen: dict = {}
@@ -1286,6 +1974,8 @@ def rename_problems(root: str, renames: dict, releases: list) -> list:
                 for bench in benches:
                     rid = row_id(suite, bench)
                     published.add(rid.partition("::")[0])
+                    fam, sep, row = rid.partition("::")
+                    published_rows.add(renames.get(fam, fam) + sep + row)
                     now = canon(rid, renames)
                     if seen.setdefault(now, rid) != rid:
                         collide.add((v, now, seen[now], rid))
@@ -1303,6 +1993,9 @@ def rename_problems(root: str, renames: dict, releases: list) -> list:
         return bool(glob.glob(os.path.join(pat, f"bench_{name}.py")))
 
     for old, new in sorted(renames.items()):
+        if "::" in old:
+            bad += _row_rename_problems(old, new, published_rows, built)
+            continue
         ends = (old.partition(":"), new.partition(":"))
         if any(
             k not in ("c", "py") or not n or "::" in n for k, _, n in ends
@@ -1325,6 +2018,30 @@ def rename_problems(root: str, renames: dict, releases: list) -> list:
             )
         if not built(new):
             bad.append(f"{RENAMES}: `{new}` is built by no bench")
+    return bad
+
+
+def _row_rename_problems(old, new, published_rows, built) -> list:
+    """What a row entry (``<family>::<row>`` on both ends) may not say."""
+    of, _, orow = old.partition("::")
+    nf, sep, nrow = new.partition("::")
+    if (
+        not (orow and sep and nrow)
+        or of.partition(":")[0] != nf.partition(":")[0]
+    ):
+        return [
+            f"{RENAMES}: `{old}` = `{new}` is not one family renamed to "
+            "another, nor one row (`<family>::<row>` on both ends), in the "
+            "same suite"
+        ]
+    bad = []
+    if old not in published_rows:
+        bad.append(
+            f"{RENAMES}: `{old}` was published by no release -- a "
+            "rename joins a published history to a new name"
+        )
+    if not built(nf):
+        bad.append(f"{RENAMES}: `{nf}` is built by no bench")
     return bad
 
 
@@ -2072,7 +2789,8 @@ def render_page(root: str = ".") -> str:
         '<span id="builds"></span>**Builds.** *portable* is the shipped'
         " wheel; *native* is `-DDOPPLER_NATIVE=ON` (`-march=native`), built"
         " from source for this CPU. The two are measured interleaved,"
-        " alternating runs, keeping each benchmark's best.",
+        " alternating runs, keeping each benchmark's minimum over the passes"
+        " that measured it.",
         "",
         '<span id="pct-delta"></span>**%Δ.** How much faster the native'
         " build is than the wheel on the same benchmark: portable time ÷"
@@ -2080,8 +2798,11 @@ def render_page(root: str = ".") -> str:
         " call-overhead-bound rows sit near 0%.",
         "",
         '<span id="since-last"></span>**Since last.** Portable speed against'
-        " the previous release that measured the row. Changes under 3% are"
-        " grey: repeat runs of an unchanged tree move about that much. Across"
+        " the previous release that measured the row. Changes under 5% are"
+        " gray: `make bench-interleaved` measures a row again only when the"
+        " row, or another row of its file, is more than 5% slower or more than"
+        " 5% faster than its previous published number, or has none, so a"
+        " smaller change may rest on one measurement. Across"
         " a [break](#trend) the two are different quantities, and it reads"
         " *break*.",
         "",
@@ -2301,6 +3022,19 @@ def cmd_compare(published) -> int:
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument(
+        "--bench-ready",
+        nargs=3,
+        metavar=("UV", "VERSION", "IMAGE"),
+        help="prove the uv at UV (the absolute path) is VERSION and pull "
+        "IMAGE by digest: bench_ready(), what make bench-ready runs",
+    )
+    p.add_argument(
+        "--pull-deadline",
+        type=int,
+        default=1200,
+        help="with --bench-ready: seconds per image pull attempt",
+    )
+    p.add_argument(
         "--page",
         action="store_true",
         help="render the docs page from benchmarks/published/",
@@ -2328,6 +3062,13 @@ def main() -> int:
         help="stamp THIS machine's latest run into published/",
     )
     p.add_argument("--build", choices=BUILDS, default="portable")
+    p.add_argument(
+        "--python-change",
+        action="store_true",
+        help=f"with --publish: the interpreter differs from the last "
+        f"published set on purpose ({PYTHON_CHANGE_ENV}=1 on make); it is "
+        "recorded in doppler_meta.interpreter_changed",
+    )
     p.add_argument(
         "--fix-labels",
         action="store_true",
@@ -2376,7 +3117,7 @@ def main() -> int:
             print(f"bench-labels-fix: {line}")
         return 0
     if a.publish:
-        return cmd_publish(a.publish, a.build)
+        return cmd_publish(a.publish, a.build, a.python_change)
     if a.check_labels:
         bad = label_problems(".", a.base)
         for b in bad:
@@ -2401,6 +3142,9 @@ def main() -> int:
                 )
             )
         return 1 if bad else 0
+    if a.bench_ready:
+        uv, version, image = a.bench_ready
+        return 1 if bench_ready(uv, version, image, a.pull_deadline) else 0
     if a.page:
         return cmd_page(a.out, check=a.check)
     return cmd_compare(load_published())

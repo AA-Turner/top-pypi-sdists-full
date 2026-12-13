@@ -99,13 +99,14 @@ fn target_less_refresh_client_sizes_the_newest_active_window() {
     run("new-session -s second");
     // A registered broadcast sink, so the resize's %layout-change has
     // somewhere to land (the a_failed_respawn test's client shape).
-    let (sink_tx, sink_rx) = std::sync::mpsc::sync_channel(4096);
+    let (sink_tx, sink_rx) = crate::mux::server::client_channel();
     clients.lock().push((
         u64::MAX,
         sink_tx,
         Arc::new(AtomicUsize::new(0)),
         Arc::new(AtomicBool::new(false)),
         crate::mux::ipc::ConnectionAbort::none(),
+        true,
     ));
     let (second_window, pane) = {
         let guard = tree.lock();
@@ -182,38 +183,35 @@ fn size_reports_take_the_minimum_and_wake_only_on_a_move() {
     let clients: crate::mux::server::Clients = Arc::new(Mutex::new(Vec::new()));
     let channel = |clients: &crate::mux::server::Clients,
                    id: u64|
-     -> (
-        std::sync::mpsc::SyncSender<String>,
-        std::sync::mpsc::Receiver<String>,
-    ) {
-        let (tx, rx) = std::sync::mpsc::sync_channel(4096);
+     -> (crate::mux::server::ClientTx, crate::mux::server::ClientRx) {
+        let (tx, rx) = crate::mux::server::client_channel();
         clients.lock().push((
             id,
             tx.clone(),
             Arc::new(AtomicUsize::new(0)),
             Arc::new(AtomicBool::new(false)),
             crate::mux::ipc::ConnectionAbort::none(),
+            true,
         ));
         (tx, rx)
     };
     let (tx1, one) = channel(&clients, 1);
     let (_tx2, two) = channel(&clients, 2);
     let (_tx3, three) = channel(&clients, 3);
-    let run_as =
-        |client_id: u64, line: &str, issuer: &std::sync::mpsc::SyncSender<String>| -> String {
-            let __output_epoch: crate::mux::server::OutputEpoch = std::sync::Arc::default();
-            let ctx = Ctx {
-                layouts_dir: None,
-                output_epoch: &__output_epoch,
-                tree: &tree,
-                clients: &clients,
-                command_number: 7,
-                shutdown: None,
-                config: None,
-                client_id: Some(client_id),
-            };
-            dispatch_command(parse_command(line).unwrap(), &ctx, None, Some(issuer))
+    let run_as = |client_id: u64, line: &str, issuer: &crate::mux::server::ClientTx| -> String {
+        let __output_epoch: crate::mux::server::OutputEpoch = std::sync::Arc::default();
+        let ctx = Ctx {
+            layouts_dir: None,
+            output_epoch: &__output_epoch,
+            tree: &tree,
+            clients: &clients,
+            command_number: 7,
+            shutdown: None,
+            config: None,
+            client_id: Some(client_id),
         };
+        dispatch_command(parse_command(line).unwrap(), &ctx, None, Some(issuer))
+    };
     let extent = || {
         let guard = tree.lock();
         let session = guard.sessions()[0];
@@ -226,7 +224,7 @@ fn size_reports_take_the_minimum_and_wake_only_on_a_move() {
 
     // The spawn's own pushes (%window-add and friends) are background
     // noise for this test; only %layout-change lines are asserted.
-    let next_layout = |rx: &std::sync::mpsc::Receiver<String>| -> String {
+    let next_layout = |rx: &crate::mux::server::ClientRx| -> String {
         loop {
             let line = rx
                 .recv_timeout(std::time::Duration::from_secs(5))
@@ -236,7 +234,7 @@ fn size_reports_take_the_minimum_and_wake_only_on_a_move() {
             }
         }
     };
-    let no_layout = |rx: &std::sync::mpsc::Receiver<String>| {
+    let no_layout = |rx: &crate::mux::server::ClientRx| {
         while let Ok(line) = rx.recv_timeout(std::time::Duration::from_millis(300)) {
             assert!(
                 !line.starts_with("%layout-change"),
@@ -565,13 +563,14 @@ fn a_failed_respawn_keeps_the_live_panes_output_forwarding() {
         let window = guard.session(session).unwrap().windows[0];
         guard.window(window).unwrap().panes()[0]
     };
-    let (tx, rx) = std::sync::mpsc::sync_channel(4096);
+    let (tx, rx) = crate::mux::server::client_channel();
     clients.lock().push((
         u64::MAX,
         tx,
         Arc::new(AtomicUsize::new(0)),
         Arc::new(AtomicBool::new(false)),
         crate::mux::ipc::ConnectionAbort::none(),
+        true,
     ));
 
     let reply = run(&format!("respawn-pane -k -t {pane}"));
@@ -746,15 +745,18 @@ fn reload_config_reports_restart_required_per_changed_setting() {
     };
     // The dispatch re-reads the stamped path (above: absent), so the
     // reply is the all-unchanged shape no matter what the host's real
-    // config.toml holds: 8 daemon settings + one line per
+    // config.toml holds: 11 daemon settings + one line per
     // daemon.agent-append kind.
     let reply = dispatch_command(parse_command("reload-config").unwrap(), &ctx, None, None);
     let unchanged = reply.lines().filter(|l| l.contains("unchanged:")).count();
     assert_eq!(
         unchanged,
-        8 + crate::mux::config::AGENT_APPEND_KINDS.len(),
+        11 + crate::mux::config::AGENT_APPEND_KINDS.len(),
         "an absent file leaves every setting unchanged: {reply}"
     );
+    assert!(reply
+        .lines()
+        .any(|line| line == "unchanged: daemon.max-active-readers"));
     // The pure report over a written file: the moved/flipped settings
     // are restart-required, the live settings apply, the unstated one
     // stays unchanged.
@@ -779,6 +781,24 @@ fn reload_config_reports_restart_required_per_changed_setting() {
     assert!(
         report.contains("unchanged: daemon.socket"),
         "an unstated setting says unchanged: {report}"
+    );
+    // The scrollback settings are fixed at pane spawn: a stated difference
+    // is restart-required and never applied in place, and the default
+    // leaves them unchanged.
+    let scrollback: crate::mux::config::ConfigFile =
+        toml::from_str("[daemon]\nscrollback-lines = 500\nscrollback-budget-cells = 1000\n")
+            .unwrap();
+    let mut scrollback_copy = applied.lock().clone();
+    let report = crate::mux::config::reload_report(&mut scrollback_copy, Some(&scrollback));
+    assert!(
+        report.contains("restart-required: daemon.scrollback-lines")
+            && report.contains("restart-required: daemon.scrollback-budget-cells"),
+        "a changed scrollback setting is restart-required: {report}"
+    );
+    assert_eq!(
+        scrollback_copy.scrollback_lines,
+        applied.lock().scrollback_lines,
+        "restart-required settings are never applied in place"
     );
 }
 
@@ -1070,20 +1090,21 @@ impl PaneFactory for DeadPaneFactory {
 struct Harness {
     tree: Arc<Mutex<MuxTree>>,
     clients: crate::mux::server::Clients,
-    sink: std::sync::mpsc::Receiver<String>,
+    sink: crate::mux::server::ClientRx,
 }
 
 impl Harness {
     fn new() -> Self {
         let tree = Arc::new(Mutex::new(MuxTree::new(Box::new(DeadPaneFactory))));
         let clients: crate::mux::server::Clients = Arc::new(Mutex::new(Vec::new()));
-        let (sink_tx, sink) = std::sync::mpsc::sync_channel(4096);
+        let (sink_tx, sink) = crate::mux::server::client_channel();
         clients.lock().push((
             u64::MAX,
             sink_tx,
             Arc::new(AtomicUsize::new(0)),
             Arc::new(AtomicBool::new(false)),
             crate::mux::ipc::ConnectionAbort::none(),
+            true,
         ));
         Self {
             tree,
@@ -1097,13 +1118,14 @@ impl Harness {
     fn with_factory(factory: Box<dyn PaneFactory>) -> Self {
         let tree = Arc::new(Mutex::new(MuxTree::new(factory)));
         let clients: crate::mux::server::Clients = Arc::new(Mutex::new(Vec::new()));
-        let (sink_tx, sink) = std::sync::mpsc::sync_channel(4096);
+        let (sink_tx, sink) = crate::mux::server::client_channel();
         clients.lock().push((
             u64::MAX,
             sink_tx,
             Arc::new(AtomicUsize::new(0)),
             Arc::new(AtomicBool::new(false)),
             crate::mux::ipc::ConnectionAbort::none(),
+            true,
         ));
         Self {
             tree,
@@ -2672,6 +2694,163 @@ fn list_panes_format_carries_the_effective_pane_title() {
     );
 }
 
+/// `#{pane_user_title}` is the sticky user title alone, on both the bare
+/// global form and the targeted form: empty for a pane whose displayed
+/// title is only its program's OSC title, and empty again once the title
+/// is cleared. The attach TUI's promote flow reads it to decide whether a
+/// promoted tab takes its pane's name.
+#[test]
+fn list_panes_format_carries_the_user_title_alone() {
+    let h = Harness::new();
+    assert_ok(&h.run("new-session -s work"));
+    assert_ok(&h.run("split-window -t %0"));
+    assert_ok(&h.run("select-pane -t %1 -T 'build tool'"));
+    // %0 has an OSC title only — what an unnamed pane running a program
+    // that sets titles looks like.
+    let unnamed = PaneId(0);
+    {
+        let terminal = h.tree.lock().pane(unnamed).unwrap().terminal();
+        terminal.write().process(b"\x1b]0;osc title\x07");
+    }
+    let titles = assert_ok(&h.run("list-panes -F '#{pane_id} #{pane_title}|#{pane_user_title}'"));
+    assert_eq!(
+        titles,
+        vec![
+            "%0 osc title|".to_string(),
+            "%1 build tool|build tool".to_string()
+        ],
+        "{titles:?}"
+    );
+    let targeted = assert_ok(&h.run("list-panes -t %1 -F '#{pane_user_title}'"));
+    assert_eq!(
+        targeted,
+        vec![String::new(), "build tool".to_string()],
+        "{targeted:?}"
+    );
+    assert_ok(&h.run("select-pane -t %1 -T ''"));
+    // Two empty expansions would collapse to one reply line, so the
+    // pane id keeps the rows apart.
+    let cleared = assert_ok(&h.run("list-panes -t %1 -F '#{pane_id}=#{pane_user_title}'"));
+    assert_eq!(
+        cleared,
+        vec!["%0=".to_string(), "%1=".to_string()],
+        "{cleared:?}"
+    );
+}
+
+/// Card 01a2583bde9f (a pane's own border color), daemon side:
+/// `select-pane -b` sets it, `#{pane_border_color}` and `client-snapshot`
+/// report it, every change is broadcast, and a no-op set is silent.
+#[test]
+fn select_pane_border_color_sets_reports_and_broadcasts() {
+    let h = Harness::new();
+    assert_ok(&h.run("new-session -s work"));
+    assert_ok(&h.run("split-window -t %0"));
+    h.drain();
+
+    assert_ok(&h.run("select-pane -t %1 -b '#FF8800'"));
+    let colors = assert_ok(&h.run("list-panes -F '#{pane_id}=#{pane_border_color}'"));
+    assert_eq!(
+        colors,
+        vec!["%0=".to_string(), "%1=#ff8800".to_string()],
+        "{colors:?}"
+    );
+    let targeted = assert_ok(&h.run("list-panes -t @0 -F '#{pane_id}=#{pane_border_color}'"));
+    assert_eq!(
+        targeted,
+        vec!["%0=".to_string(), "%1=#ff8800".to_string()],
+        "{targeted:?}"
+    );
+    let window = h.windows_of(h.session_named("work"))[0];
+    let snapshot = assert_ok(&h.run(&format!("client-snapshot -t {window}")));
+    assert!(
+        snapshot.contains(&"panecolor %1 #ff8800".to_string()),
+        "{snapshot:?}"
+    );
+    assert!(
+        !snapshot.iter().any(|line| line.starts_with("panecolor %0")),
+        "a pane without a color gets no row: {snapshot:?}"
+    );
+    // `select-pane` selects too, so the layout and active-pane lines
+    // ride along; the color's own line is what this card adds.
+    let broadcast = h.drain();
+    assert!(
+        broadcast.contains(&"%pane-border-color %1 #ff8800\n".to_string()),
+        "the set is broadcast in the stored spelling: {broadcast:?}"
+    );
+
+    // Setting the color already in place changes nothing and tells no one.
+    assert_ok(&h.run("select-pane -t %1 -b '#ff8800'"));
+    assert!(
+        h.drain()
+            .iter()
+            .all(|line| !line.starts_with("%pane-border-color")),
+        "a no-op set is silent"
+    );
+
+    // The clear is broadcast without a color token.
+    assert_ok(&h.run("select-pane -t %1 -b ''"));
+    let colors = assert_ok(&h.run("list-panes -F '#{pane_id}=#{pane_border_color}'"));
+    assert_eq!(
+        colors,
+        vec!["%0=".to_string(), "%1=".to_string()],
+        "{colors:?}"
+    );
+    let snapshot = assert_ok(&h.run(&format!("client-snapshot -t {window}")));
+    assert!(
+        !snapshot.iter().any(|line| line.starts_with("panecolor")),
+        "{snapshot:?}"
+    );
+    assert!(
+        h.drain().contains(&"%pane-border-color %1\n".to_string()),
+        "the clear is broadcast with no color token"
+    );
+
+    assert_error(
+        &h.run("select-pane -t %99 -b '#ff8800'"),
+        "no such pane: %99",
+    );
+}
+
+/// A respawn is a new process, not a new pane: the pane's own border
+/// color rides it, as the user title does.
+#[test]
+fn a_respawned_pane_keeps_its_border_color() {
+    let h = Harness::new();
+    assert_ok(&h.run("new-session -s work"));
+    assert_ok(&h.run("select-pane -t %0 -b '#ff8800'"));
+    assert_ok(&h.run("respawn-pane -t %0"));
+    let colors = assert_ok(&h.run("list-panes -F '#{pane_id}=#{pane_border_color}'"));
+    assert_eq!(colors, vec!["%0=#ff8800".to_string()], "{colors:?}");
+}
+
+/// PM-020: a name with control characters is refused at the door, so no
+/// rename broadcast carries one (NUL, ESC, BEL, CSI).
+#[test]
+fn renames_with_control_characters_are_refused() {
+    let h = Harness::new();
+    assert_ok(&h.run("new-session -s one"));
+    h.drain();
+    for line in [
+        "rename-session -t one \"a\x1b]0;PWNED\x07c\"",
+        "rename-session -t one \"a\x00b\"",
+        "rename-window -t @0 a\x1b[2Jb",
+    ] {
+        let reply = h.run(line);
+        assert!(
+            reply.contains("name must not contain control characters"),
+            "{line:?}: {reply}"
+        );
+    }
+    assert!(
+        h.drain()
+            .iter()
+            .all(|l| !l.starts_with("%session-renamed") && !l.starts_with("%window-renamed")),
+        "a refused rename broadcasts nothing"
+    );
+    assert_ok(&h.run("rename-session -t one fine"));
+}
+
 fn report_state(
     h: &Harness,
     pane: PaneId,
@@ -2682,6 +2861,11 @@ fn report_state(
     String,
     Option<par_term_emu_core::tmux_control::TmuxNotification>,
 ) {
+    // The harness's panes are born held-dead; hook reports refuse a dead
+    // pane, and these tests are about the seen/done derivation.
+    if let Some(target) = h.tree.lock().pane_mut(pane) {
+        target.revive_for_test();
+    }
     crate::mux::hooks::handle_report(
         &format!(
             r#"{{"id":1,"method":"pane.report_agent","params":{{"pane_id":"{pane}","agent":"{agent}","state":"{state}","seq":{seq},"source":"t"}}}}"#
@@ -4034,4 +4218,86 @@ fn duplicate_target_takes_the_first() {
         }
         other => panic!("select-layout parses: {other:?}"),
     }
+}
+
+/// Card 01a257fc96e2 criterion 2, daemon side: one request that starts a
+/// pane process starts exactly one, however slow the spawn. (The two
+/// worker windows of the incident came from the client re-sending its
+/// command after the reply budget ran out; the daemon ran each arrival
+/// once.)
+#[cfg(unix)]
+#[test]
+fn one_request_spawns_one_pane_process_over_a_slow_spawn() {
+    /// Real panes behind a delay, so every spawn is measurably slow.
+    struct SlowFactory {
+        delay: std::time::Duration,
+        spawns: Arc<AtomicUsize>,
+    }
+
+    impl PaneFactory for SlowFactory {
+        fn create_pane(
+            &self,
+            id: PaneId,
+            cols: u16,
+            rows: u16,
+            command: Option<&str>,
+            context: &SpawnContext<'_>,
+        ) -> Result<MuxPane, MuxError> {
+            self.spawns.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(self.delay);
+            ShellPaneFactory::default().create_pane(id, cols, rows, command, context)
+        }
+
+        fn create_dead_pane(
+            &self,
+            id: PaneId,
+            cols: u16,
+            rows: u16,
+            command: Option<&str>,
+            exit_code: Option<i32>,
+        ) -> Result<MuxPane, MuxError> {
+            ShellPaneFactory::default().create_dead_pane(id, cols, rows, command, exit_code)
+        }
+    }
+
+    let delay = std::time::Duration::from_millis(500);
+    let spawns = Arc::new(AtomicUsize::new(0));
+    let h = Harness::with_factory(Box::new(SlowFactory {
+        delay,
+        spawns: Arc::clone(&spawns),
+    }));
+
+    let started = std::time::Instant::now();
+    assert_ok(&h.run("new-session -s slow"));
+    assert_eq!(
+        spawns.load(Ordering::SeqCst),
+        1,
+        "one process for new-session"
+    );
+    assert!(
+        started.elapsed() >= delay,
+        "the spawn was slow: {:?}",
+        started.elapsed()
+    );
+
+    assert_ok(&h.run("new-window -t $0 -- sleep 30"));
+    assert!(
+        started.elapsed() >= delay * 2,
+        "the second spawn was slow too: {:?}",
+        started.elapsed()
+    );
+    let session = h.session_named("slow");
+    assert_eq!(
+        h.windows_of(session).len(),
+        2,
+        "one window added for the one request: {}",
+        h.snapshot()
+    );
+    assert_eq!(
+        spawns.load(Ordering::SeqCst),
+        2,
+        "one process per request and none extra"
+    );
+
+    assert_ok(&h.run("kill-session -t $0"));
 }

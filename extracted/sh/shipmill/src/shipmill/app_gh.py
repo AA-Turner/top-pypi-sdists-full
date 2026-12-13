@@ -28,17 +28,18 @@ from pathlib import Path
 from typing import Protocol, TextIO, cast
 from urllib.parse import unquote
 
-from shipmill import cli_command, gh_call
+from shipmill import UVX, cli_command, gh_call
 from shipmill.agent_marker import BODY_LIMIT, carries, closed_with, decided_by, marked, stripped
 from shipmill.agents import MergeMethod
 from shipmill.classify import Pulls
 from shipmill.config import CONFIG_PATH, read_unchecked
-from shipmill.credit import DECISION_BY, first_line
+from shipmill.credit import DECISION_BY, NO_SESSION, ORIGIN_KEY, SESSION_ID, SESSION_KEY, Origin, first_line
 from shipmill.errors import ReleaseError
 from shipmill.github import MergeMethods
 from shipmill.github_budget import reads_stdin, run_relayed
 from shipmill.label_registry import NEEDS_DECISION
 from shipmill.leaks import Text
+from shipmill.operations import Code, Next, Refusal, collect, refuse
 
 GhRunner = Callable[[Sequence[str], Mapping[str, str]], int]  # argv and env in, gh's exit code out
 
@@ -460,9 +461,12 @@ def hold_short_head(args: Sequence[str]) -> None:
         return
     pull = merge.number if merge.number is not None else merge.selector
     view = "gh pr view" if pull is None else f"gh pr view {pull}"
-    raise ReleaseError(
+    fix = f"{view} --json headRefOid -q .headRefOid"
+    raise refuse(  # S-154-2
+        Code.SHORT_HEAD,
         f"{merge.command} is refused: GitHub matches the head commit only by its full 40-character SHA, got "
-        f"{short!r} for {flag}; `{view} --json headRefOid -q .headRefOid` prints it (spec 030)"
+        f"{short!r} for {flag}; `{fix}` prints it (spec 030)",
+        fix,
     )
 
 
@@ -607,21 +611,40 @@ def hold_method(merge: Merge, args: Sequence[str], allowed: MergeMethods, settin
     key, what = _ALLOWS[method]
     where = f"{key}, Settings > General > Pull Requests"
     other = MergeMethod.MERGE if method is MergeMethod.SQUASH else MergeMethod.SQUASH
-    if setting is method:
-        raise ReleaseError(
+    if setting is method:  # S-154-2: only a setting clears it (D-96)
+        raise refuse(
+            Code.METHOD_NOT_ALLOWED,
             f'{merge.command} is refused: [agents] merge = "{method}" in {CONFIG_PATH}, but the repo doesn\'t allow '
-            f'{what} ({where}); allow them, or set [agents] merge = "{other}" (D-96)'
+            f'{what} ({where}); allow them, or set [agents] merge = "{other}" (D-96)',
+            None,
+            Next.MAINTAINER,
         )
+    landed: str | None = None  # the other method's merge, when one lands it
+    step = Next.YOU  # the other method lands it
     if (setting or MergeMethod.SQUASH) is method:  # no key: the default, squash
         fix = f'allow them, or set [agents] merge = "{other}" in {CONFIG_PATH}'
+        step = Next.MAINTAINER
     elif method is MergeMethod.MERGE:  # a stack's base under "squash"
         fix = f"allow them, or land the stack's base with {method_flag(args, other)} and rebase its child"
+        landed = _other_merge(merge, other)
     else:
         fix = f'allow them, or land with {method_flag(args, other)}, which [agents] merge = "{other}" names'
-    raise ReleaseError(
+        landed = _other_merge(merge, other)
+    raise refuse(
+        Code.METHOD_NOT_ALLOWED,
         f"{merge.command} is refused: {method_flag(args, method)} needs {what}, which the repo doesn't allow "
-        f"({where}); {fix} (D-96)"
+        f"({where}); {fix} (D-96)",
+        landed,
+        step,
     )
+
+
+def _other_merge(merge: Merge, other: MergeMethod) -> str | None:
+    """S-154-2: the pinned `shipmill gh pr merge <n> --<other>` that lands a merge refused for its
+    method; None when the merge names no pull request by number"""
+    if merge.number is None:
+        return None
+    return f"{UVX} gh pr merge {merge.number} --{other}"
 
 
 def with_body(args: Sequence[str], body: str) -> list[str]:
@@ -1166,27 +1189,6 @@ def written_body(args: Sequence[str]) -> PostedComment | None:
     return None if _helped(flags) or not bodies else PostedComment(f"gh {' '.join(command)}", bodies[-1])
 
 
-def hold_relay_mention(args: Sequence[str]) -> None:
-    """#1491: a comment gh's args post, once `marked_args` made them, whose first line, past any
-    leading blank lines, is a relay header naming its person bare (`Decision by @<login>`) exits 2
-    before any token or gh, showing the line with the login in a code span: a bare mention from
-    the App emails them, and a relay records an answer they already gave (D-61). A question
-    (`@<login> Decision needed`) and a decided comment (`@<login> Decided without waiting`)
-    mention on purpose and aren't relays; every other call passes"""
-    comment = posted_comment(args)
-    if comment is None:
-        return
-    line = first_line(comment.body)
-    found = DECISION_BY.match(line)
-    if found is None or found["bare"] is None:
-        return
-    spanned = f"{line[: found.start('bare') - 1]}`@{found['bare']}`{line[found.end('bare') :]}"
-    raise ReleaseError(
-        f"{comment.what} is refused: its first line relays a decision naming @{found['bare']} bare, which emails them "
-        f"for an answer they already gave (D-61); write the login in a code span: {spanned}"
-    )
-
-
 # -- S-051-7, S-051-12: the three writes assisted mode makes as the decider ----------------------
 
 DECIDED_IN = "--decided-in"  # shipmill's own flag of `gh issue create`, never passed to gh
@@ -1394,11 +1396,16 @@ class BodyEdit:
                 repo += default_name if name == PLACEHOLDER[1] else name
         return f"repos/{repo}/{self.path}"
 
-    def args(self, carried: bool) -> list[str]:
+    def args(self, carried: bool, origin: OriginLines | None = None) -> list[str]:
         """gh's args with the new body ending with the marker when the record's current body
         carries it, and with any marker removed when it doesn't: an edit never marks a
-        person's record nor unmarks an agent's. A body that needs no change keeps its args"""
-        text = _sized(stripped(self.body), self.what) if carried else stripped(self.body)
+        person's record nor unmarks an agent's. origin: the lines the new body gets back as its
+        text's last paragraph, above the marker (S-119-6). A body that needs no change keeps
+        its args"""
+        base = stripped(self.body)
+        if origin is not None:
+            base = with_origin(base, origin)
+        text = _sized(base, self.what) if carried else base
         if text == self.body and self.as_given:
             return list(self.given)
         body = ["-f", f"body={text}"] if self.field else ["--body", text]
@@ -1553,10 +1560,24 @@ def _api_edit(args: Sequence[str], read: BodyRead) -> BodyEdit | None:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class CurrentRecord:
+    """The record an edit changes, as read before it: its body, and whether it is a pull request"""
+
+    body: str
+    pull: bool  # its path is pulls/<n>, or issues/<n> whose record carries GitHub's pull_request key
+
+
 def current_body(capture: GhCapture, binary: Path, env: Mapping[str, str], record: str, what: str) -> str:
+    """S-050-3: the current body of the record at REST path record, as `current_record` reads it"""
+    return current_record(capture, binary, env, record, what).body
+
+
+def current_record(capture: GhCapture, binary: Path, env: Mapping[str, str], record: str, what: str) -> CurrentRecord:
     """S-050-3: the current body of the record at REST path record, read through gh with env,
     the identity the edit writes with; GitHub's null, a record written with no body, is empty.
-    A body that can't be read exits 2, so the edit doesn't run"""
+    A body that can't be read exits 2, so the edit doesn't run. The same read tells a pull
+    request at the issues path, which edits its body too (#2744)"""
 
     def refused(why: str) -> ReleaseError:
         return ReleaseError(
@@ -1574,20 +1595,237 @@ def current_body(capture: GhCapture, binary: Path, env: Mapping[str, str], recor
     if not isinstance(found, dict) or "body" not in found:
         raise refused("gh's answer has no body")
     body = found["body"]
-    if body is None:
-        return ""
-    if not isinstance(body, str):
+    if body is not None and not isinstance(body, str):
         raise refused(f"its body is {type(body).__name__}, not text")
-    return body
+    path = _RECORD_PATH.search(record)
+    pull = path is not None and (path.group(1).lower() == "pulls" or found.get("pull_request") is not None)
+    return CurrentRecord(body or "", pull)
 
 
 def edited_args(
-    edit: BodyEdit, default: str | None, binary: Path, env: Mapping[str, str], capture: GhCapture
+    edit: BodyEdit,
+    default: str | None,
+    binary: Path,
+    env: Mapping[str, str],
+    capture: GhCapture,
+    *,
+    keep_origin: bool = False,
 ) -> list[str]:
     """S-050-3: gh's args for edit, once the record's current body is read with env; default is
-    the repo gh works on when the args name none"""
+    the repo gh works on when the args name none. keep_origin: a pull request's body edit keeps
+    the origin lines its current body carries, or exits 2 for lines naming others (S-119-6)"""
     record = edit.record(default)
-    return edit.args(carries(current_body(capture, binary, env, record, edit.what)))
+    current = current_record(capture, binary, env, record, edit.what)
+    added = kept_origin(edit, current) if keep_origin else None
+    return edit.args(carries(current.body), added)
+
+
+# -- Spec 119: a pull request's body carries its origin -------------------------------------------
+
+GATE_ENV = "SHIPMILL_GATE"  # `1` in a session `shipmill gate` started, as the delivery hook reads it (D-82)
+SESSION_ENV = "SHIPMILL_SESSION"  # the id `shipmill gate` started its headless session with
+# its key read without case, as credit.carried_origin reads a merge's, so a body reads alike at create and merge
+_ORIGIN_LINE = re.compile(rf"({SESSION_KEY}|{ORIGIN_KEY}):(.*)", re.IGNORECASE)
+_ORIGIN_KEYS = {SESSION_KEY.lower(): SESSION_KEY, ORIGIN_KEY.lower(): ORIGIN_KEY}
+_WRITTEN = frozenset({Origin.GATE, Origin.STEERED, Origin.HAND})  # a body names these; unknown only a merge writes
+# the end of an issue's or a pull request's REST path, `repos/<owner>/<name>/<kind>/<n>`, as `BodyEdit.record` gives it
+_RECORD_PATH = re.compile(r"/(issues|pulls)/[0-9]+\Z", re.IGNORECASE)  # as _API_EDITS reads it
+
+
+@dataclass(frozen=True, slots=True)
+class SessionId:
+    """The `Shipmill-Session` value: a session's id as a lowercase UUID, or none"""
+
+    value: str | None
+
+    def __post_init__(self) -> None:
+        if self.value is not None and SESSION_ID.fullmatch(self.value) is None:
+            raise ReleaseError(f"{self.value!r} is no session id: a lowercase UUID (8-4-4-4-12 hex) or {NO_SESSION}")
+
+    @classmethod
+    def of_env(cls, environ: Mapping[str, str]) -> SessionId:
+        """The id the gate put in SESSION_ENV, none without one (a session of an older gate);
+        a UUID in either case is the same id, written lowercase; anything else exits 2"""
+        given = environ.get(SESSION_ENV)
+        if given is None:
+            return cls(None)
+        if SESSION_ID.fullmatch(given.lower()) is None:
+            raise ReleaseError(
+                f"{SESSION_ENV} is {given!r}, no session id; shipmill gate sets it to its session's UUID (spec 119)"
+            )
+        return cls(given.lower())
+
+    def __str__(self) -> str:
+        return NO_SESSION if self.value is None else self.value
+
+
+@dataclass(frozen=True, slots=True)
+class OriginLines:
+    """A pull request's origin as its body carries it, `Shipmill-Session:` and `Shipmill-Origin:`
+    lines (spec 119)"""
+
+    session: SessionId
+    origin: Origin
+
+    @property
+    def text(self) -> str:
+        return f"{SESSION_KEY}: {self.session}\n{ORIGIN_KEY}: {self.origin}"
+
+    @property
+    def named(self) -> str:
+        """The two values as a refusal names them"""
+        return f"`{SESSION_KEY}: {self.session}` and `{ORIGIN_KEY}: {self.origin}`"
+
+
+def _origin_values(body: str) -> dict[str, list[str]]:
+    """The values of every line of body that is, stripped, a `Shipmill-Session:` or
+    `Shipmill-Origin:` line, its key read without case, by key, each value stripped"""
+    found: dict[str, list[str]] = {SESSION_KEY: [], ORIGIN_KEY: []}
+    for line in body.splitlines():
+        matched = _ORIGIN_LINE.fullmatch(line.strip())
+        if matched is not None:
+            found[_ORIGIN_KEYS[matched.group(1).lower()]].append(matched.group(2).strip())
+    return found
+
+
+def carries_origin(body: str) -> bool:
+    """Whether any line of body is a `Shipmill-Session:` or `Shipmill-Origin:` line"""
+    return any(_origin_values(body).values())
+
+
+def read_origin(body: str) -> tuple[OriginLines | None, list[str]]:
+    """S-119-1: the origin lines of body, each key on a line of its own once and well formed;
+    else None and each problem, led by its key: a line missing or given more than once, an
+    origin other than gate, steered, or hand, a session other than a lowercase UUID or none,
+    steered with none, and hand with a UUID"""
+    found = _origin_values(body)
+    problems: list[str] = []
+    for key in (SESSION_KEY, ORIGIN_KEY):
+        if not found[key]:
+            problems.append(f"{key}: missing")
+        elif len(found[key]) > 1:
+            problems.append(f"{key}: given {len(found[key])} times; write it once")
+    session: SessionId | None = None
+    origin: Origin | None = None
+    if len(found[SESSION_KEY]) == 1:
+        value = found[SESSION_KEY][0]
+        if value == NO_SESSION or SESSION_ID.fullmatch(value) is not None:
+            session = SessionId(None if value == NO_SESSION else value)
+        else:
+            problems.append(
+                f"{SESSION_KEY}: {value!r} is out of form; write the session's id as a lowercase UUID, or none"
+            )
+    if len(found[ORIGIN_KEY]) == 1:
+        value = found[ORIGIN_KEY][0]
+        if value in _WRITTEN:
+            origin = Origin(value)
+        else:
+            problems.append(f"{ORIGIN_KEY}: {value!r} is out of form; write gate, steered, or hand")
+    if session is not None and origin is Origin.STEERED and session.value is None:
+        problems.append(f"{SESSION_KEY}: none with {ORIGIN_KEY}: steered; a steered session writes its own id")
+    if session is not None and origin is Origin.HAND and session.value is not None:
+        problems.append(f"{SESSION_KEY}: a session's id with {ORIGIN_KEY}: hand; by hand, write none")
+    if problems or session is None or origin is None:
+        return None, problems
+    return OriginLines(session, origin), []
+
+
+def with_origin(body: str, lines: OriginLines) -> str:
+    """body with lines as its text's last paragraph, above the agent marker when body carries
+    it, which then ends the body as `marked` writes it"""
+    text = stripped(body).rstrip()
+    out = f"{text}\n\n{lines.text}" if text else lines.text
+    return marked(out) if carries(body) else out
+
+
+def _refused_origin(what: str, problems: Sequence[str]) -> ReleaseError:
+    listed = "\n".join(f"  {problem}" for problem in problems)
+    return ReleaseError(
+        f"{what} is refused: the body's origin lines don't hold (spec 119); a person's session writes "
+        f"`{SESSION_KEY}: <its session id>` and `{ORIGIN_KEY}: steered`, a person with no session "
+        f"`{SESSION_KEY}: none` and `{ORIGIN_KEY}: hand`, each on a line of its own:\n{listed}"
+    )
+
+
+def origin_args(args: Sequence[str], environ: Mapping[str, str]) -> list[str]:
+    """S-119-1, S-119-2, S-119-4: gh's args once `marked_args` made them, for a pull request
+    `gh pr create` or `gh api`'s POST on `repos/<owner>/<repo>/pulls` opens, by the origin lines
+    of the body it would send. In a gate session (GATE_ENV is `1`) a body with neither line gets
+    both above the agent marker, the session from SESSION_ENV with origin gate, and one whose
+    lines name another session or origin exits 2. Elsewhere the body must carry both lines well
+    formed, and origin gate exits 2. Every other call's args are returned as given, and a
+    refusal comes before gh runs"""
+    api = created_pull_body(args)
+    if api is not None:
+        what, body = api
+    elif write_command(args) == PR_CREATE:
+        what, body = "gh pr create", created_body(args)
+        flag = other_body(args)
+        if flag is not None:
+            raise ReleaseError(
+                f"gh pr create {flag} is refused: gh may send a body from it rather than the one whose origin lines "
+                "shipmill gh reads (spec 119); write the body to a file and pass --body-file"
+            )
+    else:
+        return list(args)
+    if environ.get(GATE_ENV) != "1":
+        found, problems = read_origin(body)
+        if found is None:
+            raise _refused_origin(what, problems)
+        if found.origin is Origin.GATE:
+            raise ReleaseError(
+                f"{what} is refused: `{ORIGIN_KEY}: gate` is written only by a session shipmill gate started "
+                f"({GATE_ENV}=1), and this one isn't (spec 119); write steered with your session's id, or hand "
+                "with none"
+            )
+        return list(args)
+    gate = OriginLines(SessionId.of_env(environ), Origin.GATE)
+    if carries_origin(body):
+        found, problems = read_origin(body)
+        if found is None:
+            raise _refused_origin(what, problems)
+        if found != gate:
+            raise ReleaseError(
+                f"{what} is refused: the body names {found.named}, but this session shipmill gate started is "
+                f"{gate.named} (spec 119); drop the two lines and shipmill gh writes them"
+            )
+        return list(args)
+    text = with_origin(body, gate)
+    if len(text) > BODY_LIMIT:
+        raise ReleaseError(
+            f"{what}'s body, with its origin lines (spec 119), is {len(text):,} characters, over GitHub's limit of "
+            f"{BODY_LIMIT:,}; shorten it"
+        )
+    if api is not None:
+        kept, _, tail = _split(args[1:], _Flags(_API_LONG, _API_SHORT), lambda n, v: _field(n, v) == "body")
+        return ["api", *kept, "-f", f"body={text}", *tail]
+    kept, _, tail = _split(args, _PR_CREATE, lambda name, _: name in _BODY_FLAGS)
+    return [*kept, "--body", text, *tail]
+
+
+def kept_origin(edit: BodyEdit, current: CurrentRecord) -> OriginLines | None:
+    """S-119-6: the origin lines a pull request's body edit adds back: the current body's, when
+    it carries a well-formed pair and the new body names neither key; None when there is
+    nothing to add, for an edit of any other record, and for a pull request whose current body
+    carries no pair (opened before spec 119). A pull request's body edited at the issues path
+    is a pull request's edit too (#2744). A new body whose lines aren't the current body's pair
+    exits 2"""
+    if not current.pull:
+        return None
+    was, _ = read_origin(current.body)
+    if was is None:
+        return None
+    if not carries_origin(edit.body):
+        return was
+    now, problems = read_origin(edit.body)
+    if now is None:
+        raise _refused_origin(edit.what, problems)
+    if now != was:
+        raise ReleaseError(
+            f"{edit.what} is refused: the new body names {now.named}, but the pull request's current body names "
+            f"{was.named}, and an edit keeps its origin (spec 119); drop the two lines and shipmill gh keeps them"
+        )
+    return None
 
 
 # -- #1313: a parent closes only once no person's sub-issue is left open under it ----------------
@@ -1939,29 +2177,14 @@ def write_repo(args: Sequence[str], default: str | None) -> str | None:
     return None if matched is None else matched.group(1)
 
 
-# -- S-030-25, D-104: a decision on a known vulnerability is asked, never decided -----------------
+# -- S-030-25, D-104: the decided marker, and the advisory ids decision decide reads ---------------
 
 DECIDED_MARK = re.compile(r"<!-- shipmill:decided(?:\s[^>]*)?-->")  # spec 030's decided marker, as veto.py reads it
 # a CVE or GitHub advisory id, in any case: GHSA's three groups of four use GitHub's 32 letters and digits
 ADVISORY = re.compile(r"\b(?:CVE-\d{4}-\d{4,}|GHSA(?:-[23456789cfghjmpqrvwx]{4}){3})\b", re.IGNORECASE)
-_COMMENT_EDIT = re.compile(r"issues/comments/([0-9]+)")  # a BodyEdit's path of an issue's or a pull request's comment
-_ISSUE_OF = re.compile(r".*/repos/[^/]+/[^/]+/issues/([1-9][0-9]*)")  # a comment's issue_url
+# a BodyEdit's path of an issue's or a pull request's comment, in any case, as _API_EDITS reads it
+_COMMENT_EDIT = re.compile(r"issues/comments/([0-9]+)", re.IGNORECASE)
 _API_ITEM_COMMENTS = re.compile(r"repos/([^/]+/[^/]+)/issues/([0-9]+)/comments/?", re.IGNORECASE)
-
-
-@dataclass(frozen=True, slots=True)
-class DecidedComment:
-    """A comment holding spec 030's decided marker that gh's args post or edit in: the command as
-    a refusal names it, the item's repo as the args name it (None for the repo gh picks; gh
-    api's {owner} and {repo} kept), and how the item is found: its number, else a pull
-    request's branch, else the comment an edit names, whose item is read; and the comment's body"""
-
-    what: str
-    repo: str | None
-    number: int | None
-    branch: str | None
-    comment_id: int | None
-    body: str
 
 
 def _target(args: Sequence[str], flags: _Flags) -> tuple[str | None, int | None, str | None]:
@@ -1980,22 +2203,6 @@ def _target(args: Sequence[str], flags: _Flags) -> tuple[str | None, int | None,
     return named_repo(args), None, targets[0] if args[0] == "pr" else None
 
 
-def decided_comment(args: Sequence[str], edit: BodyEdit | None) -> DecidedComment | None:
-    """S-030-25: the decided comment gh's args post once `marked_args` made them (`issue|pr
-    comment`, `issue|pr close|reopen --comment`, `gh api`'s POST on an item's comments), or the
-    issue comment edit writes the marker into; None for every other call"""
-    if edit is not None:
-        found = _COMMENT_EDIT.fullmatch(edit.path)
-        if found is None or DECIDED_MARK.search(edit.body) is None:
-            return None
-        return DecidedComment(edit.what, edit.repo, None, None, int(found.group(1)), edit.body)
-    comment = posted_comment(args)
-    if comment is None or DECIDED_MARK.search(comment.body) is None:
-        return None
-    repo, number, branch = _posted_on(args, comment)
-    return DecidedComment(comment.what, repo, number, branch, None, comment.body)
-
-
 def _posted_on(args: Sequence[str], comment: PostedComment) -> tuple[str | None, int | None, str | None]:
     """The item the comment gh's args post goes on, as `_target` reads it: its repo as named,
     its number, or a pull request's branch"""
@@ -2010,180 +2217,126 @@ def _posted_on(args: Sequence[str], comment: PostedComment) -> tuple[str | None,
     return _target(args, _CLOSE_FLAGS if (args[0], sub) in _CLOSES else _COMMENT_FLAGS)
 
 
-def _filled(repo: str | None, default: str | None) -> str | None:
-    """repo with gh api's {owner} and {repo} filled from default, or default when it is None"""
-    if repo is None:
-        return default
-    owner, name = repo.split("/")
-    if PLACEHOLDER[0] not in (owner, name) and PLACEHOLDER[1] not in (owner, name):
-        return repo
-    if default is None:
-        return None
-    default_owner, default_name = default.split("/")
-    return f"{default_owner if owner == PLACEHOLDER[0] else owner}/{default_name if name == PLACEHOLDER[1] else name}"
+# -- S-143-8, S-150-13: a relay is written by its operation ---------------------------------------
 
 
-def hold_decided(
-    decided: DecidedComment, default: str | None, binary: Path, env: Mapping[str, str], capture: GhCapture
-) -> None:
-    """S-030-25, D-104: exit 2 before gh runs when the item the decided comment goes on names a
-    CVE or GHSA id in its body, its comments, or the decided comment itself, read through gh
-    with env: such a decision is asked, whatever its zone's level. default is the repo gh works
-    on when the args name none. Fails closed: an item or a thread that can't be read refuses"""
-    head = f"{decided.what} is refused"
-    why = (
-        "shipmill gh reads its item's body and comments for a CVE or GHSA id before a decided comment posts, since "
-        "a decision on a known vulnerability is asked (D-104)"
-    )
-    repo = _filled(decided.repo, default)
-    if repo is None:
-        raise ReleaseError(f"{head}: {why}, and can't tell the item's repo here; name it with -R owner/name")
-
-    def read(argv: list[str], what: str) -> str:
-        code, out = capture([str(binary), *argv], env)
-        if code != 0:
-            raise ReleaseError(f"{head}: {why}, and {what} can't be read (gh {' '.join(argv[:2])} exited {code})")
-        return out
-
-    number = decided.number
-    if decided.comment_id is not None:
-        url = read(["api", f"repos/{repo}/issues/comments/{decided.comment_id}", "--jq", ".issue_url"], "its comment")
-        found = _ISSUE_OF.fullmatch(url.strip())
-        if found is None:
-            raise ReleaseError(f"{head}: {why}, and its comment names no issue or pull request ({url.strip()[:80]!r})")
-        number = int(found.group(1))
-    elif number is None and decided.branch is not None:
-        out = read(
-            ["pr", "view", decided.branch, "-R", repo, "--json", "number", "--jq", ".number"], "its pull request"
-        )
-        if _NUMBER.fullmatch(out.strip()) is None:
-            raise ReleaseError(f"{head}: {why}, and gh named its pull request {out.strip()[:80]!r}, not a number")
-        number = int(out.strip())
-    if number is None:
-        raise ReleaseError(f"{head}: {why}, and the args name no item; name it by its number or URL")
-    item = f"{repo}#{number}"
-    body = read(["api", f"repos/{repo}/issues/{number}", "--jq", '.body // ""'], f"{item}'s body")
-    comments = read(
-        ["api", "--paginate", f"repos/{repo}/issues/{number}/comments", "--jq", '.[] | (.body // "")'],
-        f"{item}'s comments",
-    )
-    named = next((m.group(0) for m in map(ADVISORY.search, (body, comments, decided.body)) if m is not None), None)
-    if named is None:
+def hold_relay_by_operation(args: Sequence[str], composed_relay: bool, edit: BodyEdit | None = None) -> None:
+    """S-143-8, S-150-13: exit 2, before any token, thread read, or gh, for a relay gh's args post
+    by hand: a comment whose first line is a `Decision by` header, with or without an answer line,
+    a veto relay included. A relay is written by its operation, which composes it in the relay
+    grammar, names the login in a code span (D-61), and reads its item first (specs 143, 150), so
+    composed_relay (an operation's own route) passes. edit, `body_edit`'s read of the args, is an
+    edit that makes a comment one when it rewrites a comment's body"""
+    if composed_relay:
         return
-    raise ReleaseError(
-        f"{head}: {item} names {named}, and a decision on a known vulnerability is asked whatever its zone's level "
-        "(D-104, spec 030). Ask it instead: a comment whose first line is `<!-- shipmill:needs-decision -->`, then "
-        "the needs-decision label (github-issue-triage's needs-decision.md, Asking)"
-    )
-
-
-# -- #1947: a relay answers a needs-decision question the item already carries ---------------------
-
-# every page of an item's comments, one JSON line each: (login, author association, body)
-_THREAD_JQ = '.[] | [(.user.login // "ghost"), (.author_association // "NONE"), (.body // "")] | @json'
-
-
-@dataclass(frozen=True, slots=True)
-class RelayComment:
-    """A relay with an answer line that gh's args post: the command as a refusal names it, the
-    item it goes on as `_target` reads it, and its body"""
-
-    what: str
-    repo: str | None
-    number: int | None
-    branch: str | None
-    body: str
-
-
-def relay_comment(args: Sequence[str]) -> RelayComment | None:
-    """#1947: the comment gh's args post once `marked_args` made them, when its first line is a
-    `Decision by` relay header with an answer line past it, as answer.answers reads it; None for
-    every other call, and for an edit or a status comment, which posts no new relay"""
     comment = posted_comment(args)
+    if edit is not None and _COMMENT_EDIT.fullmatch(edit.path) is not None:
+        comment = PostedComment(edit.what, edit.body)
     if comment is None or DECISION_BY.match(first_line(comment.body)) is None:
-        return None
-    from shipmill import answer  # answer reads triage_state.py through decision_label, which imports this module
-
-    if not answer.answers(comment.body):
-        return None
-    repo, number, branch = _posted_on(args, comment)
-    return RelayComment(comment.what, repo, number, branch, comment.body)
-
-
-def _told(bot_login: Callable[[], str], refused: str) -> Callable[[], str]:
-    """bot_login, its failure refusing the write with the reason it couldn't be read"""
-
-    def login() -> str:
-        try:
-            return bot_login()
-        except ReleaseError as exc:
-            raise ReleaseError(
-                f"{refused}, and the App's bot login, which tells its questions, can't be read: {exc}"
-            ) from None
-
-    return login
-
-
-def hold_relay_question(
-    relay: RelayComment,
-    default: str | None,
-    binary: Path,
-    env: Mapping[str, str],
-    capture: GhCapture,
-    bot_login: Callable[[], str] | None,
-) -> None:
-    """#1947: exit 2 before gh runs when the relay's item carries no needs-decision question by
-    an OWNER, MEMBER, or COLLABORATOR, or by the App (bot_login, None as the host) for it to
-    answer, read from the item's comments through gh with env in one call (one more for a pull
-    request named by its branch): pr_gate.py counts only an answer after its question (S-055-5),
-    so the gate would ask again. A veto relay after a decided marker passes (D-103). Fails
-    closed: an item or comments that can't be read refuse the relay"""
-    from shipmill import answer  # as in relay_comment
-
-    head = f"{relay.what} is refused"
-    why = "shipmill gh reads its item's comments for the needs-decision question a relay answers (#1947)"
-    repo = _filled(relay.repo, default)
-    if repo is None:
-        raise ReleaseError(f"{head}: {why}, and can't tell the item's repo here; name it with -R owner/name")
-
-    def read(argv: list[str], what: str) -> str:
-        code, out = capture([str(binary), *argv], env)
-        if code != 0:
-            raise ReleaseError(f"{head}: {why}, and {what} can't be read (gh {' '.join(argv[:2])} exited {code})")
-        return out
-
-    number = relay.number
-    if number is None and relay.branch is not None:
-        out = read(["pr", "view", relay.branch, "-R", repo, "--json", "number", "--jq", ".number"], "its pull request")
-        if _NUMBER.fullmatch(out.strip()) is None:
-            raise ReleaseError(f"{head}: {why}, and gh named its pull request {out.strip()[:80]!r}, not a number")
-        number = int(out.strip())
-    if number is None:
-        raise ReleaseError(f"{head}: {why}, and the args name no item; name it by its number or URL")
-    item = f"{repo}#{number}"
-    comments: list[tuple[str, str, str]] = []
-    thread = read(["api", "--paginate", f"repos/{repo}/issues/{number}/comments", "--jq", _THREAD_JQ], item)
-    for line in thread.splitlines():
-        if not line.strip():
-            continue
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            raise ReleaseError(f"{head}: {why}, and {item}'s comments aren't JSON") from None
-        if not isinstance(row, list) or len(row) != 3 or not all(isinstance(part, str) for part in row):
-            raise ReleaseError(f"{head}: {why}, and gh printed {line[:80]!r}, not a comment of {item}")
-        comments.append((row[0], row[1], row[2]))
-    if not answer.unasked(relay.body, comments, None if bot_login is None else _told(bot_login, f"{head}: {why}")):
         return
-    raise ReleaseError(
-        f"{head}: {item} carries no needs-decision question by the App or an OWNER, MEMBER, or COLLABORATOR for its "
-        "relay to answer, and pr_gate.py counts only an answer after its question (S-055-5), so the gate would ask "
-        "again. Post the question first, a comment whose first line is `<!-- shipmill:needs-decision -->` "
-        f"(needs-decision.md, Asking), then relay the answer with `{cli_command()} decision answer {number} <option> "
-        f"--by <login>` (or `--own <text>`). A goal plan carries no question: relay its answer with `{cli_command()} "
-        f"goal-plan answer {number} accept|decline|hold|send-back --by <login>`, and a project's or an "
-        f"opportunity's move with `{cli_command()} project` or `{cli_command()} opportunity`"
+    number = None if edit is not None else _posted_on(args, comment)[1]
+    n = "<n>" if number is None else str(number)
+    cli = cli_command()
+    raise refuse(
+        Code.RELAY_BY_OPERATION,
+        f"{comment.what} is refused: a relay is written by its operation, which composes it in the relay grammar and "
+        f"reads its item first (specs 143, 150), never by hand. Record the maintainer's answer with `{cli} decision "
+        f"answer {n} <option> --by <login>` (or `--own <text>`) on an open question, `{cli} decision note {n} --by "
+        f'<login> --text "<choice>"` on an item with none, `{cli} decision veto {n} --by <login>` for a veto, and '
+        f"`{cli} goal-plan answer {n} accept|decline|hold|send-back --by <login>`, `{cli} project`, or "
+        f"`{cli} opportunity` for a plan, a project, or an opportunity",
+        f"{cli} decision answer {n} <option> --by <login>",
     )
+
+
+# S-147-10: a waits-on marker line (W13), however it names its item: one only `shipmill wait` writes
+_WAITS_ON_LINE = re.compile(r"<!--\s*shipmill:waits-on\b.*-->", re.IGNORECASE)
+
+
+def hold_wait_by_operation(args: Sequence[str], composed_wait: bool, edit: BodyEdit | None = None) -> None:
+    """S-147-10: exit 2 with WAIT_BY_OPERATION, before any token, thread read, or gh, for a
+    comment gh's args post by hand whose first line is a waits-on marker, through every route
+    `hold_relay_by_operation` reads, an edit that makes a comment one included. `shipmill wait`
+    writes the marker, naming the waited item as GitHub spells it, after the link it needs, so
+    composed_wait (its own route) passes"""
+    if composed_wait:
+        return
+    comment = posted_comment(args)
+    if edit is not None and _COMMENT_EDIT.fullmatch(edit.path) is not None:
+        comment = PostedComment(edit.what, edit.body)
+    if comment is None or _WAITS_ON_LINE.fullmatch(first_line(comment.body).strip()) is None:
+        return
+    number = None if edit is not None else _posted_on(args, comment)[1]
+    n = "<n>" if number is None else str(number)
+    command = f'{cli_command()} wait {n} --on <owner/repo#M> --why "<what it waits for>"'
+    raise refuse(
+        Code.WAIT_BY_OPERATION,
+        f"{comment.what} is refused: a waits-on marker is written by `{cli_command()} wait`, which links the item "
+        "first and names the waited item as GitHub spells it (spec 147), never by hand. Record the wait with "
+        f"`{command}`, or `{cli_command()} wait {n} --on <owner/repo#M> --turn` for a pull request waiting its turn",
+        command,
+    )
+
+
+# -- Spec 150: a question, a decided comment, and an allowing verdict go through their operations -
+
+_QUESTION_FIRST = "<!-- shipmill:needs-decision -->"  # a needs-decision question's first line
+
+
+def hold_record_by_operation(args: Sequence[str], composed_record: bool, edit: BodyEdit | None = None) -> None:
+    """S-150-12: exit 2, before any token, thread read, or gh, for a record gh's args write by hand
+    that an operation of spec 150 writes, routed by its marker alone and checked for no rule: a
+    body whose first line is the needs-decision marker (QUESTION_BY_OPERATION), whose first line
+    is a decided marker, or an edit that writes one into a comment (DECIDED_BY_OPERATION), and
+    one whose first line past its leading marker lines starts `Triage: **implement**` or
+    `Proposed plan:` (VERDICT_BY_OPERATION), as a comment, an issue, a pull request, or a review
+    (`written_body`). composed_record, the operations' own route, passes; an edit of a posted
+    question or verdict, such as its zone line's `answer=` edit, reads nothing"""
+    if composed_record:
+        return
+    from shipmill.pr_plan import _gate  # pr_plan imports this module
+
+    cli = cli_command()
+    if edit is not None:
+        if _COMMENT_EDIT.fullmatch(edit.path) is None or DECIDED_MARK.search(edit.body) is None:
+            return
+        raise refuse(
+            Code.DECIDED_BY_OPERATION,
+            f"{edit.what} is refused: it writes a decided marker into a comment, and a decided comment is written by "
+            f"`{cli} decision decide`, which checks the zone's level and the item for a known vulnerability first "
+            "(spec 150, D-104), never by hand",
+            f'{cli} decision decide <n> --to <login> --zone <id> --text "<decision>" --why "<why>" --not-taken "<x>"',
+        )
+    written = written_body(args)
+    if written is None:
+        return
+    top = first_line(written.body).strip()
+    n = "<n>"
+    if top == _QUESTION_FIRST:
+        raise refuse(
+            Code.QUESTION_BY_OPERATION,
+            f"{written.what} is refused: a needs-decision question is written by `{cli} decision ask`, which names its "
+            "zone, a pull request's head and CI, and its options, and checks that it asks nothing already answered "
+            f"(spec 150, D-130, D-182), never by hand. A proposed plan is `{cli} triage verdict {n} plan`",
+            f'{cli} decision ask {n} --to <login> --zone <id> --question "<one sentence>" --option "<recommended>" '
+            '--option "<other>"',
+        )
+    if DECIDED_MARK.fullmatch(top) is not None:
+        raise refuse(
+            Code.DECIDED_BY_OPERATION,
+            f"{written.what} is refused: a decided comment is written by `{cli} decision decide`, which checks the "
+            "zone's level and the item for a known vulnerability first (spec 150, D-104), never by hand",
+            f'{cli} decision decide {n} --to <login> --zone <id> --text "<decision>" --why "<why>" --not-taken "<x>"',
+        )
+    gate = _gate()
+    if gate.allowing_line(written.body).startswith(gate.ALLOWING):
+        raise refuse(
+            Code.VERDICT_BY_OPERATION,
+            f"{written.what} is refused: a `Triage: **implement**` or `Proposed plan:` verdict is written by `{cli} "
+            "triage verdict`, which writes its `Files:` line so pr_gate.py reads the allowed files (spec 150, D-177), "
+            "never by hand",
+            f"{cli} triage verdict {n} implement --plan-file <file> --files <path>...",
+        )
 
 
 # -- Spec 090: a session's progress on an item goes in its one status comment ---------------------
@@ -2306,18 +2459,46 @@ def status_write(args: Sequence[str], read: BodyRead) -> tuple[StatusWrite | Non
         )
     name, value = bodies[-1]
     text = value if name in ("--body", "-b") else read(name, value)
+    collect(*status_refusals(f"{what} {number} {STATUS}", text))
+    return StatusWrite(what, repo, number, text), rest
+
+
+def status_refusals(what: str, text: str) -> list[Refusal]:
+    """S-147-2: every rule a status comment's text breaks, each with its code, independent ones
+    together (S-143-4): an empty text (BAD_ARGUMENTS), a line that is the status marker
+    (MARKER_IN_TEXT), a login mentioned bare (MENTION), and a whole body over GitHub's limit
+    (TOO_LONG); none when the text may be written. what names the write, such as `shipmill
+    progress 12`"""
+    if not text.strip():
+        return [Refusal(Code.BAD_ARGUMENTS, f"{what} is refused: its text is empty; give the progress to write")]
+    found: list[Refusal] = []
     if any(line.strip() == STATUS_MARKER for line in text.splitlines()):
-        raise ReleaseError(
-            f"{what} {number} {STATUS} is refused: its text has a line `{STATUS_MARKER}`, the line shipmill gh puts "
-            "first; give the text alone"
+        found.append(
+            Refusal(
+                Code.MARKER_IN_TEXT,
+                f"{what} is refused: its text has a line `{STATUS_MARKER}`, the line shipmill puts first; give the "
+                "text alone",
+            )
         )
     login = bare_mention(text)
     if login is not None:
-        raise ReleaseError(
-            f"{what} {number} {STATUS} is refused: its text mentions @{login} bare, which emails them for progress "
-            f"that doesn't wait on them (D-61); write the login in a code span: `@{login}`"
+        found.append(
+            Refusal(
+                Code.MENTION,
+                f"{what} is refused: its text mentions @{login} bare, which emails them for progress that doesn't "
+                f"wait on them (D-61); write the login in a code span: `@{login}`",
+            )
         )
-    return StatusWrite(what, repo, number, text), rest
+    size = len(status_body(text, dt.datetime.now(dt.UTC)))
+    if size > BODY_LIMIT:
+        found.append(
+            Refusal(
+                Code.TOO_LONG,
+                f"{what} is refused: the status comment would be {size:,} characters, over GitHub's limit of "
+                f"{BODY_LIMIT:,}; shorten the text",
+            )
+        )
+    return found
 
 
 def status_body(text: str, now: dt.datetime) -> str:

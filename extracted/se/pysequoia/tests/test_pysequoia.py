@@ -1,6 +1,6 @@
 import os
 import tempfile
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -24,7 +24,7 @@ from pysequoia import (
     sign_file,
     verify,
 )
-from pysequoia.packet import PacketPile, PublicKeyAlgorithm, Tag
+from pysequoia.packet import HashAlgorithm, PacketPile, PublicKeyAlgorithm, Tag
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
 
@@ -73,6 +73,79 @@ class TestSign:
             mode=SignatureMode.CLEAR,
         )
         assert "PGP SIGNED MESSAGE" in str(clear)
+
+
+HASH_ALGORITHMS = [HashAlgorithm.SHA256, HashAlgorithm.SHA384, HashAlgorithm.SHA512]
+
+
+class TestSignHashAlgorithm:
+    @pytest.mark.parametrize("hash_algorithm", HASH_ALGORITHMS)
+    def test_inline(self, signing_tsk, hash_algorithm):
+        signed = sign(
+            signing_tsk.signer(),
+            b"data to be signed",
+            armor=False,
+            hash_algorithm=hash_algorithm,
+        )
+
+        signatures = [
+            p for p in PacketPile.from_bytes(signed) if p.tag == Tag.Signature
+        ]
+        assert [s.hash_algorithm for s in signatures] == [hash_algorithm]
+
+    @pytest.mark.parametrize("hash_algorithm", HASH_ALGORITHMS)
+    def test_detached(self, signing_tsk, hash_algorithm):
+        detached = sign(
+            signing_tsk.signer(),
+            b"data to be signed",
+            mode=SignatureMode.DETACHED,
+            hash_algorithm=hash_algorithm,
+        )
+
+        assert Sig.from_bytes(detached).hash_algorithm == hash_algorithm
+
+    def test_clear(self, signing_tsk):
+        clear = sign(
+            signing_tsk.signer(),
+            b"data to be signed",
+            mode=SignatureMode.CLEAR,
+            hash_algorithm=HashAlgorithm.SHA384,
+        )
+
+        assert b"Hash: SHA384" in clear
+
+    def test_default_is_unchanged(self, signing_tsk):
+        explicit = sign(signing_tsk.signer(), b"data", mode=SignatureMode.DETACHED)
+        sig = Sig.from_bytes(explicit)
+
+        assert sig.hash_algorithm in HASH_ALGORITHMS
+
+    def test_verifies(self, signing_key, signing_tsk):
+        signed = sign(
+            signing_tsk.signer(),
+            b"data to be signed",
+            hash_algorithm=HashAlgorithm.SHA384,
+        )
+
+        result = verify(bytes=signed, store=lambda key_ids: [signing_key])
+        assert result.bytes == b"data to be signed"
+
+    def test_sign_file(self, signing_tsk, tmp_path):
+        input_path = tmp_path / "input.txt"
+        input_path.write_bytes(b"data to be signed")
+        output_path = tmp_path / "output.sig"
+
+        sign_file(
+            signing_tsk.signer(),
+            str(input_path),
+            str(output_path),
+            mode=SignatureMode.DETACHED,
+            armor=False,
+            hash_algorithm=HashAlgorithm.SHA384,
+        )
+
+        sig = Sig.from_bytes(output_path.read_bytes())
+        assert sig.hash_algorithm == HashAlgorithm.SHA384
 
 
 class TestSignFile:
@@ -257,6 +330,37 @@ class TestEncryptDecrypt:
         assert decrypted.bytes.decode("utf8") == content
         assert len(decrypted.valid_sigs) == 0
 
+    def test_encrypt_to_cert_without_features_uses_seipdv1(self):
+        # The fixture's self-signatures have no Features subpacket, so the
+        # certificate does not state v2 SEIPD support (RFC 9580, section
+        # 5.2.3.32): the message must use a v3 PKESK and v1 SEIPD.
+        receiver = Tsk.from_file(fixture_path("no-features-key.asc"))
+        content = b"to a key without a Features subpacket"
+
+        encrypted = encrypt(
+            recipients=[receiver.extract_certificate()], bytes=content, armor=False
+        )
+        packets = list(PacketPile.from_bytes(encrypted))
+        assert [(p.tag, p.body[0]) for p in packets[:2]] == [
+            (Tag.PKESK, 3),
+            (Tag.SEIP, 1),
+        ]
+
+        decrypted = decrypt(decryptor=receiver.decryptor(), bytes=encrypted)
+        assert decrypted.bytes == content
+
+    def test_encrypt_to_cert_with_seipdv2_feature_uses_seipdv2(self):
+        receiver = Tsk.generate("Receiver <receiver@example.com>")
+
+        encrypted = encrypt(
+            recipients=[receiver.extract_certificate()], bytes=b"data", armor=False
+        )
+        packets = list(PacketPile.from_bytes(encrypted))
+        assert [(p.tag, p.body[0]) for p in packets[:2]] == [
+            (Tag.PKESK, 6),
+            (Tag.SEIP, 2),
+        ]
+
     def test_encrypt_decrypt_with_signature(self):
         sender = Tsk.generate("Sender <sender@example.com>")
         receiver = Tsk.generate("Receiver <receiver@example.com>")
@@ -283,11 +387,97 @@ class TestEncryptDecrypt:
             == sender.extract_certificate().fingerprint
         )
 
+    def test_decrypt_gnupg_signed_compressed_message(self):
+        # Created with `gpg --sign --encrypt`: GnuPG compresses by default,
+        # so the signature is nested as encryption -> compression -> signature.
+        # See: https://github.com/wiktor-k/pysequoia/issues/100
+        sender = Cert.from_file(fixture_path("gnupg-signer-cert.asc"))
+        receiver = Tsk.from_file(fixture_path("gnupg-recipient-key.asc"))
+        encrypted = open(
+            fixture_path("gnupg-signed-encrypted-compressed.asc"), "rb"
+        ).read()
+
+        decrypted = decrypt(decryptor=receiver.decryptor(), bytes=encrypted)
+        assert decrypted.bytes == b"Hello from GnuPG\n"
+        assert len(decrypted.valid_sigs) == 0
+
+        def store(key_ids):
+            return [sender]
+
+        decrypted = decrypt(
+            decryptor=receiver.decryptor(),
+            bytes=encrypted,
+            store=store,
+        )
+        assert decrypted.bytes == b"Hello from GnuPG\n"
+        assert len(decrypted.valid_sigs) == 1
+        assert decrypted.valid_sigs[0].certificate == sender.fingerprint
+
+        def wrong_store(key_ids):
+            return [receiver.extract_certificate()]
+
+        with pytest.raises(Exception, match="no valid signatures"):
+            decrypt(
+                decryptor=receiver.decryptor(),
+                bytes=encrypted,
+                store=wrong_store,
+            )
+
     def test_symmetric_encrypt_decrypt(self):
         content = "content to encrypt"
         encrypted = encrypt(passwords=["sekrit"], bytes=content.encode("utf8"))
         decrypted = decrypt(passwords=["sekrit"], bytes=encrypted)
         assert decrypted.bytes.decode("utf8") == content
+
+
+class TestEncryptHashAlgorithm:
+    @pytest.mark.parametrize("hash_algorithm", HASH_ALGORITHMS)
+    def test_encrypt_signed_with_hash_algorithm(self, hash_algorithm):
+        sender = Tsk.generate("Sender <sender@example.com>")
+        receiver = Tsk.generate("Receiver <receiver@example.com>")
+
+        encrypted = encrypt(
+            signer=sender.signer(),
+            recipients=[receiver.extract_certificate()],
+            bytes=b"Red Green Blue",
+            armor=False,
+            hash_algorithm=hash_algorithm,
+        )
+
+        decrypted = decrypt(
+            decryptor=receiver.decryptor(),
+            bytes=encrypted,
+            store=lambda key_ids: [sender.extract_certificate()],
+        )
+        assert decrypted.bytes == b"Red Green Blue"
+        assert (
+            decrypted.valid_sigs[0].certificate
+            == sender.extract_certificate().fingerprint
+        )
+
+    def test_encrypt_file_signed_with_hash_algorithm(self, tmp_path):
+        sender = Tsk.generate("Sender <sender@example.com>")
+        receiver = Tsk.generate("Receiver <receiver@example.com>")
+        input_path = tmp_path / "input.txt"
+        input_path.write_bytes(b"content to encrypt")
+        output_path = tmp_path / "output.pgp"
+
+        encrypt_file(
+            signer=sender.signer(),
+            recipients=[receiver.extract_certificate()],
+            input=str(input_path),
+            output=str(output_path),
+            armor=False,
+            hash_algorithm=HashAlgorithm.SHA384,
+        )
+
+        decrypted = decrypt(
+            decryptor=receiver.decryptor(),
+            bytes=output_path.read_bytes(),
+            store=lambda key_ids: [sender.extract_certificate()],
+        )
+        assert decrypted.bytes == b"content to encrypt"
+        assert len(decrypted.valid_sigs) == 1
 
 
 class TestEncryptDecryptFile:
@@ -378,6 +568,132 @@ class TestEncryptDecryptFile:
         finally:
             os.unlink(input_path)
             os.unlink(output_path)
+
+
+class TestCreationTime:
+    @pytest.mark.parametrize(
+        "creation_time, error",
+        [
+            pytest.param("2020-01-01", TypeError, id="string"),
+            pytest.param(datetime(2020, 1, 1), TypeError, id="naive-datetime"),
+            pytest.param(
+                datetime(1969, 12, 31, tzinfo=timezone.utc),
+                ValueError,
+                id="before-unix-epoch",
+            ),
+            pytest.param(
+                datetime(2106, 2, 7, 6, 28, 16, tzinfo=timezone.utc),
+                ValueError,
+                id="after-openpgp-timestamp-limit",
+            ),
+        ],
+    )
+    def test_invalid_creation_time(self, creation_time, error):
+        """Invalid, naive and out-of-range timestamps should raise Python errors."""
+
+        with pytest.raises(error):
+            Tsk.generate(creation_time=creation_time)
+
+    def test_creation_time_keyword_only(self):
+        """Passing a creation time positionally should fail because it is keyword-only."""
+        with pytest.raises(TypeError):
+            Tsk.generate(None, None, None, None, None, datetime.now(timezone.utc))
+
+    @pytest.mark.parametrize("profile", [Profile.RFC4880, Profile.RFC9580])
+    @pytest.mark.parametrize("offset", [0, 5])
+    def test_consistent_packet_times(self, profile, offset):
+        """UTC and offset datetimes should timestamp every key and binding consistently."""
+
+        created = datetime(2020, 1, 1, tzinfo=timezone(timedelta(hours=offset)))
+        tsk = Tsk.generate(
+            user_ids=["First", "Second"], profile=profile, creation_time=created
+        )
+        packets = list(PacketPile.from_bytes(bytes(tsk)))
+        keys = [p.key_created for p in packets if p.key_created is not None]
+        signatures = [
+            p.signature_created for p in packets if p.signature_created is not None
+        ]
+        assert len(keys) == 3
+        assert signatures
+        assert all(t == created for t in keys + signatures)
+        assert len(tsk.extract_certificate().user_ids) == 2
+        assert tsk.extract_certificate().expiration is None
+
+    @pytest.mark.parametrize(
+        "local, fold, expected_utc",
+        [
+            pytest.param(
+                datetime(2024, 1, 15, 12, 0),
+                0,
+                datetime(2024, 1, 15, 11, 0),
+                id="winter-cet",
+            ),
+            pytest.param(
+                datetime(2024, 7, 15, 12, 0),
+                0,
+                datetime(2024, 7, 15, 10, 0),
+                id="summer-cest",
+            ),
+            # 2024-10-27 02:30 happens twice in Amsterdam; fold picks which one.
+            pytest.param(
+                datetime(2024, 10, 27, 2, 30),
+                0,
+                datetime(2024, 10, 27, 0, 30),
+                id="dst-fold-0",
+            ),
+            pytest.param(
+                datetime(2024, 10, 27, 2, 30),
+                1,
+                datetime(2024, 10, 27, 1, 30),
+                id="dst-fold-1",
+            ),
+        ],
+    )
+    def test_zoneinfo_creation_time(self, local, fold, expected_utc):
+        """IANA zones (not just fixed offsets) should be accepted, honouring DST and fold."""
+        zoneinfo = pytest.importorskip("zoneinfo")
+
+        created = local.replace(
+            tzinfo=zoneinfo.ZoneInfo("Europe/Amsterdam"), fold=fold
+        )
+        tsk = Tsk.generate("Zoned <zoned@example.com>", creation_time=created)
+        packets = list(PacketPile.from_bytes(bytes(tsk)))
+        keys = [p.key_created for p in packets if p.key_created is not None]
+        assert len(keys) == 3
+        assert all(t == expected_utc.replace(tzinfo=timezone.utc) for t in keys)
+
+    def test_zoneinfo_now(self):
+        """Regression test for creating key with a time that has timezone."""
+        zoneinfo = pytest.importorskip("zoneinfo")
+
+        created = datetime.now(tz=zoneinfo.ZoneInfo("Europe/Amsterdam"))
+        tsk = Tsk.generate("Now <now@example.com>", creation_time=created)
+        assert tsk.extract_certificate().user_ids
+        packets = list(PacketPile.from_bytes(bytes(tsk)))
+        keys = [p.key_created for p in packets if p.key_created is not None]
+        assert all(t == created.replace(microsecond=0) for t in keys)
+
+    def test_expired_public_roundtrip(self):
+        """Backdated expired keys should retain expiration, UID and fingerprint in public exports."""
+
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        created = now - timedelta(days=365)
+        validity = timedelta(days=335)
+        tsk = Tsk.generate(
+            "Expired <expired@example.com>",
+            validity_seconds=int(validity.total_seconds()),
+            creation_time=created,
+        )
+        cert = tsk.extract_certificate()
+        assert cert.expiration == created + validity < now
+        public = str(cert)
+        assert "PGP PUBLIC KEY BLOCK" in public
+        packets = list(PacketPile.from_bytes(public.encode()))
+        assert not any(p.tag in (Tag.SecretKey, Tag.SecretSubkey) for p in packets)
+        parsed = Cert.from_bytes(public.encode())
+        assert parsed.fingerprint == cert.fingerprint
+        assert parsed.expiration == cert.expiration
+        assert str(parsed.user_ids[0]) == "Expired <expired@example.com>"
 
 
 class TestTsk:
@@ -547,6 +863,28 @@ class TestCert:
             certifier=tsk.certifier(),
         )
         assert len(cert.user_ids) == 2
+
+    def test_add_user_id_keeps_direct_key_metadata(self):
+        tsk = Tsk.generate(validity_seconds=365 * 24 * 60 * 60)
+        cert = tsk.extract_certificate()
+        updated = cert.add_user_id(value="Added", certifier=tsk.certifier())
+
+        assert updated.expiration == cert.expiration
+        packets = list(PacketPile.from_bytes(bytes(updated)))
+        added_index = next(
+            i for i, packet in enumerate(packets) if packet.user_id == "Added"
+        )
+        assert packets[added_index + 1].key_flags is None
+        assert packets[added_index + 1].key_validity_period is None
+
+    def test_add_user_id_keeps_user_id_key_expiration(self):
+        # This GnuPG key stores its expiration on the User ID binding.
+        tsk = Tsk.from_file(fixture_path("signing-key-expiring.asc"))
+        cert = tsk.extract_certificate()
+        updated = cert.add_user_id(value="Added", certifier=tsk.certifier())
+
+        assert cert.expiration is not None
+        assert updated.expiration == cert.expiration
 
     def test_revoke_user_id(self):
         tsk = Tsk.generate("Bob <bob@example.com>")

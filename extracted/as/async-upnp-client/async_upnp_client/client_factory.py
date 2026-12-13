@@ -1,5 +1,6 @@
 """async_upnp_client.client_factory module."""
 
+import dataclasses
 import logging
 import urllib.parse
 from typing import Any, Callable, Mapping, Sequence
@@ -201,7 +202,7 @@ class UpnpFactory:
 
         try:
             scpd_el = await self._async_get_service_spec(scpd_url)
-        except UpnpXmlParseError as err:
+        except (UpnpXmlParseError, UpnpXmlContentError) as err:
             if not self._non_strict:
                 raise
             _LOGGER.debug("Ignoring bad XML document from URL %s: %s", scpd_url, err)
@@ -462,6 +463,8 @@ class UpnpFactory:
         """Get a url."""
         bare_request = HttpRequest("GET", url, {}, None)
         request = self._on_pre_receive_device_spec(bare_request)
+        # A redirect may lead to another host than the one which was checked, also if a hook built a new request.
+        request = dataclasses.replace(request, allow_redirects=False)
         bare_response = await self.requester.async_http_request(request)
         response = self._on_post_receive_device_spec(bare_response)
         return self._read_spec_from_reponse(response)
@@ -470,6 +473,8 @@ class UpnpFactory:
         """Get a url."""
         bare_request = HttpRequest("GET", url, {}, None)
         request = self._on_pre_receive_service_spec(bare_request)
+        # A redirect would bypass _service_urls_valid(), also if a hook built a new request.
+        request = dataclasses.replace(request, allow_redirects=False)
         bare_response = await self.requester.async_http_request(request)
         response = self._on_post_receive_service_spec(bare_response)
         return self._read_spec_from_reponse(response)
@@ -486,3 +491,7 @@ class UpnpFactory:
         except ET.ParseError as err:
             _LOGGER.debug("Unable to parse XML: %s\nXML:\n%s", err, description)
             raise UpnpXmlParseError(err) from err
+        except ValueError as err:
+            # ValueError covers defusedxml's forbidden-construct errors.
+            _LOGGER.debug("Refused to parse XML: %s\nXML:\n%s", err, description)
+            raise UpnpXmlContentError(message=f"Refused to parse XML: {err}") from err

@@ -3,6 +3,7 @@ Initializes and caches the GDScript parsers, using Lark.
 Provides a function to parse GDScript code
 and to get an intermediate representation as a Lark Tree.
 """
+
 import os
 import sys
 from importlib.metadata import version as pkg_version
@@ -75,9 +76,7 @@ class Parser:
         cache_filepath: str = os.path.join(cache_dirpath, name) + ".pickle"
         grammar_filepath: str = os.path.join(self._directory, grammar_filename)
 
-        # TODO: catch IO exception
-        if not os.path.exists(cache_dirpath):
-            os.makedirs(cache_dirpath)
+        os.makedirs(cache_dirpath, exist_ok=True)
 
         # TODO: catch IO exception
         a_parser = Lark.open(

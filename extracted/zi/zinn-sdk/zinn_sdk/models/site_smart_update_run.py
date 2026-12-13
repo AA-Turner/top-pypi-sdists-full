@@ -11,9 +11,13 @@ from ..models.site_smart_update_run_reason_type_1 import SiteSmartUpdateRunReaso
 from ..models.site_smart_update_run_reason_type_2_type_1 import SiteSmartUpdateRunReasonType2Type1
 from ..models.site_smart_update_run_reason_type_3_type_1 import SiteSmartUpdateRunReasonType3Type1
 from ..models.site_smart_update_run_status import SiteSmartUpdateRunStatus
+from ..models.site_smart_update_run_undo_status_type_1 import SiteSmartUpdateRunUndoStatusType1
+from ..models.site_smart_update_run_undo_status_type_2_type_1 import SiteSmartUpdateRunUndoStatusType2Type1
+from ..models.site_smart_update_run_undo_status_type_3_type_1 import SiteSmartUpdateRunUndoStatusType3Type1
 
 if TYPE_CHECKING:
     from ..models.site_smart_update_run_items_item import SiteSmartUpdateRunItemsItem
+    from ..models.site_smart_update_run_pages_item import SiteSmartUpdateRunPagesItem
 
 
 T = TypeVar("T", bound="SiteSmartUpdateRun")
@@ -25,6 +29,10 @@ class SiteSmartUpdateRun:
 
     Attributes:
         id (UUID):
+        pages (list[SiteSmartUpdateRunPagesItem]): P3-067: the pages of the staging copy read before and after the
+            update (the home page, then the newest pages and posts). A page that worked before and broke after holds the run
+            with reason `page_broke`; `broke` names how. Empty on runs before the survey, or when the platform cannot read
+            pages (the home-page check still decides).
         items (list[SiteSmartUpdateRunItemsItem]): Each plugin or theme the run updates, with the version it went from
             and to, as read when the run was queued (P3-067). Empty on runs queued before versions were recorded.
         status (SiteSmartUpdateRunStatus): `applied` = the copy was clean and live was updated; `held` = the copy broke
@@ -38,12 +46,21 @@ class SiteSmartUpdateRun:
             customer's language; null when applied or still running.
         before_url (str): Presigned picture of the copy before
         after_url (str): Presigned picture of the copy after
+        restore_point (None | str): P3-067: the backup an applied run reached live on, while it can still be restored,
+            so the row offers "Undo this update" (POST /v1/sites/{siteId}/backups/restore with it); null on a held, failed
+            or in-flight run, once that backup is gone, or once the run was undone (see `undo_status`).
+        undo_status (None | SiteSmartUpdateRunUndoStatusType1 | SiteSmartUpdateRunUndoStatusType2Type1 |
+            SiteSmartUpdateRunUndoStatusType3Type1): P3-067: `running` while this run's restore point is being restored
+            (Undo pressed), `done` once it was restored after the run reached live; null otherwise. A failed undo reads null
+            again and `restore_point` offers Undo once more.
+        undone_at (datetime.datetime | None): When the undo finished (`undo_status` `done`); null otherwise.
         created_at (datetime.datetime):
         started_at (datetime.datetime | None):
         finished_at (datetime.datetime | None):
     """
 
     id: UUID
+    pages: list[SiteSmartUpdateRunPagesItem]
     items: list[SiteSmartUpdateRunItemsItem]
     status: SiteSmartUpdateRunStatus
     plugins: list[str]
@@ -55,12 +72,25 @@ class SiteSmartUpdateRun:
     )
     before_url: str
     after_url: str
+    restore_point: None | str
+    undo_status: (
+        None
+        | SiteSmartUpdateRunUndoStatusType1
+        | SiteSmartUpdateRunUndoStatusType2Type1
+        | SiteSmartUpdateRunUndoStatusType3Type1
+    )
+    undone_at: datetime.datetime | None
     created_at: datetime.datetime
     started_at: datetime.datetime | None
     finished_at: datetime.datetime | None
 
     def to_dict(self) -> dict[str, Any]:
         id = str(self.id)
+
+        pages = []
+        for pages_item_data in self.pages:
+            pages_item = pages_item_data.to_dict()
+            pages.append(pages_item)
 
         items = []
         for items_item_data in self.items:
@@ -92,6 +122,25 @@ class SiteSmartUpdateRun:
 
         after_url = self.after_url
 
+        restore_point: None | str
+        restore_point = self.restore_point
+
+        undo_status: None | str
+        if isinstance(self.undo_status, SiteSmartUpdateRunUndoStatusType1):
+            undo_status = self.undo_status.value
+        elif isinstance(self.undo_status, SiteSmartUpdateRunUndoStatusType2Type1):
+            undo_status = self.undo_status.value
+        elif isinstance(self.undo_status, SiteSmartUpdateRunUndoStatusType3Type1):
+            undo_status = self.undo_status.value
+        else:
+            undo_status = self.undo_status
+
+        undone_at: None | str
+        if isinstance(self.undone_at, datetime.datetime):
+            undone_at = self.undone_at.isoformat()
+        else:
+            undone_at = self.undone_at
+
         created_at = self.created_at.isoformat()
 
         started_at: None | str
@@ -111,6 +160,7 @@ class SiteSmartUpdateRun:
         field_dict.update(
             {
                 "id": id,
+                "pages": pages,
                 "items": items,
                 "status": status,
                 "plugins": plugins,
@@ -120,6 +170,9 @@ class SiteSmartUpdateRun:
                 "reason": reason,
                 "before_url": before_url,
                 "after_url": after_url,
+                "restore_point": restore_point,
+                "undo_status": undo_status,
+                "undone_at": undone_at,
                 "created_at": created_at,
                 "started_at": started_at,
                 "finished_at": finished_at,
@@ -131,9 +184,17 @@ class SiteSmartUpdateRun:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.site_smart_update_run_items_item import SiteSmartUpdateRunItemsItem  # noqa: PLC0415
+        from ..models.site_smart_update_run_pages_item import SiteSmartUpdateRunPagesItem  # noqa: PLC0415
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))
+
+        pages = []
+        _pages = d.pop("pages")
+        for pages_item_data in _pages:
+            pages_item = SiteSmartUpdateRunPagesItem.from_dict(pages_item_data)
+
+            pages.append(pages_item)
 
         items = []
         _items = d.pop("items")
@@ -205,6 +266,72 @@ class SiteSmartUpdateRun:
 
         after_url = d.pop("after_url")
 
+        def _parse_restore_point(data: object) -> None | str:
+            if data is None:
+                return data
+            return cast(None | str, data)
+
+        restore_point = _parse_restore_point(d.pop("restore_point"))
+
+        def _parse_undo_status(
+            data: object,
+        ) -> (
+            None
+            | SiteSmartUpdateRunUndoStatusType1
+            | SiteSmartUpdateRunUndoStatusType2Type1
+            | SiteSmartUpdateRunUndoStatusType3Type1
+        ):
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                undo_status_type_1 = SiteSmartUpdateRunUndoStatusType1(data)
+
+                return undo_status_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                undo_status_type_2_type_1 = SiteSmartUpdateRunUndoStatusType2Type1(data)
+
+                return undo_status_type_2_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                undo_status_type_3_type_1 = SiteSmartUpdateRunUndoStatusType3Type1(data)
+
+                return undo_status_type_3_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(
+                None
+                | SiteSmartUpdateRunUndoStatusType1
+                | SiteSmartUpdateRunUndoStatusType2Type1
+                | SiteSmartUpdateRunUndoStatusType3Type1,
+                data,
+            )
+
+        undo_status = _parse_undo_status(d.pop("undo_status"))
+
+        def _parse_undone_at(data: object) -> datetime.datetime | None:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                undone_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return undone_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None, data)
+
+        undone_at = _parse_undone_at(d.pop("undone_at"))
+
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
         def _parse_started_at(data: object) -> datetime.datetime | None:
@@ -239,6 +366,7 @@ class SiteSmartUpdateRun:
 
         site_smart_update_run = cls(
             id=id,
+            pages=pages,
             items=items,
             status=status,
             plugins=plugins,
@@ -248,6 +376,9 @@ class SiteSmartUpdateRun:
             reason=reason,
             before_url=before_url,
             after_url=after_url,
+            restore_point=restore_point,
+            undo_status=undo_status,
+            undone_at=undone_at,
             created_at=created_at,
             started_at=started_at,
             finished_at=finished_at,

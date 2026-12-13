@@ -14,7 +14,10 @@ def test_deduplicate_removes_duplicates() -> None:
 
     @click.command()
     @click.option("--item", multiple=True, callback=deduplicate)
-    def cmd(item: tuple[str, ...]) -> None:
+    def cmd(
+        *,
+        item: tuple[str, ...],
+    ) -> None:
         """Echo the unique items."""
         for value in item:
             click.echo(message=value)
@@ -42,19 +45,22 @@ def test_deduplicate_empty_sequence() -> None:
 
     @click.command()
     @click.option("--item", multiple=True, callback=deduplicate)
-    def cmd(item: tuple[str, ...]) -> None:
+    def cmd(
+        *,
+        item: tuple[str, ...],
+    ) -> None:
         """Report the number of values received."""
         click.echo(message=f"Count: {len(item)}")
 
     runner = CliRunner()
     result = runner.invoke(cli=cmd, args=[])
     assert result.exit_code == 0
-    assert "Count: 0" in result.output
+    assert result.output == "Count: 0\n"
 
 
 def test_deduplicate_returns_tuple() -> None:
     """The helper always returns a tuple even when given a list."""
     values = ["alpha", "alpha", "beta"]
-    result = deduplicate(ctx=None, param=None, sequence=values)
+    result = deduplicate(None, None, values)
     assert isinstance(result, tuple)
     assert result == ("alpha", "beta")

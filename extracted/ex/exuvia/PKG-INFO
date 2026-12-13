@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: exuvia
-Version: 0.4.94
+Version: 0.4.97
 Summary: An AI-first, file-backed DAG workbench for analysts: Python/SQL nodes, per-node schedules, a live graph UI, and a Claude agent that builds pipelines with you.
 License-Expression: Apache-2.0
 License-File: LICENSE
@@ -196,6 +196,8 @@ Python or SQL file in a graph, in the folder you work in.
    so you have the same tools natively from your next session
    on. Use your CLI's own command for it if it has one, such
    as `claude mcp add`, `codex mcp add` or `grok mcp add`.
+   For Antigravity, run `uvx exuvia setup antigravity --url <address>`
+   (or add `--cloud` in a repo for Antigravity Remote Agents).
    The server's command:
    `uvx exuvia mcp --url <address>`
    It relays to the workbench, so tell me that the workbench
@@ -266,9 +268,22 @@ A pyarrow table, or a polars DataFrame, is stored as Arrow, with its column
 types as they are: an `int16` column with a null stays `int16`, and decimals,
 lists, structs and time zones are kept. So is any other table that hands
 out Arrow data (the Arrow PyCapsule interface): a node can return a DuckDB
-relation (`duckdb.sql(...)`) or a pyarrow `RecordBatchReader` as it is,
-and it is read once. A polars LazyFrame is collected first. A pandas DataFrame is stored with the types pandas holds (pandas
-makes an integer column with a null `float64`).
+relation (`duckdb.sql(...)`), a pyarrow `RecordBatchReader`, or a polars
+`LazyFrame`, and it is read once and streamed straight to Parquet without
+materializing the whole table in Python memory (DuckDB relations via `COPY`,
+`RecordBatchReader` batch-by-batch, `LazyFrame` via `sink_parquet`). A
+pandas DataFrame is stored with the types pandas holds (pandas makes an
+integer column with a null `float64`).
+
+By default, an upstream table reaches a Python node as a pandas DataFrame.
+To avoid loading large tables into pandas, annotate the parameter with
+`duckdb.DuckDBPyRelation` (a lazy `read_parquet` relation on DuckDB's
+default connection, so `duckdb.sql("select ... from a join b ...")` queries
+multiple inputs directly and spills to the run's temporary directory),
+`pyarrow.dataset.Dataset`, `pyarrow.RecordBatchReader`, `pyarrow.Table`,
+`polars.LazyFrame` or `polars.DataFrame`. Single files and partitioned
+outputs (`partition_by`) are handled the same way, as are table fields on a
+dataclass or Pydantic model for a multi-output upstream.
 
 **SQL** (DuckDB) — upstream nodes are tables:
 
@@ -4413,6 +4428,7 @@ empty file, stops exuvia with an error.
 | `EXUVIA_MAX_PARALLEL` | 4 | concurrent node runs (control plane and executor) |
 | `EXUVIA_HUB_WARM_RUNNERS` | `EXUVIA_MAX_PARALLEL` | on a hub: runners kept warm for all its projects together (about 55 MB each; see "Architecture: control plane + executors") |
 | `EXUVIA_RUN_TIMEOUT` | 1800 | seconds before a node run is killed |
+| `EXUVIA_DUCKDB_MEMORY_LIMIT` | DuckDB default | per-run DuckDB `memory_limit` (e.g. `2GB`); past this DuckDB spills to the run's temporary directory |
 | `EXUVIA_MAX_LOG_KB` | 1024 | log kept per run attempt: the first ¾ as it streams, the last ¼ when the attempt ends, the middle dropped (`0` = no cap); exuvia's own lines are kept whole |
 | `EXUVIA_RUNNER_WAIT` | 3600 | seconds a run of a `runs_on` node waits for a runner to take it before it fails (see "Runners") |
 | `EXUVIA_RUNNER_SILENCE` | 120 | seconds without a heartbeat after which a run a runner took fails |
@@ -5023,6 +5039,19 @@ guide` first, then `uvx exuvia@latest tool <name> -a key=value`;
 `uvx exuvia@latest tool` lists them. EXUVIA_URL and EXUVIA_API_TOKEN_FILE
 are set."*
 
+**Antigravity (local and Remote Agents).** Local Antigravity (App, CLI, IDE)
+reads `~/.gemini/config/mcp_config.json`; run `uvx exuvia@latest setup
+antigravity --url <hub>` (with `--token` / `EXUVIA_API_TOKEN` for direct
+`serverUrl`, or `--token-file` for the local relay) to merge the `exuvia`
+entry without printing secrets. Antigravity Remote Agents ignore repo-scoped
+`.agents/mcp_config.json` and auto-load `.agents/skills/` instead: run
+`uvx exuvia@latest setup antigravity --cloud --url <hub>` in your repository
+to scaffold `.agents/skills/exuvia/SKILL.md`, and add a **Network secret** in
+Antigravity Project Settings → Environment (`Env var`: `EXUVIA_API_TOKEN`,
+`Allowed host`: the hub's host, `Auth`: `Bearer`, `Value`: your `exv_...`
+agent token). If `Allowed host` points to another hostname, the proxy sends an
+unswapped placeholder and exuvia returns a 401 pointing to the host it expects.
+
 ## Command line
 
 Every `exuvia` command, with or without an install (`uvx exuvia …` runs the
@@ -5039,6 +5068,7 @@ section named after each one has the details.
 | `exuvia backfill [DIR] [NODE…] --param NAME` | replay the graph (or the named nodes) once per value: `--from` / `--to` for a date range (weekdays unless `--every-day`) or `--values A,B`; non-zero exit when a run fails. `--force`, `--with NAME=VALUE` | Run parameters and replays |
 | `exuvia mcp [DIR]` | the agent's tools over MCP on stdio: the project in `DIR`, or `--url URL` to relay to a running server or hub. `--executor URL` | MCP |
 | `exuvia tool [NAME] [INPUT]` | call one of the agent's tools and print its answer, for agents without a working MCP connection: `--url URL` (or `EXUVIA_URL`) or the project in `.`; no `NAME` lists them. `-a KEY=VALUE`, `--schema`, `--json` | When MCP doesn't connect |
+| `exuvia setup antigravity --url URL` | configure Antigravity: merges `exuvia` into `~/.gemini/config/mcp_config.json` (with `--token` / `--token-stdin` / `--token-prompt` / `--token-file`), or with `--cloud` / `--workspace` scaffolds `.agents/skills/exuvia/SKILL.md` for Antigravity Remote Agents and prints the Network secret settings; `--check` verifies the connection | When MCP doesn't connect |
 | `exuvia push NODE FILE [NODE FILE…] --url URL` | upload push nodes' outputs (`.parquet`, `.csv`, `.json`) from the machine that has the data; several are pushed, then cascaded once. Calls `POST <url>/api/nodes/<node>/push`, and `POST <url>/api/cascade` for several (or `--no-cascade`). `--param`, `--note`, `--no-cascade`, `--allow-http` | Push nodes |
 | `exuvia runner --url URL --label LABEL` | take the hub's runs of `runs_on` nodes with that label and run them on this machine, once you approve their code; `exuvia runner approve` approves code waiting for it. `--name`, `--once`, `--allow-http` | Runners |
 | `exuvia cancel RUN_ID --url URL` | stop a queued or running run of a running exuvia (a hub project or `exuvia serve`); sends `EXUVIA_API_TOKEN`. Calls `POST <url>/api/runs/<id>/cancel`. `--allow-http` | Stopping a run |
@@ -5965,7 +5995,7 @@ wrangler (http://localhost:8787/).
 ```
 exuvia/
   __init__.py   what a node calls: node, param, partitions, post, email, chart, image, table, push, push_many
-  cli.py        the `exuvia` command; envcli.py (`exuvia env`), toolcli.py (`exuvia tool`), mirror.py (`exuvia mirror`)
+  cli.py        the `exuvia` command; envcli.py (`exuvia env`), toolcli.py (`exuvia tool`), setupcli.py (`exuvia setup`), mirror.py (`exuvia mirror`)
   project.py    static graph discovery (ast / SQL identifiers), view manifests, stages
   workspace.py  control plane: freshness, run orchestration, cascade, scheduler, watcher
   revisions.py  the workspace's code history: saved versions of a project's files, tags, restores

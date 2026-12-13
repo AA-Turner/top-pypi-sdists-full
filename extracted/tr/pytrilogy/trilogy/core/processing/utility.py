@@ -4,11 +4,8 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from dataclasses import dataclass
 from enum import Enum
 from types import MappingProxyType
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from trilogy.core import graph as nx
-
+from trilogy.core import graph as nx
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import (
     Derivation,
@@ -90,8 +87,6 @@ def get_disconnected_components(
     concept_map: dict[str, set[BuildConcept]],
 ) -> tuple[int, list]:
     """Find if any of the datasources are not linked"""
-    from trilogy.core import graph as nx
-
     graph = nx.Graph()
     all_concepts = set()
     for datasource, concepts in concept_map.items():
@@ -274,6 +269,25 @@ def padded_sources(
     return padded
 
 
+def can_lack_all(
+    joins: list[SourceJoin | UnnestJoin],
+    base_ids: Collection[str],
+    holders: Collection[str],
+) -> bool:
+    """Whether a joined row can have every one of `holders` NULL-padded: a
+    column they all carry renders coalesced, so it is NULL on such rows only."""
+    lacks = not set(base_ids) & set(holders)
+    for join, _ in left_deep_joins(joins):
+        held = join.right.identifier in holders
+        if join.join_type is JoinType.LEFT_OUTER:
+            continue
+        if join.join_type is JoinType.FULL:
+            lacks = lacks or not held
+        else:
+            lacks = not held and (lacks or join.join_type is JoinType.RIGHT_OUTER)
+    return lacks
+
+
 def unpadded_join_type(
     current: JoinType, left_present: bool, right_present: bool
 ) -> JoinType:
@@ -391,19 +405,6 @@ def applied_atoms(source: BuildDatasource | QueryDatasource) -> list[BoolExpr]:
     ]
 
 
-def nullable_addresses_with_pseudonyms(
-    datasource: BuildDatasource | QueryDatasource,
-) -> set[str]:
-    """Nullable address sets include each concept's pseudonyms, so a NULLABLE
-    modifier sitting on the pre-merge address is still found when looked up
-    under the merged target address."""
-    out: set[str] = set()
-    for concept in datasource.nullable_concepts:
-        out.add(concept.address)
-        out.update(concept.pseudonyms)
-    return out
-
-
 _EMPTY_ADDRS: frozenset[str] = frozenset()
 
 
@@ -429,7 +430,7 @@ def find_nullable_concepts(
     datasource_map = {i: x for x, i in typed_idents}
 
     nullable_addrs: dict[str, set[str]] = {
-        i: nullable_addresses_with_pseudonyms(x) for x, i in typed_idents
+        i: equivalent_addresses(x.nullable_concepts) for x, i in typed_idents
     }
     output_addrs: dict[str, set[str]] = {
         i: {c.address for c in x.output_concepts} for x, i in typed_idents
@@ -457,7 +458,15 @@ def find_nullable_concepts(
         if all(nullable_matches) and len(nullable_matches) > 0:
             final_nullable.add(k)
         all_ds = set(local_nullable).union(nullable_datasources)
-        if nullable_datasources and set(v).issubset(all_ds):
+        if (
+            nullable_datasources
+            and set(v).issubset(all_ds)
+            and can_lack_all(
+                joins,
+                base_ids,
+                [i for x, i in ds_idents if x in v and x not in local_nullable],
+            )
+        ):
             final_nullable.add(k)
     return sorted(final_nullable)
 

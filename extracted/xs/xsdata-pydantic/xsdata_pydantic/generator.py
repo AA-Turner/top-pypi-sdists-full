@@ -1,14 +1,52 @@
-from typing import Dict
-from typing import List
-from typing import Optional
-
-from xsdata.codegen.models import Class, Attr
+from xsdata.codegen.models import Class
+from xsdata.codegen.resolver import DependenciesResolver
 from xsdata.formats.dataclass.filters import Filters
 from xsdata.formats.dataclass.generator import DataclassGenerator
-from xsdata.models.config import GeneratorConfig
-from xsdata.utils.text import stop_words
+from xsdata.models.config import ExtensionType, GeneratorConfig, OutputFormat
 
-stop_words.update(["validate"])
+from xsdata_pydantic.models import BaseModel
+
+reserved_names = {
+    name
+    for name in (*dir(BaseModel), *dir(type(BaseModel)))
+    if not name.startswith("_")
+}
+
+
+def circular_classes(classes: list[Class]) -> list[Class]:
+    """Return the classes with circular references.
+
+    Includes the classes that extend them in the same module, since
+    they copy the unresolved fields before the rebuild.
+    """
+    found = {obj.qname for obj in classes if has_circular_ref(obj)}
+    pending = [obj for obj in classes if obj.qname not in found]
+    while True:
+        matches = [
+            obj
+            for obj in pending
+            if any(ext.type.qname in found for ext in obj.extensions)
+        ]
+        if not matches:
+            break
+
+        for obj in matches:
+            found.add(obj.qname)
+            pending.remove(obj)
+
+    return [obj for obj in classes if obj.qname in found]
+
+
+def has_circular_ref(obj: Class) -> bool:
+    """Return whether any field of the class has a circular reference."""
+    for attr in obj.attrs:
+        if attr.is_circular_ref:
+            return True
+
+        if any(choice.is_circular_ref for choice in attr.choices):
+            return True
+
+    return False
 
 
 class PydanticGenerator(DataclassGenerator):
@@ -18,52 +56,90 @@ class PydanticGenerator(DataclassGenerator):
     def init_filters(cls, config: GeneratorConfig) -> Filters:
         return PydanticFilters(config)
 
+    def render_module(
+        self,
+        resolver: DependenciesResolver,
+        classes: list[Class],
+    ) -> str:
+        """Render the module and rebuild the models with circular references.
+
+        Pydantic can't resolve circular references until the module
+        defines every class. Subclasses in other modules copy the
+        unresolved fields and evaluate them in their own module, where
+        the referenced names don't exist. Rebuild the models at the end
+        of the module, before any other module subclasses them.
+        """
+        output = super().render_module(resolver, classes)
+        names = [self.filters.class_name(obj.name) for obj in circular_classes(classes)]
+        if not names:
+            return output
+
+        rebuilds = "\n".join(f"{name}.model_rebuild()" for name in names)
+        return f"{output.rstrip()}\n\n\n{rebuilds}\n"
+
 
 class PydanticFilters(Filters):
-    def __init__(self, config: GeneratorConfig):
-        config.output.format.kw_only = True
-        super().__init__(config)
-        self.default_class_annotation = None
+    @classmethod
+    def build_class_annotation(cls, fmt: OutputFormat) -> str:
+        """Pydantic models don't need a class decorator."""
+        return ""
 
-    def post_meta_hook(self, obj: Class) -> Optional[str]:
-        return "model_config = ConfigDict(defer_build=True)"
+    def class_name(self, name: str) -> str:
+        """Class name filter.
 
-    def class_bases(self, obj: Class, class_name: str) -> List[str]:
-        result = super().class_bases(obj, class_name)
+        Suffix the `Config` name, pydantic rejects inner classes named
+        `Config` next to the `model_config`.
+        """
+        result = super().class_name(name)
+        if result == "Config":
+            return super().class_name(f"{name}_{self.class_safe_prefix}")
 
-        if not obj.extensions:
-            result.insert(0, "BaseModel")
         return result
 
-    def field_definition(
-        self,
-        obj: Class,
-        attr: Attr,
-        parent_namespace: Optional[str],
-    ) -> str:
-        """Return the field definition with any extra metadata."""
+    def field_name(self, name: str, class_name: str) -> str:
+        """Field name filter.
 
-        result = super().field_definition(obj, attr, parent_namespace)
+        Suffix names that clash with the BaseModel or its metaclass
+        attributes, e.g. `register` from ABCMeta. Subclasses resolve
+        inherited fields with getattr, which returns the clashing
+        attribute instead of the field.
+        """
+        result = super().field_name(name, class_name)
+        if result in reserved_names:
+            return super().field_name(f"{name}_{self.field_safe_prefix}", class_name)
 
-        if attr.is_prohibited:
-            result = result.replace("init=False", "exclude=True, default=None")
-        elif attr.fixed:
-            result = result.replace("init=False", "const=True")
+        return result
 
+    def post_meta_hook(self, obj: Class) -> str | None:
+        return "model_config = ConfigDict(defer_build=True)"
+
+    def class_bases(self, obj: Class, class_name: str) -> list[str]:
+        """Class bases filter.
+
+        Classes without extensions extend the BaseModel, after the
+        prepended class extensions and before the appended ones.
+        """
+        result = super().class_bases(obj, class_name)
+        if obj.extensions:
+            return result
+
+        prepended = {
+            ext.func_name
+            for ext in self.extensions[ExtensionType.CLASS]
+            if ext.prepend and ext.pattern.match(class_name)
+        }
+        result.insert(len(prepended), "BaseModel")
         return result
 
     @classmethod
-    def build_import_patterns(cls) -> Dict[str, Dict]:
+    def build_import_patterns(cls) -> dict[str, dict]:
         patterns = super().build_import_patterns()
         patterns.update(
             {
                 "dataclasses": {},
                 "xsdata_pydantic.fields": {"field": [" = field("]},
-                "pydantic": {
-                    "BaseModel": ["(BaseModel"],
-                    "Field": [" Field("],
-                    "ConfigDict": ["model_config = ConfigDict("],
-                },
+                "pydantic": {"ConfigDict": ["model_config = ConfigDict("]},
+                "xsdata_pydantic.models": {"BaseModel": ["(BaseModel", ", BaseModel"]},
             }
         )
 

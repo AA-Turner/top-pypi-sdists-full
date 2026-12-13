@@ -4,6 +4,55 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// `create_dir_all` whose new directories are owner-only (0700 on Unix)
+/// whatever the caller's umask: the state tree holds pane content, and a
+/// daemon started under `umask 000` otherwise made it world-writable. An
+/// existing directory keeps its mode (it may be a path the user chose). On
+/// Windows the directories inherit the user-profile ACL, as the state file
+/// already does.
+pub(crate) fn create_private_dir_all(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(path)
+    }
+}
+
+/// Tighten an existing application state root without chmodding its parent
+/// or following a symlink at the managed directory itself.
+#[cfg(unix)]
+fn restrict_state_root(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+
+    let dir = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path)?;
+    let meta = dir.metadata()?;
+    // SAFETY: geteuid takes no arguments and has no preconditions.
+    if meta.uid() != unsafe { libc::geteuid() } {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!(
+                "state directory {} is not owned by the daemon user",
+                path.display()
+            ),
+        ));
+    }
+    let mode = meta.mode() & 0o7777;
+    if mode & !0o700 != 0 {
+        dir.set_permissions(fs::Permissions::from_mode(mode & 0o700))?;
+    }
+    Ok(())
+}
+
 /// The state file for a server listening on `socket_path` (D3.4):
 /// `<state_dir>/par-mux/<socket-stem>.state.json`. The socket itself lives
 /// in the ephemeral temp dir by design; state must not — pane content is as
@@ -54,6 +103,20 @@ pub struct StateLock {
     _file: Option<fs::File>,
 }
 
+impl StateLock {
+    /// Name the current process as the holder. A lock taken before a fork
+    /// names the parent until the serving child calls this.
+    pub fn record_current_pid(&mut self) -> std::io::Result<()> {
+        use std::io::{Seek, Write};
+        if let Some(file) = self._file.as_mut() {
+            file.rewind()?;
+            file.set_len(0)?;
+            writeln!(file, "{}", std::process::id())?;
+        }
+        Ok(())
+    }
+}
+
 /// The lock file's first line names its holder's pid, so a refusal can
 /// point the operator at the process to stop.
 #[cfg(any(unix, windows))]
@@ -72,7 +135,31 @@ fn lock_holder_pid(lock_path: &Path) -> Option<u32> {
 /// where the previous daemon is mid-exit and releases within a beat; a
 /// holder that outlasts it is refused by pid so the operator can act.
 pub fn acquire_state_lock(state_path: &Path) -> std::io::Result<StateLock> {
-    use std::io::Write;
+    acquire_state_lock_inner(state_path, true)
+}
+
+/// [`acquire_state_lock`] without its retry window. On Unix,
+/// `ErrorKind::WouldBlock` names a state another process holds right now.
+pub fn try_acquire_state_lock(state_path: &Path) -> std::io::Result<StateLock> {
+    acquire_state_lock_inner(state_path, false)
+}
+
+/// The refusal for a state another daemon holds, naming its holder.
+pub fn state_lock_refusal(state_path: &Path) -> std::io::Error {
+    let mut os = state_path.as_os_str().to_os_string();
+    os.push(".lock");
+    let holder = lock_holder_pid(Path::new(&os))
+        .map(|pid| pid.to_string())
+        .unwrap_or_else(|| "an unknown process".to_string());
+    std::io::Error::other(format!(
+        "state {} is already served by another daemon (pid {holder}); \
+         stop that daemon first (`par-mux --stop`) — two daemons on \
+         one state file corrupt each other's saves",
+        state_path.display()
+    ))
+}
+
+fn acquire_state_lock_inner(state_path: &Path, wait: bool) -> std::io::Result<StateLock> {
     let mut os = state_path.as_os_str().to_os_string();
     os.push(".lock");
     let lock_path = PathBuf::from(os);
@@ -80,34 +167,36 @@ pub fn acquire_state_lock(state_path: &Path) -> std::io::Result<StateLock> {
     // exist yet (a fresh --state-dir); the daemon owns its state base
     // and creates it as write_job would.
     if let Some(parent) = lock_path.parent() {
-        fs::create_dir_all(parent)?;
+        create_private_dir_all(parent)?;
+        #[cfg(unix)]
+        if parent.file_name() == Some(std::ffi::OsStr::new("par-mux")) {
+            restrict_state_root(parent)?;
+        }
     }
-    let mut file = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(&lock_path)?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut options = fs::OpenOptions::new();
+    options.create(true).truncate(false).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(&lock_path)?;
     let mut held = try_lock_exclusive(&file);
+    if !wait {
+        held?;
+        return Ok(StateLock { _file: Some(file) });
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while held.is_err() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(100));
         held = try_lock_exclusive(&file);
     }
     if held.is_err() {
-        let holder = lock_holder_pid(&lock_path)
-            .map(|pid| pid.to_string())
-            .unwrap_or_else(|| "an unknown process".to_string());
-        return Err(std::io::Error::other(format!(
-            "state {} is already served by another daemon (pid {holder}); \
-             stop that daemon first (`par-mux --stop`) — two daemons on \
-             one state file corrupt each other's saves",
-            state_path.display()
-        )));
+        return Err(state_lock_refusal(state_path));
     }
-    file.set_len(0)?;
-    file.write_all(format!("{}\n", std::process::id()).as_bytes())?;
-    Ok(StateLock { _file: Some(file) })
+    let mut lock = StateLock { _file: Some(file) };
+    lock.record_current_pid()?;
+    Ok(lock)
 }
 
 /// Non-blocking exclusive advisory lock on the whole file (`flock`).

@@ -13,6 +13,10 @@ use super::{effective, update_cli, Cli};
 /// How long --stop/--restart wait for the old daemon to release its socket.
 const STOP_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// How long a detached start's launcher waits for its daemon's socket.
+#[cfg(unix)]
+const READY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Ask the daemon on `path` to shut down (`kill-server`), then wait until
 /// the socket stops accepting. `Ok(false)` means nothing was running.
 fn stop_daemon(path: &std::path::Path) -> std::io::Result<bool> {
@@ -145,6 +149,22 @@ pub(super) fn run_daemon(
         }
     }
 
+    // Before anything is forked or bound: only a socket can be this
+    // daemon's own leftover, so a regular file at the socket path is
+    // refused by name instead of removed.
+    if let Err(err) = par_mux::mux::ipc::refuse_non_socket_path(&launch.path) {
+        // A launchd job relaunches on every non-zero exit and repeats the
+        // launcher's TCC probe each time, so with nothing it may serve the
+        // bare autostart stays down — the same shape as "already serving".
+        let autostart =
+            launch.cli.name.is_none() && launch.cli.foreground && !std::io::stdin().is_terminal();
+        if autostart {
+            eprintln!("par-mux: {err}");
+            return Ok(std::process::ExitCode::SUCCESS);
+        }
+        return Err(err);
+    }
+
     // Detach policy (unix): fork-to-background is the DEFAULT for both a
     // fresh start and --restart — herdr's launch shape. The forked child
     // serves with no controlling tty and stderr on the daemon log beside
@@ -170,9 +190,44 @@ pub(super) fn run_daemon(
     // inside-pane start keeps its deliberate serve-refusal and
     // --restart-exemption semantics byte for byte.
     #[cfg(unix)]
+    let mut inherited_lock = None;
+    #[cfg(not(unix))]
+    let inherited_lock: Option<par_mux::mux::persist::StateLock> = None;
+    #[cfg(unix)]
     if !launch.cli.foreground {
-        if let Some(code) = launch.detach_phase()? {
+        let socket_is_live = || par_mux::mux::connect_local_stream(&launch.path).is_ok();
+        if let Some(code) = launch.detach_phase(
+            par_mux::mux::nested_daemon_refusal(),
+            socket_is_live,
+            |log_path| {
+                if !launch.cli.restart {
+                    match claim_for_detached_start(
+                        &launch.state_path,
+                        socket_is_live,
+                        READY_DEADLINE,
+                    )? {
+                        Some(lock) => inherited_lock = Some(lock),
+                        None => return Ok(ForkOutcome::Parent),
+                    }
+                }
+                let outcome = fork_daemon(log_path)?;
+                if matches!(outcome, ForkOutcome::Parent) {
+                    drop(inherited_lock.take());
+                }
+                Ok(outcome)
+            },
+        )? {
             return Ok(code);
+        }
+    }
+    // The serving process sets its allocator before any thread exists, so
+    // the lines reach the daemon log in both the foreground and the
+    // detached shape.
+    for (warning, line) in par_mux::mux::allocator::tune_at_startup().log_lines() {
+        if warning {
+            log::warn!("{line}");
+        } else {
+            log::info!("{line}");
         }
     }
     // Claim the state file before any serving half starts, detached or
@@ -185,8 +240,16 @@ pub(super) fn run_daemon(
     // the fork (the serving child inherits the open file description,
     // and a flock lives as long as any fd to that description does), and
     // releases on exit, so the --stop/--restart handoff re-acquires
-    // inside the retry window.
-    let _state_lock = match par_mux::mux::persist::acquire_state_lock(&launch.state_path) {
+    // inside the retry window. An ordinary detached start keeps the claim
+    // it took before forking (see [`claim_for_detached_start`]).
+    let state_lock = match inherited_lock {
+        Some(mut lock) => {
+            lock.record_current_pid()?;
+            Ok(lock)
+        }
+        None => par_mux::mux::persist::acquire_state_lock(&launch.state_path),
+    };
+    let _state_lock = match state_lock {
         Ok(lock) => lock,
         Err(err) => {
             // The autostart agent launches the bundle bare (`--foreground`,
@@ -312,28 +375,34 @@ impl DaemonLaunch {
     }
 
     /// The unix detach: nested refusal, the macOS app hand-off, then the
-    /// fork. `None` means this process is the serving child; `Some` is the
-    /// parent's exit after its wait-and-attach.
+    /// fork. `None` means this process is the serving child — or the launchd
+    /// job's own instance, which serves in place; `Some` is the parent's
+    /// exit after its wait-and-attach.
     #[cfg(unix)]
-    fn detach_phase(&self) -> std::io::Result<Option<std::process::ExitCode>> {
+    fn detach_phase(
+        &self,
+        nested: Option<&'static str>,
+        socket_is_live: impl Fn() -> bool,
+        fork: impl FnOnce(Option<&std::path::Path>) -> std::io::Result<ForkOutcome>,
+    ) -> std::io::Result<Option<std::process::ExitCode>> {
         // The nested-daemon refusal first, on the terminal rather than
         // buried in the daemon log (--restart stays exempt: it may be
         // typed inside a pane deliberately; the guard below still runs in
         // the serving child for the non-exempt paths).
-        let nested = par_mux::mux::nested_daemon_refusal();
         if let (Some(reason), false) = (nested, self.cli.restart) {
             return Err(std::io::Error::other(reason));
         }
-        // The wrapper hand-off only for starts the refusal passed: a pane
-        // keeps its own semantics (a handed-off daemon would land OUTSIDE
-        // the pane's daemon, silently dodging the nested guard).
+        // Reuse an incumbent without claiming the state file or forking.
+        // A negative probe does not reserve the socket against concurrent starts.
+        if !self.cli.restart && socket_is_live() {
+            return attach_to_ready_daemon(&self.cli, &self.path).map(Some);
+        }
+        // Hand-off redirects the invoking terminal's stdio. A plain start
+        // already checked for an incumbent; a restart still checks here.
         #[cfg(target_os = "macos")]
-        // Only a real start hands off: with a daemon already serving, the
-        // attach below must keep the invoking terminal's stdio, which the
-        // launcher's daemon.log redirect would swallow (2026-10-27).
         if !self.cli.par_mux_in_app_wrapper
             && nested.is_none()
-            && par_mux::mux::connect_local_stream(&self.path).is_err()
+            && (!self.cli.restart || !socket_is_live())
         {
             // The launchd hand-off (card 01a1b21b) comes first: when the
             // installed Par-mux.app job supervises this default instance,
@@ -343,32 +412,57 @@ impl DaemonLaunch {
             // ancestry. The caller becomes the fork parent's
             // wait-and-attach without a fork. A failure degrades to the
             // app hand-off below, never blocking the start.
+            // A start that is itself the job's running instance (launchd
+            // started the binary bare: the job's program can be par-mux
+            // directly, not only the launcher) serves in place here —
+            // card 01a2592cd8c2, the self-kickstart loop.
             if let Some(job) = launchd_handoff_job(
                 &self.path,
                 self.state_dir_pinned,
                 self.cli.par_mux_in_app_wrapper,
                 std::env::var_os("PAR_MUX_NO_LAUNCHD").is_some_and(|v| v == "1"),
             ) {
-                if launchd_job_loaded(&job) {
-                    log::info!("par-mux: handing the fresh daemon to launchd job {job}");
-                    match std::process::Command::new("launchctl")
-                        .args(["kickstart", "-k", job.as_str()])
-                        .status()
-                    {
-                        Ok(status) if status.success() => {
-                            return run_detached_parent(
-                                &self.cli,
-                                &self.path,
-                                &self.state_path,
-                                self.state_dir_pinned,
-                            )
-                            .map(Some);
-                        }
-                        other => log::warn!(
-                            "par-mux: launchd kickstart for {job} failed ({other:?}); \
-                             starting the bare daemon"
-                        ),
+                let handoff = match launchd_job(&job) {
+                    LaunchdJob::NotLoaded => None,
+                    LaunchdJob::Loaded { instance } => {
+                        Some(job_handoff(instance, std::process::id()))
                     }
+                };
+                match handoff {
+                    Some(JobHandoff::ServeInPlace) => {
+                        // No setsid here: launchd already made this process
+                        // a process group leader, which setsid refuses.
+                        let log_path = daemon_log_path(&self.state_path, self.state_dir_pinned);
+                        log::info!(
+                            "par-mux: launchd runs this process as job {job}; serving in \
+                             place, logging to {}",
+                            log_path.display()
+                        );
+                        service_stdio(Some(&log_path))?;
+                        return Ok(None);
+                    }
+                    Some(JobHandoff::Kickstart) => {
+                        log::info!("par-mux: handing the fresh daemon to launchd job {job}");
+                        match std::process::Command::new("launchctl")
+                            .args(["kickstart", "-k", job.as_str()])
+                            .status()
+                        {
+                            Ok(status) if status.success() => {
+                                return run_detached_parent(
+                                    &self.cli,
+                                    &self.path,
+                                    &self.state_path,
+                                    self.state_dir_pinned,
+                                )
+                                .map(Some);
+                            }
+                            other => log::warn!(
+                                "par-mux: launchd kickstart for {job} failed ({other:?}); \
+                                 starting the bare daemon"
+                            ),
+                        }
+                    }
+                    None => {}
                 }
             }
             if let Ok(exe) = std::env::current_exe() {
@@ -393,7 +487,7 @@ impl DaemonLaunch {
                 }
             }
         }
-        match fork_daemon(Some(&daemon_log_path(
+        match fork(Some(&daemon_log_path(
             &self.state_path,
             self.state_dir_pinned,
         )))? {
@@ -418,7 +512,9 @@ impl DaemonLaunch {
     /// legacy stop+fork restart runs — whenever the target is not the
     /// default instance, the job is not loaded, or the restart serves
     /// in-process (`--foreground` restarts in the caller's process; the job
-    /// itself serves via --foreground under launchd). A kickstart failure
+    /// itself serves via --foreground under launchd), or when THIS process
+    /// is the job's own instance (a kickstart would kill it mid-route; the
+    /// legacy path below serves in place). A kickstart failure
     /// falls back to the legacy path, whose stop half is then a no-op.
     ///
     /// After the kickstart the route verifies the daemon actually changed:
@@ -436,7 +532,11 @@ impl DaemonLaunch {
         let Some(job) = launchd_restart_job(&self.path) else {
             return Ok(None);
         };
-        if !launchd_job_loaded(&job) {
+        // The job's own instance takes the legacy restart below: a kickstart
+        // would kill this process mid-route. The legacy path stops whatever
+        // serves the socket, then serves in place (the detach phase knows
+        // this process is the job's instance).
+        if !restart_routes_through_job(&launchd_job(&job)) {
             return Ok(None);
         }
         let pre_stamp = query_daemon_stamp(&self.path);
@@ -552,7 +652,18 @@ impl DaemonLaunch {
         // One factory serves both fresh and restored trees, so every pane gets
         // the same env contract. PAR_MUX_BIN is this executable: only the binary
         // knows it — in library code current_exe() names the embedding process.
+        // One budget serves the whole daemon: every factory the closure
+        // builds (fresh tree or restore) draws from the same reservation.
+        // A zero budget (the default) builds none, so panes carry no grant
+        // and a restore keeps each pane's saved depth.
+        let scrollback_budget = (eff.scrollback_budget_cells > 0).then(|| {
+            std::sync::Arc::new(par_mux::mux::pane::ScrollbackBudget::new(
+                eff.scrollback_budget_cells,
+            ))
+        });
         let factory = || par_mux::mux::pane::ShellPaneFactory {
+            scrollback_lines: Some(eff.scrollback_lines),
+            scrollback_budget: scrollback_budget.clone(),
             socket_path: Some(path.to_string_lossy().into_owned()),
             bin_path: std::env::current_exe()
                 .ok()
@@ -665,7 +776,9 @@ impl Serving {
         // per-instance (ARC-016) and published to the handler via OnceLock.
         #[cfg(unix)]
         {
-            SHUTDOWN_HANDLE.set(server.shutdown_handle()).ok();
+            // Before the handlers go in: a SIGTERM that lands first would
+            // find no signal to request through.
+            SHUTDOWN_SIGNAL.set(server.shutdown_signal()).ok();
             install_signal_handlers()?;
         }
 
@@ -680,12 +793,12 @@ impl Serving {
         // exiting frees their ttys without a per-pane sweep.
         #[cfg(unix)]
         if std::env::var_os("PAR_MUX_DIE_WITH_PARENT").is_some() {
-            let shutdown = server.shutdown_handle();
+            let shutdown = server.shutdown_signal();
             std::thread::spawn(move || loop {
                 std::thread::sleep(std::time::Duration::from_millis(500));
                 // SAFETY: getppid is a trivially safe syscall wrapper.
                 if unsafe { libc::getppid() } == 1 {
-                    shutdown.store(true, std::sync::atomic::Ordering::Release);
+                    shutdown.request();
                     return;
                 }
             });
@@ -741,7 +854,6 @@ enum ForkOutcome {
 fn fork_daemon(stderr_log: Option<&std::path::Path>) -> std::io::Result<ForkOutcome> {
     use nix::unistd::{fork, setsid, ForkResult};
     use std::io::Write as _;
-    use std::os::fd::AsRawFd as _;
 
     // Flush the stop-phase report lines before the fork duplicates buffers.
     let _ = std::io::stderr().flush();
@@ -752,67 +864,76 @@ fn fork_daemon(stderr_log: Option<&std::path::Path>) -> std::io::Result<ForkOutc
         ForkResult::Parent { .. } => Ok(ForkOutcome::Parent),
         ForkResult::Child => {
             // The daemon now leads its own session, no controlling tty.
-            // stdin/stdout land on /dev/null; stderr goes to the daemon log
-            // (see the doc comment).
             setsid().map_err(std::io::Error::from)?;
-            let null = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open("/dev/null")?;
-            let fd = null.as_raw_fd();
-            for target in [0, 1] {
-                // libc rather than nix::unistd: nix 0.31 no longer ships dup2.
-                // SAFETY: `fd` is the open /dev/null handle `null` owns for
-                // this whole loop, and 0-1 are the standard descriptors.
-                if unsafe { libc::dup2(fd, target) } == -1 {
-                    return Err(std::io::Error::last_os_error());
-                }
-            }
-            // stderr: the daemon log when it can be opened (append, so a
-            // restart appends to the previous daemon's record), else
-            // /dev/null as before. The log's parent (the state dir) may not
-            // exist yet — create it rather than silently losing the log.
-            if let Some(parent) = stderr_log.and_then(std::path::Path::parent) {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let log = stderr_log.and_then(|log_path| {
-                let mut options = std::fs::OpenOptions::new();
-                options.append(true).create(true);
-                {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    options.mode(0o600);
-                }
-                options.open(log_path).ok()
-            });
-            match log {
-                Some(file) => {
-                    let log_fd = file.as_raw_fd();
-                    // SAFETY: `log_fd` is the open log file `file` owns for
-                    // this whole statement, and 2 is stderr.
-                    if unsafe { libc::dup2(log_fd, 2) } == -1 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                }
-                None => {
-                    // SAFETY: `fd` is the open /dev/null handle `null`
-                    // still owns, and 2 is stderr.
-                    if unsafe { libc::dup2(fd, 2) } == -1 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                }
-            }
+            service_stdio(stderr_log)?;
             Ok(ForkOutcome::Child)
         }
     }
 }
 
-/// The parent half of a detached start: wait (bounded) for the child's
-/// socket to accept, then either exit daemon-only (--no-attach, or stdin
-/// is not a terminal — scripted starts never attach) or exec the attach
-/// client in this process, herdr's launch-or-attach. A socket that never
-/// accepts is an error naming the daemon log, because after the fork the
-/// child's failures are only visible there.
+/// Point a serving daemon's standard descriptors where no terminal owns
+/// them: stdin and stdout on `/dev/null`, stderr on `stderr_log` (append,
+/// so a restart appends to the previous daemon's record; `/dev/null` when
+/// it cannot be opened — the reason is in [`fork_daemon`]'s doc comment).
+/// The forked child runs it after `setsid`; a launchd job's in-place
+/// instance runs it instead of the fork.
+/// Creates the daemon log's directory owner-only (0700) whatever the umask
+/// (PM-018): it is usually the first creator of the state tree, so a mode
+/// chosen here is the mode of the tree's root.
 #[cfg(unix)]
+fn create_log_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+}
+
+#[cfg(unix)]
+fn service_stdio(stderr_log: Option<&std::path::Path>) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd as _;
+
+    let null = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/null")?;
+    let fd = null.as_raw_fd();
+    for target in [0, 1] {
+        // libc rather than nix::unistd: nix 0.31 no longer ships dup2.
+        // SAFETY: `fd` is the open /dev/null handle `null` owns for this
+        // whole function, and 0-1 are the standard descriptors.
+        if unsafe { libc::dup2(fd, target) } == -1 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    // The log's parent (the state dir) may not exist yet — create it rather
+    // than silently losing the log.
+    if let Some(parent) = stderr_log.and_then(std::path::Path::parent) {
+        let _ = create_log_dir(parent);
+    }
+    let log = stderr_log.and_then(|log_path| {
+        let mut options = std::fs::OpenOptions::new();
+        options.append(true).create(true);
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options.open(log_path).ok()
+    });
+    // Borrowed: the owner must outlive the dup2, or the descriptor is
+    // closed before it is duplicated.
+    let target = match &log {
+        Some(file) => file.as_raw_fd(),
+        None => fd,
+    };
+    // SAFETY: `target` is an open descriptor (`file` or `null`) its owner
+    // keeps alive for this whole function, and 2 is stderr.
+    if unsafe { libc::dup2(target, 2) } == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// The installed Par-mux.app wrapper's launcher, when a daemon start
 /// should hand off to it: the launcher exists, the running binary is not
 /// itself inside that bundle (a wrapper must never hand off to itself),
@@ -851,12 +972,120 @@ pub(super) fn app_handoff_launcher(
 #[cfg(target_os = "macos")]
 const LAUNCHD_JOB_LABEL: &str = "com.paulrobello.par-mux";
 
+/// The label of the launchd job a start consults. launchd names the service
+/// it started a process as in `XPC_SERVICE_NAME`: when that is the installed
+/// job's label, or one namespaced under it (`<label>.<name>`), the process
+/// belongs to THAT job and consults it — never the installed one. Any other
+/// value (unset, another app's service, the sibling log-cap job, whatever a
+/// pane inherits) leaves the installed job as the target.
+#[cfg(target_os = "macos")]
+pub(super) fn launchd_job_label(service: Option<&str>) -> String {
+    match service {
+        Some(service)
+            if service == LAUNCHD_JOB_LABEL
+                || service.starts_with(&format!("{LAUNCHD_JOB_LABEL}.")) =>
+        {
+            service.to_string()
+        }
+        _ => LAUNCHD_JOB_LABEL.to_string(),
+    }
+}
+
+/// The job a start consults, as `launchctl` spells it (`gui/<uid>/<label>`).
+#[cfg(target_os = "macos")]
+fn launchd_job_spec() -> String {
+    let service = std::env::var("XPC_SERVICE_NAME").ok();
+    // SAFETY: getuid takes no arguments and cannot fail.
+    let uid = unsafe { libc::getuid() };
+    format!("gui/{uid}/{}", launchd_job_label(service.as_deref()))
+}
+
+/// What `launchctl print <job>` says about a job.
+#[cfg(target_os = "macos")]
+#[derive(Debug)]
+pub(super) enum LaunchdJob {
+    /// Not loaded in the caller's gui domain, or launchd could not say (a
+    /// missing launchctl, a failed probe): the start degrades to the app
+    /// hand-off / bare fork.
+    NotLoaded,
+    /// Loaded; `instance` is the process launchd runs as the job, `None`
+    /// while it runs nobody.
+    Loaded { instance: Option<u32> },
+}
+
+#[cfg(target_os = "macos")]
+impl LaunchdJob {
+    /// launchd runs THIS process as the job.
+    fn runs_this_process(&self) -> bool {
+        matches!(self, Self::Loaded { instance: Some(pid) } if *pid == std::process::id())
+    }
+}
+
+/// Whether the launchd restart route may run from this process: the job is
+/// loaded, and launchd does not run THIS process as it — its own instance
+/// would be killed by its own kickstart, mid-route.
+#[cfg(target_os = "macos")]
+pub(super) fn restart_routes_through_job(job: &LaunchdJob) -> bool {
+    matches!(job, LaunchdJob::Loaded { .. }) && !job.runs_this_process()
+}
+
+/// Ask launchd about `job`. Best-effort, like the loaded probe it replaces:
+/// any failure reads as not loaded.
+#[cfg(target_os = "macos")]
+fn launchd_job(job: &str) -> LaunchdJob {
+    let probe = par_mux::mux::subprocess::output(
+        std::process::Command::new("launchctl")
+            .arg("print")
+            .arg(job)
+            .stderr(std::process::Stdio::null()),
+    );
+    match probe {
+        Ok(output) if output.status.success() => LaunchdJob::Loaded {
+            instance: launchd_instance_pid(&String::from_utf8_lossy(&output.stdout)),
+        },
+        _ => LaunchdJob::NotLoaded,
+    }
+}
+
+/// The process launchd runs as the job, from `launchctl print <job>`'s
+/// `pid = N` line. An idle job prints no such line.
+#[cfg(target_os = "macos")]
+pub(super) fn launchd_instance_pid(print: &str) -> Option<u32> {
+    print.lines().find_map(|line| {
+        line.trim()
+            .strip_prefix("pid = ")
+            .and_then(|pid| pid.trim().parse().ok())
+    })
+}
+
+/// What a fresh default start does about its loaded launchd job.
+#[cfg(target_os = "macos")]
+#[derive(Debug, PartialEq)]
+pub(super) enum JobHandoff {
+    /// launchd runs another process as the job, or none: `launchctl
+    /// kickstart -k` hands the start to the job.
+    Kickstart,
+    /// launchd runs THIS process as the job, so it serves in place. A
+    /// kickstart would kill it, KeepAlive would relaunch it into the same
+    /// decision, and the job would spin once per throttle interval.
+    ServeInPlace,
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn job_handoff(instance: Option<u32>, self_pid: u32) -> JobHandoff {
+    if instance == Some(self_pid) {
+        JobHandoff::ServeInPlace
+    } else {
+        JobHandoff::Kickstart
+    }
+}
+
 /// Decide whether a fresh non-foreground daemon start may hand off to the
 /// installed Par-mux.app launchd job (card 01a1b21b) instead of forking a
 /// detached orphan: only the default instance (default socket, unpinned
 /// state dir) is the job's supervised target; the wrapper marker, a pinned
 /// state dir, or the PAR_MUX_NO_LAUNCHD=1 opt-out keeps the bare fork.
-/// Returns the kickstart job spec (`gui/<uid>/<label>`).
+/// Returns the job spec (`gui/<uid>/<label>`).
 #[cfg(target_os = "macos")]
 pub(super) fn launchd_handoff_job(
     target_socket: &std::path::Path,
@@ -870,27 +1099,7 @@ pub(super) fn launchd_handoff_job(
     if target_socket != par_mux::mux::ipc::default_socket_path("default") {
         return None;
     }
-    // SAFETY: getuid takes no arguments and cannot fail.
-    Some(format!("gui/{}/{LAUNCHD_JOB_LABEL}", unsafe {
-        libc::getuid()
-    }))
-}
-
-/// Whether `job` is currently loaded in the caller's gui domain
-/// (`launchctl print` exits 0). Best-effort: a missing launchctl or a
-/// probe failure reads as unloaded, and the start degrades to the app
-/// hand-off / bare fork below.
-#[cfg(target_os = "macos")]
-fn launchd_job_loaded(job: &str) -> bool {
-    matches!(
-        std::process::Command::new("launchctl")
-            .arg("print")
-            .arg(job)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status(),
-        Ok(status) if status.success()
-    )
+    Some(launchd_job_spec())
 }
 
 /// The launchd restart route's target gate: only the default instance can
@@ -902,10 +1111,7 @@ pub(super) fn launchd_restart_job(target_socket: &std::path::Path) -> Option<Str
     if target_socket != par_mux::mux::ipc::default_socket_path("default") {
         return None;
     }
-    // SAFETY: getuid takes no arguments and cannot fail.
-    Some(format!("gui/{}/{LAUNCHD_JOB_LABEL}", unsafe {
-        libc::getuid()
-    }))
+    Some(launchd_job_spec())
 }
 
 /// The daemon's build stamp (`version` reply body), or `None` when the
@@ -936,6 +1142,37 @@ fn query_daemon_stamp(path: &std::path::Path) -> Option<String> {
     }
 }
 
+/// An ordinary detached start claims the state before it forks (PM-026).
+/// Two starts on a cold socket used to fork a child each; the loser sat
+/// out the claim's retry window and took the state over once the winner
+/// was stopped, so a stopped daemon came back by itself. While another
+/// process holds the claim the starter waits for the live socket (the
+/// other start's daemon, which it then attaches to instead of forking)
+/// or for the claim itself (a stopping daemon's handoff). `Ok(None)`
+/// means fork nothing. The wait is the launcher's readiness deadline: a
+/// winner still restoring under load must not turn the other starts away.
+#[cfg(unix)]
+fn claim_for_detached_start(
+    state_path: &std::path::Path,
+    socket_is_live: impl Fn() -> bool,
+    wait: std::time::Duration,
+) -> std::io::Result<Option<par_mux::mux::persist::StateLock>> {
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        match par_mux::mux::persist::try_acquire_state_lock(state_path) {
+            Ok(lock) => return Ok(Some(lock)),
+            Err(err) if err.kind() != std::io::ErrorKind::WouldBlock => return Err(err),
+            Err(_) if socket_is_live() => return Ok(None),
+            Err(_) if std::time::Instant::now() >= deadline => {
+                return Err(par_mux::mux::persist::state_lock_refusal(state_path));
+            }
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(100)),
+        }
+    }
+}
+
+/// Wait for a new detached daemon's socket before using the attach-or-exit
+/// path. Startup failures after the fork are recorded in the daemon log.
 #[cfg(unix)]
 fn run_detached_parent(
     cli: &Cli,
@@ -943,7 +1180,6 @@ fn run_detached_parent(
     state_path: &std::path::Path,
     state_dir_pinned: bool,
 ) -> std::io::Result<std::process::ExitCode> {
-    const READY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
     let deadline = std::time::Instant::now() + READY_DEADLINE;
     let mut ready = false;
     while std::time::Instant::now() < deadline {
@@ -970,6 +1206,14 @@ fn run_detached_parent(
         }
         return Err(std::io::Error::other(note));
     }
+    attach_to_ready_daemon(cli, path)
+}
+
+#[cfg(unix)]
+fn attach_to_ready_daemon(
+    cli: &Cli,
+    path: &std::path::Path,
+) -> std::io::Result<std::process::ExitCode> {
     eprintln!("par-mux: daemon running on {}", path.display());
     if cli.no_attach {
         return Ok(std::process::ExitCode::SUCCESS);
@@ -1031,30 +1275,34 @@ fn daemon_log_path(state_path: &std::path::Path, state_dir_pinned: bool) -> std:
     std::path::PathBuf::from(name)
 }
 
-/// The running server's per-instance shutdown flag (ARC-016), published for
-/// the signal handler. `OnceLock::get` is async-signal-safe enough for this
-/// use: it is only read after `main` set it, and the store it performs is
-/// one atomic write.
+/// The running server's per-instance shutdown request (ARC-016), published
+/// for the signal handler. `OnceLock::get` is async-signal-safe enough for
+/// this use: it is only read after `main` set it.
 #[cfg(unix)]
-static SHUTDOWN_HANDLE: std::sync::OnceLock<std::sync::Arc<std::sync::atomic::AtomicBool>> =
+static SHUTDOWN_SIGNAL: std::sync::OnceLock<par_mux::mux::server::ShutdownSignal> =
     std::sync::OnceLock::new();
 
-/// Minimal async-signal-safe handler: request shutdown and return.
+/// Minimal async-signal-safe handler: request shutdown and return. The
+/// request stores the flag and writes one byte to the accept loop's wake
+/// pipe, which ends the loop's wait at once; the flag alone would be seen
+/// only at the loop's next look.
 #[cfg(unix)]
 extern "C" fn on_sigterm(_signum: i32) {
-    if let Some(flag) = SHUTDOWN_HANDLE.get() {
-        flag.store(true, std::sync::atomic::Ordering::Relaxed);
+    if let Some(signal) = SHUTDOWN_SIGNAL.get() {
+        signal.request_from_signal_handler();
     }
 }
 
 /// Install the daemon's signal dispositions. SIGTERM requests the clean
-/// shutdown (the accept loop notices the shutdown flag on its own tick, so
+/// shutdown (it wakes the accept loop through the server's wake pipe, so
 /// no SA_RESTART subtleties are involved); the terminal-generated set is
 /// ignored, because a daemon whose clients and panes outlive any one
 /// terminal must survive that terminal's hangup and stray Ctrl-C/Ctrl-Z —
 /// tmux installs the same ignore set on its server. SIGHUP: closing
 /// terminal; SIGINT/SIGQUIT: Ctrl-C / Ctrl-\; SIGTSTP: Ctrl-Z; SIGPIPE: a
-/// client socket closing mid-write.
+/// client socket closing mid-write. SIGUSR1, SIGUSR2 and SIGALRM are
+/// ignored as well: nothing in the daemon uses them, and with the default
+/// disposition a stray one terminated the process without the final save.
 #[cfg(unix)]
 fn install_signal_handlers() -> std::io::Result<()> {
     use nix::sys::signal::{self, SaFlags, SigAction, SigHandler};
@@ -1064,25 +1312,153 @@ fn install_signal_handlers() -> std::io::Result<()> {
         signal::SigSet::empty(),
     );
     // SAFETY: `on_sigterm` is async-signal-safe: it only reads an
-    // initialized `OnceLock` and performs one atomic store.
+    // initialized `OnceLock`, stores one atomic and makes one `write(2)`.
     unsafe { signal::sigaction(signal::SIGTERM, &shutdown) }.map_err(std::io::Error::other)?;
     let ignore = SigAction::new(
         SigHandler::SigIgn,
         SaFlags::empty(),
         signal::SigSet::empty(),
     );
-    for terminal_signal in [
+    for discarded in [
         signal::SIGHUP,
         signal::SIGINT,
         signal::SIGQUIT,
         signal::SIGPIPE,
         signal::SIGTSTP,
+        signal::SIGUSR1,
+        signal::SIGUSR2,
+        signal::SIGALRM,
     ] {
         // SAFETY: SIG_IGN runs no handler code, so no signal-safety
         // requirement applies.
-        unsafe { signal::sigaction(terminal_signal, &ignore) }.map_err(std::io::Error::other)?;
+        unsafe { signal::sigaction(discarded, &ignore) }.map_err(std::io::Error::other)?;
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod detached_start_tests {
+    use super::{claim_for_detached_start, config, Cli, DaemonLaunch, ForkOutcome};
+    use clap::Parser as _;
+    use std::process::ExitCode;
+    use std::time::Duration;
+
+    /// A state file in a scratch directory and its claim's scratch window.
+    fn unclaimed_state() -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("cold.state.json");
+        (dir, state)
+    }
+
+    /// PM-026: a start that finds the state claimed attaches to the
+    /// holder's socket and forks nothing.
+    #[test]
+    fn a_claimed_state_attaches_to_the_live_socket_without_forking() {
+        let (_dir, state) = unclaimed_state();
+        let held = par_mux::mux::persist::acquire_state_lock(&state).unwrap();
+        let started = std::time::Instant::now();
+        let claim = claim_for_detached_start(&state, || true, Duration::from_secs(5)).unwrap();
+        assert!(claim.is_none());
+        assert!(started.elapsed() < Duration::from_secs(1));
+        drop(held);
+    }
+
+    #[test]
+    fn an_unclaimed_state_is_taken_without_waiting() {
+        let (_dir, state) = unclaimed_state();
+        let started = std::time::Instant::now();
+        let claim = claim_for_detached_start(&state, || false, Duration::from_secs(5)).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(1));
+        let _lock = claim.expect("the free claim is taken");
+        let refused = par_mux::mux::persist::try_acquire_state_lock(&state).unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::WouldBlock);
+    }
+
+    /// A daemon that stops mid-start releases the claim inside the window:
+    /// the start takes the state over and may fork.
+    #[test]
+    fn a_claim_released_inside_the_window_is_taken_over() {
+        let (_dir, state) = unclaimed_state();
+        let held = par_mux::mux::persist::acquire_state_lock(&state).unwrap();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        let claim = claim_for_detached_start(&state, || false, Duration::from_secs(5)).unwrap();
+        releaser.join().unwrap();
+        assert!(claim.is_some(), "the released claim is taken");
+    }
+
+    /// A holder that outlasts the window is refused by pid, so the starter
+    /// neither forks nor waits for a socket nobody will bind.
+    #[test]
+    fn a_claim_held_past_the_window_is_refused_by_pid() {
+        let (_dir, state) = unclaimed_state();
+        let held = par_mux::mux::persist::acquire_state_lock(&state).unwrap();
+        let err =
+            claim_for_detached_start(&state, || false, Duration::from_millis(300)).unwrap_err();
+        drop(held);
+        assert!(
+            err.to_string()
+                .contains(&format!("pid {}", std::process::id())),
+            "{err}"
+        );
+    }
+
+    fn launch() -> DaemonLaunch {
+        DaemonLaunch {
+            cli: Cli::parse_from(["par-mux", "--no-attach"]),
+            path: "/unused/pm-026.sock".into(),
+            eff: config::resolve(&Default::default(), &Default::default()),
+            state_dir_pinned: false,
+            state_path: "/unused/pm-026.state.json".into(),
+        }
+    }
+
+    #[test]
+    fn detached_start_reuses_a_live_daemon_without_forking() {
+        let exit = launch()
+            .detach_phase(
+                None,
+                || true,
+                |_| panic!("must not fork with a live daemon"),
+            )
+            .unwrap();
+        assert_eq!(exit, Some(ExitCode::SUCCESS));
+    }
+
+    #[test]
+    fn detached_start_without_a_live_daemon_can_fork() {
+        let mut launch = launch();
+        launch.cli.par_mux_in_app_wrapper = true;
+        let exit = launch
+            .detach_phase(None, || false, |_| Ok(ForkOutcome::Child))
+            .unwrap();
+        assert_eq!(exit, None);
+    }
+
+    #[test]
+    fn detached_restart_does_not_reuse_a_live_daemon() {
+        let mut launch = launch();
+        launch.cli.par_mux_in_app_wrapper = true;
+        launch.cli.restart = true;
+        let exit = launch
+            .detach_phase(Some("nested"), || true, |_| Ok(ForkOutcome::Child))
+            .unwrap();
+        assert_eq!(exit, None);
+    }
+
+    #[test]
+    fn nested_detached_start_refuses_before_probing() {
+        let err = launch()
+            .detach_phase(
+                Some("nested"),
+                || panic!("must not probe from a disallowed nested start"),
+                |_| panic!("must not fork from a disallowed nested start"),
+            )
+            .unwrap_err();
+        assert_eq!(err.to_string(), "nested");
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -1096,6 +1472,8 @@ mod signal_tests {
     /// with the shutdown handle unset in tests, stores nothing and
     /// returns). This is the SIGHUP half of the detached-start contract:
     /// closing the ssh session that started the daemon must not kill it.
+    /// The user and alarm signals are discarded too: each used to
+    /// terminate the daemon outright, with no final save.
     #[test]
     fn terminal_generated_signals_are_ignored_and_sigterm_shuts_down() {
         use nix::sys::signal;
@@ -1106,6 +1484,9 @@ mod signal_tests {
             signal::SIGQUIT,
             signal::SIGPIPE,
             signal::SIGTSTP,
+            signal::SIGUSR1,
+            signal::SIGUSR2,
+            signal::SIGALRM,
         ] {
             // SAFETY: raise takes only the signal number and cannot fail
             // for a delivered, ignored signal.
@@ -1119,5 +1500,25 @@ mod signal_tests {
         // async-signal-safe store-or-return of on_sigterm.
         let term = unsafe { libc::raise(signal::SIGTERM as i32) };
         assert_eq!(term, 0, "SIGTERM must reach its handler and return");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod log_dir_tests {
+    use super::create_log_dir;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// PM-018: the first creator of the state tree makes every new
+    /// directory owner-only, including the levels above the log's parent
+    /// (the mode is explicit, not inherited from the process umask).
+    #[test]
+    fn the_log_directory_and_its_new_parents_are_owner_only() {
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("state").join("par-mux");
+        create_log_dir(&dir).unwrap();
+        for level in [base.path().join("state"), dir] {
+            let mode = std::fs::metadata(&level).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "{}", level.display());
+        }
     }
 }

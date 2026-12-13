@@ -26,7 +26,7 @@ from pydantic_core import to_jsonable_python
 
 class CommandRecord(BaseModel):
     """
-    One command run through the commands endpoint (kept 7 days), or one process of the sandbox with mode `process` (kept 72 hours). Readable while the sandbox is stopped.
+    One command run through the commands endpoint (kept 24 hours), or one process of the sandbox with mode `process` (kept 24 hours). Readable while the sandbox is stopped.
     """ # noqa: E501
     command_id: StrictStr = Field(description="Id of the record in the command history.", alias="commandId")
     sandbox_id: StrictStr = Field(alias="sandboxId")
@@ -39,8 +39,8 @@ class CommandRecord(BaseModel):
     signal: Optional[StrictStr] = None
     stdout_bytes: StrictInt = Field(description="Bytes of stdout written so far.", alias="stdoutBytes")
     stderr_bytes: StrictInt = Field(description="Bytes of stderr written so far.", alias="stderrBytes")
-    output_truncated: StrictBool = Field(description="True when part of the output is not kept: the sandbox cut the output of a waiting command at 8 MiB, or the account wrote more than 10 MiB (compressed) of command output, or of process output, in one hour.", alias="outputTruncated")
-    repeat_count: Optional[StrictInt] = Field(default=None, description="Modes `process` and `sync`. How many more times the same command ran in the same hour with the same exit code and output (and, for `sync`, the same working directory). Those runs have no record of their own; the answer of a repeated `sync` command returns this record's `commandId`. Only when the request has `include=repeatCount`.", alias="repeatCount")
+    output_truncated: StrictBool = Field(description="True when part of the output is not kept: the sandbox cut the output of a waiting command at 8 MiB, or the account wrote more than 10 MiB (compressed) of command output, or of process output, in one hour, or a process printed more than is kept per process.", alias="outputTruncated")
+    repeat_count: Optional[StrictInt] = Field(default=None, description="Modes `process` and `sync`. How many more times the same command ran in the same hour with the same exit code and output (and, for `sync`, the same working directory). Mode `process` with up to 1 KiB of output: the same command and exit code are enough, and the record keeps the output of the first run. Those runs have no record of their own; the answer of a repeated `sync` command returns this record's `commandId`. Only when the request has `include=repeatCount`.", alias="repeatCount")
     started_at: datetime = Field(alias="startedAt")
     finished_at: Optional[datetime] = Field(default=None, alias="finishedAt")
     __properties: ClassVar[List[str]] = ["commandId", "sandboxId", "command", "cwd", "mode", "processId", "status", "exitCode", "signal", "stdoutBytes", "stderrBytes", "outputTruncated", "repeatCount", "startedAt", "finishedAt"]

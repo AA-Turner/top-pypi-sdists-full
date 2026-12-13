@@ -150,11 +150,9 @@ class CoreMixin:
         self._delivery_pipeline = Delivery(self)
         #: Writes ACCEPTED then dropped because the outbox could not be written (ENOSPC, read-only
         #: state dir, flock ENOSYS). `_enqueue`'s bool is discarded by `write()`, so without this a
-        #: caller cannot tell "queued" from "lost". Monotonic, THIS process only; snapshot around a write.
+        #: caller cannot tell "queued" from "lost". Monotonic, THIS process only; one call reads its own
+        #: with `track_call_writes`.
         self.dropped_writes = 0
-        #: Writes the outbox refused for good before queueing them (another run's under a run token), counted
-        #: here as they happen; `lost_writes` also counts dead letters a delivery poll finds later.
-        self.refused_writes = 0
         #: Writes sent straight to the server: outbox volume under its free-space floor, nothing queued (plan 1.5). Reported at `finish()`.
         self.direct_sends = 0
         #: Requests set aside by `discard_delivery` before delivery; reported as `discarded`.

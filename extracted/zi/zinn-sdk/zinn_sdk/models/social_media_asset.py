@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.social_stock_attribution import SocialStockAttribution
+
 
 T = TypeVar("T", bound="SocialMediaAsset")
 
@@ -25,6 +29,8 @@ class SocialMediaAsset:
         url (str):
         width (int | None | Unset):
         height (int | None | Unset):
+        attribution (None | SocialStockAttribution | Unset): Set on a stock import (author, licence, credit); null for
+            an upload.
         created_at (datetime.datetime | Unset):
     """
 
@@ -36,10 +42,13 @@ class SocialMediaAsset:
     url: str
     width: int | None | Unset = UNSET
     height: int | None | Unset = UNSET
+    attribution: None | SocialStockAttribution | Unset = UNSET
     created_at: datetime.datetime | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.social_stock_attribution import SocialStockAttribution  # noqa: PLC0415
+
         id = str(self.id)
 
         content_type = self.content_type
@@ -64,6 +73,14 @@ class SocialMediaAsset:
         else:
             height = self.height
 
+        attribution: dict[str, Any] | None | Unset
+        if isinstance(self.attribution, Unset):
+            attribution = UNSET
+        elif isinstance(self.attribution, SocialStockAttribution):
+            attribution = self.attribution.to_dict()
+        else:
+            attribution = self.attribution
+
         created_at: str | Unset = UNSET
         if not isinstance(self.created_at, Unset):
             created_at = self.created_at.isoformat()
@@ -84,6 +101,8 @@ class SocialMediaAsset:
             field_dict["width"] = width
         if height is not UNSET:
             field_dict["height"] = height
+        if attribution is not UNSET:
+            field_dict["attribution"] = attribution
         if created_at is not UNSET:
             field_dict["created_at"] = created_at
 
@@ -91,6 +110,8 @@ class SocialMediaAsset:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.social_stock_attribution import SocialStockAttribution  # noqa: PLC0415
+
         d = dict(src_dict)
         id = UUID(d.pop("id"))
 
@@ -122,6 +143,23 @@ class SocialMediaAsset:
 
         height = _parse_height(d.pop("height", UNSET))
 
+        def _parse_attribution(data: object) -> None | SocialStockAttribution | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                attribution_type_1 = SocialStockAttribution.from_dict(data)
+
+                return attribution_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SocialStockAttribution | Unset, data)
+
+        attribution = _parse_attribution(d.pop("attribution", UNSET))
+
         _created_at = d.pop("created_at", UNSET)
         created_at: datetime.datetime | Unset
         if isinstance(_created_at, Unset):
@@ -138,6 +176,7 @@ class SocialMediaAsset:
             url=url,
             width=width,
             height=height,
+            attribution=attribution,
             created_at=created_at,
         )
 

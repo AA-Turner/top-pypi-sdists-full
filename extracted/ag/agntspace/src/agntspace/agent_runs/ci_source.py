@@ -147,6 +147,9 @@ BACKFILL_FLOOR = BUDGET_OK
 BACKFILL_MAX_PAGES = 10
 # arch:deterministic — failed-job reads per pass (an error annotation, or the jobs list of a run kept
 # before steps were); more while the hourly budget is comfortable
+# arch:deterministic — version of the log reader (``repeats.error_from_log``). A job whose log was read by an older
+# reader and gave no error line is read once more: 2 reads the reason a script prints before GitHub's wrapper.
+LOG_READER = 2
 ERROR_READS_PER_POLL = 10
 ERROR_READS_WHEN_BUDGET_OK = 30
 # arch:deterministic — where repositories keep lessons: one file of dated sections with monthly
@@ -471,6 +474,14 @@ def location_of(job: dict, runner_names: set[str]) -> str:
     if job.get("conclusion") == "skipped" and not job.get("runner_name"):
         return "none"
     return "cloud"
+
+
+def lessons_home(read_from: list[str]) -> str:
+    """Where a new lesson of this repository goes: the lessons file when it keeps one, else its lessons
+    folder when it keeps lessons one per file (``docs/lessons/``), else the lessons file to start."""
+    if LESSON_FILE in read_from or f"{LESSON_DIR}/" not in read_from:
+        return LESSON_FILE
+    return LESSON_DIR
 
 
 def slim_run(r: dict) -> dict:
@@ -1143,7 +1154,7 @@ class CiSource:
         store: Any = None,
         graphql_json: Callable[[str], Awaitable[Any]] | None = None,
         local_checks: Callable[[str, str], Awaitable[list[dict]]] | None = None,
-        on_learning: Callable[[str, list[dict], list[dict]], Awaitable[None]] | None = None,
+        on_learning: Callable[..., Awaitable[None]] | None = None,
         machine_runners_dir: Callable[[], Path | None] | None = None,
     ) -> None:
         # Where this computer's machine agent keeps its runners (None: not drawn here).
@@ -1782,7 +1793,8 @@ class CiSource:
         if full is None or repo not in self._lesson_entries or not st.get("lessons"):
             return  # one half is not read yet: with no lessons read, "no lesson" cannot be said
         try:
-            await self._on_learning(repo, list(full["items"]), list(st["lessons"].get("classes") or []))
+            await self._on_learning(repo, list(full["items"]), list(st["lessons"].get("classes") or []),
+                                    lessons_at=lessons_home(st["lessons"].get("read_from") or []))
         except Exception:  # noqa: BLE001 — proposing is never allowed to break the poll
             log.warning("ci_source: the lesson proposer failed for %s", repo, exc_info=True)
 
@@ -1840,7 +1852,7 @@ class CiSource:
             for j in failed:
                 # GitHub attached no usable annotation (a test run that exits 1 says only "exit code 1"):
                 # the job's log names the failing test. Read once per job, and marked so it is not asked again.
-                if j.get("error") != "" or j.get("log_read") or not j.get("id"):
+                if j.get("error") != "" or j.get("log_read") == LOG_READER or not j.get("id"):
                     continue
                 if budget <= 0:
                     break
@@ -1854,7 +1866,7 @@ class CiSource:
                         self._errors_unreadable.add(repo)
                         break
                     text = ""  # the log is gone or cannot be read; the job keeps grouping by its step
-                j["log_read"] = True
+                j["log_read"] = LOG_READER
                 found = await asyncio.to_thread(error_from_log, text)
                 if found:
                     j["error"] = found

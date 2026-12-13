@@ -1,6 +1,6 @@
 [project]
 name    = "doppler"
-version = "0.89.0"
+version = "0.90.0"
 
 [tools.install-deps]
 source = "just-bashit:install-deps"
@@ -82,12 +82,12 @@ config = "just-makeit.toml"
 # source-build path (no manylinux wheel exists for that arch) is the other
 # consumer, on a bare python:3.12-slim + jbx dev group. Not listed for brew
 # (macOS wheel repair uses delocate-wheel, not auditwheel/patchelf) or
-# msys2 (Windows isn't a wheel-building target here).
+# winget (Windows isn't a wheel-building target here).
 # valgrind: the leak detector. `make test-ubsan` is UBSan only, so before this
 # there was NO leak detector in the tree at all -- gh-723's five unix.Malloc
 # findings in wfmgen had to be confirmed by hand-rolling an -fsanitize=address
 # build in a scratch directory, because the box had neither. It is listed for
-# the four Linux managers only; see the brew and msys2 notes below for why they
+# the four Linux managers only; see the brew and winget notes below for why they
 # are excluded rather than forgotten.
 # ccache: the C core is compiled ~7 times per CI run with the SAME compiler
 # and the SAME flags -- once per Python job (only the extension differs per
@@ -188,18 +188,30 @@ packages = [
     "valgrind",
 ]
 
-# NO valgrind: it does not exist on Windows at all -- valgrind has never had a
-# Windows port and MSYS2 packages none. (This group is the MSYS2/MinGW
-# toolchain. The Windows build CI tests is clang/clang-cl against the MSVC
-# runtime -- windows.yml, docs/install/source.md -- not this one.)
-[dev.msys2]
+# Windows: the toolchain for clang-cl against the MSVC ABI. NO valgrind: it
+# has never had a Windows port. The Build Tools id says nothing about its
+# workloads, so vs_requires names what the build needs and install-deps probes
+# for exactly that (vswhere), adding it when absent: the MSVC libraries +
+# Windows SDK + CMake/Ninja (VCTools) and clang-cl (VC.Llvm.Clang). uv brings
+# Python; Git is git.
+#
+# DEVIATION from the rule above: this table does NOT provision what
+# build-and-test-windows runs. That job runs `make` under bash with
+# CMAKE_ARGS="-G Ninja -DCMAKE_C_COMPILER=clang-cl" and a vcpkg checkout;
+# none of make, bash on PATH or vcpkg is provisioned here. The by-hand build
+# is `cmake -B build -G Ninja` (docs/install/source.md). Building from a
+# winget-provisioned box is untested: #3694.
+[dev.winget]
 packages = [
-    "mingw-w64-ucrt-x86_64-gcc",
-    "mingw-w64-ucrt-x86_64-cmake",
-    "mingw-w64-ucrt-x86_64-python",
-    "mingw-w64-ucrt-x86_64-python-numpy",
-    "make",
-    "pkg-config",
+    "Microsoft.VisualStudio.BuildTools",
+    "astral-sh.uv",
+    "Git.Git",
+]
+
+[dev.winget."Microsoft.VisualStudio.BuildTools"]
+vs_requires = [
+    "Microsoft.VisualStudio.Workload.VCTools",
+    "Microsoft.VisualStudio.Component.VC.Llvm.Clang",
 ]
 
 # Consumed by `make install-docs-deps`, which docs.yml and ci.yml's doxygen job
@@ -237,8 +249,8 @@ packages = [
 # 'docs'", and the docs could not be provisioned there at all. The names
 # match on all four.
 #
-# No [docs.msys2]: this repo's Windows toolchain is MSVC, which this file
-# does not provision (see [dev.msys2] above).
+# No [docs.winget]: the docs build is not provisioned on Windows (see
+# [dev.winget] above for what is).
 [docs.apt]
 packages = [
     "doxygen",
@@ -333,7 +345,7 @@ packages = [
 # check_bootstrap_cmd.py refuses any [nats.*] cmd that differs from the
 # others, and runs it against stubs (a hash mismatch, an unpinned arch and a
 # failed download must fail; the pinned version already installed must
-# succeed without a download). No brew or msys2 section: there is no pinned
+# succeed without a download). No brew or winget section: there is no pinned
 # macOS or Windows build in CI to match, and a missing section is skipped.
 # It installs to /usr/local/bin and escalates only when that is not
 # writable, so the root image build needs no sudo; NATS_BIN_DIR overrides the
@@ -360,4 +372,20 @@ cmd = [
 cmd = [
     "sh", "-c",
     "v=2.10.22; d=${NATS_BIN_DIR:-/usr/local/bin}; case $(uname -m) in x86_64) a=amd64; h=db0b3ccbe4cbdd3872ae7486ec4f6b0f85824632a0789f4da2e0a8518390483e;; aarch64) a=arm64; h=b4da77b2b194dc5fcf13a1df0dad59ba7e87ae4423f254c50534015b7c8a2369;; *) echo nats: no nats-server v$v is pinned for $(uname -m) >&2; exit 1;; esac; if test -x $d/nats-server && $d/nats-server --version | grep -q v$v; then echo nats: nats-server v$v is already in $d; exit 0; fi; s=; test -w $d || s=sudo; p=nats-server-v$v-linux-$a; t=$(mktemp -d) || exit 1; curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o $t/n.tar.gz https://github.com/nats-io/nats-server/releases/download/v$v/$p.tar.gz || { rm -rf $t; exit 1; }; printf '%s  %s\n' $h $t/n.tar.gz | sha256sum -c - || { echo nats: $p.tar.gz does not match its pinned sha256 >&2; rm -rf $t; exit 1; }; tar -xzf $t/n.tar.gz -C $t && $s install -m 755 $t/$p/nats-server $d/nats-server || { rm -rf $t; exit 1; }; rm -rf $t; $d/nats-server --version",
+]
+[bench.apt]
+# The bench group: the GCC 16 toolchain the benchmarks are measured with, on
+# the one CI base that installs it, Ubuntu 26.10. Ubuntu packages gcc-16 but
+# leaves gcc at its default; this command makes gcc-16 the default through
+# update-alternatives, which points cc and c++ at it too. A `cmd` replaces the
+# packages list outright, so the update, the install and the alternatives are
+# one command. It runs the update itself, with the Makefile's APT_OPTS as a
+# literal that `make lint-apt-stall` holds to APT_OPTS, and it escalates only
+# when not root. Not in install-deps' default groups: a laptop does not get
+# the toolchain by accident. No `]` and no double quote in the command:
+# `make bootstrap-cmd-check` refuses either and runs this command against
+# stubbed apt-get and update-alternatives (scripts/check_bootstrap_cmd.py).
+cmd = [
+    "sh", "-c",
+    "s=; test $(id -u) -eq 0 || s=sudo; o='-o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=8 -o Acquire::Retries::Delay::Maximum=30 -o APT::Update::Error-Mode=any'; $s apt-get $o update && $s apt-get $o install -y --no-install-recommends gcc-16 g++-16 && $s update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-16 160 --slave /usr/bin/g++ g++ /usr/bin/g++-16 && $s update-alternatives --set gcc /usr/bin/gcc-16",
 ]

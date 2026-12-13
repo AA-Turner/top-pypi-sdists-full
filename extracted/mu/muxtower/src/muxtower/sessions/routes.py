@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from pydantic import BaseModel, Field
 
-from muxtower.approval.models import ApprovalResult, Approve
+from muxtower.approval.models import ApprovalResult, Approve, Deny
 from muxtower.auth.deps import CurrentDevice
 from muxtower.auth.routes import Audit
 from muxtower.errors import Conflict, ConflictResponse, status_of
@@ -20,6 +20,7 @@ from muxtower.sessions.models import (
     CreateSession,
     DetectedFolder,
     HideSession,
+    InterruptResult,
     MarkRead,
     PinSession,
     Placement,
@@ -27,6 +28,7 @@ from muxtower.sessions.models import (
     SessionNotify,
     UpdateSession,
 )
+from muxtower.sessions.names import source_label
 from muxtower.sessions.placement import Placements
 from muxtower.sessions.service import SessionService
 from muxtower.slash import routes as slash_routes
@@ -347,25 +349,45 @@ def release_size(session_id: str, _: CurrentDevice, directory: Directory) -> Non
 def approve(
     session_id: str, body: Approve, device: CurrentDevice, directory: Directory, audit: Audit
 ) -> ApprovalResult:
-    result = directory.approve(session_id, body.option, body.answers)
+    result = directory.approve(session_id, body.option, body.answers, body.expected)
     audit.record(device.name, "approve", session_id, f"state={result.state} option={result.option}")
     return result
 
 
+@router.post("/sessions/{session_id}/interrupt")
+def interrupt(session_id: str, device: CurrentDevice, directory: Directory, audit: Audit) -> InterruptResult:
+    """Stops what it is doing: its source's own way, else the steps its runtime's TOML says (Escape). Idempotent:
+    a session with nothing running answers its state and is sent nothing. 409 when it cannot be interrupted."""
+    state = directory.interrupt(session_id)
+    audit.record(device.name, "interrupt", session_id, f"state={state}")
+    return InterruptResult(session_id=session_id, state=state)
+
+
 @router.post("/sessions/{session_id}/deny")
-def deny(session_id: str, device: CurrentDevice, directory: Directory, audit: Audit) -> ApprovalResult:
-    result = directory.deny(session_id)
+def deny(
+    session_id: str, device: CurrentDevice, directory: Directory, audit: Audit, body: Deny | None = None
+) -> ApprovalResult:
+    result = directory.deny(session_id, body.expected if body else None)
     audit.record(device.name, "deny", session_id, f"state={result.state}")
     return result
 
 
 class SessionName(BaseModel):
     name: str
-    source: str = Field(description="muxtower | claude (its own title) | set in claude | remote control | codex")
+    source: str = Field(
+        description="where it came from: muxtower | agent (its agent's own title) | set in agent (the owner, in "
+        "the agent) | remote control; an older node's may say claude, set in claude or codex"
+    )
+    source_label: str = Field(default="", description="what to show for `source`, its agent named by its runtime label")
     last_seen: datetime
 
 
 @router.get("/sessions/{session_id}/names")
 def session_names(session_id: str, _: CurrentDevice, directory: Directory) -> list[SessionName]:
     """Other names it went by, latest first (at most 10, not the one it has): offered when renaming it."""
-    return [SessionName(name=n.name, source=n.source, last_seen=n.last_seen) for n in directory.names(session_id)]
+    names = directory.names(session_id)
+    label = directory.get(session_id).runtime_label
+    return [
+        SessionName(name=n.name, source=n.source, source_label=source_label(n.source, label), last_seen=n.last_seen)
+        for n in names
+    ]

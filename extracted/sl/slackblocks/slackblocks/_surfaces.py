@@ -40,6 +40,7 @@ _BLOCK_TYPES_BY_SURFACE: dict[BlockSurface, frozenset[str]] = {
         {
             "actions",
             "alert",
+            "auth_provider",
             "card",
             "context",
             "divider",
@@ -50,6 +51,8 @@ _BLOCK_TYPES_BY_SURFACE: dict[BlockSurface, frozenset[str]] = {
             "rich_text",
             "section",
             "video",
+            "markdown",
+            "table",
         }
     ),
     "home": frozenset(
@@ -70,6 +73,9 @@ _BLOCK_TYPES_BY_SURFACE: dict[BlockSurface, frozenset[str]] = {
             "section",
             "table",
             "video",
+            "alert",
+            "auth_provider",
+            "markdown",
         }
     ),
 }

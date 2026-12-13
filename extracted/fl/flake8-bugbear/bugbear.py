@@ -23,7 +23,7 @@ import pycodestyle  # type: ignore
 from attrs import define, field
 from flake8.exceptions import PluginExecutionFailed
 
-__version__ = "26.12.10"
+__version__ = "26.12.12"
 
 LOG = logging.getLogger("flake8.bugbear")
 CONTEXTFUL_NODES = (
@@ -395,7 +395,10 @@ def _flatten_excepthandler(node: ast.expr | None) -> Iterator[ast.expr | None]:
 
 
 def _check_redundant_excepthandlers(
-    names: Sequence[str], node: ast.ExceptHandler, in_trystar: str
+    names: Sequence[str],
+    node: ast.ExceptHandler,
+    in_trystar: str,
+    shadowed: frozenset[str] = frozenset(),
 ) -> error | None:
     # See if any of the given exception names could be removed, e.g. from:
     #    (MyError, MyError)  # duplicate names
@@ -406,17 +409,21 @@ def _check_redundant_excepthandlers(
     # We expect this is mostly useful for users who do not have the
     # builtin exception hierarchy memorised, and include a 'shadowed'
     # subtype without realising that it's redundant.
+    # Names in `shadowed` are bound by the module itself, as in
+    # `from mylib import TimeoutError`, so they are not the builtins.
     good = sorted(set(names), key=names.index)
-    if "BaseException" in good:
+    if "BaseException" in good and "BaseException" not in shadowed:
         good = ["BaseException"]
     # Remove redundant exceptions that the automatic system either handles
     # poorly (usually aliases) or can't be checked (e.g. it's not an
     # built-in exception).
     for primary, equivalents in B014_REDUNDANT_EXCEPTIONS.items():
-        if primary in good:
-            good = [g for g in good if g not in equivalents]
+        if primary in good and primary not in shadowed:
+            good = [g for g in good if g not in equivalents or g in shadowed]
 
     for name, other in itertools.permutations(tuple(good), 2):
+        if name in shadowed or other in shadowed:
+            continue
         if _typesafe_issubclass(
             getattr(builtins, name, type), getattr(builtins, other, ())
         ):
@@ -1210,16 +1217,19 @@ class BugBearVisitor(ast.NodeVisitor):
         if self.in_class_init():
             if node.value is not None:
                 self.add_error("B037", node)
+        self.check_for_b040_usage(node.value)
         self.generic_visit(node)
 
     def visit_Yield(self, node: ast.Yield) -> None:
         if self.in_class_init():
             self.add_error("B037", node)
+        self.check_for_b040_usage(node.value)
         self.generic_visit(node)
 
     def visit_YieldFrom(self, node: ast.YieldFrom) -> None:
         if self.in_class_init():
             self.add_error("B037", node)
+        self.check_for_b040_usage(node.value)
         self.generic_visit(node)
 
     def visit(self, node: ast.AST) -> None:
@@ -1240,6 +1250,21 @@ class BugBearVisitor(ast.NodeVisitor):
 
         self.check_for_b018(node)
 
+    def _exit_exceptions_reraised_before(self, node: ast.ExceptHandler) -> bool:
+        # `except (SystemExit, KeyboardInterrupt): raise` before the
+        # `except BaseException:` lets the program exit as expected, which is how
+        # asyncio catches everything else, including CancelledError.
+        parent = self.node_stack[-2] if len(self.node_stack) >= 2 else None
+        if not isinstance(parent, (ast.Try, ast.TryStar)):
+            return False
+        reraised: set[str | None] = set()
+        for handler in parent.handlers:
+            if handler is node:
+                break
+            if ExceptBaseExceptionVisitor(handler).re_raised():
+                reraised.update(map(_to_name_str, _flatten_excepthandler(handler.type)))
+        return {"SystemExit", "KeyboardInterrupt"} <= reraised
+
     def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
         if node.type is None:
             self.add_error("B001", node)
@@ -1257,6 +1282,7 @@ class BugBearVisitor(ast.NodeVisitor):
         if (
             "BaseException" in names
             and not ExceptBaseExceptionVisitor(node).re_raised()
+            and not self._exit_exceptions_reraised_before(node)
         ):
             self.add_error("B036", node)
 
@@ -1391,6 +1417,7 @@ class BugBearVisitor(ast.NodeVisitor):
 
     def visit_Assign(self, node: ast.Assign) -> None:
         self.check_for_b040_usage(node.value)
+        self.check_for_b916(node.targets, node.value)
         if len(node.targets) == 1:
             t = node.targets[0]
 
@@ -1398,6 +1425,23 @@ class BugBearVisitor(ast.NodeVisitor):
                 if (t.value.id, t.attr) == ("os", "environ"):
                     self.add_error("B003", node)
         self.generic_visit(node)
+
+    def check_for_b916(
+        self, targets: Iterable[ast.expr], value: ast.expr | None
+    ) -> None:
+        if not self.contexts or not isinstance(self.contexts[-1].node, ast.Module):
+            return
+        if isinstance(value, (ast.List, ast.ListComp)):
+            alternative = "tuple"
+        elif isinstance(value, (ast.Set, ast.SetComp)):
+            alternative = "frozenset"
+        elif isinstance(value, (ast.Dict, ast.DictComp)):
+            alternative = "types.MappingProxyType"
+        else:
+            return
+        for target in targets:
+            if isinstance(target, ast.Name) and target.id.isupper():
+                self.add_error("B916", target, target.id, alternative)
 
     def visit_For(self, node: ast.For) -> None:
         self.check_for_b045(node)
@@ -1565,6 +1609,11 @@ class BugBearVisitor(ast.NodeVisitor):
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
         self.check_for_b032(node)
+        self.check_for_b040_usage(node.value)
+        self.check_for_b916([node.target], node.value)
+        self.generic_visit(node)
+
+    def visit_AugAssign(self, node: ast.AugAssign) -> None:
         self.check_for_b040_usage(node.value)
         self.generic_visit(node)
 
@@ -1819,9 +1868,14 @@ class BugBearVisitor(ast.NodeVisitor):
                 return
 
             if isinstance(node, (ast.While, ast.For, ast.AsyncFor)):
-                bad_node_types = (ast.Return,)
+                for statement in node.body:
+                    _loop(statement, (ast.Return,))
+                # A break or continue in a loop's else suite targets an outer loop.
+                for statement in node.orelse:
+                    _loop(statement, bad_node_types)
+                return
 
-            elif isinstance(node, bad_node_types):
+            if isinstance(node, bad_node_types):
                 # All Return, Continue, Break nodes have lineno and col_offset
                 self.add_error("B012", cast(AstPositionNode, node), self.in_trystar)
 
@@ -1835,7 +1889,7 @@ class BugBearVisitor(ast.NodeVisitor):
         handlers: Iterable[ast.expr | None] = _flatten_excepthandler(node.type)
         names: list[str] = []
         bad_handlers: list[object] = []
-        ignored_handlers: list[ast.Name | ast.Attribute | ast.Call | ast.Starred] = []
+        ignored_handlers: list[ast.expr | None] = []
 
         for handler in handlers:
             if isinstance(handler, (ast.Name, ast.Attribute)):
@@ -1844,7 +1898,19 @@ class BugBearVisitor(ast.NodeVisitor):
                     ignored_handlers.append(handler)
                 else:
                     names.append(name)
-            elif isinstance(handler, (ast.Call, ast.Starred)):
+            elif isinstance(
+                handler,
+                (
+                    ast.Call,
+                    ast.Starred,
+                    ast.Subscript,
+                    ast.IfExp,
+                    ast.NamedExpr,
+                    ast.Await,
+                ),
+            ):
+                # The handler is only known at runtime, e.g. `except ERRORS[key]:`
+                # or `except A if cond else ():`, so it may well be valid.
                 ignored_handlers.append(handler)
             else:
                 bad_handlers.append(handler)
@@ -1869,7 +1935,14 @@ class BugBearVisitor(ast.NodeVisitor):
                 self.in_trystar,
             )
         else:
-            maybe_error = _check_redundant_excepthandlers(names, node, self.in_trystar)
+            shadowed = frozenset(
+                name
+                for name in names
+                if not self._bare_name_is_from("builtins", name, module_level=True)
+            )
+            maybe_error = _check_redundant_excepthandlers(
+                names, node, self.in_trystar, shadowed
+            )
             if maybe_error is not None:
                 self.errors.append(maybe_error)
         return names
@@ -2042,6 +2115,8 @@ class BugBearVisitor(ast.NodeVisitor):
         # inside the loop body.
         immediately_called = self._immediately_called_functions(loop_node)
         safe_functions: list[ast.AsyncFunctionDef | ast.Lambda | ast.FunctionDef] = []
+        # names bound by the functions a nested function is defined in
+        enclosing_names: dict[ast.AST, set[str]] = defaultdict(set)
         suspicious_variables = []
         for node in ast.walk(loop_node):
             # check if function is immediately consumed to avoid false alarm
@@ -2090,15 +2165,29 @@ class BugBearVisitor(ast.NodeVisitor):
             ):
                 safe_functions.append(node)
 
+            if not isinstance(node, FUNCTION_NODES):
+                continue
+            argnames = {
+                arg.arg for arg in ast.walk(node.args) if isinstance(arg, ast.arg)
+            } | enclosing_names[node]
+            body: list[ast.AST] = (
+                [node.body] if isinstance(node, ast.Lambda) else [*node.body]
+            )
+            # a function defined in this one sees its parameters and local names
+            bound_names = argnames | {
+                name.id
+                for name in itertools.chain.from_iterable(
+                    map(_scope_binding_nodes, body)
+                )
+                if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store)
+            }
+            for child in itertools.chain.from_iterable(map(ast.walk, body)):
+                if isinstance(child, FUNCTION_NODES):
+                    enclosing_names[child] |= bound_names
+
             # find unsafe functions
-            if isinstance(node, FUNCTION_NODES) and node not in safe_functions:
-                argnames = {
-                    arg.arg for arg in ast.walk(node.args) if isinstance(arg, ast.arg)
-                }
-                if isinstance(node, ast.Lambda):
-                    body_nodes = ast.walk(node.body)
-                else:
-                    body_nodes = itertools.chain.from_iterable(map(ast.walk, node.body))
+            if node not in safe_functions:
+                body_nodes = itertools.chain.from_iterable(map(ast.walk, body))
                 errors = []
                 for name in body_nodes:
                     if isinstance(name, ast.Name) and name.id not in argnames:
@@ -2320,6 +2409,18 @@ class BugBearVisitor(ast.NodeVisitor):
 
         has_method = False
         has_abstract_method = False
+        abstract_names: set[str] = set()
+
+        def is_accessor_of_abstract(expr: ast.expr) -> bool:
+            # `@prop.setter` / `@prop.getter` / `@prop.deleter` on an abstract
+            # property: the property is already abstract, the accessor can't
+            # carry `@abstractmethod` itself without being required twice.
+            return (
+                isinstance(expr, ast.Attribute)
+                and expr.attr in ("setter", "getter", "deleter")
+                and isinstance(expr.value, ast.Name)
+                and expr.value.id in abstract_names
+            )
 
         for stmt in node.body:
             # https://github.com/PyCQA/flake8-bugbear/issues/293
@@ -2338,11 +2439,14 @@ class BugBearVisitor(ast.NodeVisitor):
             )
 
             has_abstract_method |= has_abstract_decorator
+            if has_abstract_decorator:
+                abstract_names.add(stmt.name)
 
             if (
                 not has_abstract_decorator
                 and empty_body(stmt.body)
                 and not any(map(is_overload, stmt.decorator_list))
+                and not any(map(is_accessor_of_abstract, stmt.decorator_list))
             ):
                 self.add_error("B027", stmt, stmt.name)
 
@@ -3125,6 +3229,12 @@ class BugBearVisitor(ast.NodeVisitor):
                     isinstance(exc, type) and _typesafe_issubclass(exc, BaseException)
                 ):
                     continue
+                # The module's own class or import of the same name, as in
+                # `from mylib import TimeoutError`, is not the builtin.
+                if handler.type is not None and not self._bare_name_is_from(
+                    "builtins", name, module_level=True
+                ):
+                    continue
                 for caught_name, caught_exc in caught:
                     # the same name caught twice is reported by B025
                     if (
@@ -3155,6 +3265,13 @@ class BugBearVisitor(ast.NodeVisitor):
         elif name == "repeat":
             if len(node.args) == 1 and len(node.keywords) == 0:
                 # itertools.repeat(iterable)
+                return True
+            if (
+                not node.args
+                and len(node.keywords) == 1
+                and node.keywords[0].arg == "object"
+            ):
+                # itertools.repeat(object=value)
                 return True
             if (
                 len(node.args) == 2
@@ -3556,6 +3673,9 @@ class BugBearVisitor(ast.NodeVisitor):
         # if the user defines __str__ + a pickle dunder they're probably in the clear.
         has_pickle_dunder = False
         has_str = False
+        # A custom __reduce__ or __reduce_ex__ takes over pickling and copying, so
+        # passing *some* message to super().__init__() is enough for __str__.
+        has_reduce = False
         for fun in node.body:
             if isinstance(fun, ast.FunctionDef) and fun.name in (
                 "__getnewargs_ex__",
@@ -3568,6 +3688,7 @@ class BugBearVisitor(ast.NodeVisitor):
                 if has_str:
                     return
                 has_pickle_dunder = True
+                has_reduce = has_reduce or fun.name in ("__reduce__", "__reduce_ex__")
             elif isinstance(fun, ast.FunctionDef) and fun.name == "__str__":
                 if has_pickle_dunder:
                     return
@@ -3637,6 +3758,8 @@ class BugBearVisitor(ast.NodeVisitor):
                     and isinstance(init_owner.func, ast.Name)
                     and init_owner.func.id == "super"
                 ):
+                    if has_reduce and b.value.args:
+                        return
                     if len(b.value.args) != expected_arg_count:
                         self.add_error("B042", fun)
                     elif fun.args.vararg:
@@ -3654,7 +3777,12 @@ class BugBearVisitor(ast.NodeVisitor):
                     and b.value.args
                     and isinstance(b.value.args[0], ast.Name)
                     and b.value.args[0].id == self_name
-                    and _forwards_own_args(fun, b.value, fun.body[: fun.body.index(b)])
+                    and (
+                        (has_reduce and len(b.value.args) > 1)
+                        or _forwards_own_args(
+                            fun, b.value, fun.body[: fun.body.index(b)]
+                        )
+                    )
                 ):
                     return
             else:
@@ -4008,9 +4136,9 @@ class B909Checker(ast.NodeVisitor):
             return super().visit(node)  # type: ignore[no-any-return]
 
         for elem in node:
-            if isinstance(elem, ast.Break):
-                self.mutations[self._conditional_block].clear()
             self.visit(elem)
+            if isinstance(elem, (ast.Break, ast.Return)):
+                self.mutations[self._conditional_block].clear()
         return node
 
 
@@ -5030,6 +5158,12 @@ error_codes = {
             "Use a comprehension to create independent elements."
         )
     ),
+    "B916": Error(
+        message=(
+            "B916 Mutable value assigned to module constant `{}`. "
+            "Consider `{}`, or use a non-constant name."
+        )
+    ),
     "B950": Error(message="B950 line too long ({} > {} characters)"),
 }
 
@@ -5049,5 +5183,6 @@ disabled_by_default = [
     "B913",
     "B914",
     "B915",
+    "B916",
     "B950",
 ]

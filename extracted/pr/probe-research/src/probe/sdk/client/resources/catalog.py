@@ -15,6 +15,7 @@ from ....models import (
 from ...run.readback import readback as _checkpoints
 # scanning disabled: from .secret_gate import ArtifactRedactedWarning, check_upload, freeze_upload, prepare_upload
 from ...secret_gate import ArtifactRedactedWarning
+from ...values.stated_uri import get_stated_uri
 
 
 class CatalogMixin:
@@ -228,6 +229,7 @@ class CatalogMixin:
         Re-sending content identical to the artifact's current live content is a no-op
         that returns the existing version, so this is safe to retry. ``can_queue``: as the catalog
         calls' (outbox T9.13)."""
+        uri = get_stated_uri(uri)  # a blank uri names no object: not a source
         if bool(from_artifact_id) == bool(uri):
             raise ValueError("create_artifact_version needs exactly one of from_artifact_id or uri")
         model = ArtifactVersionCreate(

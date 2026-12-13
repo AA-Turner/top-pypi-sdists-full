@@ -1417,19 +1417,27 @@ def _get_article_sync(request: Request, slug: str, article_path: str) -> dict:
 
 @router.get("/categories")
 async def list_categories(request: Request) -> list[dict]:
-    """List all categories with article counts."""
-    vault = request.app.state.vault
-    categories: dict[str, int] = {}
+    """List all categories with article counts.
 
-    for f in _list_wiki_files(vault):
-        result = _read_article_safe(vault, f)
-        if not result:
-            continue
-        _rel, meta, _content = result
-        cat = meta.get("category", "uncategorized")
-        categories[cat] = categories.get(cat, 0) + 1
+    One ``GROUP BY`` over articles.db when the read-flip is on; otherwise a
+    count over the cached article list (built in a thread, never on the event
+    loop). It used to read every wiki file synchronously here: 57 s with the
+    whole process stalled on a 7,880-article vault (audit 2026-12-13).
+    """
+    from agntspace.infra.articles_db import sql_category_counts
 
-    return [{"name": name, "count": count} for name, count in sorted(categories.items())]
+    categories = await sql_category_counts(_sql_articles_db(request))
+    if categories is None:
+        articles = await asyncio.to_thread(_get_cached_articles, request.app.state.vault)
+        categories = {}
+        for a in articles:
+            cat = a.get("category") or ""
+            categories[cat] = categories.get(cat, 0) + 1
+    named: dict[str, int] = {}
+    for cat, count in categories.items():
+        name = cat or "uncategorized"
+        named[name] = named.get(name, 0) + count
+    return [{"name": name, "count": count} for name, count in sorted(named.items())]
 
 
 @router.get("/people")
@@ -1448,6 +1456,67 @@ async def list_people(request: Request) -> list[dict]:
                 "links": len(a.get("links", [])),
             })
     return sorted(people, key=lambda p: p["name"])
+
+
+_RESOLVE_MAX_NAMES = 50
+
+
+def match_wiki_names(names: list[str], rows: list[tuple[str, str]]) -> dict[str, str]:
+    """Map each name to the slug of the article it names.
+
+    A name matches, in this order: a slug exactly, a title exactly, a slug
+    ignoring case, a title ignoring case (Unicode ``casefold``, so "Örebro"
+    and "örebro" agree). ``rows`` are ``(slug, title)``; on a tie the first
+    row wins, so callers pass them in a stable order. Names that match
+    nothing are left out.
+    """
+    by_slug: dict[str, str] = {}
+    by_title: dict[str, str] = {}
+    by_slug_cf: dict[str, str] = {}
+    by_title_cf: dict[str, str] = {}
+    for slug, title in rows:
+        if not slug:
+            continue
+        by_slug.setdefault(slug, slug)
+        by_slug_cf.setdefault(slug.casefold(), slug)
+        if title:
+            by_title.setdefault(title, slug)
+            by_title_cf.setdefault(title.casefold(), slug)
+    out: dict[str, str] = {}
+    for name in names:
+        if not name:
+            continue
+        cf = name.casefold()
+        hit = by_slug.get(name) or by_title.get(name) or by_slug_cf.get(cf) or by_title_cf.get(cf)
+        if hit:
+            out[name] = hit
+    return out
+
+
+@router.get("/resolve")
+async def resolve_wiki_names(
+    request: Request, names: list[str] = Query(default_factory=list),  # noqa: B008
+) -> dict:
+    """Resolve names (graph node labels, file names) to wiki article slugs.
+
+    ``?names=A&names=B`` (at most 50) → ``{"resolved": {name: slug}}``; a name
+    with no article is absent. The graph page asks for the node the user
+    opens instead of downloading the whole article list to build a map (it
+    fetched ``limit=5000`` and silently missed every article past 5,000,
+    audit 2026-12-13).
+    """
+    wanted = [n for n in dict.fromkeys(names) if n][:_RESOLVE_MAX_NAMES]
+    if not wanted:
+        return {"resolved": {}}
+    from agntspace.infra.articles_db import sql_slug_titles
+
+    rows = await sql_slug_titles(_sql_articles_db(request))
+    if rows is None:
+        articles = await asyncio.to_thread(_get_cached_articles, request.app.state.vault)
+        rows = sorted(
+            (str(a.get("slug") or ""), str(a.get("title") or "")) for a in articles
+        )
+    return {"resolved": match_wiki_names(wanted, rows)}
 
 
 def _query_tokens(q: str) -> list[str]:
@@ -3371,11 +3440,21 @@ async def resolve_feedback(
 
 
 @router.get("/export")
-async def export_wiki(request: Request, kb: str = "", format: str = "markdown") -> dict:
-    """Export wiki articles as downloadable archive.
+async def export_wiki(
+    request: Request, kb: str = "", format: str = "markdown",
+    limit: int = 200, offset: int = 0,
+) -> dict:
+    """Export wiki articles, one page at a time.
 
-    Formats: markdown (default), json
-    Optional kb filter.
+    Formats: markdown (default), json. Optional kb filter.
+
+    Paged (``limit`` ≤ 1000, ``offset``) with a true ``total`` and
+    ``has_more``: the unpaged export read every article on the event loop
+    and answered 28.9 MB in one body (7.6 s, audit 2026-12-13). Walk the pages
+    until ``has_more`` is false; ``next_offset`` is the offset to ask for next.
+    A whole-vault markdown export to disk is ``agntspace export-wiki DEST``.
+    ``count`` is the number of articles in this page; an article that cannot
+    be read is skipped and listed under ``skipped``.
     """
 
     vault = request.app.state.vault
@@ -3384,11 +3463,22 @@ async def export_wiki(request: Request, kb: str = "", format: str = "markdown") 
     if kb:
         articles = [a for a in articles if a.get("kb") == kb]
 
-    if format == "json":
-        export = []
-        for a in articles:
+    total = len(articles)
+    safe_limit = max(1, min(int(limit), 1000))
+    safe_offset = max(0, int(offset))
+    page = articles[safe_offset:safe_offset + safe_limit]
+    as_json = format == "json"
+
+    def _read_page() -> tuple[list[dict], list[str]]:
+        export: list[dict] = []
+        skipped: list[str] = []
+        for a in page:
             try:
                 doc = vault.read(a["path"])
+            except Exception:
+                skipped.append(a.get("path", ""))
+                continue
+            if as_json:
                 export.append({
                     "slug": a.get("slug", ""),
                     "title": a.get("title", ""),
@@ -3398,23 +3488,26 @@ async def export_wiki(request: Request, kb: str = "", format: str = "markdown") 
                     "metadata": doc.metadata,
                     "content": doc.content,
                 })
-            except Exception:
-                continue
-        return {"format": "json", "count": len(export), "articles": export}
+            else:
+                export.append({
+                    "path": a["path"],
+                    "title": a.get("title", ""),
+                    "raw": doc.raw,  # Full markdown with frontmatter
+                })
+        return export, skipped
 
-    # Markdown format — return file list with content
-    export = []
-    for a in articles:
-        try:
-            doc = vault.read(a["path"])
-            export.append({
-                "path": a["path"],
-                "title": a.get("title", ""),
-                "raw": doc.raw,  # Full markdown with frontmatter
-            })
-        except Exception:
-            continue
-    return {"format": "markdown", "count": len(export), "articles": export}
+    export, skipped = await asyncio.to_thread(_read_page)
+    next_offset = safe_offset + len(page)
+    return {
+        "format": "json" if as_json else "markdown",
+        "count": len(export),
+        "articles": export,
+        "skipped": skipped,
+        "total": total,
+        "offset": safe_offset,
+        "next_offset": next_offset,
+        "has_more": next_offset < total,
+    }
 
 
 # ── Gap 3: Wiki Health Metrics ──
@@ -3429,11 +3522,19 @@ async def wiki_health(request: Request) -> dict:
     - Freshness (recency of updates)
     - Structural integrity (orphans, broken links)
     - Source-to-article ratio
-    """
-    vault = request.app.state.vault
-    kb_service = request.app.state.kb_service
 
-    articles = await asyncio.to_thread(_get_cached_articles, vault)
+    Reads every content article, so the whole computation runs in a worker
+    thread: on the event loop it stalled the process for 8.3 s on a
+    7,880-article vault (audit 2026-12-13).
+    """
+    return await asyncio.to_thread(
+        _compute_wiki_health, request.app.state.vault, request.app.state.kb_service,
+    )
+
+
+def _compute_wiki_health(vault, kb_service) -> dict:
+    """The body of ``GET /api/wiki/health``; synchronous, file-reading."""
+    articles = _get_cached_articles(vault)
     kbs = kb_service.list_kbs()
 
     total_articles = len(articles)
@@ -3497,7 +3598,9 @@ async def wiki_health(request: Request) -> dict:
             if date_str:
                 try:
                     from datetime import datetime as _dt
-                    d = _dt.strptime(str(date_str)[:10], "%Y-%m-%d")
+                    # Aware, like ``now``: a naive date raised TypeError
+                    # here, so freshness was never measured.
+                    d = _dt.strptime(str(date_str)[:10], "%Y-%m-%d").replace(tzinfo=UTC)
                     days_since_update.append((now - d).days)
                 except (ValueError, TypeError):
                     pass

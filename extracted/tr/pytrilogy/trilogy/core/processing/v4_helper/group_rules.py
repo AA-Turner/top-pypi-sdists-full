@@ -25,7 +25,6 @@ from trilogy.core.enums import (
     Purpose,
 )
 
-from .concept_graph import _scope_and_phase
 from .constants import REPEAT_BLIND_AGGREGATES, DepthLabel, EdgeKind
 from .edges import (
     EdgeMap,
@@ -220,7 +219,7 @@ def _arg_rowset_populations(
             if pred in visited:
                 continue
             visited.add(pred)
-            rowset = concept_attrs[pred].rowset_name
+            rowset = concept_attrs[pred].boundary
             if rowset is not None:
                 pops.add(rowset)
                 continue
@@ -1751,12 +1750,12 @@ def _partition_by_scope(
     discriminators: dict[tuple, str | None] = {}
     for node, data in items:
         key, discriminator = key_of(node, data)
-        full_key = (_scope_and_phase(data.label)[0], key, data.grouping_mode)
+        full_key = (data.scope, key, data.grouping_mode)
         members_by_key[full_key].append((node, data))
         discriminators[full_key] = discriminator
     buckets: list[GroupBucket] = []
     for full_key, members in members_by_key.items():
-        scope, _, grouping_mode = full_key
+        scope, key, grouping_mode = full_key
         depths = {d.depth_label for _, d in members}
         depth_label = (
             DepthLabel.STAR
@@ -1766,6 +1765,9 @@ def _partition_by_scope(
         bucket = _bucket_for(depth_label, derivation, frozenset(), label=scope)
         if (discriminator := discriminators[full_key]) is not None:
             bucket.discriminator = discriminator
+        if derivation == Derivation.ROWSET:
+            assert isinstance(key, str)
+            bucket.boundary = key
         _apply_grouping_mode(bucket, grouping_mode)
         for node, data in members:
             bucket.grain_components |= data.grain_components
@@ -1775,8 +1777,8 @@ def _partition_by_scope(
 
 
 def _rowset_key(node: str, data: ConceptAttrs) -> tuple[object, str | None]:
-    assert data.rowset_name is not None
-    return data.rowset_name, f"rowset:{data.rowset_name}"
+    assert data.boundary is not None
+    return data.boundary, f"rowset:{data.boundary}"
 
 
 def _constant_key(node: str, data: ConceptAttrs) -> tuple[object, str | None]:
@@ -1791,7 +1793,7 @@ def _union_arms_key(
     data: ConceptAttrs,
 ) -> tuple[object, str | None]:
     arms = frozenset(
-        _scope_and_phase(concept_attrs[pred].label)[0]
+        concept_attrs[pred].scope
         for pred in lineage_predecessors(concept_graph, concept_edges, node)
     )
     return arms, "|".join(sorted(arms))

@@ -2,7 +2,10 @@
 //! session identity. `pane.report_agent_session_cwd` is the muse arm's
 //! variant for agents whose hooks run with a cleared environment.
 
-use super::{check_value_len, error_reply, is_stale, ok_reply, parse_header, record_seq};
+use super::{
+    check_value_len, error_reply, is_stale, ok_reply, parse_header, record_seq, stale_reply,
+    ReplyId,
+};
 use crate::mux::tree::MuxTree;
 use par_term_emu_core::tmux_control::TmuxNotification;
 use parking_lot::Mutex;
@@ -14,7 +17,7 @@ use std::sync::Arc;
 /// `"self"` for the control verb's own report (`report-state`) — both are
 /// authoritative claims the scrape tier never overwrites.
 pub(super) fn handle_state_report(
-    id: Option<serde_json::Value>,
+    id: ReplyId,
     params: &serde_json::Value,
     state_source: &str,
     tree: &Arc<Mutex<MuxTree>>,
@@ -52,6 +55,14 @@ pub(super) fn handle_state_report(
     // `unknown` is the absence of a hook claim, not a state — never written,
     // never broadcast (the Phase 5 ruling that keeps an agent without hooks
     // out of the roster rather than misreporting it).
+    // The pane is resolved first, so an `unknown` report for a pane that
+    // does not exist errors like every other state does.
+    if crate::mux::tree::with_tree(tree, |t| t.pane(header.pane_id).is_none()) {
+        return (
+            error_reply(id, &format!("no such pane: {}", header.pane_id)),
+            None,
+        );
+    }
     if state == "unknown" {
         return (ok_reply(id), None);
     }
@@ -83,11 +94,20 @@ pub(super) fn handle_state_report(
                 None,
             );
         };
+        // A dead pane holds no live agent, and the scrape tick skips it, so
+        // a claim written here would never be swept: refused like
+        // agent-start and adopt-pane refuse it.
+        if pane.dead() {
+            return (
+                error_reply(id, &format!("pane {} has exited", header.pane_id)),
+                None,
+            );
+        }
         // herdr's out-of-order rule: a report at or below the last accepted
         // sequence number from the same source is dropped — no metadata
         // write, no broadcast.
         if is_stale(pane, header.source.as_deref(), header.seq) {
-            return (ok_reply(id), None);
+            return (stale_reply(id), None);
         }
 
         // The whole claim renders through the typed claim (ARC-113c): the
@@ -169,7 +189,7 @@ pub(super) fn handle_state_report(
 /// prefer the path and drop the id when one exists — requiring the id
 /// error-replies every path-carrying session report those two send.
 pub(super) fn handle_session_report(
-    id: Option<serde_json::Value>,
+    id: ReplyId,
     params: &serde_json::Value,
     tree: &Arc<Mutex<MuxTree>>,
 ) -> (String, Option<TmuxNotification>) {
@@ -248,7 +268,7 @@ pub(super) fn handle_session_report(
             );
         };
         if is_stale(pane, header.source.as_deref(), header.seq) {
-            return (ok_reply(id), None);
+            return (stale_reply(id), None);
         }
 
         // The whole claim renders through the typed claim (ARC-113c), read
@@ -433,7 +453,7 @@ fn parse_resume_argv(params: &serde_json::Value) -> Result<Option<Vec<String>>, 
 /// Ties resolve to the lowest pane id. No match is an error reply, which
 /// is what daemons without a match return and the reporter ignores.
 pub(super) fn handle_session_report_cwd(
-    id: Option<serde_json::Value>,
+    id: ReplyId,
     params: &serde_json::Value,
     tree: &Arc<Mutex<MuxTree>>,
 ) -> (String, Option<TmuxNotification>) {

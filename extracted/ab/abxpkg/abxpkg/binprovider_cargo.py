@@ -16,8 +16,15 @@ from .base_types import (
     InstallArgs,
     abxpkg_install_root_default,
 )
+from .config import resolve_env_projection
 from .semver import SemVer
-from .binprovider import BinProvider, EnvProvider, log_method_call, remap_kwargs
+from .binprovider import (
+    BinaryOverrides,
+    BinProvider,
+    EnvProvider,
+    log_method_call,
+    remap_kwargs,
+)
 from .logging import format_subprocess_output
 
 
@@ -35,6 +42,11 @@ class CargoProvider(BinProvider):
         "nix",
         "apt",
     )
+    # Nixpkgs packages the compiler separately from Cargo. Both must be in
+    # the same profile to keep Cargo from finding another toolchain on PATH.
+    INSTALLER_OVERRIDES: ClassVar[BinaryOverrides] = {
+        "nix": {"install_args": ["cargo", "rustc"]},
+    }
 
     PATH: PATHStr = ""  # Starts empty; setup_PATH() fills it with cargo_home/bin plus any install_root/bin override.
 
@@ -157,6 +169,7 @@ class CargoProvider(BinProvider):
                 name=self.INSTALLER_BIN,
                 min_version=MIN_CARGO_INSTALLER_VERSION,
                 binproviders=installer_providers,
+                overrides=self.INSTALLER_OVERRIDES,
             ).install(no_cache=no_cache)
         except Exception:
             upgraded = None
@@ -221,12 +234,19 @@ class CargoProvider(BinProvider):
 
     @staticmethod
     def _rustc_for_cargo(cargo_abspath: str | Path) -> Path | None:
-        """Return the compiler shipped beside the selected Cargo executable."""
+        """Return the compiler owned by the selected Cargo toolchain."""
+        cargo_launcher = Path(resolve_env_projection(cargo_abspath))
         try:
-            rustc_abspath = Path(cargo_abspath).resolve(strict=True).with_name("rustc")
+            cargo_target = cargo_launcher.resolve(strict=True)
         except OSError:
             return None
-        return rustc_abspath if rustc_abspath.is_file() else None
+        # Split packages can share a profile bin directory without sharing an
+        # output. Do not look beside an env/bin alias, which can mix providers.
+        for cargo in (cargo_target, cargo_launcher):
+            rustc_abspath = cargo.with_name("rustc")
+            if rustc_abspath.is_file():
+                return rustc_abspath
+        return None
 
     def _cargo_build_env(self, cargo_abspath: str | Path) -> dict[str, str]:
         """Keep Cargo on its matching compiler instead of another PATH toolchain."""

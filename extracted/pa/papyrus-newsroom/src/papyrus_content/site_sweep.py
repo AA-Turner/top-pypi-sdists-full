@@ -49,6 +49,7 @@ from .site_classifier_set import (apply_site_classifier_set, definition_with_cla
 from .site_cyclotron import (SECTION_FIT_POSITIVE_LABEL, SECTION_FIT_LABELS, build_site_cyclotron,
                              enabled_sections_in_order, is_section_selector_classifier_id, section_fit_classifier_id,
                              section_selector_classifier_id)
+from .editorial_model_context import effective_rubric
 from .section_teaching_selection import request_fits_engine_budget, select_bounded_teaching
 from .steering import require_corpus_config
 
@@ -346,7 +347,7 @@ def bounded_section_choices(placed: Sequence[tuple[Mapping[str, Any], str]], pla
     items = {id(choice): reference_item({**choice[0], "curationStatusReason": None}) for choice in placed}
     largest_values = max((item.values for item in items.values()), key=lambda values: len(json.dumps(values, ensure_ascii=False)))
     classifiers = list(plan.definition.classifiers)
-    fits_by_classifier = {spec.id: request_fits_engine_budget(spec, plan.seed_rubrics.get(spec.id, ""), largest_values) for spec in classifiers}
+    fits_by_classifier = {spec.id: request_fits_engine_budget(spec, effective_rubric(spec.id, plan.seed_rubrics.get(spec.id, "")), largest_values) for spec in classifiers}
 
     def example(choice, classifier_id):
         note = str(choice[0].get("curationStatusReason") or "").strip()
@@ -477,10 +478,12 @@ def run_decide_site_sections(client, steering_config: Mapping[str, Any], doctrin
             result.decided += 1
         _apply(client, records)
         # The automatic Section of each Reference accepted since the last pass (docs/reference-auto-section.md): the on-accept path.
+        from .reference_neighbours import remote_section_neighbours
         from .site_auto_section import auto_section_in_sweep
         result.auto_section = auto_section_in_sweep(
             client, site, plan, steering_config, corpus_id=corpus_id, sections=sections, now=now,
-            decisions_allowed=None if decisions_allowed is None else max(0, decisions_allowed - result.decided))
+            decisions_allowed=None if decisions_allowed is None else max(0, decisions_allowed - result.decided),
+            neighbours=remote_section_neighbours(client))
         result.decided += result.auto_section.get("decided", 0)
         result.live_agreement = _live_site_agreement(client, plan, corpus_id, enabled_section_ids, now(),
                                                      result.stopped_because)

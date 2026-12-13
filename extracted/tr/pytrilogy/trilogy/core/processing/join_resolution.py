@@ -16,6 +16,7 @@ from trilogy.constants import (
 )
 from trilogy.core.domain_graph import DomainGraph, ResolvedRelation
 from trilogy.core.enums import (
+    BooleanOperator,
     Derivation,
     FunctionType,
     Granularity,
@@ -25,13 +26,16 @@ from trilogy.core.enums import (
     SourceType,
 )
 from trilogy.core.exceptions import UnresolvableQueryException
+from trilogy.core.graph_models import address_node, datasource_node, node_address
 from trilogy.core.models.build import (
     BoolExpr,
     BuildComparison,
     BuildConcept,
+    BuildConditional,
     BuildDatasource,
     BuildFunction,
     BuildGrain,
+    BuildParenthetical,
     BuildUnionDatasource,
     get_grouped_aggregate_wrapper,
 )
@@ -55,12 +59,25 @@ from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing import plan_trace
 from trilogy.core.processing.aggregate_rollup import pending_rollups
 from trilogy.core.processing.condition_utility import (
+    CONDITION_TYPES,
+    args_holding_on_absent,
     decompose_condition,
     is_scalar_condition,
+    lineage_reads_any,
+    non_null_proofs,
     padding_disjuncts,
     zero_rejections,
 )
-from trilogy.core.processing.join_key_groups import axis_member_keys
+from trilogy.core.processing.functional_dependency import (
+    row_keys,
+    strict_fd_closure,
+)
+from trilogy.core.processing.join_key_groups import (
+    authored_join_pair_candidates,
+    axis_member_keys,
+    axis_scalar_reads,
+    is_coalescing_axis,
+)
 from trilogy.core.processing.null_provenance import (
     provenance,
     side_nullable,
@@ -69,6 +86,7 @@ from trilogy.core.processing.utility import (
     PADS_LEFT_JOIN_TYPES,
     PADS_RIGHT_JOIN_TYPES,
     applied_atoms,
+    equivalent_addresses,
     join_left_sources,
     joined_right_ids,
     left_deep_joins,
@@ -390,6 +408,9 @@ class JoinFacts:
     scoped_keys: frozenset[str] = frozenset()
     # anchor keys of query-scoped LEFT joins (declared-subset anchors)
     anchor_keys: frozenset[str] = frozenset()
+    # anchors of the statement's own `subset join`s: a subset side's row with
+    # no anchor partner is not in the relation
+    statement_anchor_keys: frozenset[str] = frozenset()
     # keys of ROOT-member authored join groups
     authored_join_keys: frozenset[str] = frozenset()
     # each side of every authored join declaration: a pair on one is never
@@ -839,6 +860,13 @@ def _partial_domain_join(
     other side carries the key's whole domain (`_narrow_covered`); the
     optimizer's narrowing pass proves what only the rendered plan shows."""
     left_facts, right_facts = facts.side(left), facts.side(right)
+    left_sub = bool(keys & left_facts.partials)
+    if (
+        keys
+        and keys <= facts.statement_anchor_keys
+        and left_sub != bool(keys & right_facts.partials)
+    ):
+        return _preserving(not left_sub)
     # Preserving the feeder of a sole host (``_sole_host``) manufactures padded
     # join keys the FINAL merge then null-pairs across extension families. A
     # feeder carrying VALUE nulls (`~?`) on the key stays row-preserving
@@ -993,33 +1021,42 @@ def _null_groups_unanchored(keys: set[str], left: SideFacts, right: SideFacts) -
 def _rejected_nulls(passed: SideFacts, skipped: SideFacts) -> set[str]:
     """The keys, as join nodes, that filters `passed` went through and
     `skipped` did not force non-null: a NULL there is a row they rejected."""
-    # local import: grain_utility imports this module
-    from trilogy.core.processing.grain_utility import non_null_proofs
 
     return {
-        f"c~{a}"
+        address_node(a)
         for atom in passed.filters
         if not any(atom == b for b in skipped.filters)
         for a in non_null_proofs(atom)
     }
 
 
+def _gated_pair(
+    left: SideFacts, right: SideFacts, applied: Sequence[BoolExpr]
+) -> tuple[bool, list[BoolExpr]] | None:
+    """One side past filters the other skipped, which the merge applies itself
+    after every join, its grain determined by the other's rows (a
+    WHERE-filtered total over them, or a filtered copy): whether the left is
+    the unfiltered side, and the filters only the other passed."""
+    left_in_right = _passed_all(right.filters, left.filters)
+    if left_in_right == _passed_all(left.filters, right.filters):
+        return None
+    rows, filtered = (left, right) if left_in_right else (right, left)
+    if not filtered.grain or not filtered.grain <= rows.grain | rows.determined:
+        return None
+    extra = [a for a in filtered.filters if not any(a == b for b in rows.filters)]
+    if not _passed_all(applied, extra):
+        return None
+    return left_in_right, extra
+
+
 def _gate_passes_padding(
     left: SideFacts, right: SideFacts, applied: Sequence[BoolExpr]
 ) -> bool:
-    """One side past filters the other skipped, which the merge re-applies,
-    its grain determined by the other's rows, and one of them holds on its
-    padding (`sum(x) by k is null`): a row the gated side lacks failed the
-    gate, and preserved it would pass it
-    (`NullReject.gated_side_padding_passes_gate`)."""
-    left_in_right = _passed_all(right.filters, left.filters)
-    if left_in_right == _passed_all(left.filters, right.filters):
-        return False
-    rows, filtered = (left, right) if left_in_right else (right, left)
-    if not filtered.grain or not filtered.grain <= rows.grain | rows.determined:
-        return False
-    extra = [a for a in filtered.filters if not any(a == b for b in rows.filters)]
-    return _passed_all(applied, extra) and any(map(_passes_on_padding, extra))
+    """A gated pair (`_gated_pair`) one of whose filters holds on its padding
+    (`sum(x) by k is null`): a row the gated side lacks failed the gate, and
+    preserved it would pass it (`NullReject.gated_side_padding_passes_gate`)."""
+    pair = _gated_pair(left, right, applied)
+    return pair is not None and any(map(_passes_on_padding, pair[1]))
 
 
 def _passed_all(atoms: Sequence[BoolExpr], of: Sequence[BoolExpr]) -> bool:
@@ -1029,45 +1066,21 @@ def _passed_all(atoms: Sequence[BoolExpr], of: Sequence[BoolExpr]) -> bool:
 def _unfiltered_copy(
     left: SideFacts, right: SideFacts, applied: Sequence[BoolExpr]
 ) -> bool | None:
-    """One side past filters the other skipped, all of which the merge applies
-    itself after every join, its grain determined by the other's rows (a
-    WHERE-filtered total over them, or a filtered copy): whether the left is
-    the unfiltered one. INNER would apply those filters to the unfiltered
-    rows before a later join reads them, so the unfiltered rows are kept."""
-    left_in_right = _passed_all(right.filters, left.filters)
-    right_in_left = _passed_all(left.filters, right.filters)
-    if left_in_right == right_in_left:
+    """A gated pair (`_gated_pair`) none of whose filters holds on its
+    padding: whether the left is the unfiltered side. INNER would apply those
+    filters to the unfiltered rows before a later join reads them, so the
+    unfiltered rows are kept."""
+    pair = _gated_pair(left, right, applied)
+    if pair is None or any(map(_passes_on_padding, pair[1])):
         return None
-    rows, filtered = (left, right) if left_in_right else (right, left)
-    if not filtered.grain or not filtered.grain <= rows.grain | rows.determined:
-        return None
-    extra = [a for a in filtered.filters if not any(a == b for b in rows.filters)]
-    if not _passed_all(applied, extra) or any(map(_passes_on_padding, extra)):
-        return None
-    return left_in_right
+    return pair[0]
 
 
 def _passes_on_padding(atom: BoolExpr) -> bool:
     """Whether `atom` can hold on a row the filtered side pads: re-applied
     after the join it would pass the rows it rejected
     (`SelectGrain.gate_on_padding_passes_rejected`)."""
-    # local import: v4_helper's package init imports this module
-    from trilogy.core.processing.v4_helper.condition_placement import (
-        args_holding_on_absent,
-    )
-
     return bool(args_holding_on_absent(atom))
-
-
-def _fd_closure(
-    environment: BuildEnvironment, determinants: Collection[str]
-) -> frozenset[str]:
-    # local import: v4_helper's package init imports this module
-    from trilogy.core.processing.v4_helper.functional_dependency import (
-        strict_fd_closure,
-    )
-
-    return strict_fd_closure(environment, determinants)
 
 
 def _dimension_of(lookup: SideFacts, fact: SideFacts) -> bool:
@@ -1092,9 +1105,9 @@ def get_join_type(
 
     Rendering is row-preserving by default: a relation declares DOMAIN
     knowledge, never row intent, and no join silently drops a row
-    (docs/subset_union_join_design.md). The narrowing pass
-    (UpgradeOuterFromKeySetEquivalence) restores a directional/INNER form only
-    when provably row-identical.
+    (docs/subset_union_join_design.md). The walk's cover proofs
+    (`_narrow_covered`, `narrow_covered_joins`) restore a directional/INNER
+    form only when provably row-identical.
     """
     join_type, rule = _decide_join_type(left, right, all_connecting_keys, facts, joined)
     if plan_trace.active():
@@ -1350,6 +1363,62 @@ def _covered_sides(
         ):
             out.append(sub_is_left)
     return out
+
+
+def _join_covers(join: JoinOrderOutput, facts: JoinFacts) -> frozenset[tuple[str, str]]:
+    """(sub, sup) of `join`'s right and each left it pairs on, a redundant
+    one included, every row of `sub` having a `sup` partner on what the two
+    pair on (`_covered_sides`)."""
+    out: set[tuple[str, str]] = set()
+    for left, keys in {**join.redundant, **join.keys}.items():
+        for sub_is_left in _covered_sides(left, join.right, set(keys), facts):
+            out.add((left, join.right) if sub_is_left else (join.right, left))
+    return frozenset(out)
+
+
+def narrow_covered_joins(
+    joins: list[SourceJoin | UnnestJoin], datasets: Sequence[DataSource]
+) -> None:
+    """The cover proof (`Join.covers`) read once a WHERE has narrowed the
+    joins before: a LEFT whose ON reads only covered sides no earlier join
+    pads, or a RIGHT whose ON reads one side its right is covered by, every
+    row of which is still in the stream, keeps no unmatched row. The walk
+    types each join before the WHERE says which side an earlier FULL keeps,
+    so a `union join` stream the WHERE cut to its covered side reads here."""
+    streams = {id(join): left for join, left in left_deep_joins(joins)}
+    padded: set[str] = set()
+    for index, join in enumerate(joins):
+        if not isinstance(join, Join):
+            continue
+        if (
+            join.covers
+            and join.pairs
+            and _covered_join(join, padded, joins[:index], datasets)
+        ):
+            if join.join_type == JoinType.LEFT_OUTER:
+                join.matched_left = True
+            else:
+                join.matched_right = True
+            join.join_type = JoinType.INNER
+        padded |= padded_by(join, streams[id(join)])
+
+
+def _covered_join(
+    join: Join,
+    padded: set[str],
+    prior: list[SourceJoin | UnnestJoin],
+    datasets: Sequence[DataSource],
+) -> bool:
+    right = join.right.identifier
+    nodes = {pair.node.identifier for pair in join.pairs}
+    if join.join_type == JoinType.LEFT_OUTER:
+        return not nodes & padded and all((n, right) in join.covers for n in nodes)
+    if join.join_type != JoinType.RIGHT_OUTER or len(nodes) != 1:
+        return False
+    node = next(iter(nodes))
+    return (right, node) in join.covers and node in preserved_sources(
+        list(datasets), prior
+    )
 
 
 def _without_preserving(join_type: JoinType, sub_is_left: bool) -> JoinType:
@@ -2072,13 +2141,6 @@ def leaf_tables(source: DataSource) -> frozenset[str]:
     return frozenset(out)
 
 
-def same_rows(left: DataSource, right: DataSource) -> bool:
-    """Both sides read the same tables through the same filters, so a NULL
-    key group one holds the other holds too: whether a side has one at all is
-    data, not domain (NULL is no member of a complete key's domain)."""
-    return leaf_tables(left) == leaf_tables(right) and _same_filters(left, right)
-
-
 def preserved_sources(
     datasets: list[DataSource],
     joins: list[SourceJoin | UnnestJoin],
@@ -2694,9 +2756,6 @@ def _closure_keys(
     bare key the rows of every table binding it."""
     if environment is None:
         return frozenset(concept.keys or ())
-    # Imported lazily: the v4 helper package imports join resolution.
-    from trilogy.core.processing.v4_helper.functional_dependency import row_keys
-
     return row_keys(concept, environment)
 
 
@@ -2744,14 +2803,11 @@ def _raise_if_keyless_row_bearing_join(
         if node in direct_cache:
             return direct_cache[node]
         ds = ds_node_map[node]
-        addrs: set[str] = set()
-        for concept in ds.output_concepts:
-            addrs.add(concept.address)
-            # Pseudonyms are same-value addresses (an alias output IS its
-            # source column): the axis a sibling renders under the original
-            # name.
-            addrs.update(concept.pseudonyms)
-        result = frozenset({_canon(a) for a in addrs})
+        # pseudonyms are same-value addresses (an alias output IS its source
+        # column): the axis a sibling renders under the original name
+        result = frozenset(
+            {_canon(a) for a in equivalent_addresses(ds.output_concepts)}
+        )
         direct_cache[node] = result
         return result
 
@@ -3230,7 +3286,7 @@ def _absent_key_groups(
     return [
         group
         for group in groups.values()
-        if all(f"ds~{p.node.identifier}" in absent for p in group)
+        if all(datasource_node(p.node.identifier) in absent for p in group)
     ]
 
 
@@ -3359,7 +3415,10 @@ def _coalesced_padding_clauses(
         if key not in other.value_nullables or not any(p.is_nullable for p in group):
             continue
         sides = {
-            f"ds~{p.node.identifier}": (p, facts.side(f"ds~{p.node.identifier}"))
+            datasource_node(p.node.identifier): (
+                p,
+                facts.side(datasource_node(p.node.identifier)),
+            )
             for p in group
         }
         if not any(key in side.value_nullables for _, side in sides.values()):
@@ -3471,35 +3530,36 @@ def _planned_pair_nodes(
     determine and a third side holds."""
     held = frozenset().union(*columns.values())
     roots = environment.address_roots(
-        {node.removeprefix("c~") for node in held}
+        {node_address(node) for node in held}
         | frozenset().union(*planned_pairs.values())
     )
     out: dict[frozenset[str], frozenset[str]] = {}
     gaps: dict[frozenset[str], frozenset[str]] = {}
     for pair, keys in planned_pairs.items():
         planned = {roots.get(address, address) for address in keys}
-        sides = [columns.get(f"ds~{identifier}", frozenset()) for identifier in pair]
-        nodes = frozenset(f"ds~{identifier}" for identifier in pair)
+        sides = [
+            columns.get(datasource_node(identifier), frozenset()) for identifier in pair
+        ]
+        nodes = frozenset(datasource_node(identifier) for identifier in pair)
         both = frozenset.intersection(*sides)
         either = frozenset().union(*sides)
         out[nodes], gap = (
             frozenset(
                 node
                 for node in group
-                if roots.get(node.removeprefix("c~"), node.removeprefix("c~"))
-                in planned
+                if roots.get(node_address(node), node_address(node)) in planned
             )
             for group in (both, either - both)
         )
-        determined = _fd_closure(
-            environment, [node.removeprefix("c~") for node in out[nodes]]
+        determined = strict_fd_closure(
+            environment, [node_address(node) for node in out[nodes]]
         )
         # only a third side holding the key can close the gap
         others = frozenset().union(
             *(cols for side, cols in columns.items() if side not in nodes)
         )
         gaps[nodes] = frozenset(
-            node for node in gap & others if node.removeprefix("c~") not in determined
+            node for node in gap & others if node_address(node) not in determined
         )
     return out, gaps
 
@@ -3645,7 +3705,8 @@ def _side_facts(
         rollup_padded=frozenset(rollup_keys),
         grain=frozenset(canon_node(a) for a in datasource.grain.components),
         determined=frozenset(
-            canon_node(a) for a in _fd_closure(environment, datasource.grain.components)
+            canon_node(a)
+            for a in strict_fd_closure(environment, datasource.grain.components)
         ),
         # Hosting a domain requires binding it COMPLETELY: a side carrying a
         # `~` key only partially (the fact's FK column) exposes the address
@@ -3909,6 +3970,8 @@ class _Carries:
         return self.leaves[a] == self.leaves[b]
 
     def same_rows(self, a: str, b: str) -> bool:
+        """Both sides read the same tables through the same filters, so a
+        NULL key group one holds the other holds too."""
         return self.same_leaves(a, b) and self.same_filters(a, b)
 
     def providers(self, side: str, key: str) -> frozenset[str]:
@@ -4048,23 +4111,10 @@ def _filtered_past(
     that group's values, non-null, whatever the atom rejects (139876)."""
     own = {c.address for c in side.output_concepts} - keys
     return bool(rows.filters) and not any(
-        (null_group or not padding_disjuncts(atom)) and _reads_any(atom, own)
+        (null_group or not padding_disjuncts(atom))
+        and lineage_reads_any(atom.concept_arguments, own)
         for atom in rows.filters
     )
-
-
-def _reads_any(atom: BoolExpr, addresses: set[str]) -> bool:
-    seen: set[str] = set()
-    stack = list(atom.concept_arguments)
-    while stack:
-        concept = stack.pop()
-        if concept.address in addresses:
-            return True
-        if concept.address in seen or concept.lineage is None:
-            continue
-        seen.add(concept.address)
-        stack.extend(concept.lineage.concept_arguments)
-    return False
 
 
 def _keeps_every_row(merge: QueryDatasource, target: str, narrowed: bool) -> bool:
@@ -4164,13 +4214,72 @@ def _one_read(
         and (providers == others and carries.same_rows(a, b))
         or providers
         and others
-        and bool(
-            _one_value_set(na, carries.concepts[(a, key)])
-            & _one_value_set(nb, carries.concepts[(b, key)])
+        and _shared_value_set(
+            na, carries.concepts[(a, key)], nb, carries.concepts[(b, key)]
         )
     ):
         return False
     return _nulls_pair(key, a, b, sides, carries)
+
+
+def _shared_value_set(
+    a: DataSource, a_key: BuildConcept, b: DataSource, b_key: BuildConcept
+) -> bool:
+    """`_one_value_set` of each side names one table, or a table storing the
+    other's groups on the key (`_stores_groups_of`)."""
+    ours, theirs = _one_value_set(a, a_key), _one_value_set(b, b_key)
+    if ours & theirs:
+        return True
+    a_leaves, b_leaves = _leaf_datasources(a), _leaf_datasources(b)
+    return any(
+        _stores_groups_of(a_leaves[t], b_leaves[u], a_key.address)
+        or _stores_groups_of(b_leaves[u], a_leaves[t], b_key.address)
+        for t in ours
+        if t in a_leaves
+        for u in theirs
+        if u in b_leaves
+    )
+
+
+def _leaf_datasources(source: DataSource) -> dict[str, BuildDatasource]:
+    out: dict[str, BuildDatasource] = {}
+    stack = [source]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, QueryDatasource):
+            stack.extend(current.datasources)
+        elif isinstance(current, BuildDatasource):
+            out[current.identifier] = current
+    return out
+
+
+def _stores_groups_of(
+    table: BuildDatasource, rows: BuildDatasource, address: str
+) -> bool:
+    """`table` binds complete an aggregate over `rows`' own grain (`rows`
+    binds its every input complete) on a grain holding `address`, each key of
+    which `rows` binds complete: its grain tuples are `rows`' groups, as a
+    summary table's (`count(tree_id)` by city, species) are its fact
+    table's."""
+    grain = table.grain.components
+    if address not in grain or table.non_partial_for is not None:
+        return False
+    complete = {c.address for c in rows.output_concepts} - {
+        c.address for c in rows.partial_concepts
+    }
+    if rows.non_partial_for is not None or not grain <= complete:
+        return False
+    partial = {c.address for c in table.partial_concepts}
+    return any(
+        concept.derivation == Derivation.AGGREGATE
+        and concept.address not in partial
+        and set(concept.grain.components) == grain
+        and bool(rows.grain.components)
+        and rows.grain.components
+        <= (args := {arg.address for arg in concept.concept_arguments})
+        and args <= complete
+        for concept in table.output_concepts
+    )
 
 
 def _nulls_pair(
@@ -4264,11 +4373,26 @@ def _null_rejecting(atom: BoolExpr) -> bool:
     a later join padding the rows INNER dropped cannot pass it (`amount is
     null` beside an outer region would). A padded COUNT reads 0, so a
     comparison 0 fails rejects its padding too (`count(x) by k = 1`)."""
-    # local import: grain_utility imports this module
-    from trilogy.core.processing.grain_utility import non_null_proofs
-
-    proofs = non_null_proofs(atom) | zero_rejections(atom)
+    proofs = _rejected_inputs(atom)
     return all(arg.address in proofs for arg in atom.concept_arguments)
+
+
+def _rejected_inputs(atom: BoolExpr) -> set[str]:
+    """The inputs whose NULL (or a padded COUNT's 0) fails `atom`: a
+    disjunction fails only where each disjunct does (`s = 2 or s <= 8`)."""
+
+    while isinstance(atom, BuildParenthetical) and isinstance(
+        atom.content, CONDITION_TYPES
+    ):
+        atom = atom.content
+    if (
+        isinstance(atom, BuildConditional)
+        and isinstance(atom.left, CONDITION_TYPES)
+        and isinstance(atom.right, CONDITION_TYPES)
+    ):
+        left, right = _rejected_inputs(atom.left), _rejected_inputs(atom.right)
+        return left & right if atom.operator == BooleanOperator.OR else left | right
+    return non_null_proofs(atom) | zero_rejections(atom)
 
 
 def _matched_kept(
@@ -4319,8 +4443,6 @@ def _padding_rejected(
     """A filter `over` `ds`'s rows is false where a column only `padded`
     provides is NULL: a row a join drops for want of a `padded` partner
     would hold NULL there, so the filter drops it anyway."""
-    # local import: grain_utility imports this module
-    from trilogy.core.processing.grain_utility import non_null_proofs
 
     for atom in over:
         for address in non_null_proofs(atom):
@@ -4768,7 +4890,7 @@ def get_node_joins(
     )
 
     def canon_node(address: str) -> str:
-        return f"c~{canonical.get(address, address)}"
+        return address_node(canonical.get(address, address))
 
     ds_node_map: dict[str, DataSource] = {}
     ds_concept_map: dict[tuple[str, str], BuildConcept] = {}
@@ -4776,7 +4898,7 @@ def get_node_joins(
     host_canon = {canon_node(a) for a in host_grain} if host_grain else None
 
     for datasource in datasources:
-        ds_node = f"ds~{datasource.identifier}"
+        ds_node = datasource_node(datasource.identifier)
         ds_node_map[ds_node] = datasource
         sides[ds_node], spelled = _side_facts(
             datasource, environment, canon_node, host_canon, scope.held
@@ -4802,15 +4924,6 @@ def get_node_joins(
             ds_node: replace(side, span_padding=matrix.get(ds_node, {}))
             for ds_node, side in sides.items()
         }
-
-    # Local import: common.py imports nodes.merge_node, which imports this module.
-    from trilogy.core.processing.node_generators.common import (
-        authored_join_pair_candidates,
-    )
-    from trilogy.core.processing.node_generators.presence_probe import (
-        axis_scalar_reads,
-        is_coalescing_axis,
-    )
 
     # an EQUAL key (`merge a into b`, `merge equal a = b`) declares one domain,
     # not that every side carries all of it: the join preserves both until each
@@ -4868,6 +4981,9 @@ def get_node_joins(
         equal_keys=frozenset(equal_nodes),
         scoped_keys=frozenset(canon_node(a) for a in environment.scoped_partial_derived)
         | frozenset(canon_node(a) for a in environment.all_scoped_join_group_members()),
+        statement_anchor_keys=frozenset(
+            canon_node(a) for a in environment.domain_graph.statement_subset_anchors()
+        ),
         # the join tree bases on the complete source providing an anchor key so
         # co-anchored optional sources stay LEFT
         anchor_keys=frozenset(
@@ -4898,7 +5014,7 @@ def get_node_joins(
         union_join=bool(environment.domain_graph.coalescing_relation_members()),
         pair_keys=pair_nodes,
         pair_gaps=pair_gaps,
-        seed=f"ds~{seed}" if seed else None,
+        seed=datasource_node(seed) if seed else None,
         applied=tuple(applied),
         consumer_applied=tuple(consumer_applied),
         covered=covered,
@@ -4911,7 +5027,7 @@ def get_node_joins(
         facts,
         side_ranks=_stated_order(
             {
-                f"ds~{identifier}": rank
+                datasource_node(identifier): rank
                 for identifier, rank in (side_ranks or {}).items()
             },
             facts,
@@ -4942,6 +5058,10 @@ def get_node_joins(
             own_type=j.own_type,
             matched_left=j.matched_left,
             matched_right=j.matched_right,
+            covers=frozenset(
+                (ds_node_map[sub].identifier, ds_node_map[sup].identifier)
+                for sub, sup in _join_covers(j, facts)
+            ),
             concepts=[] if not j.keys else None,
             pairs=reduce_concept_pairs(
                 [

@@ -11,7 +11,7 @@ use crate::mux::layout::LayoutPreset;
 pub(super) fn route_pane_command(
     ctx: &Ctx<'_>,
     command: MuxCommand,
-    issuer: Option<&SyncSender<String>>,
+    issuer: Option<&ClientTx>,
 ) -> Outcome {
     match command {
         MuxCommand::ListPanes { target, format } => cmd_list_panes(ctx, target, format),
@@ -33,7 +33,11 @@ pub(super) fn route_pane_command(
             start_dir.as_deref(),
             command.as_deref(),
         ),
-        MuxCommand::SelectPane { pane, title } => cmd_select_pane(ctx, pane, title),
+        MuxCommand::SelectPane {
+            pane,
+            title,
+            border_color,
+        } => cmd_select_pane(ctx, pane, title, border_color),
         MuxCommand::PaneTitle { pane } => cmd_pane_title(ctx, pane),
         MuxCommand::PaneInfo { pane, mirror } => cmd_pane_info(ctx, pane, mirror),
         MuxCommand::PaneExitedReplay => cmd_pane_exited_replay(ctx, issuer),
@@ -85,6 +89,25 @@ fn pane_lifecycle_vars(guard: &MuxTree, pane: PaneId) -> (String, String, String
     )
 }
 
+/// The `list-panes -F` `#{pane_user_title}` value: the pane's sticky user
+/// title (`select-pane -T`) alone, empty when none is set — unlike
+/// `#{pane_title}`, a program's OSC title never shows through.
+fn pane_user_title(guard: &MuxTree, pane: PaneId) -> &str {
+    guard
+        .pane(pane)
+        .and_then(|target| target.user_title())
+        .unwrap_or("")
+}
+
+/// The `list-panes -F` `#{pane_border_color}` value: the pane's own
+/// border color (`select-pane -b`) as `#rrggbb`, empty when none is set.
+fn pane_border_color(guard: &MuxTree, pane: PaneId) -> &str {
+    guard
+        .pane(pane)
+        .and_then(|target| target.border_color())
+        .unwrap_or("")
+}
+
 pub(super) fn cmd_list_panes(
     ctx: &Ctx<'_>,
     target: Option<AnyTarget>,
@@ -106,7 +129,8 @@ pub(super) fn cmd_list_panes(
     // `-F <format>` replaces the row shape: one expansion per pane
     // (`#{session_id}`, `#{session_name}`, `#{window_id}`,
     // `#{window_name}`, `#{pane_id}`, `#{pane_active}`, `#{pane_leaf}`,
-    // `#{pane_title}`).
+    // `#{pane_title}`, and `#{pane_user_title}`, the user title alone;
+    // `#{pane_border_color}`, the pane's own border color).
     // ARC-005: the whole listing runs under one scoped lock; the closure
     // extent is the old guard's scope.
     crate::mux::tree::with_tree(ctx.tree, |guard| {
@@ -124,6 +148,8 @@ pub(super) fn cmd_list_panes(
                     for (leaf, pane) in w.panes().into_iter().enumerate() {
                         let (pane_title, pane_dead, pane_exit_code) =
                             pane_lifecycle_vars(guard, pane);
+                        let user_title = pane_user_title(guard, pane);
+                        let border_color = pane_border_color(guard, pane);
                         match &format {
                             Some(format) => lines.push(super::format_expansion(
                                 format,
@@ -138,6 +164,8 @@ pub(super) fn cmd_list_panes(
                                     ("pane_dead", pane_dead.as_str()),
                                     ("pane_exit_code", pane_exit_code.as_str()),
                                     ("pane_title", pane_title.as_str()),
+                                    ("pane_user_title", user_title),
+                                    ("pane_border_color", border_color),
                                 ],
                             )),
                             None => lines.push(format!("{pane}")),
@@ -190,6 +218,8 @@ pub(super) fn cmd_list_panes(
                         vars.push(("pane_dead", pane_dead.as_str()));
                         vars.push(("pane_exit_code", pane_exit_code.as_str()));
                         vars.push(("pane_title", pane_title.as_str()));
+                        vars.push(("pane_user_title", pane_user_title(guard, pane)));
+                        vars.push(("pane_border_color", pane_border_color(guard, pane)));
                         super::format_expansion(format, &vars)
                     }
                     None => format!("{pane} {leaf} {marker}"),
@@ -413,16 +443,17 @@ pub(super) fn cmd_select_pane(
     ctx: &Ctx<'_>,
     pane: Target<PaneId>,
     title: Option<String>,
+    border_color: Option<String>,
 ) -> Outcome {
-    // ARC-005: resolve, title, and select run under one scoped lock; the
-    // closure extent is the old guard's scope.
+    // ARC-005: resolve, title, color, and select run under one scoped
+    // lock; the closure extent is the old guard's scope.
     crate::mux::tree::with_tree_mut(ctx.tree, |guard| {
         let pane = match guard.resolve_pane_target(pane) {
             Ok(id) => id,
             Err(err) => return Outcome::err(ctx, &err.to_string()),
         };
-        // The title lands first under the same lock: a failed select reports
-        // the pane error and nothing else changed.
+        // The title and the border color land first under the same lock: a
+        // failed select reports the pane error and nothing else changed.
         let mut title_notification = None;
         if let Some(title) = title {
             let pane_mut = match guard.pane_mut(pane) {
@@ -438,6 +469,21 @@ pub(super) fn cmd_select_pane(
                 });
             }
         }
+        let mut color_notification = None;
+        if let Some(color) = border_color {
+            let pane_mut = match guard.pane_mut(pane) {
+                Some(p) => p,
+                None => return Outcome::err(ctx, &MuxError::NoSuchPane(pane).to_string()),
+            };
+            if pane_mut.set_border_color(&color) {
+                // The notification carries the stored spelling: empty =
+                // cleared, else the lower-case `#rrggbb`.
+                color_notification = Some(TmuxNotification::PaneBorderColor {
+                    pane_id: pane.to_string(),
+                    color: pane_mut.border_color().unwrap_or("").to_string(),
+                });
+            }
+        }
         match guard.select_pane(pane) {
             Ok(window_id) => {
                 let mut outcome = Outcome::ok(ctx, "").with_layout(window_id).notifying(
@@ -447,6 +493,9 @@ pub(super) fn cmd_select_pane(
                     },
                 );
                 if let Some(notification) = title_notification {
+                    outcome = outcome.notifying(notification);
+                }
+                if let Some(notification) = color_notification {
                     outcome = outcome.notifying(notification);
                 }
                 outcome
@@ -603,10 +652,7 @@ pub(super) fn cmd_pane_info(ctx: &Ctx<'_>, pane: Target<PaneId>, mirror: bool) -
 /// ENH-042: queue the held panes' `%pane-exited` lines on the issuing
 /// client's own channel — ahead of this command's (empty) reply, the same
 /// framing registration replay uses. Nothing is broadcast.
-pub(super) fn cmd_pane_exited_replay(
-    ctx: &Ctx<'_>,
-    issuer: Option<&SyncSender<String>>,
-) -> Outcome {
+pub(super) fn cmd_pane_exited_replay(ctx: &Ctx<'_>, issuer: Option<&ClientTx>) -> Outcome {
     let lines = crate::mux::tree::with_tree(ctx.tree, replay_pane_exited_lines);
     if let Some(tx) = issuer {
         for line in lines {
@@ -626,7 +672,7 @@ pub(super) fn cmd_pane_exited_replay(
 pub(super) fn cmd_window_add_replay(
     ctx: &Ctx<'_>,
     session: Target<SessionId>,
-    issuer: Option<&SyncSender<String>>,
+    issuer: Option<&ClientTx>,
 ) -> Outcome {
     let lines = match crate::mux::tree::with_tree(ctx.tree, |guard| {
         match guard.resolve_session_target(session) {

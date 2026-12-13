@@ -9,7 +9,8 @@ import pytest
 from exp.common.models.catalog import GatewayDeploymentMetadata
 from exp.common.models.dispatch_policy import GatewayThrottleRedialPolicy
 from exp.common.models.gateway_catalog import ExactModelDeployment, FailoverMode
-from exp.runtime.gateway import native_execution
+from exp.runtime.gateway import attempt_tokens
+from exp.runtime.gateway.attempt_tokens import PromptTokenMemo
 from exp.runtime.gateway.contracts import (
     AuthorizationSnapshot,
     DirectTarget,
@@ -690,6 +691,21 @@ def test_wire_entry_names_customer_managed_billing_for_the_data_plane() -> None:
     house = GatewayWireProfile(dialect="openai_responses", url="https://provider.test")
     assert deployment_wire_entry(route, route.deployment, byok, {})["billing_customer_managed"]
     assert not deployment_wire_entry(route, route.deployment, house, {})["billing_customer_managed"]
+
+
+def test_wire_entry_names_each_rungs_content_filter_upstream() -> None:
+    """Each compatible rung sends its own connection as the data plane's ``upstream``."""
+    route = _route()
+    profile = GatewayWireProfile(dialect="openai_compatible", url="https://provider.test")
+    upstreams = [
+        deployment_wire_entry(route, deployment, profile, {})["upstream"]
+        for deployment in route.deployments
+    ]
+    assert upstreams == [
+        "openai-compatible/connection-one",
+        "openai-compatible/connection-two",
+        "openai-compatible/connection-three",
+    ]
 
 
 def test_wire_entry_names_a_tenant_origin_for_the_data_plane() -> None:
@@ -1619,14 +1635,14 @@ def test_input_reservation_is_tokenized_once_per_request_object(
 ) -> None:
     """Failover and redial attempts reuse the count; a replaced request recounts once."""
     calls: list[GatewayRequest] = []
-    real = native_execution.worst_case_input_tokens
+    real = attempt_tokens.worst_case_input_tokens
 
-    def counting(request: GatewayRequest) -> int:
+    def counting(request: GatewayRequest, memo: PromptTokenMemo | None = None) -> int:
         """Record every tokenizer pass."""
         calls.append(request)
-        return real(request)
+        return real(request, memo)
 
-    monkeypatch.setattr(native_execution, "worst_case_input_tokens", counting)
+    monkeypatch.setattr(attempt_tokens, "worst_case_input_tokens", counting)
     request = GatewayRequest(
         surface=GatewayApiSurface.CHAT_COMPLETIONS,
         messages=(GatewayMessage(role="user", content="hello " * 100),),

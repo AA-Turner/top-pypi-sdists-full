@@ -21,6 +21,27 @@ fn temp_dir() -> tempfile::TempDir {
 }
 
 #[test]
+fn startup_config_sets_the_shared_reader_limit() {
+    use crate::mux::config::{resolve, ConfigFile, Overrides};
+
+    let dir = temp_dir();
+    let mut server = MuxServer::bind(&dir.path().join("reader-limit.sock")).expect("bind");
+    for (text, limited) in [
+        ("[daemon]", false),
+        ("[daemon]\nmax-active-readers = 1", true),
+        ("[daemon]\nmax-active-readers = 0", false),
+    ] {
+        let file: ConfigFile = toml::from_str(text).expect("valid startup config");
+        let config = resolve(&file, &Overrides::default());
+        server.set_config(Arc::new(Mutex::new(config)));
+        let first = server.reader_admission.wrap(|| {}).expect("first slot");
+        assert_eq!(server.reader_admission.wrap(|| {}).is_none(), limited);
+        first();
+    }
+    assert!(toml::from_str::<ConfigFile>("[daemon]\nmax-active-readers = -1").is_err());
+}
+
+#[test]
 fn reply_is_error_detects_the_error_terminator() {
     assert!(reply_is_error(
         "%begin 1 2 1\ncan't find pane\n%error 1 2 1\n"
@@ -140,13 +161,14 @@ fn registration_after_a_death_delivers_the_held_exit_once() {
     };
     tree.lock().pane_mut(pane).unwrap().mark_dead();
 
-    let (tx, rx) = std::sync::mpsc::sync_channel(16);
+    let (tx, rx) = client_channel();
     let evicted = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let queued = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let mut registration = Registration {
         done: false,
         announced: false,
         abort: Some(ConnectionAbort::none()),
+        live_pane_output: true,
     };
     registration.ensure(&tree, &clients, 7, &tx, &queued, &evicted);
     registration.ensure(&tree, &clients, 7, &tx, &queued, &evicted);
@@ -467,6 +489,43 @@ fn read_control_line_survives_a_wake_and_stops_when_evicted() {
     );
 }
 
+/// A line left partly received with no new bytes is closed once the stall
+/// bound passes, while one that keeps growing between poll wakes is not.
+#[test]
+fn read_control_line_closes_a_stalled_partial_line_but_not_a_trickle() {
+    let wake = || Err(std::io::Error::from(std::io::ErrorKind::WouldBlock));
+    let evicted = AtomicBool::new(false);
+    let mut reader = ScriptedReader::new(vec![
+        Ok(b"ab".to_vec()),
+        wake(),
+        Ok(b"c".to_vec()),
+        wake(),
+        Ok(b"d\n".to_vec()),
+    ]);
+    assert_eq!(
+        read_control_line_within(&mut reader, &evicted, Duration::ZERO),
+        ControlLine::Line("abcd\n".to_string()),
+        "a line that grows between wakes is not stalled"
+    );
+    let mut reader = ScriptedReader::new(vec![
+        Ok(b"vers".to_vec()),
+        wake(),
+        wake(),
+        Ok(b"ion\n".to_vec()),
+    ]);
+    assert_eq!(
+        read_control_line_within(&mut reader, &evicted, Duration::ZERO),
+        ControlLine::Closed,
+        "a partial line with no new bytes past the bound closes"
+    );
+    let mut idle = ScriptedReader::new(vec![wake(), wake(), Ok(b"ok\n".to_vec())]);
+    assert_eq!(
+        read_control_line_within(&mut idle, &evicted, Duration::ZERO),
+        ControlLine::Line("ok\n".to_string()),
+        "an idle connection with nothing buffered is never closed"
+    );
+}
+
 #[cfg(unix)]
 #[cfg(unix)]
 #[test]
@@ -574,7 +633,6 @@ fn an_empty_persisting_server_exits_and_clears_the_snapshot() {
 #[test]
 fn a_connected_client_receives_exit_when_the_tree_empties() {
     use crate::mux::ipc::connect_local_stream;
-    use std::io::{BufRead, BufReader, Write};
 
     let dir = temp_dir();
     let path = dir.path().join("empty-under-client.sock");
@@ -655,7 +713,6 @@ fn a_connected_client_receives_exit_when_the_tree_empties() {
 #[test]
 fn cadence_advances_while_a_slow_client_holds_its_connection() {
     use crate::mux::ipc::connect_local_stream;
-    use std::io::{BufRead, BufReader, Write};
 
     let dir = temp_dir();
     let path = dir.path().join("cadence-slow-client.sock");
@@ -776,7 +833,6 @@ fn cadence_advances_while_a_slow_client_holds_its_connection() {
 #[test]
 fn exit_empty_false_keeps_an_empty_persisting_server_alive() {
     use crate::mux::ipc::connect_local_stream;
-    use std::io::{BufRead, BufReader, Write};
 
     let dir = temp_dir();
     let path = dir.path().join("exit-empty-off.sock");
@@ -911,12 +967,13 @@ fn a_listener_fault_still_performs_the_final_save() {
     let path = dir.path().join("fault.sock");
     let state_path = state_file_in(&dir.path().join("state"), &path);
     let server = MuxServer::bind(&path).expect("bind");
+    let signal = server.shutdown_signal();
 
     // The fd is captured before the move into the serving thread; the
     // mutation rides the wire first so the accept loop is provably live
     // before anything breaks. The enum wraps the ud-socket listener,
     // whose AsFd is the one fd access interprocess exposes.
-    let listener_fd = match &server.listener {
+    let listener_fd = match server.listener.as_ref() {
         interprocess::local_socket::Listener::UdSocket(inner) => inner.as_fd().as_raw_fd(),
     };
     let fault_save_path = state_path.clone();
@@ -945,6 +1002,13 @@ fn a_listener_fault_still_performs_the_final_save() {
         std::io::Error::last_os_error()
     );
     unsafe { libc::close(null) };
+
+    // The accept loop parks until something wakes it, and a descriptor
+    // replaced under a parked poll(2) wakes nothing: the loop looks when
+    // something next happens, a connection or a wake. The wake is sent for
+    // it here; with the flag unset it asks nothing, so the next accept is
+    // what finds the listener bad.
+    signal.poke();
 
     // The accept loop sees a non-socket and breaks; the fault exit must
     // still save. Bounded like the silent-client sibling below: a
@@ -992,8 +1056,9 @@ fn a_listener_fault_exits_even_with_a_silent_connected_client() {
     let path = dir.path().join("fault-silent.sock");
     let state_path = state_file_in(&dir.path().join("state"), &path);
     let server = MuxServer::bind(&path).expect("bind");
+    let signal = server.shutdown_signal();
 
-    let listener_fd = match &server.listener {
+    let listener_fd = match server.listener.as_ref() {
         interprocess::local_socket::Listener::UdSocket(inner) => inner.as_fd().as_raw_fd(),
     };
     let fault_save_path = state_path.clone();
@@ -1021,6 +1086,13 @@ fn a_listener_fault_exits_even_with_a_silent_connected_client() {
         std::io::Error::last_os_error()
     );
     unsafe { libc::close(null) };
+
+    // The accept loop parks until something wakes it, and a descriptor
+    // replaced under a parked poll(2) wakes nothing: the loop looks when
+    // something next happens, a connection or a wake. The wake is sent for
+    // it here; with the flag unset it asks nothing, so the next accept is
+    // what finds the listener bad.
+    signal.poke();
 
     let (exited_tx, exited_rx) = std::sync::mpsc::channel();
     let mut serving = Some(serving);
@@ -1135,12 +1207,15 @@ fn a_shutdown_removes_the_socket_file() {
     assert!(!path.exists(), "the socket file is removed after shutdown");
 }
 
+/// A socket file its listener abandoned — what a daemon killed with
+/// SIGKILL leaves — is reclaimed and rebound owner-only. The standard
+/// library's listener does not unlink on drop, so it plants exactly that.
 #[cfg(unix)]
 #[test]
 fn bind_replaces_a_stale_socket_file_and_sets_mode_0600() {
     let dir = temp_dir();
     let path = dir.path().join("stale.sock");
-    std::fs::write(&path, b"stale junk").expect("write stale file");
+    drop(std::os::unix::net::UnixListener::bind(&path).expect("plant a stale socket file"));
 
     let server = MuxServer::bind(&path).expect("bind replaces a stale socket file");
     assert_eq!(server.path(), path.as_path());
@@ -1153,6 +1228,27 @@ fn bind_replaces_a_stale_socket_file_and_sets_mode_0600() {
     assert_eq!(mode & 0o777, 0o600, "socket must be owner-only");
 
     drop(server);
+}
+
+/// Only a socket is this daemon's own leftover. A regular file at the
+/// socket path belongs to someone else — a swapped `--socket` argument
+/// once cost the file it named — so bind refuses and leaves it as it was.
+#[cfg(unix)]
+#[test]
+fn bind_refuses_to_remove_a_regular_file_at_the_socket_path() {
+    let dir = temp_dir();
+    let path = dir.path().join("occupied.sock");
+    std::fs::write(&path, b"user data").expect("write the file");
+
+    let err = match MuxServer::bind(&path) {
+        Err(err) => err,
+        Ok(_) => panic!("bind must refuse a regular file at the socket path"),
+    };
+    assert!(
+        err.to_string().contains("refusing to remove it"),
+        "the refusal names the reason: {err}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"user data");
 }
 
 fn harness() -> (Arc<Mutex<MuxTree>>, Clients) {
@@ -1332,7 +1428,7 @@ fn window_lifecycle_dispatch_round_trips() {
 /// Collect every broadcast a non-issuing client receives within a bounded
 /// window after a dispatch, so lifecycle-notification assertions see the
 /// push lines rather than the command's own reply block.
-fn drain_broadcasts(rx: &std::sync::mpsc::Receiver<String>) -> Vec<String> {
+fn drain_broadcasts(rx: &crate::mux::server::ClientRx) -> Vec<String> {
     let mut lines = Vec::new();
     while let Ok(line) = rx.recv_timeout(std::time::Duration::from_millis(200)) {
         lines.push(line);
@@ -1401,13 +1497,14 @@ fn mutating_dispatches_broadcast_lifecycle_notifications_to_other_clients() {
     let window_id = tree.lock().session(session_id).unwrap().windows[0];
     let first = tree.lock().window(window_id).unwrap().panes()[0];
     // A second, non-issuing client: everything it sees is a broadcast.
-    let (tx, rx) = sync_channel(CLIENT_QUEUE_MAX_ITEMS);
+    let (tx, rx) = client_channel();
     clients.lock().push((
         u64::MAX,
         tx,
         Arc::new(AtomicUsize::new(0)),
         Arc::new(AtomicBool::new(false)),
         ConnectionAbort::none(),
+        true,
     ));
 
     // new-window broadcasts %window-add naming the new window.
@@ -1513,13 +1610,14 @@ fn session_set_changes_broadcast_sessions_changed() {
     let (tree, clients) = quiet_harness();
 
     // An observer client: everything it sees is a broadcast.
-    let (tx, rx) = sync_channel(CLIENT_QUEUE_MAX_ITEMS);
+    let (tx, rx) = client_channel();
     clients.lock().push((
         u64::MAX,
         tx,
         Arc::new(AtomicUsize::new(0)),
         Arc::new(AtomicBool::new(false)),
         ConnectionAbort::none(),
+        true,
     ));
 
     // Create side: new-session lands in the observer's channel.
@@ -1561,13 +1659,14 @@ fn session_set_changes_broadcast_sessions_changed() {
 #[test]
 fn show_notification_broadcasts_to_every_client() {
     let (tree, clients) = quiet_harness();
-    let (tx, rx) = sync_channel(CLIENT_QUEUE_MAX_ITEMS);
+    let (tx, rx) = client_channel();
     clients.lock().push((
         u64::MAX,
         tx,
         Arc::new(AtomicUsize::new(0)),
         Arc::new(AtomicBool::new(false)),
         ConnectionAbort::none(),
+        true,
     ));
     let reply = dispatch(
         "show-notification -b 'see the log' build failed",
@@ -1594,13 +1693,14 @@ fn a_kill_pane_that_empties_the_session_broadcasts_sessions_changed() {
     let window_id = tree.lock().session(session_id).unwrap().windows[0];
     let pane_id = tree.lock().window(window_id).unwrap().panes()[0];
 
-    let (tx, rx) = sync_channel(CLIENT_QUEUE_MAX_ITEMS);
+    let (tx, rx) = client_channel();
     clients.lock().push((
         u64::MAX,
         tx,
         Arc::new(AtomicUsize::new(0)),
         Arc::new(AtomicBool::new(false)),
         ConnectionAbort::none(),
+        true,
     ));
     dispatch(&format!("kill-pane -t {pane_id}"), 2, &tree, &clients, None);
     let lines = drain_broadcasts(&rx);
@@ -1636,13 +1736,14 @@ fn rename_and_kill_session_broadcast_their_notifications() {
 
     // An observer client registered before the mutations: everything it
     // sees is a broadcast.
-    let (tx, rx) = sync_channel(CLIENT_QUEUE_MAX_ITEMS);
+    let (tx, rx) = client_channel();
     clients.lock().push((
         u64::MAX,
         tx,
         Arc::new(AtomicUsize::new(0)),
         Arc::new(AtomicBool::new(false)),
         ConnectionAbort::none(),
+        true,
     ));
 
     dispatch(
@@ -1708,7 +1809,7 @@ fn new_session_broadcasts_window_add_and_notifies_the_issuer() {
     let (tree, clients) = harness();
     // The issuing client is NOT in the broadcast set: its channel receives
     // only what dispatch directs to it specifically.
-    let (issuer_tx, issuer_rx) = sync_channel(CLIENT_QUEUE_MAX_ITEMS);
+    let (issuer_tx, issuer_rx) = client_channel();
     dispatch_issued(
         "new-session -s main",
         1,
@@ -1748,13 +1849,14 @@ fn split_window_dispatch_splits_and_broadcasts_a_layout_change() {
     let pane_id = tree.lock().window(window_id).unwrap().panes()[0];
 
     // A second client observes the broadcast.
-    let (tx, rx) = sync_channel(CLIENT_QUEUE_MAX_ITEMS);
+    let (tx, rx) = client_channel();
     clients.lock().push((
         u64::MAX,
         tx,
         Arc::new(AtomicUsize::new(0)),
         Arc::new(AtomicBool::new(false)),
         ConnectionAbort::none(),
+        true,
     ));
 
     let reply = dispatch(
@@ -1897,13 +1999,14 @@ fn resize_pane_absolute_dispatches_and_tracks_the_terminals() {
     let second = tree.lock().window(window_id).unwrap().panes()[1];
 
     // A second client observes the size-driven re-layout.
-    let (tx, rx) = sync_channel(CLIENT_QUEUE_MAX_ITEMS);
+    let (tx, rx) = client_channel();
     clients.lock().push((
         u64::MAX,
         tx,
         Arc::new(AtomicUsize::new(0)),
         Arc::new(AtomicBool::new(false)),
         ConnectionAbort::none(),
+        true,
     ));
 
     let reply = dispatch(
@@ -1954,13 +2057,14 @@ fn refresh_client_size_report_resizes_the_window_and_broadcasts() {
     let window_id = tree.lock().session(session_id).unwrap().windows[0];
     let pane_id = tree.lock().window(window_id).unwrap().panes()[0];
 
-    let (tx, rx) = sync_channel(CLIENT_QUEUE_MAX_ITEMS);
+    let (tx, rx) = client_channel();
     clients.lock().push((
         u64::MAX,
         tx,
         Arc::new(AtomicUsize::new(0)),
         Arc::new(AtomicBool::new(false)),
         ConnectionAbort::none(),
+        true,
     ));
 
     let reply = dispatch(
@@ -2065,6 +2169,14 @@ fn capture_range_end_only_defaults_start_to_the_first_screen_line() {
 fn capture_range_clamps_offsets_beyond_the_buffer() {
     let out = capture_range("h1\n", "s1\ns2", Some(-99), Some(99));
     assert_eq!(out, "h1\ns1\ns2");
+}
+
+/// PM-037: the `-S -` / `-E -` spellings parse to the extreme offsets,
+/// which must span all of history through the end of the screen.
+#[test]
+fn capture_range_extreme_offsets_span_history_and_screen() {
+    let out = capture_range("h2\nh1\n", "s1\ns2", Some(i64::MIN), Some(i64::MAX));
+    assert_eq!(out, "h1\nh2\ns1\ns2");
 }
 
 #[test]
@@ -2298,7 +2410,7 @@ fn mutating_dispatch_saves_state_and_read_only_dispatch_does_not() {
     let dir = temp_dir();
     let target = dir.path().join("state.json");
 
-    let (tx, worker) = spawn_persist_worker(target.clone(), Arc::new(AtomicBool::new(false)));
+    let (tx, exit, worker) = spawn_persist_worker(target.clone());
 
     dispatch("list-sessions", 1, &tree, &clients, Some(&tx));
     assert!(
@@ -2330,8 +2442,8 @@ fn mutating_dispatch_saves_state_and_read_only_dispatch_does_not() {
         other => panic!("expected a readable state file, got {other:?}"),
     }
 
-    // The channel closing (all senders dropped) is the worker's exit.
-    drop(tx);
+    // The exit signal is the worker's exit while senders are still held.
+    let _ = exit.send(());
     let _ = worker.join();
 }
 
@@ -2339,23 +2451,24 @@ fn mutating_dispatch_saves_state_and_read_only_dispatch_does_not() {
 /// and the last state written is the newest one sent.
 #[test]
 fn persist_worker_coalesces_a_burst_to_the_newest_state() {
-    let (tx, rx) = channel::<(SaveOrigin, PersistState)>();
+    let (tx, rx) = crossbeam_channel::unbounded::<(SaveOrigin, PersistState)>();
+    let (exit_tx, exit_rx) = crossbeam_channel::unbounded();
     let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let last_seen = Arc::new(Mutex::new(None::<u64>));
-    let stop = Arc::new(AtomicBool::new(false));
 
     let write_count = Arc::clone(&writes);
     let seen = Arc::clone(&last_seen);
     let worker = std::thread::spawn(move || {
         persist_worker_loop(
             rx,
+            exit_rx,
             Path::new("/nonexistent-par-mux-coalescing-test"),
-            &stop,
             |_origin: SaveOrigin, state: &PersistState, _path| {
                 write_count.fetch_add(1, Ordering::Relaxed);
                 *seen.lock() = Some(state.saved_at_unix_ms);
                 Ok(())
             },
+            || {},
         )
     });
 
@@ -2376,6 +2489,7 @@ fn persist_worker_coalesces_a_burst_to_the_newest_state() {
             .expect("worker owns the receiver");
     }
     drop(tx);
+    drop(exit_tx);
     worker.join().expect("worker exits when the channel closes");
     assert!(
         (writes.load(Ordering::Relaxed) as u64) < burst,
@@ -2389,24 +2503,73 @@ fn persist_worker_coalesces_a_burst_to_the_newest_state() {
     );
 }
 
+/// Every written state is released once the write is over. A large state is
+/// the biggest thing the daemon holds between saves, and its pages only go
+/// back to the system when the worker hands them over after dropping it.
+#[test]
+fn persist_worker_releases_each_state_after_its_write() {
+    let (tx, rx) = crossbeam_channel::unbounded::<(SaveOrigin, PersistState)>();
+    let (exit_tx, exit_rx) = crossbeam_channel::unbounded();
+    let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let releases = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+
+    let write_count = Arc::clone(&writes);
+    let release_count = Arc::clone(&releases);
+    let worker = std::thread::spawn(move || {
+        persist_worker_loop(
+            rx,
+            exit_rx,
+            Path::new("/nonexistent-par-mux-release-test"),
+            |_origin: SaveOrigin, _state: &PersistState, _path| {
+                write_count.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            },
+            || {
+                release_count.fetch_add(1, Ordering::Relaxed);
+            },
+        )
+    });
+
+    for stamp in 1..=3 {
+        let state = PersistState {
+            workspaces: Vec::new(),
+            active_workspace: None,
+            format_version: crate::mux::persist::FORMAT_VERSION,
+            saved_at_unix_ms: stamp,
+            next_ids: (0, 0, 0, 0),
+            sessions: Vec::new(),
+            buffers: std::collections::HashMap::new(),
+        };
+        tx.send((SaveOrigin::Command, state))
+            .expect("worker owns the receiver");
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+    drop(tx);
+    drop(exit_tx);
+    worker.join().expect("worker exits when the channel closes");
+    let writes = writes.load(Ordering::Relaxed);
+    assert_eq!(writes, 3, "one write per spaced state");
+    assert_eq!(releases.load(Ordering::Relaxed), writes);
+}
+
 /// Criterion 5 (card 01a17f4438, the load-tolerance rule): a failed save
 /// never stops the worker — it logs and keeps receiving, so the next
 /// mutation's save lands. A daemon under heavy host load must not die
 /// because one save hit a stall.
 #[test]
 fn persist_worker_survives_a_failed_write_and_completes_the_next() {
-    let (tx, rx) = channel::<(SaveOrigin, PersistState)>();
+    let (tx, rx) = crossbeam_channel::unbounded::<(SaveOrigin, PersistState)>();
+    let (exit_tx, exit_rx) = crossbeam_channel::unbounded();
     let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let ok_writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let stop = Arc::new(AtomicBool::new(false));
 
     let attempts_cell = Arc::clone(&attempts);
     let ok_cell = Arc::clone(&ok_writes);
     let worker = std::thread::spawn(move || {
         persist_worker_loop(
             rx,
+            exit_rx,
             Path::new("/nonexistent-par-mux-worker-test"),
-            &stop,
             move |_origin: SaveOrigin, state: &PersistState, _path| {
                 let attempt = attempts_cell.fetch_add(1, Ordering::Relaxed);
                 if attempt == 0 {
@@ -2418,6 +2581,7 @@ fn persist_worker_survives_a_failed_write_and_completes_the_next() {
                 assert_eq!(state.saved_at_unix_ms, 2, "the retried save is the newest");
                 Ok(())
             },
+            || {},
         )
     });
 
@@ -2446,6 +2610,7 @@ fn persist_worker_survives_a_failed_write_and_completes_the_next() {
     tx.send((SaveOrigin::Command, state(2)))
         .expect("worker owns the receiver");
     drop(tx);
+    drop(exit_tx);
     worker.join().expect("the worker outlives the failed write");
     assert_eq!(attempts.load(Ordering::Relaxed), 2, "both saves attempted");
     assert_eq!(ok_writes.load(Ordering::Relaxed), 1, "the second landed");
@@ -2464,12 +2629,12 @@ fn exit_when_empty_clock_does_not_run_under_a_stalled_read() {
     ))));
     let session = tree.lock().new_session("keepalive", 80, 24).unwrap();
     let exit_request: Arc<Mutex<Option<LoopExit>>> = Arc::new(Mutex::new(None));
-    let shutdown = Arc::new(AtomicBool::new(false));
+    let shutdown = ShutdownSignal::new().expect("a wake pipe");
     let handles = CadenceHandles {
         tree: Arc::clone(&tree),
         clients: Arc::new(Mutex::new(Vec::new())),
         engine: crate::mux::scrape::ScrapeEngine::bundled(),
-        shutdown: Arc::clone(&shutdown),
+        shutdown: shutdown.clone(),
         config: Some(Arc::new(Mutex::new(
             crate::mux::config::EffectiveConfig::default(),
         ))),
@@ -2477,6 +2642,10 @@ fn exit_when_empty_clock_does_not_run_under_a_stalled_read() {
         output_epoch: Arc::default(),
         exit_request: Arc::clone(&exit_request),
         persisting: true,
+        reap_interval: REAP_INTERVAL,
+        scrape_backstop: SCRAPE_BACKSTOP,
+        clock: crate::mux::background::clock(),
+        idle: Arc::default(),
     };
     let worker = std::thread::spawn(move || run_cadence_loop(&handles));
 
@@ -2506,8 +2675,35 @@ fn exit_when_empty_clock_does_not_run_under_a_stalled_read() {
         "genuine continued emptiness fires the verdict after the grace"
     );
 
-    shutdown.store(true, Ordering::Relaxed);
-    worker.join().expect("the loop exits within a tick");
+    shutdown.request();
+    worker.join().expect("the loop exits on the request");
+}
+
+/// The queue allocates lazily, so the item bound is policed by length: a
+/// client holding `CLIENT_QUEUE_MAX_ITEMS` undelivered items is evicted even
+/// when each item is far too small for the byte budget to bind. Also pins
+/// that an idle client's queue costs nothing up front (a bounded std
+/// channel of this size reserved 16 MiB per connection).
+#[test]
+fn a_client_at_the_item_bound_is_evicted_by_length() {
+    let clients: Clients = Arc::new(Mutex::new(Vec::new()));
+    let (tx, _rx) = client_channel();
+    let evicted = Arc::new(AtomicBool::new(false));
+    clients.lock().push((
+        1,
+        tx.clone(),
+        Arc::new(AtomicUsize::new(0)),
+        Arc::clone(&evicted),
+        ConnectionAbort::none(),
+        true,
+    ));
+    for _ in 0..CLIENT_QUEUE_MAX_ITEMS {
+        tx.send(String::new()).expect("queue accepts");
+    }
+    assert_eq!(clients.lock().len(), 1, "at the bound but not past it");
+    push_to_clients(&clients, "x".to_string());
+    assert!(clients.lock().is_empty(), "the full queue was evicted");
+    assert!(evicted.load(Ordering::Relaxed));
 }
 
 /// ARC-011, byte-budgeted: a client whose queue exceeds the byte budget
@@ -2520,7 +2716,7 @@ fn a_stalled_client_is_evicted_and_a_draining_sibling_keeps_every_line() {
 
     // The stalled client: registered, never drained. ~8 KiB lines, so the
     // byte budget crosses on the ~CLIENT_QUEUE_BYTES / 8 KiB-th push.
-    let (stalled_tx, _stalled_rx) = sync_channel::<String>(CLIENT_QUEUE_MAX_ITEMS);
+    let (stalled_tx, _stalled_rx) = client_channel();
     let stalled_flag = Arc::new(AtomicBool::new(false));
     clients.lock().push((
         1,
@@ -2528,12 +2724,13 @@ fn a_stalled_client_is_evicted_and_a_draining_sibling_keeps_every_line() {
         Arc::new(AtomicUsize::new(0)),
         Arc::clone(&stalled_flag),
         ConnectionAbort::none(),
+        true,
     ));
     // The sibling: drains as lines arrive, like a healthy reader thread.
     // The counter here is the writer's half in production, so the drain
     // subtracts the line's bytes the way spawn_writer would (clamped,
     // since replies are uncounted).
-    let (sibling_tx, sibling_rx) = sync_channel::<String>(CLIENT_QUEUE_MAX_ITEMS);
+    let (sibling_tx, sibling_rx) = client_channel();
     let sibling_queued = Arc::new(AtomicUsize::new(0));
     clients.lock().push((
         2,
@@ -2541,6 +2738,7 @@ fn a_stalled_client_is_evicted_and_a_draining_sibling_keeps_every_line() {
         Arc::clone(&sibling_queued),
         Arc::new(AtomicBool::new(false)),
         ConnectionAbort::none(),
+        true,
     ));
 
     let mut pushed = 0usize;
@@ -2606,7 +2804,7 @@ fn a_stalled_client_is_evicted_and_a_draining_sibling_keeps_every_line() {
 #[test]
 fn a_slow_draining_client_is_evicted_once_its_backlog_passes_the_cap() {
     let clients: Clients = Arc::new(Mutex::new(Vec::new()));
-    let (tx, rx) = sync_channel::<String>(CLIENT_QUEUE_MAX_ITEMS);
+    let (tx, rx) = client_channel();
     let flag = Arc::new(AtomicBool::new(false));
     clients.lock().push((
         7,
@@ -2614,6 +2812,7 @@ fn a_slow_draining_client_is_evicted_once_its_backlog_passes_the_cap() {
         Arc::new(AtomicUsize::new(0)),
         Arc::clone(&flag),
         ConnectionAbort::none(),
+        true,
     ));
 
     // Drains exactly one line per two pushes — continuously, but at
@@ -2664,7 +2863,7 @@ fn the_aggregate_cap_evicts_the_deepest_queue() {
     let mut flags = Vec::new();
     let mut counters = Vec::new();
     for (id, queued) in counts {
-        let (tx, rx) = sync_channel::<String>(CLIENT_QUEUE_MAX_ITEMS);
+        let (tx, rx) = client_channel();
         let flag = Arc::new(AtomicBool::new(false));
         let counter = Arc::new(AtomicUsize::new(queued));
         clients.lock().push((
@@ -2673,6 +2872,7 @@ fn the_aggregate_cap_evicts_the_deepest_queue() {
             Arc::clone(&counter),
             Arc::clone(&flag),
             ConnectionAbort::none(),
+            true,
         ));
         channels.push((id, rx));
         flags.push((id, flag));
@@ -2740,13 +2940,14 @@ fn the_aggregate_cap_spares_shallow_queues() {
         );
     }
     for id in 0..10u64 {
-        let (tx, rx) = sync_channel::<String>(CLIENT_QUEUE_MAX_ITEMS);
+        let (tx, rx) = client_channel();
         clients.lock().push((
             id,
             tx,
             Arc::new(AtomicUsize::new(shallow)),
             Arc::new(AtomicBool::new(false)),
             ConnectionAbort::none(),
+            true,
         ));
         receivers.push(rx);
     }
@@ -2885,7 +3086,6 @@ fn an_evicted_clients_connection_closes() {
 fn a_pane_streams_exit_closes_the_connection_while_the_client_stays_silent() {
     use crate::mux::dispatch::{dispatch_command, Ctx};
     use crate::mux::ipc::connect_local_stream;
-    use std::io::{BufRead, BufReader, Write};
 
     let dir = temp_dir();
     let socket_path = dir.path().join("stream-exit.sock");
@@ -3036,6 +3236,354 @@ fn a_pane_streams_exit_closes_the_connection_while_the_client_stays_silent() {
     drop(client);
 }
 
+/// Linux only. The size (kB) of the stack mapping of every live thread of
+/// this process whose `comm` is `name`. Thread stacks carry no name in
+/// `maps`, so the stack pointer procfs reports for a parked thread picks
+/// the mapping; a thread that is running, or exits between the two reads,
+/// is skipped.
+#[cfg(target_os = "linux")]
+fn thread_stack_sizes(name: &str) -> Vec<u64> {
+    let maps = std::fs::read_to_string("/proc/self/maps").expect("this process's maps");
+    let ranges: Vec<(u64, u64)> = maps
+        .lines()
+        .filter_map(|line| {
+            let (first, last) = line.split_once(' ')?.0.split_once('-')?;
+            Some((
+                u64::from_str_radix(first, 16).ok()?,
+                u64::from_str_radix(last, 16).ok()? + 1,
+            ))
+        })
+        .collect();
+    let mut sizes = Vec::new();
+    for entry in std::fs::read_dir("/proc/self/task").expect("this process's tasks") {
+        let task = entry.expect("task entry").path();
+        let Ok(comm) = std::fs::read_to_string(task.join("comm")) else {
+            continue;
+        };
+        if comm.trim() != name {
+            continue;
+        }
+        let Ok(syscall) = std::fs::read_to_string(task.join("syscall")) else {
+            continue;
+        };
+        let mut fields = syscall.split_whitespace();
+        let _pc = fields.next_back();
+        let Some(sp) = fields
+            .next_back()
+            .and_then(|value| u64::from_str_radix(value.strip_prefix("0x")?, 16).ok())
+        else {
+            continue;
+        };
+        if let Some((first, last)) = ranges
+            .iter()
+            .find(|(first, last)| *first <= sp && sp < *last)
+        {
+            sizes.push((last - first) / 1024);
+        }
+    }
+    sizes
+}
+
+/// How many live threads of this process carry `comm` `name` (Linux).
+#[cfg(target_os = "linux")]
+fn thread_count(name: &str) -> usize {
+    std::fs::read_dir("/proc/self/task")
+        .expect("this process's tasks")
+        .flatten()
+        .filter(|entry| {
+            std::fs::read_to_string(entry.path().join("comm")).is_ok_and(|comm| comm.trim() == name)
+        })
+        .count()
+}
+
+/// One connection served by a raw accept loop on a process-free tree, so
+/// the tests below can drive a client at `handle_client` with no daemon:
+/// the tree, the registry, the socket path to connect to, and the
+/// directory that holds the socket (dropped by the test when it ends).
+fn one_connection_listener(
+    tag: &str,
+) -> (Arc<Mutex<MuxTree>>, Clients, PathBuf, tempfile::TempDir) {
+    let dir = temp_dir();
+    let socket_path = dir.path().join(format!("{tag}.sock"));
+    let listener = bind_local_listener(&socket_path).expect("binds the test listener");
+    let (tree, clients) = harness();
+    let (serve_tree, registry) = (Arc::clone(&tree), Arc::clone(&clients));
+    // The daemon's own reader-thread spawn, so the thread this hands
+    // `handle_client` carries the production name and stack.
+    spawn_client_reader(move || {
+        if let Ok((stream, abort)) = crate::mux::ipc::accept_connection(&listener) {
+            handle_client(
+                stream,
+                serve_tree,
+                registry,
+                None,
+                None,
+                abort,
+                None,
+                std::sync::Arc::default(),
+                None,
+            );
+        }
+    })
+    .expect("spawns the test's reader thread");
+    (tree, clients, socket_path, dir)
+}
+
+/// PM-036: a connection's reader and writer threads are the cost that grows
+/// with every observer. A release daemon spawns both on small explicit
+/// stacks; a debug build keeps the platform default (see
+/// `CLIENT_READER_STACK`). Linux only: the sizes are read from procfs, so
+/// this pins what was really mapped.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_connections_threads_run_on_the_profiles_stack_sizes() {
+    use crate::mux::ipc::connect_local_stream;
+    use std::io::Write;
+
+    let (_tree, clients, socket_path, _dir) = one_connection_listener("thread-stacks");
+    let mut client = connect_local_stream(&socket_path).expect("connects");
+    client
+        .write_all(b"list-sessions\n")
+        .expect("sends a command");
+    // Registration happens on the first command, after the writer spawned.
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while clients.lock().is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the connection never registered"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // procfs names a thread by its first 15 characters, which cuts the
+    // writer's name one character short.
+    for (thread, stack) in [
+        ("par-mux-client", CLIENT_READER_STACK),
+        ("par-mux-client-", CLIENT_WRITER_STACK),
+    ] {
+        let mut sizes = Vec::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while sizes.is_empty() && std::time::Instant::now() < deadline {
+            sizes = thread_stack_sizes(thread);
+            if sizes.is_empty() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        assert!(!sizes.is_empty(), "no live {thread} thread to measure");
+        for kb in sizes {
+            match stack {
+                Some(bytes) => assert!(
+                    kb as usize <= bytes / 1024 + 64,
+                    "{thread}: a {kb} kB stack exceeds its {} KiB budget",
+                    bytes / 1024
+                ),
+                None => assert!(
+                    kb >= 1024,
+                    "{thread}: a {kb} kB stack is trimmed in a debug build, where a panic \
+                     needs the platform default"
+                ),
+            }
+        }
+    }
+}
+
+/// PM-036: a raw pane stream costs its connection two threads, not three.
+/// The stream's end check used to own one thread per observer, polling at
+/// the eviction cadence; the connection's reader thread, which already
+/// wakes at that cadence, now runs the check, and the stream still ends
+/// with its pane. Linux only: threads are counted by name through procfs.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pane_stream_adds_no_watch_thread() {
+    use crate::mux::dispatch::{dispatch_command, Ctx};
+    use crate::mux::ipc::connect_local_stream;
+
+    let (tree, clients, socket_path, _dir) = one_connection_listener("stream-threads");
+    let __output_epoch: crate::mux::server::OutputEpoch = std::sync::Arc::default();
+    let created = dispatch_command(
+        parse_command("new-session -s s").expect("parses"),
+        &Ctx {
+            layouts_dir: None,
+            output_epoch: &__output_epoch,
+            tree: &tree,
+            clients: &clients,
+            command_number: 1,
+            shutdown: None,
+            config: None,
+            client_id: None,
+        },
+        None,
+        None,
+    );
+    assert!(!reply_is_error(&created), "new-session failed: {created}");
+
+    let mut client = connect_local_stream(&socket_path).expect("connects");
+    let reader_half = client.try_clone().expect("clones the client stream");
+    client
+        .write_all(b"observe-pane -t %0\n")
+        .expect("sends observe-pane");
+    let mut reader = BufReader::new(reader_half);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        reader.read_line(&mut line).expect("reads a line");
+        if line.starts_with("%end") {
+            break;
+        }
+        assert!(
+            !line.starts_with("%error"),
+            "observe-pane refused: {line:?}"
+        );
+    }
+    // One poll interval is when the per-observer thread used to appear.
+    let mut watchers = 0;
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < deadline {
+        watchers = watchers.max(thread_count("par-mux-stream-"));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        watchers, 0,
+        "a raw pane stream spawned a watch thread per observer"
+    );
+
+    let __output_epoch: crate::mux::server::OutputEpoch = std::sync::Arc::default();
+    let killed = dispatch_command(
+        parse_command("kill-pane -t %0").expect("parses"),
+        &Ctx {
+            layouts_dir: None,
+            output_epoch: &__output_epoch,
+            tree: &tree,
+            clients: &clients,
+            command_number: 2,
+            shutdown: None,
+            config: None,
+            client_id: None,
+        },
+        None,
+        None,
+    );
+    assert!(!reply_is_error(&killed), "kill-pane failed: {killed}");
+    let mut timeline = Vec::new();
+    let mut saw_exit = false;
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                if line == "%exit\n" {
+                    saw_exit = true;
+                }
+                timeline.push(line.clone());
+            }
+        }
+    }
+    assert!(
+        saw_exit,
+        "%exit still ends the stream; timeline: {timeline:#?}"
+    );
+}
+
+/// A raw observer that stops reading is evicted once its pane is gone. Its
+/// `%exit` cannot be delivered, so the connection is flagged and torn down
+/// after the stream-end grace (5 s) instead of pinning its queue for as
+/// long as the client holds the socket. Not load-sensitive: every wait only bounds a
+/// failure.
+#[test]
+fn a_wedged_observer_is_evicted_after_its_stream_ends() {
+    use crate::mux::dispatch::{dispatch_command, Ctx};
+    use crate::mux::ipc::connect_local_stream;
+    use std::io::Write;
+
+    let (tree, clients, socket_path, _dir) = one_connection_listener("stream-wedged");
+    fn ctx<'a>(
+        tree: &'a Arc<Mutex<MuxTree>>,
+        clients: &'a Clients,
+        output_epoch: &'a crate::mux::server::OutputEpoch,
+        command_number: u32,
+    ) -> Ctx<'a> {
+        Ctx {
+            layouts_dir: None,
+            output_epoch,
+            tree,
+            clients,
+            command_number,
+            shutdown: None,
+            config: None,
+            client_id: None,
+        }
+    }
+    let __output_epoch: crate::mux::server::OutputEpoch = std::sync::Arc::default();
+    let created = dispatch_command(
+        parse_command("new-session -s s").expect("parses"),
+        &ctx(&tree, &clients, &__output_epoch, 1),
+        None,
+        None,
+    );
+    assert!(!reply_is_error(&created), "new-session failed: {created}");
+
+    // The client sends its one command and never reads again.
+    let mut client = connect_local_stream(&socket_path).expect("connects");
+    client
+        .write_all(b"observe-pane -t %0\n")
+        .expect("sends observe-pane");
+    let registered = std::time::Instant::now() + Duration::from_secs(30);
+    while clients.lock().is_empty() {
+        assert!(
+            std::time::Instant::now() < registered,
+            "the stream never registered"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Far more than the socket buffers hold, under the client's queue
+    // budget (8 MiB): the writer drains what the buffers take and parks.
+    for _ in 0..112 {
+        push_to_clients(&clients, format!("%output %0 {}\n", "x".repeat(64 * 1024)));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    let client_id = clients.lock()[0].0;
+    // The flag outlives the registry entry: the teardown that follows the
+    // eviction removes the entry at once, so reading the flag through the
+    // registry could miss it.
+    let evicted = clients
+        .lock()
+        .iter()
+        .find(|(id, ..)| *id == client_id)
+        .map(|(_, _, queued, evicted, ..)| (queued.load(Ordering::Relaxed), Arc::clone(evicted)))
+        .expect("the observer stays registered");
+    assert!(
+        evicted.0 > 4 * 1024 * 1024,
+        "the observer is not wedged: only {} bytes stayed queued",
+        evicted.0
+    );
+    let evicted = evicted.1;
+
+    let __output_epoch: crate::mux::server::OutputEpoch = std::sync::Arc::default();
+    let killed = dispatch_command(
+        parse_command("kill-pane -t %0").expect("parses"),
+        &ctx(&tree, &clients, &__output_epoch, 2),
+        None,
+        None,
+    );
+    assert!(!reply_is_error(&killed), "kill-pane failed: {killed}");
+
+    let flagged_by = std::time::Instant::now() + Duration::from_secs(30);
+    while !evicted.load(Ordering::Relaxed) {
+        assert!(
+            std::time::Instant::now() < flagged_by,
+            "the wedged observer was never flagged after its stream ended"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let gone_by = std::time::Instant::now() + Duration::from_secs(30);
+    while clients.lock().iter().any(|(id, ..)| *id == client_id) {
+        assert!(
+            std::time::Instant::now() < gone_by,
+            "the wedged observer never left the registry"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// Card 01a1a5c2's deterministic regression: the `%exit` teardown item can
 /// sit in the client's queue while the writer is slow (here: held by the
 /// test-only writer delay), and the connection's eviction flag must stay
@@ -3049,7 +3597,6 @@ fn exit_flush_survives_scripted_writer_delay() {
     use super::client::{test_writer_delay_arm, test_writer_delay_release};
     use crate::mux::dispatch::{dispatch_command, Ctx};
     use crate::mux::ipc::connect_local_stream;
-    use std::io::{BufRead, BufReader, Write};
 
     // The delay releases itself if its holder panics; the guard covers the
     // assertion paths in between.
@@ -3154,7 +3701,7 @@ fn exit_flush_survives_scripted_writer_delay() {
             .lock()
             .iter()
             .find(|(id, ..)| *id == client_id)
-            .map(|(_, _, queued, evicted, _)| {
+            .map(|(_, _, queued, evicted, ..)| {
                 (
                     queued.load(std::sync::atomic::Ordering::Relaxed),
                     evicted.load(std::sync::atomic::Ordering::Relaxed),
@@ -3444,8 +3991,9 @@ fn a_pane_endpoint_answers_hooks_and_refuses_control_commands() {
     );
 }
 
-/// The startup sweep reclaims a stale `*.pane-*.sock` remnant and
-/// leaves a bound listener alone.
+/// The startup sweep reclaims a stale `*.pane-*.sock` remnant (a socket
+/// file its daemon never unlinked), leaves a bound listener alone, and
+/// never removes anything at such a name that is not a socket.
 #[cfg(unix)]
 #[test]
 fn the_startup_sweep_removes_a_stale_pane_endpoint_remnant() {
@@ -3454,11 +4002,18 @@ fn the_startup_sweep_removes_a_stale_pane_endpoint_remnant() {
     let dir = temp_dir();
     let control = dir.path().join("sweeptest.sock");
     let stale = pane_endpoint_path(&control, PaneId::from_str("%7").unwrap());
-    std::fs::write(&stale, b"stale remnant").expect("creates the remnant");
+    drop(std::os::unix::net::UnixListener::bind(&stale).expect("plant the stale socket remnant"));
+    let junk = pane_endpoint_path(&control, PaneId::from_str("%9").unwrap());
+    std::fs::write(&junk, b"not a socket").expect("creates a non-socket file");
     let live_path = pane_endpoint_path(&control, PaneId::from_str("%8").unwrap());
     let live = bind_local_listener(&live_path).expect("binds the live endpoint");
     sweep_pane_endpoint_remnants(&control);
     assert!(!stale.exists(), "the stale remnant is reclaimed");
+    assert_eq!(
+        std::fs::read(&junk).unwrap(),
+        b"not a socket",
+        "a file that is not a socket is never removed"
+    );
     assert!(live_path.exists(), "a bound endpoint is not touched");
     drop(live);
 }
@@ -3482,18 +4037,172 @@ fn an_over_long_pane_endpoint_path_fails_the_bind() {
     );
 }
 
+/// Card 01a257fc96e2 criteria 2 and 3, daemon side: a client that goes
+/// away before the reply — provably here, since the spawn is still
+/// running when it disconnects — leaves one live window whose pane
+/// answers, and the request started one pane process.
+#[cfg(unix)]
+#[test]
+fn a_client_gone_before_the_reply_leaves_one_live_window() {
+    use crate::mux::ipc::connect_local_stream;
+    use crate::mux::pane::{MuxError, MuxPane, PaneFactory, SpawnContext};
+    use crate::mux::test_wait::until;
+    use std::io::Write as _;
+    use std::sync::atomic::AtomicUsize;
+
+    /// How long the requested window's spawn takes: the client is long
+    /// gone by the time its reply exists.
+    const SLOW_SPAWN: Duration = Duration::from_millis(750);
+
+    /// Real panes; the requested window's own spawn is slow and counted.
+    struct SlowWindowFactory {
+        spawns: Arc<AtomicUsize>,
+    }
+
+    impl PaneFactory for SlowWindowFactory {
+        fn create_pane(
+            &self,
+            id: crate::mux::ids::PaneId,
+            cols: u16,
+            rows: u16,
+            command: Option<&str>,
+            context: &SpawnContext<'_>,
+        ) -> Result<MuxPane, MuxError> {
+            if command.is_some_and(|command| command.contains("GONE-ALIVE")) {
+                self.spawns.fetch_add(1, Ordering::SeqCst);
+                std::thread::sleep(SLOW_SPAWN);
+            }
+            ShellPaneFactory::default().create_pane(id, cols, rows, command, context)
+        }
+
+        fn create_dead_pane(
+            &self,
+            id: crate::mux::ids::PaneId,
+            cols: u16,
+            rows: u16,
+            command: Option<&str>,
+            exit_code: Option<i32>,
+        ) -> Result<MuxPane, MuxError> {
+            ShellPaneFactory::default().create_dead_pane(id, cols, rows, command, exit_code)
+        }
+    }
+
+    let spawns = Arc::new(AtomicUsize::new(0));
+    let dir = temp_dir();
+    let path = dir.path().join("gone.sock");
+    let server = MuxServer::bind_with_tree(
+        &path,
+        MuxTree::new(Box::new(SlowWindowFactory {
+            spawns: Arc::clone(&spawns),
+        })),
+    )
+    .expect("bind");
+    let tree = Arc::clone(&server.tree);
+    let clients = Arc::clone(&server.clients);
+    let shutdown = server.shutdown_handle();
+    std::thread::spawn(move || server.run());
+
+    let created = dispatch("new-session -s gone", 1, &tree, &clients, None);
+    assert!(!reply_is_error(&created), "new-session failed: {created}");
+
+    // The request, then the client is gone without reading a byte of reply.
+    {
+        let stream = connect_local_stream(&path).expect("connect");
+        let mut writer = stream.try_clone().expect("clone");
+        writeln!(
+            writer,
+            "new-window -t $0 -n once -- sh -c 'echo GONE-ALIVE; exec sleep 30'"
+        )
+        .expect("write");
+        writer.flush().expect("flush");
+    }
+
+    fn windows_of(tree: &Arc<Mutex<MuxTree>>, clients: &Clients) -> String {
+        dispatch(
+            "list-windows -t $0 -F '#{window_name} #{window_id}'",
+            2,
+            tree,
+            clients,
+            None,
+        )
+    }
+    let listed = until(
+        "the requested window",
+        crate::mux::test_wait::CEILING,
+        || {
+            let listed = windows_of(&tree, &clients);
+            listed
+                .lines()
+                .any(|line| line.starts_with("once @"))
+                .then_some(listed)
+        },
+        || windows_of(&tree, &clients),
+    );
+    let mut named = listed.lines().filter(|line| line.starts_with("once @"));
+    let window = named
+        .next()
+        .and_then(|line| line.trim_end().strip_prefix("once "))
+        .expect("the requested window's id");
+    assert!(
+        named.next().is_none(),
+        "one window for the one request: {listed}"
+    );
+    assert_eq!(
+        spawns.load(Ordering::SeqCst),
+        1,
+        "one pane process for the request"
+    );
+
+    // That window's pane answers.
+    let pane = dispatch(
+        &format!("list-panes -t {window} -F '#{{pane_id}}'"),
+        3,
+        &tree,
+        &clients,
+        None,
+    )
+    .lines()
+    .map(str::trim)
+    // The reply's framing lines start with `%` too: a pane id is
+    // `%` and a digit.
+    .find(|line| {
+        line.strip_prefix('%')
+            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+    })
+    .expect("the window's pane")
+    .to_string();
+    fn screen_of(tree: &Arc<Mutex<MuxTree>>, clients: &Clients, pane: &str) -> String {
+        dispatch(&format!("capture-pane -t {pane}"), 4, tree, clients, None)
+    }
+    until(
+        "the pane's answer",
+        crate::mux::test_wait::CEILING,
+        || {
+            screen_of(&tree, &clients, &pane)
+                .contains("GONE-ALIVE")
+                .then_some(())
+        },
+        || screen_of(&tree, &clients, &pane),
+    );
+
+    let closed = dispatch("kill-session -t $0", 5, &tree, &clients, None);
+    assert!(!reply_is_error(&closed), "kill-session failed: {closed}");
+    shutdown.store(true, Ordering::Relaxed);
+}
+
 // --- Workspaces (dispatch level) ---
 
 #[test]
 fn workspace_commands_dispatch_and_broadcast() {
     let (tree, clients) = quiet_harness();
-    let (tx, rx) = sync_channel(CLIENT_QUEUE_MAX_ITEMS);
+    let (tx, rx) = client_channel();
     clients.lock().push((
         u64::MAX,
         tx,
         Arc::new(AtomicUsize::new(0)),
         Arc::new(AtomicBool::new(false)),
         ConnectionAbort::none(),
+        true,
     ));
 
     // new-workspace replies with the id, selects it, and cues the roster.
@@ -3608,10 +4317,10 @@ fn workspace_commands_dispatch_and_broadcast() {
 #[test]
 fn pane_output_sink_emits_the_damage_line_adjacent_and_suppresses_when_unchanged() {
     let clients: Clients = Arc::new(Mutex::new(Vec::new()));
-    let epoch: OutputEpoch = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let epoch: OutputEpoch = Arc::default();
     let sink = pane_output_sink(&clients, PaneId(3), &epoch);
 
-    let (tx, rx) = std::sync::mpsc::sync_channel(64);
+    let (tx, rx) = client_channel();
     let queued = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let evicted = Arc::new(std::sync::atomic::AtomicBool::new(false));
     clients.lock().push((
@@ -3620,6 +4329,7 @@ fn pane_output_sink_emits_the_damage_line_adjacent_and_suppresses_when_unchanged
         Arc::clone(&queued),
         Arc::clone(&evicted),
         ConnectionAbort::none(),
+        true,
     ));
 
     // First chunk: generation advanced (never-forwarded sentinel), so the
@@ -3670,5 +4380,1349 @@ fn pane_output_sink_emits_the_damage_line_adjacent_and_suppresses_when_unchanged
     assert!(
         line.contains("\n%pane-damage %3 6 2-2\n"),
         "non-empty ranges always emit: {line:?}"
+    );
+}
+
+// ---- IMP-004: the idle loops park, and what wakes them ----
+
+/// A server whose idle backstops are an hour away, serving on its own
+/// thread. With nothing to end a wait early, a loop that still turns is
+/// turning because something woke it: the shutdown signal, the idle
+/// counters, the serving handle and the directory that holds the socket.
+fn parked_server(
+    tag: &str,
+) -> (
+    ShutdownSignal,
+    Arc<IdleCounters>,
+    std::thread::JoinHandle<()>,
+    tempfile::TempDir,
+) {
+    let dir = temp_dir();
+    let path = dir.path().join(format!("{tag}.sock"));
+    let mut server = MuxServer::bind(&path).expect("bind");
+    server.set_idle_backstops(Duration::from_secs(3600), Duration::from_secs(3600));
+    let signal = server.shutdown_signal();
+    let idle = server.idle_counts();
+    let serving = std::thread::spawn(move || server.run());
+    (signal, idle, serving, dir)
+}
+
+/// IMP-004: a shutdown request wakes an accept loop that is parked on its
+/// listener. The loop used to sleep 10 ms between looks and notice the flag
+/// on its own within one of them.
+#[test]
+fn a_shutdown_request_wakes_the_parked_accept_loop() {
+    let (signal, _idle, serving, _dir) = parked_server("wake-accept");
+    std::thread::sleep(Duration::from_millis(300));
+
+    signal.request();
+
+    assert!(
+        join_bounded(serving, Duration::from_secs(10)),
+        "the accept loop ended on the request, not on its hour-long backstop"
+    );
+}
+
+/// IMP-004: the plain flag from `shutdown_handle` cannot wake anything, so
+/// a server that handed one out keeps the accept loop's 10 ms poll.
+#[test]
+fn a_plain_shutdown_flag_still_ends_the_accept_loop() {
+    let dir = temp_dir();
+    let path = dir.path().join("legacy-flag.sock");
+    let mut server = MuxServer::bind(&path).expect("bind");
+    server.set_idle_backstops(Duration::from_secs(3600), Duration::from_secs(3600));
+    let flag = server.shutdown_handle();
+    let serving = std::thread::spawn(move || server.run());
+    std::thread::sleep(Duration::from_millis(300));
+
+    flag.store(true, Ordering::Relaxed);
+
+    assert!(
+        join_bounded(serving, Duration::from_secs(10)),
+        "the legacy flag ends the loop through its poll"
+    );
+}
+
+/// `kill-server` makes the same request over the wire: with no plain flag
+/// handed out, the command's own wake is what ends a parked accept loop.
+#[test]
+fn kill_server_wakes_the_parked_accept_loop() {
+    let dir = temp_dir();
+    let path = dir.path().join("wake-kill-server.sock");
+    let mut server = MuxServer::bind(&path).expect("bind");
+    server.set_idle_backstops(Duration::from_secs(3600), Duration::from_secs(3600));
+    let serving = std::thread::spawn(move || server.run());
+    let mut client = crate::mux::MuxClient::connect(&path).expect("client connects");
+
+    client.send_ok("kill-server").expect("kill-server answers");
+
+    assert!(
+        join_bounded(serving, Duration::from_secs(10)),
+        "the accept loop ended on the command's request"
+    );
+}
+
+/// IMP-004: an idle accept loop is not woken by a timer. With no client and
+/// its backstop an hour away, nothing ends its wait, so it never looks at
+/// its listener again until something wakes it.
+#[test]
+fn an_idle_accept_loop_parks_until_something_wakes_it() {
+    let (signal, idle, serving, _dir) = parked_server("idle-accept");
+    std::thread::sleep(Duration::from_millis(1200));
+    let listener_rechecks = idle.accept_rechecks.load(Ordering::Relaxed);
+
+    signal.request();
+    assert!(join_bounded(serving, Duration::from_secs(10)));
+
+    assert_eq!(
+        listener_rechecks, 0,
+        "no connection and no wake: the accept loop never looked again"
+    );
+}
+
+/// How many times the thread `tid` of this process has been switched in or
+/// out, read from the kernel's process and thread table. Windows only: it
+/// is what the two `ctxt_switches` counters of procfs are on Linux. `None`
+/// when the table cannot be read or the thread is not in it.
+#[cfg(windows)]
+fn thread_context_switches(tid: u32) -> Option<u64> {
+    use windows_sys::Wdk::System::SystemInformation::{
+        NtQuerySystemInformation, SystemProcessInformation, SYSTEM_INFORMATION_CLASS,
+    };
+
+    #[repr(C)]
+    struct UnicodeString {
+        length: u16,
+        maximum_length: u16,
+        buffer: *mut u16,
+    }
+    /// `SYSTEM_PROCESS_INFORMATION`. The thread records of a process
+    /// follow its record directly.
+    #[repr(C)]
+    struct ProcessInfo {
+        next_entry_offset: u32,
+        number_of_threads: u32,
+        working_set_private_size: i64,
+        hard_fault_count: i64,
+        number_of_threads_high_watermark: i64,
+        create_time: i64,
+        user_time: i64,
+        kernel_time: i64,
+        image_name: UnicodeString,
+        base_priority: i32,
+        _pad: u32,
+        unique_process_id: usize,
+        parent_process_id: usize,
+        handle_count: u32,
+        session_id: u32,
+        page_directory_base: usize,
+        peak_virtual_size: usize,
+        virtual_size: usize,
+        page_fault_count: u32,
+        _pad2: u32,
+        peak_working_set_size: usize,
+        working_set_size: usize,
+        quota_paged_pool_usage: usize,
+        quota_paged_pool_limit: usize,
+        quota_non_paged_pool_usage: usize,
+        quota_non_paged_pool_limit: usize,
+        pagefile_usage: usize,
+        pagefile_limit: usize,
+        private_page_count: usize,
+        read_operation_count: i64,
+        write_operation_count: i64,
+        other_operation_count: i64,
+        read_transfer_count: i64,
+        write_transfer_count: i64,
+        other_transfer_count: i64,
+    }
+    #[repr(C)]
+    struct ClientId {
+        process: usize,
+        thread: usize,
+    }
+    #[repr(C)]
+    struct ThreadInfo {
+        kernel_time: i64,
+        user_time: i64,
+        create_time: i64,
+        wait_time: usize,
+        start_address: *mut std::ffi::c_void,
+        client_id: ClientId,
+        priority: i32,
+        base_priority: i32,
+        context_switches: u32,
+        thread_state: u32,
+        wait_reason: u32,
+        _pad: u32,
+    }
+    const _: () = assert!(std::mem::size_of::<ProcessInfo>() == 256);
+    const _: () = assert!(std::mem::size_of::<ThreadInfo>() == 80);
+
+    const LENGTH_MISMATCH: i32 = 0xC000_0004u32 as i32;
+    let class: SYSTEM_INFORMATION_CLASS = SystemProcessInformation;
+    // Backed by u64 so the records are 8-aligned.
+    let mut words: Vec<u64> = vec![0; 1 << 17];
+    let read = 'buffer: {
+        for _ in 0..8 {
+            let mut returned = 0u32;
+            // SAFETY: the buffer is as long as claimed, and 8-aligned.
+            let status = unsafe {
+                NtQuerySystemInformation(
+                    class,
+                    words.as_mut_ptr().cast(),
+                    (words.len() * std::mem::size_of::<u64>()) as u32,
+                    &mut returned,
+                )
+            };
+            if status >= 0 {
+                break 'buffer true;
+            }
+            if status != LENGTH_MISMATCH {
+                break 'buffer false;
+            }
+            words.resize(words.len() * 2, 0);
+        }
+        false
+    };
+    if !read {
+        return None;
+    }
+
+    let base = words.as_ptr().cast::<u8>();
+    let mut offset = 0usize;
+    loop {
+        // SAFETY: each offset is a record start the kernel's own table
+        // reports, inside the buffer that was just filled.
+        let process = unsafe { &*(base.add(offset) as *const ProcessInfo) };
+        let threads =
+            unsafe { base.add(offset + std::mem::size_of::<ProcessInfo>()) as *const ThreadInfo };
+        for index in 0..process.number_of_threads as usize {
+            let thread = unsafe { &*threads.add(index) };
+            if thread.client_id.thread == tid as usize {
+                return Some(thread.context_switches as u64);
+            }
+        }
+        if process.next_entry_offset == 0 {
+            return None;
+        }
+        offset += process.next_entry_offset as usize;
+    }
+}
+
+/// IMP-004 on Windows: a named-pipe listener has no descriptor to poll, so
+/// the accept loop used to sleep 10 ms between looks at it, a hundred
+/// wakeups a second with nothing connected. The loop now waits for the
+/// listener's accept thread to hand it a connection, so the daemon's
+/// serving thread is never scheduled in while nothing happens. Counted
+/// with the kernel's per-thread context switches.
+#[cfg(windows)]
+#[test]
+fn an_idle_accept_loop_on_windows_is_not_woken_by_a_timer() {
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+
+    let dir = temp_dir();
+    let path = dir.path().join("idle-accept-win.sock");
+    let mut server = MuxServer::bind(&path).expect("bind");
+    server.set_idle_backstops(Duration::from_secs(3600), Duration::from_secs(3600));
+    let signal = server.shutdown_signal();
+    let (id_tx, id_rx) = channel();
+    let serving = std::thread::spawn(move || {
+        // SAFETY: reads the calling thread's own id.
+        id_tx
+            .send(unsafe { GetCurrentThreadId() })
+            .expect("the id reaches the test");
+        server.run();
+    });
+    let tid = id_rx.recv().expect("the serving thread's id");
+
+    // Let it settle into its wait before the first reading.
+    std::thread::sleep(Duration::from_millis(500));
+    let before = thread_context_switches(tid).expect("the serving thread is listed");
+    std::thread::sleep(Duration::from_secs(10));
+    let during = thread_context_switches(tid).expect("the serving thread is still listed");
+
+    signal.request();
+    assert!(join_bounded(serving, Duration::from_secs(10)));
+    eprintln!(
+        "an idle Windows accept loop was switched {} times in 10 s",
+        during - before
+    );
+    assert!(
+        during - before < 10,
+        "an idle accept loop was switched {} times in 10 s",
+        during - before
+    );
+}
+
+/// A listener fault still ends the daemon with its final save (Windows).
+/// The accept thread reports the fault and the loop takes the fault path
+/// from that report. A real fault cannot be made from outside a named
+/// pipe, so the report is sent the way the thread sends it. Bounded like
+/// the Unix sibling: a regression that wedges the exit fails here instead
+/// of hanging.
+#[cfg(windows)]
+#[test]
+fn an_accept_fault_on_windows_still_performs_the_final_save() {
+    use crate::mux::persist::{load_or_quarantine, state_file_in, Loaded};
+
+    let dir = temp_dir();
+    let path = dir.path().join("fault-win.sock");
+    let state_path = state_file_in(&dir.path().join("state"), &path);
+    let server = MuxServer::bind(&path).expect("bind");
+    let injector = server.accept_fault_injector();
+    let fault_save_path = state_path.clone();
+    let serving = std::thread::spawn(move || server.run_persisting(fault_save_path));
+    let mut client = crate::mux::MuxClient::connect(&path).expect("client connects");
+    client
+        .send_checked("new-session -s kept")
+        .expect("mutation lands");
+    drop(client);
+    std::thread::sleep(Duration::from_millis(200));
+
+    injector.inject(std::io::Error::other("injected listener fault"));
+
+    let (exited_tx, exited_rx) = channel();
+    let mut serving = Some(serving);
+    std::thread::spawn(move || {
+        if let Some(handle) = serving.take() {
+            let _ = handle.join();
+        }
+        let _ = exited_tx.send(());
+    });
+    let deadline = Duration::from_secs(10);
+    assert!(
+        exited_rx.recv_timeout(deadline).is_ok(),
+        "the fault exit is held open past {deadline:?}"
+    );
+    match load_or_quarantine(&state_path) {
+        Loaded::State(state) => assert_eq!(
+            state.sessions.len(),
+            1,
+            "the fault-exit save captured the session"
+        ),
+        Loaded::Fresh | Loaded::Quarantined { .. } => panic!(
+            "no state was saved on the listener fault at {}",
+            state_path.display()
+        ),
+    }
+}
+
+/// The cadence worker's handles for a test that drives the loop on a clock
+/// of its own, so no other server's output or command reaches it. Both
+/// backstops are an hour away: a loop that still reacts does so because
+/// something woke it.
+fn parked_cadence(
+    tree: &Arc<Mutex<MuxTree>>,
+    clients: &Clients,
+    output_epoch: OutputEpoch,
+    shutdown: ShutdownSignal,
+    clock: crate::mux::background::Clock,
+    idle: Arc<IdleCounters>,
+) -> CadenceHandles {
+    CadenceHandles {
+        tree: Arc::clone(tree),
+        clients: Arc::clone(clients),
+        engine: crate::mux::scrape::ScrapeEngine::bundled(),
+        shutdown,
+        config: None,
+        persist_tx: None,
+        output_epoch,
+        exit_request: Arc::default(),
+        persisting: false,
+        reap_interval: Duration::from_secs(3600),
+        scrape_backstop: Duration::from_secs(3600),
+        clock,
+        idle,
+    }
+}
+
+/// A tally on `clock`, so a pane's output wakes only a worker parked on
+/// that clock.
+#[cfg(unix)]
+fn tally_on(clock: &crate::mux::background::Clock) -> OutputEpoch {
+    Arc::new(crate::mux::server::broadcast::OutputTally::on(Arc::clone(
+        clock,
+    )))
+}
+
+/// Give `pane` the output sink a running server gives it, on `epoch`.
+#[cfg(unix)]
+fn wire_pane_output(
+    tree: &Arc<Mutex<MuxTree>>,
+    clients: &Clients,
+    pane: PaneId,
+    epoch: &OutputEpoch,
+) {
+    let sink = pane_output_sink(clients, pane, epoch);
+    tree.lock()
+        .pane_mut(pane)
+        .expect("the pane")
+        .on_output_sink(OutputSink(Arc::new(sink)));
+}
+
+/// IMP-004: with nothing to do, the cadence worker has no deadline at all.
+/// It used to keep a one-second scrape tick and a five-second progress tick
+/// whether or not anything had changed, and those were most of what an idle
+/// daemon paid. One scrape runs at startup; after it, with no output and no
+/// command, nothing ends its sleep.
+#[test]
+fn an_idle_cadence_worker_parks_until_something_wakes_it() {
+    let (tree, clients) = quiet_harness();
+    let clock = Arc::new(crate::mux::background::Signal::new());
+    let shutdown = ShutdownSignal::new().expect("a wake pipe");
+    let idle: Arc<IdleCounters> = Arc::default();
+    let handles = parked_cadence(
+        &tree,
+        &clients,
+        Arc::default(),
+        shutdown.clone(),
+        clock.clone(),
+        Arc::clone(&idle),
+    );
+    let worker = std::thread::spawn(move || run_cadence_loop(&handles));
+
+    std::thread::sleep(Duration::from_millis(2500));
+    let deadlines = idle.cadence_deadlines.load(Ordering::Relaxed);
+    let scrapes = idle.scrapes.load(Ordering::Relaxed);
+    let progress = idle.progress_deadlines.load(Ordering::Relaxed);
+
+    shutdown.request();
+    clock.wake();
+    assert!(join_bounded(worker, Duration::from_secs(10)));
+
+    assert_eq!(
+        deadlines, 0,
+        "a deadline ended the worker's sleep with nothing to do"
+    );
+    assert_eq!(
+        scrapes, 1,
+        "one scrape at startup, then none without output or a command"
+    );
+    assert_eq!(
+        progress, 0,
+        "the progress interval was armed with no claimed pane running"
+    );
+}
+
+/// Output is what the scrape pass reads. A pane that prints wakes the
+/// cadence worker, which scrapes once the interval allows; before it prints
+/// and after it stops, the worker is parked. The worker and the pane's
+/// output share a clock of their own, so the output is the only thing that
+/// reaches the worker.
+#[cfg(unix)]
+#[test]
+fn pane_output_wakes_the_cadence_worker_for_a_scrape() {
+    use std::str::FromStr as _;
+
+    let (tree, clients) = harness();
+    dispatch(
+        "new-session -s s -x 80 -y 24 -- /bin/sh -c 'sleep 2; echo hi'",
+        1,
+        &tree,
+        &clients,
+        None,
+    );
+    let clock = Arc::new(crate::mux::background::Signal::new());
+    let epoch = tally_on(&clock);
+    wire_pane_output(
+        &tree,
+        &clients,
+        PaneId::from_str("%0").expect("a pane id"),
+        &epoch,
+    );
+    let shutdown = ShutdownSignal::new().expect("a wake pipe");
+    let idle: Arc<IdleCounters> = Arc::default();
+    let handles = parked_cadence(
+        &tree,
+        &clients,
+        Arc::clone(&epoch),
+        shutdown.clone(),
+        clock.clone(),
+        Arc::clone(&idle),
+    );
+    let worker = std::thread::spawn(move || run_cadence_loop(&handles));
+
+    // The startup scrape has run, and the pane has printed nothing.
+    std::thread::sleep(Duration::from_millis(1200));
+    let before = idle.scrapes.load(Ordering::Relaxed);
+    // The pane prints at two seconds.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while idle.scrapes.load(Ordering::Relaxed) == before && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let at_print = idle.scrapes.load(Ordering::Relaxed);
+    std::thread::sleep(Duration::from_millis(1500));
+    let after = idle.scrapes.load(Ordering::Relaxed);
+
+    shutdown.request();
+    clock.wake();
+    assert!(join_bounded(worker, Duration::from_secs(10)));
+
+    assert_eq!(
+        before, 1,
+        "the startup scrape, and no other before the pane printed"
+    );
+    assert_eq!(
+        at_print, 2,
+        "the pane's output woke the worker for one scrape"
+    );
+    assert_eq!(
+        after, 2,
+        "a pane that has stopped printing is not scraped again"
+    );
+}
+
+/// A pane that floods costs the cadence worker one scrape per interval and
+/// one pass per scrape. The output wake is coalesced: the first chunk after
+/// a scrape wakes the worker and the rest only count, where one wake per
+/// chunk would run a pass for each of them.
+#[cfg(unix)]
+#[test]
+fn a_flooding_pane_costs_one_scrape_per_interval() {
+    use std::str::FromStr as _;
+
+    let (tree, clients) = harness();
+    dispatch(
+        "new-session -s s -x 80 -y 24 -- /bin/sh -c 'yes & sleep 4; kill $!'",
+        1,
+        &tree,
+        &clients,
+        None,
+    );
+    let clock = Arc::new(crate::mux::background::Signal::new());
+    let epoch = tally_on(&clock);
+    wire_pane_output(
+        &tree,
+        &clients,
+        PaneId::from_str("%0").expect("a pane id"),
+        &epoch,
+    );
+    let shutdown = ShutdownSignal::new().expect("a wake pipe");
+    let idle: Arc<IdleCounters> = Arc::default();
+    let handles = parked_cadence(
+        &tree,
+        &clients,
+        Arc::clone(&epoch),
+        shutdown.clone(),
+        clock.clone(),
+        Arc::clone(&idle),
+    );
+    let worker = std::thread::spawn(move || run_cadence_loop(&handles));
+
+    // Four seconds of output, then a pane that has exited.
+    std::thread::sleep(Duration::from_millis(4500));
+    let scrapes = idle.scrapes.load(Ordering::Relaxed);
+    let passes = idle.passes.load(Ordering::Relaxed);
+
+    shutdown.request();
+    clock.wake();
+    assert!(join_bounded(worker, Duration::from_secs(10)));
+
+    assert!(
+        (3..=8).contains(&scrapes),
+        "about one scrape per second of output, got {scrapes}"
+    );
+    assert!(
+        passes <= scrapes * 3 + 8,
+        "one pass per scrape under a flood, got {passes} passes for {scrapes} scrapes"
+    );
+}
+
+/// A claim whose agent is gone is cleared by the scrapes alone. The first
+/// finds the agent absent; a second, one interval later, confirms it. That
+/// second scrape is a deadline, because a dead agent sends no output and
+/// no command, and the deadline stays armed only while a claim waits on
+/// it. The progress interval is armed meanwhile: a claimed pane is running.
+#[cfg(unix)]
+#[test]
+fn a_dead_agent_is_cleared_by_the_confirm_scrape_without_further_output() {
+    use crate::mux::hooks::handle_report;
+    use std::str::FromStr as _;
+
+    let (tree, clients) = harness();
+    dispatch(
+        "new-session -s s -x 80 -y 24 -- /bin/sleep 60",
+        1,
+        &tree,
+        &clients,
+        None,
+    );
+    let pane_id = PaneId::from_str("%0").expect("a pane id");
+    let report = r#"{"id":1,"method":"pane.report_agent","params":{"pane_id":"%0","agent":"kimi","state":"working","seq":1,"source":"par-mux:test"}}"#;
+    let (reply, _) = handle_report(report, &tree);
+    assert!(reply.contains("\"result\":\"ok\""), "{reply}");
+
+    let clock = Arc::new(crate::mux::background::Signal::new());
+    let shutdown = ShutdownSignal::new().expect("a wake pipe");
+    let idle: Arc<IdleCounters> = Arc::default();
+    let handles = parked_cadence(
+        &tree,
+        &clients,
+        Arc::default(),
+        shutdown.clone(),
+        clock.clone(),
+        Arc::clone(&idle),
+    );
+    let worker = std::thread::spawn(move || run_cadence_loop(&handles));
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut cleared = false;
+    while Instant::now() < deadline {
+        cleared = tree
+            .lock()
+            .pane(pane_id)
+            .is_some_and(|pane| pane.agent_claim().is_none());
+        if cleared {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // The claim is cleared inside the scrape; the worker counts the scrape
+    // once the pass is done.
+    std::thread::sleep(Duration::from_millis(100));
+    let progress = idle.progress_deadlines.load(Ordering::Relaxed);
+    let scrapes = idle.scrapes.load(Ordering::Relaxed);
+
+    shutdown.request();
+    clock.wake();
+    assert!(join_bounded(worker, Duration::from_secs(10)));
+
+    assert!(
+        cleared,
+        "the claim outlived its agent: no second scrape confirmed the mismatch"
+    );
+    assert_eq!(
+        scrapes, 2,
+        "one scrape found the agent gone and one confirmed it"
+    );
+    assert!(
+        progress >= 1,
+        "the progress interval was not armed while a claimed pane was running"
+    );
+}
+
+/// IMP-004: a pane whose process exits is reaped by the wake of its exit,
+/// not found by the periodic pass, which is an hour away here. An embedded
+/// server without a published config holds a dead pane, so what the wake
+/// did is mark the pane dead. On Windows the wake is the threadpool wait
+/// on the process handle: the ConPTY reader never reports the exit.
+#[test]
+fn a_pane_whose_process_exits_is_reaped_by_the_wake() {
+    let dir = temp_dir();
+    let path = dir.path().join("reap-wake.sock");
+    let mut server = MuxServer::bind(&path).expect("bind");
+    server.set_idle_backstops(Duration::from_secs(3600), Duration::from_secs(3600));
+    let signal = server.shutdown_signal();
+    let serving = std::thread::spawn(move || server.run());
+    let mut client = crate::mux::MuxClient::connect(&path).expect("client connects");
+    // A process that leaves on its own: a shell nap on Unix, and two pings
+    // on Windows, where cmd.exe has no sleep.
+    #[cfg(unix)]
+    let command = "/bin/sh -c 'sleep 0.2'";
+    #[cfg(windows)]
+    let command = "ping -n 2 127.0.0.1";
+    client
+        .send_ok(&format!("new-session -s s -x 80 -y 24 -- {command}"))
+        .expect("new-session");
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut reaped = false;
+    while std::time::Instant::now() < deadline {
+        let panes = client
+            .send_ok("list-panes -a -F '#{pane_id} #{pane_dead}'")
+            .expect("list-panes");
+        if panes.is_empty() || panes.iter().any(|line| line.ends_with(" 1")) {
+            reaped = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    signal.request();
+    assert!(join_bounded(serving, Duration::from_secs(10)));
+    assert!(
+        reaped,
+        "the exited pane was not reaped within 10 s: the wake of its exit \
+         never reached the cadence worker"
+    );
+}
+
+/// IMP-004: the host-probe and badge workers sleep until their next sweep
+/// on the background clock, so a shutdown wake is what ends them. The next
+/// probe is 30 s away, well past the join bound the daemon allows it.
+#[test]
+fn a_background_wake_ends_the_host_probe_and_badge_workers() {
+    let (tree, clients) = quiet_harness();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let probe = crate::mux::host_probe::spawn_host_probe_worker(
+        Arc::clone(&tree),
+        Arc::clone(&shutdown),
+        Arc::clone(&clients),
+    );
+    let badges = crate::mux::git_status::spawn_badge_refresher(
+        Arc::clone(&tree),
+        Arc::clone(&shutdown),
+        None,
+    );
+    std::thread::sleep(Duration::from_millis(300));
+
+    shutdown.store(true, Ordering::Relaxed);
+    crate::mux::background::wake();
+
+    assert!(
+        join_bounded(probe, PROBE_JOIN_BOUND),
+        "the host-probe worker ended on the wake"
+    );
+    assert!(
+        join_bounded(badges, BADGE_JOIN_BOUND),
+        "the badge worker ended on the wake"
+    );
+}
+
+/// IMP-004: the persist worker waits on its inbox and on its exit signal,
+/// and on nothing else (it used to wake every 200 ms to look at the
+/// shutdown flag). A connected client holds an inbox sender, so the inbox
+/// never closes under it; the signal ends the wait while one is held.
+#[test]
+fn the_persist_worker_exits_on_its_signal_while_a_sender_is_held() {
+    let (tx, rx) = crossbeam_channel::unbounded::<(SaveOrigin, PersistState)>();
+    let (exit_tx, exit_rx) = crossbeam_channel::unbounded();
+    let writes = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&writes);
+    let worker = std::thread::spawn(move || {
+        persist_worker_loop(
+            rx,
+            exit_rx,
+            Path::new("/nonexistent-par-mux-exit-signal-test"),
+            move |_origin: SaveOrigin, _state: &PersistState, _path| {
+                counted.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            },
+            || {},
+        )
+    });
+    let state = PersistState {
+        workspaces: Vec::new(),
+        active_workspace: None,
+        format_version: crate::mux::persist::FORMAT_VERSION,
+        saved_at_unix_ms: 1,
+        next_ids: (0, 0, 0, 0),
+        sessions: Vec::new(),
+        buffers: std::collections::HashMap::new(),
+    };
+    tx.send((SaveOrigin::Command, state))
+        .expect("worker owns the receiver");
+
+    exit_tx.send(()).expect("worker owns the exit receiver");
+
+    assert!(
+        join_bounded(worker, Duration::from_secs(10)),
+        "the signal ended the worker while a sender was still held"
+    );
+    assert_eq!(
+        writes.load(Ordering::Relaxed),
+        1,
+        "the queued save was written before the worker left"
+    );
+    drop(tx);
+}
+
+/// A pane reaped the moment its output ends still records its exit code.
+/// A child's exit status can lag its last closed descriptor by a moment,
+/// so a reaper that runs at once (the exit callback wakes it) can ask the
+/// OS before the status exists. The code must not be lost: an exited pane
+/// would otherwise be held as "code unknown" for good, and a client
+/// showing "Process exited (code N)" would never learn N. The reaping
+/// itself is not delayed by more than the old reaper's interval.
+#[cfg(unix)]
+#[test]
+fn a_pane_reaped_at_its_exit_still_records_its_exit_code() {
+    let dir = temp_dir();
+    let path = dir.path().join("exit-code.sock");
+    let server = MuxServer::bind(&path).expect("bind");
+    let signal = server.shutdown_signal();
+    let serving = std::thread::spawn(move || server.run());
+    let mut client = crate::mux::MuxClient::connect(&path).expect("client connects");
+
+    const PANES: usize = 25;
+    for round in 0..PANES {
+        client
+            .send_ok(&format!(
+                "new-session -s s{round} -x 80 -y 24 -- /bin/sh -c 'exit 7'"
+            ))
+            .expect("new-session");
+    }
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let mut lines = Vec::new();
+    while std::time::Instant::now() < deadline {
+        lines = client
+            .send_ok("list-panes -a -F '#{pane_id} #{pane_dead} #{pane_exit_code}'")
+            .expect("list-panes");
+        if lines.iter().all(|line| line.ends_with(" 1 7")) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    signal.request();
+    assert!(join_bounded(serving, Duration::from_secs(10)));
+    assert_eq!(lines.len(), PANES, "every pane is held: {lines:?}");
+    let lost: Vec<&String> = lines
+        .iter()
+        .filter(|line| !line.ends_with(" 1 7"))
+        .collect();
+    assert!(
+        lost.is_empty(),
+        "an exited pane without its exit code: {lost:?}"
+    );
+}
+
+/// The same race in the shape that showed it: a pane respawned into a
+/// command that exits at once. The exit callback wakes the reaper before
+/// the child's status can be read, and the reaper used to record the pane
+/// as exited with no code. Reproduced before the fix as 5 of 40 panes in
+/// one run with no code; a clean run does not prove the fix by itself, the
+/// core test on the grace does.
+#[cfg(unix)]
+#[test]
+fn a_respawned_pane_reaped_at_its_exit_still_records_its_exit_code() {
+    let dir = temp_dir();
+    let path = dir.path().join("respawn-exit-code.sock");
+    let server = MuxServer::bind(&path).expect("bind");
+    let signal = server.shutdown_signal();
+    let serving = std::thread::spawn(move || server.run());
+    let mut client = crate::mux::MuxClient::connect(&path).expect("client connects");
+
+    let mut without_code = Vec::new();
+    for round in 0..40 {
+        client
+            .send_ok(&format!("new-session -s s{round}"))
+            .expect("new-session");
+        let pane = format!("%{round}");
+        client
+            .send_ok(&format!("respawn-pane -k -t {pane} sh -c 'exit 7'"))
+            .expect("respawn");
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let mut state = String::new();
+        while std::time::Instant::now() < deadline {
+            let rows = client
+                .send_ok(&format!(
+                    "list-panes -t {pane} -F '#{{pane_dead}} #{{pane_exit_code}}'"
+                ))
+                .expect("list-panes");
+            state = rows.first().cloned().unwrap_or_default();
+            if state.starts_with('1') {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if state.trim() != "1 7" {
+            without_code.push((pane, state));
+        }
+    }
+
+    signal.request();
+    assert!(join_bounded(serving, Duration::from_secs(10)));
+    assert!(
+        without_code.is_empty(),
+        "panes reaped at their exit without the exit code: {without_code:?}"
+    );
+}
+
+// ---- Idle connections: wake on an event, never on a timer ----
+
+/// How many times the process's thread named `comm` voluntarily gave up
+/// the CPU (procfs). Linux only; `comm` is cut at 15 bytes.
+#[cfg(target_os = "linux")]
+fn voluntary_switches(comm: &str) -> Option<u64> {
+    for entry in std::fs::read_dir("/proc/self/task").ok()?.flatten() {
+        let Ok(name) = std::fs::read_to_string(entry.path().join("comm")) else {
+            continue;
+        };
+        if name.trim() != comm {
+            continue;
+        }
+        let Ok(status) = std::fs::read_to_string(entry.path().join("status")) else {
+            continue;
+        };
+        let line = status
+            .lines()
+            .find(|line| line.starts_with("voluntary_ctxt_switches:"))?;
+        return line.split(':').nth(1)?.trim().parse().ok();
+    }
+    None
+}
+
+/// A connection's writer sleeps until something is queued. It used to wake
+/// every 200 ms to look at the eviction flag, which for an attached client
+/// that sends nothing was five of its ten wakeups a second.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_idle_writer_thread_does_not_wake() {
+    use crate::mux::ipc::{accept_connection, bind_local_listener, connect_local_stream};
+
+    let dir = temp_dir();
+    let path = dir.path().join("idle-writer.sock");
+    let listener = bind_local_listener(&path).expect("binds the test listener");
+    let _peer = connect_local_stream(&path).expect("connects");
+    let (mut sink, _abort) = accept_connection(&listener).expect("accepts");
+    let (tx, rx) = client_channel();
+    let (_evict_tx, evict_rx) = crossbeam_channel::bounded(1);
+    let evicted = Arc::new(AtomicBool::new(false));
+    let writer = std::thread::Builder::new()
+        .name("pm-idle-wprobe".into())
+        .spawn(move || {
+            write_client_queue(
+                &mut sink,
+                rx,
+                evict_rx,
+                Arc::default(),
+                evicted,
+                (Arc::default(), 0),
+            )
+        })
+        .expect("spawns the probe writer");
+
+    // Let it park on its empty queue before the first reading.
+    std::thread::sleep(Duration::from_millis(400));
+    let before = voluntary_switches("pm-idle-wprobe").expect("the probe is listed");
+    std::thread::sleep(Duration::from_secs(1));
+    let during = voluntary_switches("pm-idle-wprobe").expect("the probe is still listed");
+
+    // A final item ends it.
+    let _ = tx.send(final_item(""));
+    assert!(join_bounded(writer, Duration::from_secs(10)));
+    assert!(
+        during - before <= 2,
+        "an idle writer gave up the CPU {} times in 1 s",
+        during - before
+    );
+}
+
+/// `wait_readable`'s outcome as the line reader reports it.
+#[cfg(all(target_os = "linux", unix))]
+impl From<Waited> for Polled {
+    fn from(waited: Waited) -> Self {
+        match waited {
+            Waited::Readable => Polled::Readable,
+            Waited::Woken => Polled::Woken,
+            Waited::TimedOut => Polled::TimedOut,
+        }
+    }
+}
+
+/// A connection's reader parks on its socket and a wake pipe. It used to wake
+/// every 200 ms on a recv timeout to look at the eviction flag.
+#[cfg(all(target_os = "linux", unix))]
+#[test]
+fn an_idle_reader_thread_does_not_wake() {
+    use std::os::fd::AsRawFd as _;
+    use std::os::unix::net::UnixStream;
+
+    let (mut daemon_side, _peer) = UnixStream::pair().expect("a socket pair");
+    let evicted = Arc::new(AtomicBool::new(false));
+    let wake = Arc::new(crate::mux::server::wake::WakePipe::new().expect("a wake pipe"));
+    let parked = Arc::clone(&evicted);
+    let parked_wake = Arc::clone(&wake);
+    let socket_fd = daemon_side.as_raw_fd();
+    let reader = std::thread::Builder::new()
+        .name("pm-idle-rprobe".into())
+        .spawn(move || {
+            let mut lines = PolledLines::new();
+            let _ = lines.read_line(
+                &mut daemon_side,
+                &parked,
+                PARTIAL_LINE_STALL,
+                None,
+                |timeout| {
+                    wait_readable(
+                        [socket_fd, parked_wake.read_raw_fd()],
+                        timeout.unwrap_or(Duration::MAX),
+                    )
+                    .into()
+                },
+                || {},
+            );
+        })
+        .expect("spawns the probe reader");
+
+    // Let it park before the first reading.
+    std::thread::sleep(Duration::from_millis(400));
+    let before = voluntary_switches("pm-idle-rprobe").expect("the probe is listed");
+    std::thread::sleep(Duration::from_secs(1));
+    let during = voluntary_switches("pm-idle-rprobe").expect("the probe is still listed");
+
+    // An eviction wakes it.
+    evicted.store(true, Ordering::Relaxed);
+    wake.wake();
+    assert!(join_bounded(reader, Duration::from_secs(10)));
+    assert!(
+        during - before <= 2,
+        "an idle reader gave up the CPU {} times in 1 s",
+        during - before
+    );
+}
+
+/// A pane endpoint's accept thread parks on its listener until a connection
+/// comes. It used to sleep 100 ms between nonblocking accepts: ten wakeups a
+/// second for every pane of a `--pane-endpoints` daemon, with nothing
+/// connecting. The probe thread is the test's own and runs the endpoint's
+/// loop with the wait the platform gives it.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_idle_pane_endpoint_accept_thread_does_not_wake() {
+    use crate::mux::ipc::{bind_local_listener, connect_local_stream};
+    use interprocess::local_socket::ListenerNonblockingMode;
+    use std::str::FromStr as _;
+
+    let dir = temp_dir();
+    let path = dir.path().join("idle-endpoint.sock");
+    let listener = bind_local_listener(&path).expect("binds the endpoint");
+    listener
+        .set_nonblocking(ListenerNonblockingMode::Accept)
+        .expect("the listener was just bound");
+    let (tx, rx) = pane_endpoint_channel();
+    let closed = Arc::new(AtomicBool::new(false));
+    let parked_closed = Arc::clone(&closed);
+    let pane_id = PaneId::from_str("%0").expect("a pane id");
+    let wait = endpoint_wait();
+    let wake = match &wait {
+        EndpointWait::Parked(pipe) => Some(Arc::clone(pipe)),
+        EndpointWait::Poll => None,
+    };
+    let acceptor = std::thread::Builder::new()
+        .name("pm-idle-eprobe".into())
+        .spawn(move || accept_pane_connections(listener, pane_id, tx, parked_closed, wait))
+        .expect("spawns the probe acceptor");
+
+    // Let it park before the first reading.
+    std::thread::sleep(Duration::from_millis(400));
+    let before = voluntary_switches("pm-idle-eprobe").expect("the probe is listed");
+    std::thread::sleep(Duration::from_secs(1));
+    let during = voluntary_switches("pm-idle-eprobe").expect("the probe is still listed");
+
+    // A connection still reaches the server half.
+    let _client = connect_local_stream(&path).expect("connects");
+    let (_, _, forwarded) = rx
+        .inner
+        .recv_timeout(Duration::from_secs(5))
+        .expect("forwarded");
+    assert_eq!(forwarded, PaneId::from_str("%0").expect("a pane id"));
+
+    // A close request ends it, the way `PaneEndpoint`'s drop makes one.
+    closed.store(true, Ordering::Relaxed);
+    if let Some(pipe) = wake {
+        pipe.wake();
+    }
+    assert!(join_bounded(acceptor, Duration::from_secs(10)));
+    assert!(
+        during - before <= 2,
+        "an idle endpoint accept thread gave up the CPU {} times in 1 s",
+        during - before
+    );
+}
+
+/// Dropping a pane endpoint ends its accept thread: the drop sets the
+/// closed flag, wakes a parked thread and joins it. A drop that could not
+/// reach its parked thread shows here as a join that never returns.
+#[cfg(unix)]
+#[test]
+fn dropping_a_pane_endpoint_ends_its_accept_thread() {
+    use std::str::FromStr as _;
+
+    let dir = temp_dir();
+    let control = dir.path().join("endpoint-drop.sock");
+    let (tx, _rx) = pane_endpoint_channel();
+    let endpoints = (0..12)
+        .map(|n| {
+            let pane_id = PaneId::from_str(&format!("%{n}")).expect("a pane id");
+            PaneEndpoint::bind(&control, pane_id, tx.clone())
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .expect("binds");
+    let paths: Vec<_> = endpoints
+        .iter()
+        .map(|endpoint| endpoint.socket_path.clone())
+        .collect();
+
+    // Let every accept thread park before the drops.
+    std::thread::sleep(Duration::from_millis(300));
+    let dropping = std::thread::spawn(move || drop(endpoints));
+    assert!(
+        join_bounded(dropping, Duration::from_secs(10)),
+        "dropping 12 endpoints returned: each parked accept thread was woken and joined"
+    );
+    assert!(
+        paths.iter().all(|path| !path.exists()),
+        "every endpoint socket is unlinked on drop"
+    );
+}
+
+/// A helper for the polled reader over a socket pair: the daemon side is
+/// read through [`PolledLines`] with a real wake pipe, the peer side is
+/// returned to the test to write from.
+#[cfg(all(target_os = "linux", unix))]
+fn polled_pair() -> (
+    std::os::unix::net::UnixStream,
+    std::os::unix::net::UnixStream,
+    Arc<AtomicBool>,
+    Arc<crate::mux::server::wake::WakePipe>,
+) {
+    let (daemon_side, peer) = std::os::unix::net::UnixStream::pair().expect("a socket pair");
+    let evicted = Arc::new(AtomicBool::new(false));
+    let wake = Arc::new(crate::mux::server::wake::WakePipe::new().expect("a wake pipe"));
+    (daemon_side, peer, evicted, wake)
+}
+
+/// One `PolledLines::read_line` on `socket`, parking on the socket and the
+/// wake pipe with no tick.
+#[cfg(all(target_os = "linux", unix))]
+fn polled_read_line(
+    socket: &mut std::os::unix::net::UnixStream,
+    lines: &mut PolledLines,
+    evicted: &AtomicBool,
+    wake: &crate::mux::server::wake::WakePipe,
+    stall: Duration,
+) -> ControlLine {
+    use std::os::fd::AsRawFd as _;
+
+    let socket_fd = socket.as_raw_fd();
+    lines.read_line(
+        socket,
+        evicted,
+        stall,
+        None,
+        |timeout| {
+            wait_readable(
+                [socket_fd, wake.read_raw_fd()],
+                timeout.unwrap_or(Duration::MAX),
+            )
+            .into()
+        },
+        || {},
+    )
+}
+
+/// The polled reader keeps a line whose bytes arrive in pieces, as long as
+/// each piece comes within the stall bound, and closes a line that stalls.
+#[cfg(all(target_os = "linux", unix))]
+#[test]
+fn a_polled_reader_keeps_a_trickled_line_and_closes_a_stalled_one() {
+    use std::io::Write as _;
+
+    let stall = Duration::from_millis(400);
+    let (mut socket, mut peer, evicted, wake) = polled_pair();
+    let mut lines = PolledLines::new();
+    let mut trickle_peer = peer.try_clone().expect("clones the peer");
+    let trickle = std::thread::spawn(move || {
+        for piece in ["list-", "ses", "sions", "\n"] {
+            let peer = &mut trickle_peer;
+            peer.write_all(piece.as_bytes()).expect("writes a piece");
+            std::thread::sleep(stall / 3);
+        }
+    });
+    let line = polled_read_line(&mut socket, &mut lines, &evicted, &wake, stall);
+    assert_eq!(
+        line,
+        ControlLine::Line("list-sessions\n".into()),
+        "{line:?}"
+    );
+    trickle.join().expect("the peer thread ends");
+
+    // A line that stops arriving is closed at the stall bound, not before.
+    peer.write_all(b"partial").expect("writes a partial line");
+    let started = std::time::Instant::now();
+    let line = polled_read_line(&mut socket, &mut lines, &evicted, &wake, stall);
+    assert_eq!(line, ControlLine::Closed, "{line:?}");
+    assert!(
+        started.elapsed() >= stall,
+        "closed before the stall bound: {:?}",
+        started.elapsed()
+    );
+}
+
+/// One socket read can carry several commands: the lines already read are
+/// used before the reader waits again, or a pipelined client would wait on
+/// itself.
+#[cfg(all(target_os = "linux", unix))]
+#[test]
+fn a_polled_reader_uses_the_bytes_it_already_has_before_waiting() {
+    use std::io::Write as _;
+
+    let (mut socket, mut peer, evicted, wake) = polled_pair();
+    peer.write_all(b"one\ntwo\nthree\n")
+        .expect("writes three lines at once");
+    let mut lines = PolledLines::new();
+    // The first read happens once the socket is readable; every later wait
+    // is a failure, since nothing more arrives.
+    let mut waits = 0;
+    {
+        use std::os::fd::AsRawFd as _;
+        let socket_fd = socket.as_raw_fd();
+        let mut read = |lines: &mut PolledLines| {
+            lines.read_line(
+                &mut socket,
+                &evicted,
+                PARTIAL_LINE_STALL,
+                None,
+                |timeout| {
+                    waits += 1;
+                    assert!(waits == 1, "waited {waits} times for buffered lines");
+                    wait_readable(
+                        [socket_fd, wake.read_raw_fd()],
+                        timeout.unwrap_or(Duration::MAX),
+                    )
+                    .into()
+                },
+                || {},
+            )
+        };
+        for expected in ["one\n", "two\n", "three\n"] {
+            assert_eq!(
+                read(&mut lines),
+                ControlLine::Line(expected.into()),
+                "{expected:?}"
+            );
+        }
+    }
+    assert_eq!(waits, 1);
+}
+
+/// The end of the output with a line left unterminated still yields that
+/// line, as the timeout-based reader does.
+#[cfg(all(target_os = "linux", unix))]
+#[test]
+fn a_polled_reader_returns_an_unterminated_last_line_at_eof() {
+    use std::io::Write as _;
+
+    let (mut socket, mut peer, evicted, wake) = polled_pair();
+    peer.write_all(b"tail")
+        .expect("writes an unterminated line");
+    drop(peer);
+    let mut lines = PolledLines::new();
+    assert_eq!(
+        polled_read_line(&mut socket, &mut lines, &evicted, &wake, PARTIAL_LINE_STALL),
+        ControlLine::Line("tail".into())
+    );
+    assert_eq!(
+        polled_read_line(&mut socket, &mut lines, &evicted, &wake, PARTIAL_LINE_STALL),
+        ControlLine::Closed
+    );
+}
+
+/// The stall bound holds for the connection's own eviction wake too: an
+/// eviction that lands while a line is partly received ends the connection
+/// at once, without waiting for the stall.
+#[cfg(all(target_os = "linux", unix))]
+#[test]
+fn an_eviction_ends_a_polled_reader_at_once() {
+    use std::io::Write as _;
+
+    let (mut socket, mut peer, evicted, wake) = polled_pair();
+    peer.write_all(b"partial").expect("writes a partial line");
+    let mut lines = PolledLines::new();
+    let parked = Arc::clone(&evicted);
+    let parked_wake = Arc::clone(&wake);
+    let reader = std::thread::spawn(move || {
+        polled_read_line(
+            &mut socket,
+            &mut lines,
+            &parked,
+            &parked_wake,
+            Duration::from_secs(60),
+        )
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    let evicted_at = std::time::Instant::now();
+    evicted.store(true, Ordering::Relaxed);
+    wake.wake();
+    assert_eq!(
+        reader.join().expect("the reader returns"),
+        ControlLine::Closed
+    );
+    assert!(
+        evicted_at.elapsed() < Duration::from_secs(2),
+        "the eviction took {:?} to reach the reader",
+        evicted_at.elapsed()
+    );
+}
+
+/// A registered client that reads nothing is evicted as soon as its queue
+/// crosses the byte budget, and learns of it at once: the evictor wakes its
+/// parked reader and writer instead of waiting for their polls.
+#[cfg(unix)]
+#[test]
+fn an_idle_client_is_evicted_within_two_seconds_of_overflowing_its_queue() {
+    use crate::mux::ipc::{bind_local_listener, connect_local_stream};
+    use std::io::{BufRead, BufReader, Write};
+
+    let dir = temp_dir();
+    let path = dir.path().join("evict-at-once.sock");
+    let listener = bind_local_listener(&path).expect("binds the test listener");
+    let (tree, clients) = harness();
+    let (tree, registry) = (Arc::clone(&tree), Arc::clone(&clients));
+    std::thread::spawn(move || {
+        if let Ok((stream, abort)) = crate::mux::ipc::accept_connection(&listener) {
+            handle_client(
+                stream,
+                tree,
+                registry,
+                None,
+                None,
+                abort,
+                None,
+                std::sync::Arc::default(),
+                None,
+            );
+        }
+    });
+
+    let mut client = connect_local_stream(&path).expect("connects");
+    let reader_half = client.try_clone().expect("clones the client stream");
+    client
+        .write_all(b"list-sessions\n")
+        .expect("sends a command");
+    let (eof_tx, eof_rx) = channel();
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(reader_half);
+        loop {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+        }
+        let _ = eof_tx.send(std::time::Instant::now());
+    });
+    let registered = std::time::Instant::now() + Duration::from_secs(30);
+    while clients.lock().is_empty() {
+        assert!(
+            std::time::Instant::now() < registered,
+            "the client never registered"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Let its threads park on an empty queue and a silent socket.
+    std::thread::sleep(Duration::from_millis(300));
+
+    let overflowed_at = std::time::Instant::now();
+    let line = "x".repeat(64 * 1024);
+    while !clients.lock().is_empty() {
+        assert!(
+            overflowed_at.elapsed() < Duration::from_secs(10),
+            "the queue never crossed its budget"
+        );
+        push_to_clients(&clients, line.clone());
+    }
+
+    let eof = eof_rx
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the evicted client's socket closes");
+    assert!(
+        eof - overflowed_at < Duration::from_secs(2),
+        "eviction to close took {:?}",
+        eof - overflowed_at
     );
 }

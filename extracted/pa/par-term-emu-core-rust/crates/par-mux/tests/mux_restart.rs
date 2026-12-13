@@ -76,6 +76,101 @@ fn a_restart_restores_pane_titles() {
     sigterm_clean(&mut second);
 }
 
+/// Card 01a2583bde9f: a pane's own border color (`select-pane -b`) is
+/// every client's to read and survives a restart. The set is broadcast, a
+/// client connecting later reads it back (`list-panes -F` and the
+/// `client-snapshot` row the render client seeds from), and the next
+/// daemon on the same socket restores it.
+#[ignore = "load-sensitive: PTY/timing suite; run via make test-rust-sensitive or checkall-ci"]
+#[test]
+fn a_pane_border_color_is_broadcast_read_back_and_restored() {
+    let fixture = MuxFixture::new("panecolor");
+    let path = fixture.socket();
+
+    let mut first = spawn_daemon(&fixture);
+    wait_listening(path);
+    {
+        let stream = connect_local_stream(path).expect("first daemon accepts");
+        let mut writer = stream.try_clone().expect("clone");
+        let mut reader = BufReader::new(stream);
+        command(&mut writer, &mut reader, "new-session -s colored");
+        let pane = pane_ids(&command(&mut writer, &mut reader, "list-panes").join(""))
+            .first()
+            .expect("new-session created a pane")
+            .clone();
+        // A second connection is the "attached client" that must hear the
+        // change: it joins the broadcast set with its first command, then
+        // the set lands. It polls a benign command and scans everything it
+        // reads for the broadcast, so a missing one fails at the deadline
+        // instead of hanging.
+        let observer = connect_local_stream(path).expect("observer connects");
+        let mut seen_writer = observer.try_clone().expect("clone");
+        let mut observed = BufReader::new(observer);
+        command(&mut seen_writer, &mut observed, "list-panes");
+        command(
+            &mut writer,
+            &mut reader,
+            &format!("select-pane -t {pane} -b '#FF8800'"),
+        );
+        let set_line = format!("%pane-border-color {pane} #ff8800");
+        let mut seen = String::new();
+        let deadline = std::time::Instant::now() + common::CEILING;
+        loop {
+            seen.push_str(&command(&mut seen_writer, &mut observed, "list-panes").join(""));
+            if seen.lines().any(|l| l == set_line) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the observer never saw {set_line:?}; read so far: {seen}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+
+        // A client arriving after the set reads it back two ways.
+        let colors = command(
+            &mut writer,
+            &mut reader,
+            &format!("list-panes -t {pane} -F '#{{pane_id}}=#{{pane_border_color}}'"),
+        )
+        .join("");
+        assert!(
+            colors.contains(&format!("{pane}=#ff8800")),
+            "list-panes -F reports the color: {colors}"
+        );
+        let snapshot = command(&mut writer, &mut reader, "client-snapshot -t @0").join("");
+        assert!(
+            snapshot.contains(&format!("panecolor {pane} #ff8800")),
+            "the client snapshot carries the pane's color: {snapshot}"
+        );
+    }
+    sigterm_clean(&mut first);
+
+    let mut second = spawn_daemon(&fixture);
+    wait_listening(path);
+    {
+        let stream = connect_local_stream(path).expect("second daemon accepts");
+        let mut writer = stream.try_clone().expect("clone");
+        let mut reader = BufReader::new(stream);
+        let listed = command(&mut writer, &mut reader, "list-panes").join("");
+        let pane = pane_ids(&listed)
+            .first()
+            .expect("the pane survived the restart")
+            .clone();
+        let after = command(
+            &mut writer,
+            &mut reader,
+            &format!("list-panes -t {pane} -F '#{{pane_border_color}}'"),
+        )
+        .join("");
+        assert!(
+            after.lines().any(|l| l.trim() == "#ff8800"),
+            "the pane's own border color survives the restart: {after}"
+        );
+    }
+    sigterm_clean(&mut second);
+}
+
 /// Task 3.6: one daemon builds a session with a split, screen content and
 /// scrollback; a SIGTERM stops it; a second daemon on the SAME socket must
 /// serve the saved tree back — same session, same pane ids, same screen and
@@ -313,10 +408,9 @@ fn a_shutdown_race_restores_the_pre_exit_layout() {
     // Wait out the reaper by observation, not a fixed sleep: pane-info
     // flags a held-dead pane ` exited=`, and flagging happens in the very
     // reap pass that enqueues the death persist — so once BOTH panes show
-    // it, the state file's mtime must move past that moment before
-    // SIGTERM, and the exercised interleaving is the one where the deaths
-    // ARE persisted first.
-    let flagged_at = {
+    // it, a save issued afterwards is a post-death save, and the exercised
+    // interleaving is the one where the deaths ARE persisted first.
+    {
         let deadline = std::time::Instant::now() + common::CEILING;
         loop {
             let left_info =
@@ -324,7 +418,7 @@ fn a_shutdown_race_restores_the_pre_exit_layout() {
             let right_info =
                 command(&mut writer, &mut reader, &format!("pane-info -t {right}")).join("");
             if left_info.contains(" exited=") && right_info.contains(" exited=") {
-                break std::time::SystemTime::now();
+                break;
             }
             assert!(
                 std::time::Instant::now() < deadline,
@@ -342,9 +436,12 @@ fn a_shutdown_race_restores_the_pre_exit_layout() {
         // (same pass as the flag) already wrote before the flag was seen.
         command(&mut writer, &mut reader, "set-buffer reaped");
         loop {
-            let written = std::fs::metadata(&state)
-                .and_then(|meta| meta.modified())
-                .is_ok_and(|mtime| mtime > flagged_at);
+            // The buffer in the file is the signal, not the file's mtime:
+            // Linux stamps a write with a coarse clock, so a save that lands
+            // in the same tick as an earlier `SystemTime::now()` never reads
+            // as newer and this wait runs out its ceiling.
+            let written =
+                std::fs::read_to_string(&state).is_ok_and(|saved| saved.contains("reaped"));
             if written {
                 break;
             }
@@ -979,9 +1076,10 @@ fn cli_restart_after_emptying_announces_the_empty_restore() {
     );
 }
 
-/// (c) A fresh daemon whose serve fails AFTER the fork (here: a socket
-/// path past the platform Unix-socket address limit, so the bind can never
-/// succeed) leaves the failure visible in the daemon log beside the state
+/// (c) A fresh daemon whose serve fails AFTER the fork (here: the socket's
+/// parent is a regular file, so the bind can never succeed on any platform
+/// or uid; a path past the address limit no longer reaches the fork, PM-044)
+/// leaves the failure visible in the daemon log beside the state
 /// file — pre-fix, that stderr went to /dev/null and the restart failed
 /// silently, which is exactly how the owner lost the daemon with no error
 /// text.
@@ -992,10 +1090,9 @@ fn cli_restart_surfaces_a_fresh_daemon_startup_failure() {
     use std::time::Duration;
 
     let fixture = MuxFixture::new("cli-fail");
-    // Every platform's sun_path is 104 (macOS) or 108 (Linux); 200 always
-    // exceeds it.
-    let long_name = format!("long-{}", "x".repeat(200));
-    let socket = fixture.socket().with_file_name(long_name);
+    let not_a_dir = fixture.socket().with_file_name("not-a-dir");
+    std::fs::write(&not_a_dir, b"").expect("a regular file where a directory belongs");
+    let socket = not_a_dir.join("serve.sock");
 
     let output = wait_exited(
         Command::new(env!("CARGO_BIN_EXE_par-mux"))
@@ -1028,7 +1125,7 @@ fn cli_restart_surfaces_a_fresh_daemon_startup_failure() {
     std::thread::sleep(Duration::from_millis(1500));
     assert!(
         connect_local_stream(&socket).is_err(),
-        "no daemon can bind a path past the address limit"
+        "no daemon can bind under a path whose parent is a file"
     );
 
     // The failure is on disk where the caller can find it.

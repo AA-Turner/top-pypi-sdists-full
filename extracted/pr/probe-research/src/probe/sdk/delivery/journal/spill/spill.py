@@ -75,10 +75,11 @@ if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_close_owned_in_child)
 
 
-def move_spilled(journal: Any, path: Path, *, should_bound_lock: bool) -> str:
+def move_spilled(journal: Any, path: Path, *, should_bound_lock: bool, is_loss_owned: bool = False) -> str:
     """Move the spilled op at ``path`` into ``journal``'s queue under its append lock: stamped in place, then one
     rename, so it is in `spill/` or in `ops/`, never both and never neither. Returns its op id. Raises
-    `AlreadyLanded` (someone else moved it), `AppendLockBusy`, `OutboxFull` or OSError."""
+    `AlreadyLanded` (someone else moved it), `AppendLockBusy`, `OutboxFull` or OSError. ``is_loss_owned``: its
+    writer settles a loss (`Journal._append`), so a refusal records no gap here."""
     try:
         op = json.loads(path.read_text())
     except FileNotFoundError:
@@ -93,7 +94,8 @@ def move_spilled(journal: Any, path: Path, *, should_bound_lock: bool) -> str:
         os.replace(path, target)
         fsync_directory(target.parent)
 
-    return journal._append(op, sync=SYNC_FILE, should_bound_lock=should_bound_lock, write_op=move)
+    return journal._append(op, sync=SYNC_FILE, should_bound_lock=should_bound_lock, write_op=move,
+                           is_loss_owned=is_loss_owned)
 
 
 def move_orphans(journal: Any) -> int:

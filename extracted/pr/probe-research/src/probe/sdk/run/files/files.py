@@ -22,6 +22,7 @@ from ..context import context as unit_context
 from ...artifact.filetype import artifact_kind_for, name_with_extension
 from ...artifact.hashing import reference_fields
 from ....models import ArtifactCreate
+from ...values.stated_uri import get_stated_uri, is_blank_uri, make_blank_uri_warning
 
 
 def _gate_reason(refusal: object) -> str:
@@ -239,6 +240,18 @@ class FilesMixin:
         # scanning disabled: name = scrub_string(name_with_extension(name, path))
         name = name_with_extension(name, path)
         _require_artifact_name(name)
+        # A reference whose bytes stay on this machine (`meta.local_path`) is kept as one, as the server keeps it.
+        is_local_reference = bool(is_reference) and isinstance(meta, dict) and bool(meta.get("local_path"))
+        if is_blank_uri(uri) and not path and not is_local_reference:
+            # `uri=os.environ.get("X", "")` with X unset: a row with no file, said once -- never a pointer to `""`,
+            # and never the bare-name upload of a same-named file the caller did not name. With no file there are
+            # no bytes to describe: a declared size or hash would count toward the team's held bytes.
+            has_bytes, is_reference, size_bytes, content_hash = False, None, None, None
+            _diagnostics.warn(f"log_artifact: {make_blank_uri_warning(name)}",
+                              stacklevel=_diagnostics.get_user_stacklevel())
+        if is_blank_uri(uri) and not path:
+            path = None  # `path=""` beside a blank uri names no file either (the local reference above keeps it)
+        uri = get_stated_uri(uri)  # blank names no object: with a path, the path is uploaded
         if not has_bytes and not path:
             path = None  # `path=""` names no file: the row with no file has_bytes=False asks for
         if not has_bytes and path is not None and uri is None and not reference:

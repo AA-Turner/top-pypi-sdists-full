@@ -19,6 +19,7 @@ from justhtml.core.constants import (
     WHITESPACE_PRESERVING_ELEMENTS,
 )
 from justhtml.core.rawtext import neutralize_rawtext_end_tag_sequences
+from justhtml.core.text import unicode_scalar_text
 from justhtml.core.whitespace import split_html_whitespace
 
 if TYPE_CHECKING:
@@ -34,8 +35,11 @@ _FORMATTING_WHITESPACE_RE = re.compile(r"[\t\n\f\r]")
 _LITERAL_TEXT_SERIALIZATION_ELEMENTS = frozenset(
     {"iframe", "noembed", "noframes", "plaintext", "script", "style", "xmp"}
 )
-_SERIALIZABLE_TAG_NAME_RE = re.compile(r"^[A-Za-z][^\t\n\f\r />]*$")
-_SERIALIZABLE_ATTR_NAME_RE = re.compile(r"^[^\t\n\f\r />=]+$")
+_NEUTRALIZED_RAWTEXT_ELEMENTS = _LITERAL_TEXT_SERIALIZATION_ELEMENTS - {"plaintext"}
+_SERIALIZABLE_TAG_NAME_RE = re.compile(r"[A-Za-z][^\t\n\f\r />]*")
+_SERIALIZABLE_ATTR_NAME_RE = re.compile(r"[^\t\n\f\r />=]+")
+# Keep both the entry count and retained key sizes bounded.
+_MAX_CACHED_NAME_LENGTH = 128
 _BOOLEAN_ATTRIBUTES = {
     "*": frozenset({"autofocus", "headingreset", "inert", "itemscope"}),
     "audio": frozenset({"autoplay", "controls", "loop", "muted"}),
@@ -94,25 +98,37 @@ def _escape_text(text: str | None) -> str:
 
 
 def _validate_serializable_name(name: str, pattern: re.Pattern[str], kind: str) -> str:
-    if not pattern.match(name):
+    if not pattern.fullmatch(name):
         raise ValueError(f"Unsafe {kind} name for serialization: {name!r}")
     return name
 
 
 @lru_cache(maxsize=4096)
-def _validate_serializable_tag_name(name: str) -> str:
+def _validate_short_tag_name(name: str) -> str:
     return _validate_serializable_name(name, _SERIALIZABLE_TAG_NAME_RE, "element")
 
 
 @lru_cache(maxsize=8192)
+def _validate_short_attr_name(name: str) -> str:
+    return _validate_serializable_name(name, _SERIALIZABLE_ATTR_NAME_RE, "attribute")
+
+
+def _validate_serializable_tag_name(name: str) -> str:
+    if len(name) <= _MAX_CACHED_NAME_LENGTH:
+        return _validate_short_tag_name(name)
+    return _validate_serializable_name(name, _SERIALIZABLE_TAG_NAME_RE, "element")
+
+
 def _validate_serializable_attr_name(name: str) -> str:
+    if len(name) <= _MAX_CACHED_NAME_LENGTH:
+        return _validate_short_attr_name(name)
     return _validate_serializable_name(name, _SERIALIZABLE_ATTR_NAME_RE, "attribute")
 
 
 def _safe_doctype_name(name: str) -> str:
     if not name:
         return ""
-    if not _SERIALIZABLE_TAG_NAME_RE.match(name):
+    if not _SERIALIZABLE_TAG_NAME_RE.fullmatch(name):
         return ""
     return name
 
@@ -211,7 +227,7 @@ def _escape_url_value(value: str) -> str:
     # location.href). Callers embedding the result directly into an HTML
     # attribute must still HTML-escape it, same as any other attribute value;
     # see _escape_url_value_for_html_attr for that case.
-    return url_quote(value, safe="/:@?&=#+-._~")
+    return url_quote(unicode_scalar_text(value), safe="/:@?&=#+-._~")
 
 
 def _escape_url_value_for_html_attr(value: str) -> str:
@@ -364,6 +380,8 @@ def _node_to_html_compact(
     append = parts.append
     stack: list[Any] = [node]
     _end = object()
+    _rawtext_end = object()
+    in_rawtext = False
     stack_append = stack.append
     stack_pop = stack.pop
 
@@ -377,8 +395,14 @@ def _node_to_html_compact(
 
     while stack:
         item = stack_pop()
-        if type(item) is tuple and item and item[0] is _end:
-            append("</" + item[1] + ">")
+        if type(item) is tuple:
+            if item[0] is _end:
+                append("</" + item[1] + ">")
+            else:
+                _, start, rawtext_tag = item
+                content = "".join(parts[start:])
+                parts[start:] = [_neutralize_rawtext_end_tag_sequences(content, rawtext_tag)]
+                in_rawtext = False
             continue
 
         name: str = item.name
@@ -432,6 +456,15 @@ def _node_to_html_compact(
         # left-to-right.
         stack_append((_end, name))
         if children:
+            if (
+                not in_rawtext
+                and item.namespace == "html"
+                and (rawtext_tag := name.lower()) in _NEUTRALIZED_RAWTEXT_ELEMENTS
+            ):
+                # Check the emitted content as one unit. Individual children
+                # may each contain only part of a raw-text closing tag.
+                stack_append((_rawtext_end, len(parts), rawtext_tag))
+                in_rawtext = True
             for child in reversed(children):
                 if child is not None:  # pragma: no branch
                     stack_append(child)
@@ -918,6 +951,10 @@ def _node_to_html(node: Any, indent: int = 0, indent_size: int = 2, *, in_pre: b
 
             if not children:
                 results.append(f"{prefix}{open_tag}{close_tag}")
+                continue
+
+            if current.namespace == "html" and name.lower() in _NEUTRALIZED_RAWTEXT_ELEMENTS:
+                results.append(prefix + _node_to_html_compact(current))
                 continue
 
             if not content_pre:

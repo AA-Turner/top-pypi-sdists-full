@@ -10,6 +10,9 @@ from attrs import define as _attrs_define
 from ..models.cdn_swap_status import CdnSwapStatus
 
 if TYPE_CHECKING:
+    from ..models.cdn_settings_carry_plan import CdnSettingsCarryPlan
+    from ..models.cdn_settings_carry_report import CdnSettingsCarryReport
+    from ..models.cdn_swap_gap_probe import CdnSwapGapProbe
     from ..models.cdn_swap_record import CdnSwapRecord
 
 
@@ -23,7 +26,8 @@ class CdnSwap:
     Attributes:
         id (UUID):
         site_id (UUID):
-        status (CdnSwapStatus): ⭐ `awaiting_delegation` is the state to render carefully: the move is complete on our
+        status (CdnSwapStatus): `moved_back` (P6e-031): the customer moved the site back to its old CDN during the drain
+            (`moveBackSiteCdnSwap`). ⭐ `awaiting_delegation` is the state to render carefully: the move is complete on our
             side, **both edges are serving the site**, and it is waiting on your registrar. ⛔ `rolled_back` and `failed` are
             different: the first means the site is back where it started and nobody need do anything; the second means a
             step of the rollback could not complete and somebody must look.
@@ -66,6 +70,28 @@ class CdnSwap:
             still open: the old edge refuses the site, so it is offline until the move reaches the new edge (for a domain
             registered elsewhere, until its nameservers are changed). False once the new nameservers are observed delegated,
             and false for a move the customer chose, where both edges serve meanwhile.
+        serving_at (datetime.datetime | None): When the site was first served by the new network (minutes into the
+            move), as opposed to `completed_at`, when the old zone is removed one safety drain later (two days after a
+            nameserver change, one hour after a record repoint). An observation, never the time the change was requested.
+        old_zone_removal_due_at (datetime.datetime | None): When the old zone is due to be removed: `serving_at` plus
+            the drain. `null` before the site is served by the new network, and once the move has completed.
+        gap_probe (CdnSwapGapProbe): What the outside probe measured during a CDN move: public GETs of http and https,
+            apex and www, every few seconds from the start of the move to past its cut-over. Only names that served when the
+            move started are watched.
+        move_back_available (bool): P6e-031: "Move back" is offered (`moveBackSiteCdnSwap`). True only after the
+            delegation moved (before that, `cancellable` is the button) and while the old zone still exists; false once it
+            has been removed.
+        from_nameservers (list[str]): The nameservers the domain used BEFORE the move (the old zone's pair), captured
+            when the move opened. A move back points the domain at these again.
+        moved_back_at (datetime.datetime | None): When the customer moved the site back; `null` unless it was moved
+            back.
+        settings_plan (CdnSettingsCarryPlan | None): P6e-033. This move's settings plan; `null` when a network is
+            unknown.
+        settings_carry (CdnSettingsCarryReport): P6e-033. What the move's settings carry did, per setting: the source
+            zone's values were read before anything moved (`source_read`), then written onto `target` (`destination` after
+            the move, `source` after a move back). `applied` took, `cannot_move` the new network cannot hold (the setting or
+            that value), `failed` the network refused; `skipped` names why nothing was written (`nothing_read`,
+            `shared_zone`, `no_account`). Empty before the move reads the source.
     """
 
     id: UUID
@@ -89,8 +115,17 @@ class CdnSwap:
     in_flight: bool
     cancellable: bool
     site_offline: bool
+    serving_at: datetime.datetime | None
+    old_zone_removal_due_at: datetime.datetime | None
+    gap_probe: CdnSwapGapProbe
+    move_back_available: bool
+    from_nameservers: list[str]
+    moved_back_at: datetime.datetime | None
+    settings_plan: CdnSettingsCarryPlan | None
+    settings_carry: CdnSettingsCarryReport
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.cdn_settings_carry_plan import CdnSettingsCarryPlan  # noqa: PLC0415
         from ..models.cdn_swap_record import CdnSwapRecord  # noqa: PLC0415
 
         id = str(self.id)
@@ -151,6 +186,38 @@ class CdnSwap:
 
         site_offline = self.site_offline
 
+        serving_at: None | str
+        if isinstance(self.serving_at, datetime.datetime):
+            serving_at = self.serving_at.isoformat()
+        else:
+            serving_at = self.serving_at
+
+        old_zone_removal_due_at: None | str
+        if isinstance(self.old_zone_removal_due_at, datetime.datetime):
+            old_zone_removal_due_at = self.old_zone_removal_due_at.isoformat()
+        else:
+            old_zone_removal_due_at = self.old_zone_removal_due_at
+
+        gap_probe = self.gap_probe.to_dict()
+
+        move_back_available = self.move_back_available
+
+        from_nameservers = self.from_nameservers
+
+        moved_back_at: None | str
+        if isinstance(self.moved_back_at, datetime.datetime):
+            moved_back_at = self.moved_back_at.isoformat()
+        else:
+            moved_back_at = self.moved_back_at
+
+        settings_plan: dict[str, Any] | None
+        if isinstance(self.settings_plan, CdnSettingsCarryPlan):
+            settings_plan = self.settings_plan.to_dict()
+        else:
+            settings_plan = self.settings_plan
+
+        settings_carry = self.settings_carry.to_dict()
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -176,6 +243,14 @@ class CdnSwap:
                 "in_flight": in_flight,
                 "cancellable": cancellable,
                 "site_offline": site_offline,
+                "serving_at": serving_at,
+                "old_zone_removal_due_at": old_zone_removal_due_at,
+                "gap_probe": gap_probe,
+                "move_back_available": move_back_available,
+                "from_nameservers": from_nameservers,
+                "moved_back_at": moved_back_at,
+                "settings_plan": settings_plan,
+                "settings_carry": settings_carry,
             }
         )
 
@@ -183,6 +258,9 @@ class CdnSwap:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.cdn_settings_carry_plan import CdnSettingsCarryPlan  # noqa: PLC0415
+        from ..models.cdn_settings_carry_report import CdnSettingsCarryReport  # noqa: PLC0415
+        from ..models.cdn_swap_gap_probe import CdnSwapGapProbe  # noqa: PLC0415
         from ..models.cdn_swap_record import CdnSwapRecord  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -280,6 +358,74 @@ class CdnSwap:
 
         site_offline = d.pop("site_offline")
 
+        def _parse_serving_at(data: object) -> datetime.datetime | None:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                serving_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return serving_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None, data)
+
+        serving_at = _parse_serving_at(d.pop("serving_at"))
+
+        def _parse_old_zone_removal_due_at(data: object) -> datetime.datetime | None:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                old_zone_removal_due_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return old_zone_removal_due_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None, data)
+
+        old_zone_removal_due_at = _parse_old_zone_removal_due_at(d.pop("old_zone_removal_due_at"))
+
+        gap_probe = CdnSwapGapProbe.from_dict(d.pop("gap_probe"))
+
+        move_back_available = d.pop("move_back_available")
+
+        from_nameservers = cast(list[str], d.pop("from_nameservers"))
+
+        def _parse_moved_back_at(data: object) -> datetime.datetime | None:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                moved_back_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return moved_back_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None, data)
+
+        moved_back_at = _parse_moved_back_at(d.pop("moved_back_at"))
+
+        def _parse_settings_plan(data: object) -> CdnSettingsCarryPlan | None:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                settings_plan_type_0 = CdnSettingsCarryPlan.from_dict(data)
+
+                return settings_plan_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(CdnSettingsCarryPlan | None, data)
+
+        settings_plan = _parse_settings_plan(d.pop("settings_plan"))
+
+        settings_carry = CdnSettingsCarryReport.from_dict(d.pop("settings_carry"))
+
         cdn_swap = cls(
             id=id,
             site_id=site_id,
@@ -302,6 +448,14 @@ class CdnSwap:
             in_flight=in_flight,
             cancellable=cancellable,
             site_offline=site_offline,
+            serving_at=serving_at,
+            old_zone_removal_due_at=old_zone_removal_due_at,
+            gap_probe=gap_probe,
+            move_back_available=move_back_available,
+            from_nameservers=from_nameservers,
+            moved_back_at=moved_back_at,
+            settings_plan=settings_plan,
+            settings_carry=settings_carry,
         )
 
         return cdn_swap

@@ -372,6 +372,12 @@ pub enum MuxCommand {
         /// the sticky user title, which the pane program's OSC 0/2 title
         /// never overwrites (the documented divergence from tmux).
         title: Option<String>,
+        /// `-b`: the pane's own border color, `#rrggbb`, that the
+        /// render-mode client paints its border in whatever the client's
+        /// border colors are. `None` = flag absent; `Some("")` = clear
+        /// (the client's colors again); any other value is the validated,
+        /// lower-case hex.
+        border_color: Option<String>,
     },
     /// Read a pane's effective title: the user `-T` title when one is set,
     /// else the pane terminal's current OSC 0/2 title.
@@ -838,13 +844,15 @@ pub enum MuxCommand {
     },
     /// Append one chunk to a staged upload (`upload-chunk <id> <base64>`).
     /// The payload rides as one standard-alphabet base64 token. Any
-    /// rejection (per-chunk cap, total cap, chunk-count cap) aborts the
-    /// upload and invalidates the id.
+    /// rejection (per-chunk cap, total cap, chunk-count cap, undecodable
+    /// base64) aborts the upload and invalidates the id.
     UploadChunk {
         /// The id `upload-begin` replied.
         upload: u64,
-        /// The chunk bytes.
-        data: Vec<u8>,
+        /// The chunk bytes, or the decode error. The error rides to
+        /// dispatch instead of failing the parse, because aborting the
+        /// upload needs the id the parser already read.
+        data: Result<Vec<u8>, String>,
     },
     /// Materialize a staged upload and bracket-paste the file's PATH into
     /// a pane (`upload-commit <id> -t <pane>`). Consumes the upload; the
@@ -1032,9 +1040,9 @@ pub fn parse_line(line: &str) -> Result<Line, String> {
     }
 }
 
-/// cap: Columns a par-mux client may report for a window grid (`refresh-client -C`).
+/// cap: Columns a par-mux client may report or request for a window grid (`refresh-client -C`, `new-session -x`, `resize-pane -x`).
 pub(crate) const MAX_CLIENT_COLS: u16 = 1000;
-/// cap: Rows a par-mux client may report for a window grid (`refresh-client -C`).
+/// cap: Rows a par-mux client may report or request for a window grid (`refresh-client -C`, `new-session -y`, `resize-pane -y`).
 pub(crate) const MAX_CLIENT_ROWS: u16 = 500;
 /// cap: Pixels per cell axis a par-mux client may report (`refresh-client -p`).
 pub(crate) const MAX_CELL_PIXELS: u16 = 512;
@@ -1175,7 +1183,8 @@ impl<'a> Args<'a> {
             // not a tmux name; a client that sent one has a bug worth
             // surfacing rather than defaulting away.
             Some(v) if v.is_empty() => {
-                Err(format!("{}: {flag} requires a non-empty name", self.name))
+                let what = if flag == "-c" { "directory" } else { "name" };
+                Err(format!("{}: {flag} requires a non-empty {what}", self.name))
             }
             other => Ok(other),
         }
@@ -1368,10 +1377,12 @@ impl<'a> Args<'a> {
         }
     }
 
-    /// A positive single-dimension size flag (`-x 120`, `-y 40`) —
-    /// [`parse_size_flag`] over [`Self::flag`].
-    fn size(&self, flag_name: &str) -> Result<Option<u16>, String> {
-        parse_size_flag(&self.flag(flag_name), flag_name, self.name)
+    /// A positive single-dimension size flag (`-x 120`, `-y 40`) in
+    /// `1..=max` — the same ceiling as [`Self::size_pair`], so neither
+    /// path can ask for a grid big enough to abort the daemon on
+    /// allocation.
+    fn size(&self, flag_name: &str, max: u16) -> Result<Option<u16>, String> {
+        parse_size_flag(&self.flag(flag_name), flag_name, self.name, max)
     }
 
     /// A `WxH` size-pair flag (`-C 120x40`) — the renderer-report form —
@@ -1623,11 +1634,12 @@ pub(crate) fn shell_split(raw: &str) -> Vec<String> {
 ///
 /// `None` flag means `None` value (the flag is absent); a present flag with
 /// a missing or malformed value is an error, as is zero — tmux panes are
-/// always at least one cell.
+/// always at least one cell — and so is a value over `max`.
 fn parse_size_flag(
     raw: &Option<String>,
     flag_name: &str,
     command: &str,
+    max: u16,
 ) -> Result<Option<u16>, String> {
     let Some(raw) = raw else { return Ok(None) };
     let parsed: u16 = raw
@@ -1637,6 +1649,9 @@ fn parse_size_flag(
         return Err(format!(
             "{command}: {flag_name} size must be positive: {raw}"
         ));
+    }
+    if parsed > max {
+        return Err(format!("{command}: {flag_name} size exceeds {max}: {raw}"));
     }
     Ok(Some(parsed))
 }

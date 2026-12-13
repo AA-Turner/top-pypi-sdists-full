@@ -215,12 +215,12 @@ pub(super) fn cmd_set_option(ctx: &Ctx<'_>, key: &str, value: &str) -> Outcome {
 }
 
 pub(super) fn cmd_kill_server(ctx: &Ctx<'_>) -> Outcome {
-    // The same path SIGTERM takes: raise the flag and let the accept loop
-    // notice on its next tick, which runs the final state save and sends
+    // The same path SIGTERM takes: raise the flag and wake the loops, which
+    // ends the accept loop and so runs the final state save and sends
     // `%exit` to every client. The reply goes out before the loop exits.
     match ctx.shutdown {
-        Some(flag) => {
-            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        Some(signal) => {
+            signal.request();
             Outcome::ok(ctx, "")
         }
         None => Outcome::err(ctx, "kill-server: no running server to stop"),
@@ -232,6 +232,11 @@ pub(super) fn cmd_rename_session(
     session: Target<SessionId>,
     name: String,
 ) -> Outcome {
+    // Refused at the door rather than silently stripped: the name rides
+    // `%session-renamed` to every client, which must carry what was asked.
+    if name.chars().any(char::is_control) {
+        return Outcome::err(ctx, "name must not contain control characters");
+    }
     let session = {
         let guard = ctx.tree.lock();
         match guard.resolve_session_target(session) {

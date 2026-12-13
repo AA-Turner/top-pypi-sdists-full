@@ -46,7 +46,7 @@ from ..coordinate import CarlaWorldPose, GroundProjectionConfig, Lanelet2Pose
 from ..entity.pedestrian_entity import DEFAULT_WALKING_SPEED_MPS, PedestrianEntity
 from ..entity.registry import find_pedestrian_entity, find_vehicle_entity
 from ..entity_role import EntityRole
-from ..enum_settings import enum_setting
+from ..enum_settings import bool_setting, enum_setting
 from ..traffic.driven import BackendDriven
 from ..traffic.final_approach import lane_changes
 from ..trajectory.model import (
@@ -593,7 +593,7 @@ class RoutingAction(TrajectoryRun):
             stop_for_walkers=stop_for_walkers,
         )
         self._goal = goal
-        self._stop_at_goal = bool(stop_at_goal)
+        self._stop_at_goal = bool_setting("stop_at_goal", stop_at_goal)
         self._until_given = until is not None
         self._finishing = False
         self._finish_m = None
@@ -885,8 +885,10 @@ class RoutingAction(TrajectoryRun):
         return TrajectoryRun._path_ahead(self, at)
 
     def _gate_opened(self, index: int) -> None:
-        """Note when a ``follow``/``position`` waypoint's condition held."""
-        pacer = self._pacer
+        """Note when a ``follow``/``position`` waypoint's condition held: on
+        the run's first tick too, before :meth:`_observe_run` has seen it --
+        a condition at the point the run starts from holds then."""
+        pacer = self._run_pacer()
         if pacer is not None:
             paced: RoutePacer = pacer
             paced.note_open(index, self._elapsed)
@@ -898,12 +900,47 @@ class RoutingAction(TrajectoryRun):
     def _observe_run(self) -> None:
         """Note the waypoints a ``follow``/``position`` run has reached."""
         resolved = self._resolved
-        if not self._begun or resolved is None:
+        pacer = self._run_pacer()
+        if resolved is None or pacer is None:
             return
         path: ResolvedTrajectory = resolved
+        actor = _entity_actor(str(self._entity_name))
+        if actor is None:
+            return
+        found: "carla.Actor" = actor
+        paced: RoutePacer = pacer
+        location = found.get_transform().location
+        self._here = path.project(location.x, location.y, near=self._here)
+        paced.observe(self._here, self._elapsed)
+
+    def _run_pacer(self) -> Optional[RoutePacer]:
+        """The waypoints of a ``follow``/``position`` run under way, laid out
+        the first time they are asked for; ``None`` before it has begun.  A
+        ``driver`` run's are its own (:meth:`_start_pacing`)."""
+        if self._mode is RoutingMode.DRIVER:
+            return self._pacer
+        resolved = self._resolved
+        if not self._begun or resolved is None:
+            return None
         if self._pacer is None:
+            path: ResolvedTrajectory = resolved
+            # The point the run starts from: a vertex before it is passed
+            # already, not reached -- it is neither checked nor logged, as a
+            # driver run leaves it out of its route (_stops).  One at the
+            # point is the run's first, due when the run starts.
+            start = self._initial_distance_offset
+            if path.closed and path.length > 1e-6:
+                start %= path.length
+                if start >= path.length - 1e-6:
+                    start = 0.0  # a whole lap on: the first vertex again
+            # Where the entity is first looked for (_observe_run): the window
+            # round it is 30 m, so from 0 a run that starts further on would
+            # be found short of where it is, and its first vertices late.
+            self._here = start
             marks: list[PaceMark] = []
             for index, vertex in enumerate(self._trajectory.vertices):
+                if path.vertex_distance(index) < start - 1e-6:
+                    continue
                 marks.append(
                     PaceMark(
                         index,
@@ -918,15 +955,7 @@ class RoutingAction(TrajectoryRun):
                 marks,
                 ARRIVAL_TOLERANCE_M,
             )
-        actor = _entity_actor(str(self._entity_name))
-        pacer = self._pacer
-        if actor is None or pacer is None:
-            return
-        found: "carla.Actor" = actor
-        paced: RoutePacer = pacer
-        location = found.get_transform().location
-        self._here = path.project(location.x, location.y, near=self._here)
-        paced.observe(self._here, self._elapsed)
+        return self._pacer
 
     # ------------------------------------------------------------------
     # driver: a vehicle

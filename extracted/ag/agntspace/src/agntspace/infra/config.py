@@ -201,6 +201,12 @@ class Settings(BaseSettings):
     # Default: true — the migration is staged, new callers should assume on.
     agent_mediated_flows: bool = True
 
+    # Narrow the tool list a CLOUD model is offered on a main-agent turn to the
+    # namespaces the turn is about, plus request_tools to ask for the rest
+    # (agent/cloud_tools.py). Off by default until measured; config.toml
+    # [agent] narrow_cloud_tools = true turns it on.
+    narrow_cloud_tools: bool = False
+
     # Subscription-backed vendor runtimes are additive and explicitly opt-in.
     # Turning this off blocks new starts/failovers but retains run history,
     # account metadata and every native API/local workflow.
@@ -680,6 +686,16 @@ def load_settings() -> Settings:
     # AGNTSPACE_PROCESS_MODE overrides this at run time (handled inside
     # ``infra.process_mode.current_mode``). Unknown values fall through
     # to "singleton" with a logged warning; boot is never blocked.
+    # [agent] narrow_cloud_tools. Only this key is read here: the section was
+    # not read at all before, and agent_mediated_flows stays as it was rather
+    # than change behaviour for an install that set it.
+    agent_data = toml_data.get("agent", {})
+    if isinstance(agent_data, dict) and "narrow_cloud_tools" in agent_data:
+        raw = agent_data["narrow_cloud_tools"]
+        base.narrow_cloud_tools = raw is True or (
+            isinstance(raw, str) and raw.strip().lower() in ("true", "1", "yes", "on")
+        )
+
     system_data = toml_data.get("system", {})
     if "process_mode" in system_data:
         base.process_mode = str(system_data["process_mode"])

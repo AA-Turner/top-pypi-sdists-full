@@ -96,6 +96,116 @@ fn layout_name_validation() {
     for bad in ["", ".", "..", "a/b", "../x", "a b", "üñî"] {
         assert!(!valid_layout_name(bad), "{bad:?}");
     }
+    // PM-065: no hidden files, no names a flag scan reads as an option, and
+    // a length the filesystem accepts with the `.json` and `.panes` suffixes.
+    for bad in ["...", ".hidden", "-x", "--", &"a".repeat(201)] {
+        assert!(!valid_layout_name(bad), "{bad:?}");
+    }
+    assert!(valid_layout_name(&"a".repeat(200)));
+    assert!(valid_layout_name("a.hidden"));
+}
+
+/// PM-038: a layout whose tree names a pane its window does not carry is a
+/// corrupt layout, refused at load before restore spawns or replaces
+/// anything (it once panicked mid-swap and left a phantom pane).
+#[test]
+fn layout_load_refuses_a_tree_that_names_a_missing_pane() {
+    let dir = tempfile::tempdir().unwrap();
+    let tree = populated_tree();
+    save_layout_in(dir.path(), &tree, "base").unwrap();
+    let file = layout_file_in(dir.path(), "base").unwrap();
+    let mut state = load_layout_in(dir.path(), "base").unwrap();
+    state.sessions[0].windows[0].layout = crate::mux::layout::LayoutTree::Pane(PaneId(99));
+    fs::write(&file, serde_json::to_string(&state).unwrap()).unwrap();
+
+    let err = load_layout_in(dir.path(), "base").unwrap_err();
+    assert!(
+        matches!(err, PersistError::Serialize(_)),
+        "a dangling leaf reads as a corrupt layout: {err}"
+    );
+    assert!(
+        err.to_string().contains("pane 99"),
+        "the reason names the pane: {err}"
+    );
+}
+
+/// PM-018 (security-flagged): the daemon owns its state tree, so every
+/// directory it creates is 0700 and every file 0600 under the default umask
+/// (a 0755 directory here is the unfixed behavior; under `umask 000` it was
+/// 0777). The saved state, the lock, the grid and env sidecars, and the
+/// snapshot history all live under the tree.
+#[cfg(unix)]
+#[test]
+fn the_state_tree_is_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let base = tempfile::tempdir().unwrap();
+    let state_dir = base.path().join("fresh").join("state");
+    let target = state_dir.join("par-mux").join("daemon.state.json");
+    let _lock = acquire_state_lock(&target).unwrap();
+    let mut tree = populated_tree();
+    let pane = tree.pane_mut(PaneId(0)).expect("pane %0");
+    pane.set_metadata("agent", "claude");
+    save_to(&tree, &target).unwrap();
+
+    let mut insecure = Vec::new();
+    let mut stack = vec![state_dir.clone()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let meta = fs::symlink_metadata(&path).unwrap();
+            let mode = meta.permissions().mode() & 0o777;
+            let want = if meta.is_dir() { 0o700 } else { 0o600 };
+            if mode != want {
+                insecure.push(format!("{} {mode:o}", path.display()));
+            }
+            if meta.is_dir() {
+                stack.push(path);
+            }
+        }
+    }
+    assert!(insecure.is_empty(), "not owner-only: {insecure:#?}");
+    assert_eq!(
+        fs::metadata(&state_dir).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn startup_tightens_existing_managed_state_directory_only() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let base = tempfile::tempdir().unwrap();
+    fs::set_permissions(base.path(), fs::Permissions::from_mode(0o755)).unwrap();
+    let state = base.path().join("par-mux");
+    fs::create_dir(&state).unwrap();
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o775)).unwrap();
+
+    let _lock = acquire_state_lock(&state.join("daemon.state.json")).unwrap();
+    let mode = |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&state), 0o700);
+    assert_eq!(mode(base.path()), 0o755);
+}
+
+/// PM-040: deleting a layout deletes the screen grids and environment
+/// sidecars saved beside it, not just the `.json`.
+#[test]
+fn layout_kill_removes_its_sidecar_directories() {
+    let dir = tempfile::tempdir().unwrap();
+    let tree = populated_tree();
+    save_layout_in(dir.path(), &tree, "good").unwrap();
+    let layouts = layouts_dir_in(dir.path());
+    for sidecar in ["good.panes", "good.env"] {
+        fs::create_dir_all(layouts.join(sidecar)).unwrap();
+        fs::write(layouts.join(sidecar).join("pane-0.json"), "{}").unwrap();
+    }
+    fs::create_dir_all(layouts.join("other.panes")).unwrap();
+    kill_layout_in(dir.path(), "good").unwrap();
+    let left: Vec<_> = fs::read_dir(&layouts)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(left, ["other.panes"], "only the other layout's data stays");
 }
 
 #[test]
@@ -339,8 +449,20 @@ fn two_phase_capture_matches_one_shot() {
         let one_shot = serde_json::to_value(tree.to_persist_state()).unwrap();
         let two_phase = serde_json::to_value(tree.collect_persist_capture().capture()).unwrap();
         if generations(&tree) == before {
+            // Each capture stamps its own wall clock: the save's, and every
+            // pane's terminal snapshot (the bounded capture does not share
+            // a cached snapshot between the two captures).
             let strip = |mut value: serde_json::Value| {
                 value.as_object_mut().unwrap().remove("saved_at_unix_ms");
+                for session in value["sessions"].as_array_mut().unwrap() {
+                    for window in session["windows"].as_array_mut().unwrap() {
+                        for pane in window["panes"].as_array_mut().unwrap() {
+                            if let Some(terminal) = pane["terminal"].as_object_mut() {
+                                terminal.remove("timestamp");
+                            }
+                        }
+                    }
+                }
                 value
             };
             assert_eq!(strip(one_shot), strip(two_phase));
@@ -667,6 +789,200 @@ fn restore_composes_the_typed_launch_argv_with_the_session_resume() {
     );
 }
 
+/// Two panes of one state file claim the same live conversation (card
+/// 01a256cf: a resumed session in a worktree pane while the original pane
+/// kept its older claim). Restoring both would run two agents against one
+/// transcript for as long as both lived, so the conversation resumes in the
+/// first pane only. The other comes back as a plain live shell in its own
+/// cwd, with no resume wrapper, no resume variable and no agent claim, and
+/// keeps its saved screen.
+#[test]
+fn two_panes_claiming_one_conversation_resume_it_only_once() {
+    let mut tree = tree();
+    let mut ids = Vec::new();
+    for name in ["first", "second"] {
+        let session = tree.new_session(name, 80, 24).unwrap();
+        let window = tree.session(session).unwrap().windows[0];
+        let pane = tree.window(window).unwrap().panes()[0];
+        let pane_mut = tree.pane_mut(pane).unwrap();
+        pane_mut.set_metadata("agent", "claude");
+        pane_mut.set_metadata("agent_session_id", "dup-1");
+        ids.push(pane);
+    }
+    let state = tree.collect_persist_capture().capture_with_table(None);
+    for session in &state.sessions {
+        assert!(
+            session.windows[0].panes[0].agent_session.is_some(),
+            "control: both panes saved the claim"
+        );
+    }
+    let factory = RecordingFactory::default();
+    let restored =
+        MuxTree::from_persist_state(&state, Box::new(factory.clone())).expect("restores");
+    let resumed: Vec<PaneId> = ids
+        .iter()
+        .copied()
+        .filter(|id| {
+            factory
+                .command_for(*id)
+                .is_some_and(|cmd| cmd.contains("'--resume' 'dup-1'"))
+        })
+        .collect();
+    assert_eq!(
+        resumed.len(),
+        1,
+        "exactly one pane resumes the conversation"
+    );
+    let loser = ids
+        .iter()
+        .copied()
+        .find(|id| !resumed.contains(id))
+        .expect("one pane lost the claim");
+    assert_eq!(
+        factory.command_for(loser),
+        None,
+        "the other pane asks for the default shell, not a wrapper or its saved command"
+    );
+    assert_eq!(factory.resume_session_id_for(loser), None);
+    let claim_of = |id: PaneId| {
+        restored
+            .pane(id)
+            .and_then(|pane| pane.metadata().get("agent_session_id").cloned())
+    };
+    assert_eq!(
+        claim_of(resumed[0]).as_deref(),
+        Some("dup-1"),
+        "the winner keeps its claim"
+    );
+    assert_eq!(claim_of(loser), None, "the loser carries no claim");
+    let screen = restored.pane(loser).unwrap().terminal().read().content();
+    assert!(
+        screen.contains("already resumed in %") && screen.contains(&format!("%{}", resumed[0].0)),
+        "the loser says where its session went: {screen:?}"
+    );
+    let winner_screen = restored
+        .pane(resumed[0])
+        .unwrap()
+        .terminal()
+        .read()
+        .content();
+    assert!(
+        !winner_screen.contains("already resumed"),
+        "the winner prints no note: {winner_screen:?}"
+    );
+}
+
+/// The same duplicate when both panes restore through their start command:
+/// the first re-runs its wrapper with the session id exported, the second
+/// must not, since the wrapper (or the id it receives) would resume the
+/// same conversation again.
+#[test]
+fn a_duplicate_claim_never_reaches_a_second_start_command_wrapper() {
+    let mut tree = tree();
+    let mut ids = Vec::new();
+    for name in ["first", "second"] {
+        let session = tree.new_session(name, 80, 24).unwrap();
+        let window = tree.session(session).unwrap().windows[0];
+        let pane = tree.window(window).unwrap().panes()[0];
+        let pane_mut = tree.pane_mut(pane).unwrap();
+        pane_mut.set_metadata("agent", "claude");
+        pane_mut.set_metadata("agent_session_id", "dup-2");
+        pane_mut.set_restore_start_command(true);
+        ids.push(pane);
+    }
+    let mut state = tree.collect_persist_capture().capture_with_table(None);
+    for session in &mut state.sessions {
+        session.windows[0].panes[0].spawn_command = Some("claude-wrapper --model sonnet".into());
+    }
+    let factory = RecordingFactory::default();
+    let _restored =
+        MuxTree::from_persist_state(&state, Box::new(factory.clone())).expect("restores");
+    let wrapped: Vec<PaneId> = ids
+        .iter()
+        .copied()
+        .filter(|id| factory.command_for(*id).as_deref() == Some("claude-wrapper --model sonnet"))
+        .collect();
+    assert_eq!(wrapped.len(), 1, "exactly one wrapper runs");
+    assert_eq!(
+        factory.resume_session_id_for(wrapped[0]).as_deref(),
+        Some("dup-2"),
+        "the winner's wrapper receives the id"
+    );
+    let loser = ids
+        .iter()
+        .copied()
+        .find(|id| !wrapped.contains(id))
+        .expect("one pane lost the claim");
+    assert_eq!(
+        factory.command_for(loser),
+        None,
+        "the loser asks for the default shell"
+    );
+    assert_eq!(factory.resume_session_id_for(loser), None, "and gets no id");
+}
+
+/// A restore stays inside the daemon's scrollback budget: the saved
+/// snapshot's depth (10 000 lines) is NOT adopted by a pane the budget
+/// granted less, and the pane's budget share comes back when it drops.
+/// Control: a factory with no budget keeps the saved depth, as before.
+#[test]
+fn a_restored_pane_stays_inside_the_scrollback_budget() {
+    use crate::mux::pane::ScrollbackBudget;
+    let mut source = tree();
+    source.new_session("deep", 80, 24).unwrap();
+    let state = source.to_persist_state();
+    drop(source);
+    let saved_depth = state.sessions[0].windows[0].panes[0]
+        .terminal
+        .as_ref()
+        .map(|t| t.grid.max_scrollback)
+        .expect("the saved pane carries a snapshot");
+    assert_eq!(saved_depth, 10_000, "the fixture saves a full-depth pane");
+
+    let budget = std::sync::Arc::new(ScrollbackBudget::new(80 * 300));
+    let factory = ShellPaneFactory {
+        scrollback_budget: Some(std::sync::Arc::clone(&budget)),
+        default_command: Some("sleep 30".to_string()),
+        ..Default::default()
+    };
+    let restored = MuxTree::from_persist_state(&state, Box::new(factory)).expect("restores");
+    let session = restored.sessions()[0];
+    let window = restored.session(session).unwrap().windows[0];
+    let pane_id = restored.window(window).unwrap().panes()[0];
+    let depth = restored
+        .pane(pane_id)
+        .unwrap()
+        .terminal()
+        .read()
+        .grid()
+        .max_scrollback();
+    assert_eq!(depth, 300, "the budget's grant wins over the saved depth");
+    assert_eq!(budget.used_cells(), 300 * 80);
+    drop(restored);
+    assert_eq!(
+        budget.used_cells(),
+        0,
+        "dropping the tree returns the budget"
+    );
+
+    let unbudgeted = ShellPaneFactory {
+        default_command: Some("sleep 30".to_string()),
+        ..Default::default()
+    };
+    let restored = MuxTree::from_persist_state(&state, Box::new(unbudgeted)).expect("restores");
+    let session = restored.sessions()[0];
+    let window = restored.session(session).unwrap().windows[0];
+    let pane_id = restored.window(window).unwrap().panes()[0];
+    let depth = restored
+        .pane(pane_id)
+        .unwrap()
+        .terminal()
+        .read()
+        .grid()
+        .max_scrollback();
+    assert_eq!(depth, 10_000, "no budget: the saved depth is kept");
+}
+
 /// A direct-spawn agent pane (the daemon holds only the shell string)
 /// composes from a quote-aware parse of the persisted spawn command.
 #[test]
@@ -912,6 +1228,63 @@ fn a_save_file_without_the_title_field_still_loads() {
     );
 }
 
+#[test]
+fn round_trip_preserves_a_pane_border_color() {
+    let mut tree = tree();
+    let session = tree.new_session("colored", 80, 24).unwrap();
+    let window = tree.session(session).unwrap().windows[0];
+    let pane_id = tree.window(window).unwrap().panes()[0];
+    tree.pane_mut(pane_id)
+        .expect("the session's pane exists")
+        .set_border_color("#FF8800");
+    assert_eq!(
+        tree.pane(pane_id).and_then(|p| p.border_color()),
+        Some("#ff8800"),
+        "the stored spelling is lower-case"
+    );
+
+    let state = tree.to_persist_state();
+    let restored =
+        MuxTree::from_persist_state(&state, Box::new(ShellPaneFactory::default())).unwrap();
+    assert_eq!(
+        restored.pane(pane_id).and_then(|p| p.border_color()),
+        Some("#ff8800"),
+        "the pane's own border color survives the round trip"
+    );
+}
+
+#[test]
+fn a_save_file_without_the_border_color_field_still_loads() {
+    // serde(default): a save file written before pane border colors
+    // existed carries no `border_color` key and must decode with no color
+    // rather than fail.
+    let mut tree = tree();
+    let session = tree.new_session("old", 80, 24).unwrap();
+    let window = tree.session(session).unwrap().windows[0];
+    let pane_id = tree.window(window).unwrap().panes()[0];
+    tree.pane_mut(pane_id).unwrap().set_border_color("#ff8800");
+
+    let json = serde_json::to_string(&tree.to_persist_state()).unwrap();
+    assert!(
+        json.contains("\"border_color\""),
+        "positive control: the field is on the wire"
+    );
+    let old_format = json.replace(",\"border_color\":\"#ff8800\"", "");
+    assert!(
+        !old_format.contains("border_color"),
+        "the strip removed the only occurrence"
+    );
+
+    let state: PersistState = serde_json::from_str(&old_format).expect("a pre-color save decodes");
+    let restored =
+        MuxTree::from_persist_state(&state, Box::new(ShellPaneFactory::default())).unwrap();
+    assert_eq!(
+        restored.pane(pane_id).and_then(|p| p.border_color()),
+        None,
+        "a missing field decodes as no color, not an error"
+    );
+}
+
 /// A pane's last reported cwd (OSC 7 first, the process's live cwd
 /// second) is captured on save and handed back to the factory on
 /// restore, so a resumed pane — shell or agent — lands where it left
@@ -1023,6 +1396,25 @@ fn osc7_wins_over_the_process_cwd() {
     );
 }
 
+/// Every `log` record the lib test binary emits, for the tests that pin a
+/// log line (the binary installs no other logger).
+#[cfg(unix)]
+static CAPTURED_LOG: parking_lot::Mutex<Vec<String>> = parking_lot::Mutex::new(Vec::new());
+
+#[cfg(unix)]
+struct CaptureLog;
+
+#[cfg(unix)]
+impl log::Log for CaptureLog {
+    fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+        true
+    }
+    fn log(&self, record: &log::Record<'_>) {
+        CAPTURED_LOG.lock().push(record.args().to_string());
+    }
+    fn flush(&self) {}
+}
+
 /// A persisted cwd whose directory no longer exists must not fail the
 /// restore: the pane spawns in home and the pane itself says so.
 /// Unix only: the degradation lives in the unix spawn path — windows
@@ -1031,6 +1423,8 @@ fn osc7_wins_over_the_process_cwd() {
 #[test]
 #[cfg(unix)]
 fn a_gone_persisted_cwd_falls_back_to_home_with_a_visible_message() {
+    let _ = log::set_logger(&CaptureLog);
+    log::set_max_level(log::LevelFilter::Warn);
     let mut tree = tree();
     let session = tree.new_session("gone", 80, 24).unwrap();
     let window = tree.session(session).unwrap().windows[0];
@@ -1054,6 +1448,16 @@ fn a_gone_persisted_cwd_falls_back_to_home_with_a_visible_message() {
     assert!(
         text.contains("par-mux: /par-mux-test-no-such-dir is gone"),
         "the fallback announced itself in the pane; screen held: {text}"
+    );
+    // IMP-005: the daemon log names the missing cwd too, so an operator
+    // reading it (not the pane) sees why a restore landed in the fallback.
+    assert!(
+        CAPTURED_LOG
+            .lock()
+            .iter()
+            .any(|line| line.contains("/par-mux-test-no-such-dir") && line.contains("missing")),
+        "the log names the missing cwd: {:?}",
+        CAPTURED_LOG.lock()
     );
     // QA-195 consistency check: the wait-free cursor matches the
     // terminal's after a restore. Not isolating — the re-fit that ends
@@ -2205,8 +2609,11 @@ fn snapshot_history_writes_throttles_and_prunes() {
     .unwrap();
     assert_eq!(kept_snapshots(&target).len(), 1);
 
-    // A short interval writes again, and the cap prunes the oldest.
+    // A short interval writes again, and the cap prunes the oldest. A
+    // snapshot's name is its wall-clock millisecond, so two copies inside
+    // one millisecond are one file and the cap never has three to prune.
     for _ in 0..4 {
+        std::thread::sleep(std::time::Duration::from_millis(2));
         maintain_snapshot_history_in(&target, std::time::Duration::ZERO, 2).unwrap();
     }
     let kept = kept_snapshots(&target);
@@ -2271,6 +2678,41 @@ fn a_corrupt_state_recovers_through_lastgood_then_the_history_tier() {
     );
 }
 
+/// An unreadable state file is evidence of a tree, not an absent one: it
+/// is quarantined like a corrupt file and the last-good snapshot answers.
+/// A directory at the path is the read error that reproduces under any
+/// user, root included.
+#[test]
+fn an_unreadable_state_file_is_quarantined_and_recovers_through_lastgood() {
+    let (dir, target) = temp_target("unreadable");
+    let populated = populated_tree().to_persist_state();
+    write_job(SaveOrigin::Command, &populated, &target).unwrap();
+    std::fs::remove_file(&target).unwrap();
+    std::fs::create_dir(&target).unwrap();
+
+    match load_or_quarantine(&target) {
+        Loaded::State(state) => assert!(state_has_panes(&state)),
+        other => panic!("expected the last-good snapshot, got {other:?}"),
+    }
+    let quarantine = dir
+        .path()
+        .read_dir()
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.contains(".quarantine-"))
+        })
+        .expect("the unreadable file was quarantined for inspection");
+    assert!(
+        quarantine.is_dir(),
+        "the evidence survives with its type intact"
+    );
+    assert!(!target.exists(), "the state path is free for the next save");
+}
+
 /// A shutdown save whose state dir was deleted mid-run respects the
 /// deletion (D3: no resurrection) — the Windows VM measured the
 /// user-visible half of this card: saves failing 183 left no dir, and
@@ -2294,6 +2736,86 @@ fn a_shutdown_save_respects_a_state_dir_deleted_mid_run() {
     // daemon owns its state until the exit.
     write_job(SaveOrigin::Command, &populated, &target).unwrap();
     assert!(target.is_file());
+}
+
+/// Every file under `dir` with its bytes, keyed by relative path: the
+/// state file, last-good copy, history tier, grid and env sidecars.
+#[cfg(unix)]
+fn dir_contents(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    fn walk(root: &Path, dir: &Path, out: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else {
+                out.insert(
+                    path.strip_prefix(root).unwrap().to_path_buf(),
+                    fs::read(&path).unwrap(),
+                );
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    walk(dir, dir, &mut out);
+    out
+}
+
+/// A scrollback reservation refused while capturing one pane abandons the
+/// whole save before publication: every file of the last good persisted
+/// state (state, last-good, history, grid and env sidecars) is byte-for-byte
+/// what it was, for every origin, and the state still restores with every
+/// pane's saved screen. The failure is injected deterministically; a real
+/// allocator refusal cannot be forced.
+#[cfg(unix)]
+#[test]
+fn a_failed_scrollback_reserve_leaves_the_last_good_state_unchanged() {
+    use super::save::save_capture;
+
+    let (dir, target) = temp_target("reserve-fail");
+    let tree = populated_tree();
+    save_capture(tree.collect_persist_capture(), SaveOrigin::Command, &target).unwrap();
+    let before = dir_contents(dir.path());
+    assert!(
+        before
+            .keys()
+            .any(|path| path.to_string_lossy().contains(".grid.json")),
+        "the good state carries grid files: {:?}",
+        before.keys().collect::<Vec<_>>()
+    );
+
+    let victim = *tree.panes.keys().min().expect("populated tree has panes");
+    for origin in [
+        SaveOrigin::Command,
+        SaveOrigin::Reap,
+        SaveOrigin::Shutdown,
+        SaveOrigin::ShutdownEmpty,
+    ] {
+        let mut capture = tree.collect_persist_capture();
+        capture.inject_reserve_failure(victim);
+        let err = save_capture(capture, origin, &target).expect_err("the capture must fail");
+        assert!(
+            matches!(err, PersistError::CaptureAlloc { pane, .. } if pane == victim.0),
+            "{origin:?}: {err}"
+        );
+        assert_eq!(
+            dir_contents(dir.path()),
+            before,
+            "{origin:?}: a failed capture must not touch any persisted file"
+        );
+    }
+
+    match load_or_quarantine(&target) {
+        Loaded::State(state) => assert!(
+            state
+                .sessions
+                .iter()
+                .flat_map(|s| &s.windows)
+                .flat_map(|w| &w.panes)
+                .all(|pane| pane.grid_rev.is_some() && pane.terminal.is_some()),
+            "every pane keeps its saved screen reference"
+        ),
+        other => panic!("the last good state loaded as {other:?}"),
+    }
 }
 
 #[test]
@@ -3279,6 +3801,74 @@ fn the_state_file_is_metadata_only_and_panes_reference_grid_files() {
         snapshot.cols > 0,
         "the grid file parses back into a snapshot"
     );
+}
+
+#[test]
+fn blank_grid_sidecar_is_under_ten_kilobytes() {
+    let (dir, target) = temp_target("grid-compact");
+    let mut tree = tree();
+    tree.new_session("blank", 80, 24).unwrap();
+    let mut state = tree.to_persist_state();
+    let pane = &mut state.sessions[0].windows[0].panes[0];
+    let snapshot = pane.terminal.as_mut().unwrap();
+    for grid in [&mut snapshot.grid, &mut snapshot.alt_grid] {
+        grid.cells = vec![par_term_emu_core::cell::Cell::default(); 80 * 24];
+    }
+    write_state(&state, &target).unwrap();
+    let sidecar = fs::read_dir(dir.path().join("state.panes"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    let size = sidecar.metadata().unwrap().len();
+    assert!(size < 10_000, "blank 80x24 sidecar is {size} bytes");
+    println!("blank 80x24 sidecar is {size} bytes");
+}
+
+#[test]
+fn compact_and_legacy_grid_sidecars_restore_the_same_cells() {
+    use par_term_emu_core::cell::Cell;
+
+    let (dir, target) = temp_target("grid-compact-compat");
+    let mut tree = tree();
+    tree.new_session("compat", 80, 24).unwrap();
+    let mut state = tree.to_persist_state();
+    let snapshot = state.sessions[0].windows[0].panes[0]
+        .terminal
+        .as_mut()
+        .unwrap();
+    snapshot.grid.cells = vec![Cell::default(); 80 * 24];
+    snapshot.alt_grid.cells = vec![Cell::default(); 80 * 24];
+    snapshot.grid.cells[83] = Cell::new('X');
+    snapshot.alt_grid.cells[99] = Cell::new('Y');
+    let legacy_bytes = serde_json::to_vec(snapshot).unwrap();
+    write_state(&state, &target).unwrap();
+    let path = fs::read_dir(dir.path().join("state.panes"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let load = || {
+        let Loaded::State(loaded) = load_or_quarantine(&target) else {
+            panic!("state should load")
+        };
+        let mut snapshot = loaded.sessions[0].windows[0].panes[0]
+            .terminal
+            .clone()
+            .unwrap();
+        super::format::clamp_restored_grid_dims(&mut snapshot);
+        snapshot
+    };
+    let compact = load();
+    fs::write(path, legacy_bytes).unwrap();
+    let legacy = load();
+    assert_eq!(compact.grid.cells, legacy.grid.cells);
+    assert_eq!(compact.alt_grid.cells, legacy.alt_grid.cells);
+    assert_eq!(compact.grid.cells.len(), 80 * 24);
+    assert_eq!(compact.alt_grid.cells.len(), 80 * 24);
+    assert_eq!(compact.grid.cells[83].c(), 'X');
+    assert_eq!(compact.alt_grid.cells[99].c(), 'Y');
 }
 
 /// Criterion 2 (card 01a1fa94ce7a): a save rewrites only the panes whose

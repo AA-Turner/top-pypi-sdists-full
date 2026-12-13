@@ -6,6 +6,15 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+  # Keep Python requirements and ``uv.lock`` updates in one Dependabot commit.
+  - package-ecosystem: uv
+    allow:
+      - dependency-type: all
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
   - package-ecosystem: github-actions
     directory: /
     schedule:

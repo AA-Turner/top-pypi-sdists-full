@@ -48,9 +48,11 @@ HAS_PR_WATCH = 1
 # fingerprints: clang's runtime is bootstrap.toml's clang-rt group, and
 # nats-server (pinned by hash) its nats group (#2712).
 #
-# TWO BASES, and the pair is load-bearing rather than thorough: build-and-test
-# runs ubuntu-22.04 and ubuntu-24.04 on purpose (two glibcs). One image for
-# both would leave the matrix naming two environments while testing one.
+# THREE BASES. build-and-test runs ubuntu-22.04 and ubuntu-24.04 on purpose
+# (two glibcs): one image for both would leave the matrix naming two
+# environments while testing one. ubuntu:26.10 is the third, and it is not a
+# test leg: it is the one base whose CI_IMAGE_BASE_GROUPS includes bench
+# (GCC 16, bootstrap.toml [bench.apt]).
 # `docs` is doxygen + graphviz for the doxygen job. NOT `runtime`: doppler
 # has no [runtime.*] tables (its FFT is vendored), and install-deps.sh
 # refuses a named group with nothing in it. LANDING=branch because the org
@@ -58,8 +60,11 @@ HAS_PR_WATCH = 1
 # ci/repin-image, and that run stays red until a human lands it.
 HAS_CI_IMAGE          = 1
 CI_IMAGE_REPO         = ghcr.io/doppler-dsp/doppler-ci
-CI_IMAGE_BASES        = ubuntu:22.04 ubuntu:24.04
+CI_IMAGE_BASES        = ubuntu:22.04 ubuntu:24.04 ubuntu:26.10
 CI_IMAGE_GROUPS       = dev docs clang-rt nats
+# Ubuntu 26.10 is the bench image: its base also installs the bench group
+# (GCC 16, bootstrap.toml [bench.apt]). The other bases keep the default.
+CI_IMAGE_BASE_GROUPS  = ubuntu:26.10=dev,docs,clang-rt,nats,bench
 CI_IMAGE_LANDING      = branch
 CI_IMAGE_SMOKE_TARGET = build
 # The CI-image rebuild fetches each pinned base the way every other stock pull
@@ -166,16 +171,91 @@ CMAKE       := cmake
 # `uv run` creates the venv when there is none, and the probe names it on
 # its own command line as well, since make before 4.4 does not export to
 # $(shell).
+# A gated bench goal takes the declared interpreter first, so a fresh clone's
+# probe creates .venv on it instead of the dev default. bench-preflight and
+# bench-publish are gated too: each runs `$(UV) run`, which creates .venv when
+# there is none, and the dev probe would create it on the newest classifier.
+# An off-patch .venv gives no value here and falls through to --dev, so the
+# probe behaves as it does for every other goal, and the refusal comes from
+# bench-interpreter or the bench-interleaved recipe.
+# bench-ready, bench-env and bench-pin-check are not gated and not in this
+# list: none of them reads the interpreter, so giving them the declared one
+# would only build a venv they never use. They skip the probe below instead
+# (_NO_PY_GOALS), so a fresh clone's `make bench-ready` leaves no .venv.
+# The gated goals, named once so a test can read the list back through a
+# probe instead of keeping a copy.
+BENCH_GATED_GOALS := bench bench-interleaved bench-ab bench-levels \
+    bench-preflight bench-publish bench-rx
+BENCH_GOALS := $(filter $(BENCH_GATED_GOALS),$(MAKECMDGOALS))
 ifeq ($(origin UV_PYTHON),undefined)
+UV_PYTHON := $(if $(BENCH_GOALS),$(shell python3 scripts/python_versions.py \
+    --bench --venv "$(or $(UV_PROJECT_ENVIRONMENT),.venv)" 2>/dev/null))
+ifeq ($(UV_PYTHON),)
 UV_PYTHON := $(shell python3 scripts/python_versions.py --dev \
     --venv "$(or $(UV_PROJECT_ENVIRONMENT),.venv)")
 endif
+endif
 export UV_PYTHON
+# The bench interpreter: benchmarks/machines.toml `[bench] python`, the one
+# declared home. It is read by the gated bench targets: the goals named in
+# BENCH_GOALS above (bench, bench-interleaved, bench-ab, bench-levels,
+# bench-preflight, bench-publish). Every other target keeps the `--dev` probe,
+# which keeps a supported venv on any interpreter. The gated targets share one
+# `.venv`, so a `.venv` on another patch stops them: `--bench` refuses it, and
+# it is not kept. A venv whose interpreter is missing gives no value either,
+# so the --dev fallback rebuilds it on the newest patch of its minor version
+# before the gate runs, and the gate then refuses that venv by name. The
+# other targets run on a venv unchanged. bench-interpreter is the
+# prerequisite of bench, bench-ab, bench-levels, bench-preflight and
+# bench-publish, so their refusal stops the target before the recipe.
+# bench-interleaved runs the same check in its recipe (see there). The
+# per-build gate (check_interpreters, BENCH_PYTHON_CHANGE) is unchanged: it
+# compares published sets with each other, and this decides which interpreter
+# a run uses.
+BENCH_UV_PYTHON = $(shell python3 scripts/python_versions.py --bench \
+    --venv "$(or $(UV_PROJECT_ENVIRONMENT),.venv)" 2>/dev/null)
+
+bench-interpreter: ## (internal) Refuse a venv off the declared interpreter
+	@python3 scripts/python_versions.py --bench \
+	    --venv "$(or $(UV_PROJECT_ENVIRONMENT),.venv)" >/dev/null
+
+# bench-interleaved is left out of that list on purpose: its recipe runs the
+# same check inside the block that writes the .rc and the log, so a refused
+# launch leaves its exit code and its reason where the release's poll reads
+# them. As a prerequisite, the refusal would stop the target before either.
+# bench-rx is left out too: it only delegates to bench, which carries the check.
+# Derived from BENCH_GATED_GOALS, the one list, so a goal added there is gated
+# here as well; the exclusions are the two named above.
+_INTERP_PREREQ_GOALS := $(filter-out bench-interleaved bench-rx,\
+    $(BENCH_GATED_GOALS))
+$(_INTERP_PREREQ_GOALS): bench-interpreter
+# The gated recipes run on the declared interpreter even when the caller set
+# UV_PYTHON to another in the environment: the export replaces that value for
+# the recipe. test_bench_ci_run.py pins it, and fails with the export removed:
+# test_a_gated_recipe_sees_the_declared_interpreter_over_the_environment.
+# bench-rx is left out: its recipe runs `make bench`, which takes the export.
+_EXPORT_UV_PYTHON_GOALS := $(filter-out bench-rx,$(BENCH_GATED_GOALS))
+$(_EXPORT_UV_PYTHON_GOALS): \
+    export UV_PYTHON = $(BENCH_UV_PYTHON)
 _PY_UV_ENV := $(if $(UV_PYTHON),UV_PYTHON=$(UV_PYTHON) )
 _PY_UV := $(or $(UV),uv)
+# bench-ready, bench-env and bench-pin-check run no Python and no `uv run`,
+# and bench-env's nested make (bench-env-child) is one too. When they are the
+# only goals, the PYTHON_EXECUTABLE probe below is skipped: its `uv run` would
+# create .venv on the dev default for a goal that never reads it (#3709).
+# The skip is pinned by test_a_goal_that_reads_no_interpreter_makes_no_venv
+# in src/doppler/tests/test_bench_ci_run.py: `make -n` of each goal on a fresh
+# tree must leave no .venv and run no uv. Other goals still run the probe
+# (#3305).
+_NO_PY_GOALS := bench-ready bench-env bench-env-child bench-pin-check
+_ONLY_NO_PY := $(and $(MAKECMDGOALS),\
+    $(if $(filter-out $(_NO_PY_GOALS),$(MAKECMDGOALS)),,1))
 ifneq ($(JUST_BUILDIT_PYTHON),)
 PYTHON_EXECUTABLE := $(JUST_BUILDIT_PYTHON)
 else ifeq ($(origin PYTHON_EXECUTABLE),undefined)
+ifeq ($(_ONLY_NO_PY),1)
+PYTHON_EXECUTABLE :=
+else
 ifeq ($(shell command -v $(_PY_UV) 2>/dev/null),)
 PYTHON_EXECUTABLE := $(shell command -v python3 2>/dev/null)
 else
@@ -190,6 +270,7 @@ PYTHON_EXECUTABLE :=
 _PY_ERROR := $(or $(shell out=$$($(_PY_UV_ENV)$(_PY_UV) run python \
     -c pass 2>&1 >/dev/null); printf '%s\n' "$$out" | grep -m1 '^error' \
     || printf '%s\n' "$$out" | head -n 1),`$(_PY_UV) run python` failed)
+endif
 endif
 endif
 endif
@@ -316,7 +397,8 @@ LINT_TOOLS   = conflict ruff ruff-format mdformat clang-format \
                ring-internals size-mul named-args acq-pfa-split \
                budget-windows \
                finding-citations test-all-ci changelog-fragments dup-include \
-               windows-macro-names source-fields fixed-tmp-paths
+               windows-macro-names source-fields fixed-tmp-paths \
+               bench-threads
 FORMAT_TOOLS = ruff-format ruff mdformat named-args clang-format
 
 # ruff reads its own excludes from pyproject's [tool.ruff] extend-exclude
@@ -544,6 +626,13 @@ LINT_lgamma-reentrant = $(UV) run python scripts/check_lgamma_sites.py
 # running at once; bench-ab's parallel mode runs ten, and the wfm_reader
 # bench segfaulted in five (#3640). The function is bench-ab's check too.
 LINT_fixed-tmp-paths = $(UV) run python scripts/check_fixed_tmp_paths.py
+
+# A row that runs more than one thread declares it in its params,
+# threads=<N|all>: bench-ab's parallel mode pins a pass to one CPU and finds
+# such a row by that spelling alone, and correlator's _t8 rows and the ring
+# buffer's producer thread were paired as single-threaded (#3671). Per file;
+# the per-row gap is #3672.
+LINT_bench-threads = $(UV) run python scripts/check_bench_threads.py
 
 # A header included twice in one preprocessor branch is invisible to the
 # compiler -- the include guard swallows the copy -- so nothing failed when
@@ -1126,8 +1215,9 @@ GATES_WINDOWS_ONLY = complex-helpers-check package-c-smoke vcpkg-smoke \
 # ci-changes is ci.yml's `changes` job: it CLASSIFIES the diff (is it a
 # version bump alone?) so the matrix can skip, and gates nothing itself --
 # the gating is `CI passed`'s, in scripts/ci_passed.py.
-GATES_PROVISION = install-deps install-docs-deps build pyext nats-up \
-                  nats-down install-deps-ci install-docs-deps-ci \
+GATES_PROVISION = install-deps install-uv-pin install-docs-deps build \
+                  pyext nats-up nats-down install-deps-ci \
+                  install-docs-deps-ci \
                   ccache-stats \
                   apt-stall-config \
                   package-c-tarball wheel ci-changes $(GATES_WINDOWS_ONLY) \
@@ -1534,7 +1624,15 @@ BENCH_ALLOW ?= test_bench_execute_decim_64k
 # a C snapshot short of the tree's benchmarks, so a filtered run cannot be
 # published by mistake.
 BENCH_ARGS        ?=
-BENCH_CMD         = $(UV) run just-makeit bench $(BENCH_ARGS)
+# GROUP=<name> and ROW='<row id>' select a subset (scripts/bench_select.py).
+# Components and files are positional, so jm's own filters narrow both sides.
+# A ROW still runs its whole component or file: that script is the one code
+# path to delete when jm gains a row filter (doppler-dsp/doppler#3680).
+# With neither GROUP nor ROW, it runs `jm bench $(BENCH_ARGS)` unchanged.
+BENCH_CMD         = BENCH_JM="$(UV) run just-makeit" \
+                    $(UV) run python -u scripts/bench_select.py \
+                    $(if $(GROUP),--group $(GROUP),) $(if $(ROW),--row '$(ROW)',) \
+                    -- $(BENCH_ARGS)
 BENCH_SAVE_CMD    = $(UV) run just-makeit bench --python-only --tag base
 BENCH_COMPARE_CMD = $(UV) run just-makeit bench --check \
                         --python-only --baseline base \
@@ -2055,7 +2153,9 @@ LOCAL_TARGETS = specan record-demo pool-record-write acq-surface-record \
                 release-pr release-notes-body-check \
                 release-freshness-check \
                 print-jm-version print-stock-registry stock-registry \
-                print-uv-version \
+                print-uv-version install-uv-pin bench-ready bench-pin-check \
+                ci-bench-preflight ci-bench-interleaved \
+                bench-env bench-env-child \
                 print-python-matrix print-python-primary print-uv-python lock \
                 nats-up nats-down nats-purge \
                 docs-relink docs-drift-check drift-check changelog-check \
@@ -2087,6 +2187,7 @@ LOCAL_TARGETS = specan record-demo pool-record-write acq-surface-record \
                 install-docs-deps install-deps-ci install-docs-deps-ci \
                 apt-stall-config deps-budget-check cargo-floor-check \
                 bench-coverage-check bench-run-check bench-labels-pr-check \
+                bench-groups bench-groups-assign \
                 kwarg-parity-check \
                 issues issues-check \
                 gates-extra-home-check \
@@ -2101,6 +2202,7 @@ LOCAL_TARGETS = specan record-demo pool-record-write acq-surface-record \
                 container-mount-check \
                 cargo-lock-check design-pages-check wfmgen-flag-matrix \
                 gallery-scripts-check user-docs-check surface-check bench-commits-check \
+                bench-assemble \
                 spine-check \
                 nats-vendor-fresh-check \
                 ci-run ci-gates ci-run-check ci-run-uv-probe ccache-stats \
@@ -2109,7 +2211,7 @@ LOCAL_TARGETS = specan record-demo pool-record-write acq-surface-record \
                 check-wheel-tags release-wheel-tags \
                 release-smoke-packages consumer-walk docs-walk docs-walk-docker \
                 bench-python bench-rx \
-                bench-preflight bench-interleaved bench-ab bench-publish \
+                bench-preflight bench-interleaved bench-interpreter bench-levels bench-levels-table bench-ab bench-publish \
                 bench-docs \
                 bench-labels-fix \
                 bench-stream bench-report bench-restamp \
@@ -2124,6 +2226,8 @@ VENDORED_FILES = scripts/release-watch.sh
 # vcvarsall-based replacement for ilammy/msvc-dev-cmd, a node20 action with
 # no release since 2024.
 VENDORED_FILES += scripts/msvc-env.sh
+# Its twin for a native-Windows pwsh with no bash (clang-cl builds).
+VENDORED_FILES += scripts/msvc-env.ps1
 
 # Pre-commit hooks that run their own tool rather than `make -s lint-<tool>`
 # (standard.mk's hook-dispatch-check refuses any other). All four are
@@ -2237,6 +2341,14 @@ tests-ssot: ## Verify no C test re-defines dp_test.h's macros or loses assertion
 # shallow clone fails naming the depth. Sets that can never be fixed are in
 # scripts/.bench-commit-exempt, which only shrinks.
 BENCH_COMMIT_BASE ?= origin/main
+# A distributed release set (#3668): each group's box measured its rows, and
+# this concatenates the fragments under build/bench-runs/v<ver>/<group>/. The
+# refusals are named in scripts/bench_assemble.py; nothing is written when one
+# fires.
+bench-assemble: ## Assemble a distributed release set from its groups' fragments (VERSION=)
+	@test -n "$(VERSION)" || { echo "usage: make bench-assemble VERSION=X.Y.Z"; exit 2; }
+	@DOPPLER_BENCH_RUN_DIR=$(BENCH_RUN_DIR) $(UV) run python scripts/bench_assemble.py $(VERSION)
+
 bench-commits-check: ## Fail when a published benchmark names a commit main cannot reach
 	@$(UV) run python scripts/check_bench_commits.py --base $(BENCH_COMMIT_BASE)
 
@@ -2293,7 +2405,10 @@ endif
 BENCH_LABELS_BASE ?= origin/main
 bench-coverage-check: ## Verify every tested component has a benchmark that runs
 	@$(UV) run python scripts/check_bench_coverage.py
+	@$(UV) run python scripts/check_bench_groups.py
+	@$(UV) run python scripts/bench_levels.py --check
 	@$(UV) run python scripts/bench_report.py --check-publish
+	@$(UV) run python scripts/bench_assemble.py --check-published
 	@$(UV) run python scripts/bench_report.py --check-labels \
 	    --base $(BENCH_LABELS_BASE)
 
@@ -2710,9 +2825,11 @@ deps-budget-check: ## Verify DEPS_DEADLINE x DEPS_TRIES fits the workflow ceilin
 	 echo "deps-budget-check: $${need}s budget fits every step ceiling" \
 	      "($$(echo $$ceilings | tr '\n' ' ')min)"
 
+# INSTALL_UV_PIN=0: CI's uv comes from .github/actions/setup-uv, its one
+# installer, so install-deps does not fetch a second one here (#3658).
 install-deps-ci: apt-stall-config ## install-deps under a per-attempt deadline + retries (CI)
 	@./scripts/with-deadline.sh $(DEPS_DEADLINE) $(DEPS_TRIES) \
-	    $(MAKE) --no-print-directory install-deps
+	    $(MAKE) --no-print-directory install-deps INSTALL_UV_PIN=0
 
 install-docs-deps-ci: apt-stall-config ## install-docs-deps under a deadline + retries (CI)
 	@./scripts/with-deadline.sh $(DEPS_DEADLINE) $(DEPS_TRIES) \
@@ -3938,6 +4055,160 @@ stock-registry: ## Probe release image FROMs' manifests; print the registry to b
 print-uv-version: ## Print the uv pin (release.yml reads it from here)
 	@echo "$(UV_VERSION)"
 
+# `make install-deps` leaves a dev box with uv at the pin, the way it leaves
+# it with the pinned nats-server (doppler#3658). Without it a fresh box
+# refuses every uv target until a person moves uv by hand: measured on
+# swiftgo-ai9465-two, whose astral-installed uv 0.13.13 stopped the v0.89.0
+# benchmark driver at its first build.
+#
+# uv is machine-wide, so this changes the uv EVERY repo on the box sees from
+# UV_PIN_BIN (default ~/.local/bin, astral's own). A box that must keep
+# another uv opts out with INSTALL_UV_PIN=0. CI does: its uv comes from
+# .github/actions/setup-uv, the one CI installer, so install-deps-ci passes
+# the opt-out rather than fetch a second copy.
+#
+# The fetch is scripts/install-uv-pin.sh, the one ci-run's container
+# bootstrap runs too. A uv already at the pin is left alone. The last check
+# is which `uv` PATH resolves, because installing the pin is not the same as
+# running it: on a fresh box ~/.local/bin is often not on PATH yet (Debian
+# adds it at login only if it existed then; Arch never does), and a package
+# manager's uv ahead of UV_PIN_BIN still wins. Either way the target says
+# which, and how to fix it, and fails instead of reporting success for a uv
+# the box does not run. It looks at UV_PIN_BIN/uv first: when the fetch
+# failed there is no pin to put on PATH, so the closing words are about the
+# fetch, not PATH advice that would be false.
+INSTALL_UV_PIN ?= 1
+UV_PIN_BIN     ?= $(HOME)/.local/bin
+
+# One shell line each, shared by install-uv-pin and install-deps.
+_UV_PIN_SKIP = if [ "$(INSTALL_UV_PIN)" = 0 ]; then \
+    echo "install-uv-pin: skipped (INSTALL_UV_PIN=0)"; exit 0; fi
+_UV_PIN_FETCH = UV_VERSION=$(UV_VERSION) sh scripts/install-uv-pin.sh \
+    "$(UV_PIN_BIN)"
+_UV_PIN_ON_PATH = uv=$$(command -v uv 2>/dev/null); \
+    got=$$($${uv:-false} --version 2>/dev/null | awk '{print $$2}'); \
+    pinned=$$("$(UV_PIN_BIN)/uv" --version 2>/dev/null | awk '{print $$2}'); \
+    if [ "$$got" = "$(UV_VERSION)" ]; then \
+        echo "install-uv-pin: the uv on PATH is $$uv, uv $$got, the pin"; \
+    elif [ "$$pinned" != "$(UV_VERSION)" ]; then \
+        echo "install-uv-pin: the pinned uv $(UV_VERSION) was not installed into"; \
+        echo "  $(UV_PIN_BIN) (the fetch's error is above). PATH is not the"; \
+        echo "  problem yet: re-run make install-deps once the fetch can succeed."; \
+        exit 1; \
+    elif [ -z "$$uv" ]; then \
+        echo "install-uv-pin: no uv on PATH. The pin is $(UV_PIN_BIN)/uv,"; \
+        echo "  and $(UV_PIN_BIN) is not on PATH. Add it, then open a new"; \
+        echo "  shell:  echo 'export PATH=\"$(UV_PIN_BIN):\$$PATH\"' >> ~/.profile"; \
+        exit 1; \
+    else \
+        echo "install-uv-pin: the uv on PATH is $$uv ($${got:-no version}),"; \
+        echo "  not the pin $(UV_VERSION) at $(UV_PIN_BIN)/uv. Put"; \
+        echo "  $(UV_PIN_BIN) ahead of $$(dirname "$$uv") on PATH."; \
+        exit 1; \
+    fi
+
+install-uv-pin: ## Install uv at the pin into UV_PIN_BIN, as install-deps does (INSTALL_UV_PIN=0 skips)
+	@$(_UV_PIN_SKIP); $(_UV_PIN_FETCH) || exit 1; $(_UV_PIN_ON_PATH)
+
+# bench-ready is the setup a benchmark box needs, and the check that the
+# setup holds. Its check is one function, scripts/bench_report.py's
+# bench_ready(), which prints an `ok` or a `REFUSED found/wanted` line per
+# check and fails on any refusal. The recipe fetches the pin into
+# BENCH_UV_BIN (install-uv-pin.sh with UV_BIN_ONLY=1, so a uv already on PATH
+# cannot stop the pin landing there), then runs the check, whose image pull
+# runs under with-deadline.sh. Not installed here, so a prerequisite: docker
+# with its daemon running, and network access to ghcr.io and astral.sh.
+#
+# BENCH_UV_BIN is the bench box's own uv directory. It holds only the pinned
+# uv and uvx, both from that one installer, so the PATH export below shadows
+# no other tool. It is not UV_PIN_BIN (~/.local/bin, which install-deps
+# uses): that directory holds pip-user and uv-tool shims (cmake, ninja,
+# python3, clang-format) that a bench run must not pick up ahead of the
+# system's. One variable: bench-ready, the export and the pin check read it.
+BENCH_UV_BIN         ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/doppler-bench/uv-bin
+BENCH_READY_DEADLINE ?= 1200
+_BENCH_UV_FETCH = UV_VERSION=$(UV_VERSION) sh scripts/install-uv-pin.sh \
+    "$(BENCH_UV_BIN)"
+
+bench-ready: ## Set up this box for a benchmark run: uv at the pin, the bench image pulled by digest
+	@set -e; \
+	 UV_BIN_ONLY=1 $(_BENCH_UV_FETCH) || { \
+	    echo "bench-ready: REFUSED uv: the fetch of $(UV_VERSION)" \
+	         "into $(BENCH_UV_BIN) failed (above)"; \
+	    exit 1; }; \
+	 python3 scripts/bench_report.py \
+	    --bench-ready "$(BENCH_UV_BIN)/uv" "$(UV_VERSION)" "$(CI_BENCH_IMAGE)" \
+	    --pull-deadline $(BENCH_READY_DEADLINE)
+
+# The one test for the bench uv. bench-pin-check runs it as a target; the
+# bench-interleaved recipe runs it first, inside the block that writes its
+# .rc and log, so a refusal leaves the exit code and the reason like every
+# other refusal (test_bench_run_rc.py). `false` is what makes the block fail.
+_BENCH_PIN_TEST = test -x "$(BENCH_UV_BIN)/uv" || { \
+	    echo "bench-pin-check: no pinned uv at $(BENCH_UV_BIN)/uv." \
+	         "Run 'make bench-ready' on this box first."; \
+	    false; }
+
+bench-pin-check: ## Refuse a guarded bench target with no pinned uv (bench-ready)
+	@$(_BENCH_PIN_TEST)
+
+# The bench environment. Every target in _BENCH_ENV_TARGETS runs with
+# BENCH_UV_BIN first on PATH, so every recipe's bare `uv`, and every nested
+# make, uv run and child process, resolves the pin bench-ready proved.
+# Nothing threads an absolute path through a recipe, and the UV= override
+# still wins where it is set. One variable, so a new target joins in one
+# place.
+#
+# Guarded: the record-producing targets refuse when no pinned uv is at
+# BENCH_UV_BIN: bench-interleaved, bench-preflight, bench-ab, bench-publish,
+# and bench-env (a probe). bench-preflight, bench-ab, bench-publish and
+# bench-env refuse before their own recipe (bench-ab's interpreter check, a
+# prerequisite of its own, runs first); bench-interleaved runs the same test
+# inside the block that writes its .rc, so a refusal leaves its code and
+# reason where a watcher waits. Not guarded, on purpose: `bench`,
+# the development run. Its numbers are not a record, and bench-rx reuses it,
+# so a laptop can run it without the image. It still gets the export, so
+# when a pin is present its uv is the one that runs.
+#
+# Not guarded either: bench-levels, bench-python, bench-save and bench-compare
+# measure, but they produce development numbers, not published rows.
+# bench-coverage-check and bench-assemble run uv in CI, which has no pin, so
+# they keep the PATH uv. Not covered: the parse-time `$(shell uv ...)` calls
+# near the top of this file, which run the caller's PATH uv.
+#
+# Not done here: the make ci-run route (#3709). BENCH_UV_BIN is a host path,
+# so `make ci-run TARGET=bench-*` refuses inside the container unless
+# BENCH_UV_BIN names a path there; nothing here tests that.
+_BENCH_ENV_TARGETS = bench-ready bench bench-interleaved bench-preflight \
+	bench-ab bench-publish bench-env
+$(_BENCH_ENV_TARGETS): export PATH := $(BENCH_UV_BIN):$(PATH)
+bench-preflight bench-ab bench-publish: bench-pin-check
+
+bench-env: ## Print the uv and PATH the bench environment resolves, here and in a nested make
+bench-env: bench-pin-check
+	@echo "bench-env: uv $$(command -v uv) $$(uv --version)"
+	@echo "bench-env: path $$PATH"
+	@echo "bench-env: cmake $$(command -v cmake || echo none)"
+	@$(MAKE) -s --no-print-directory bench-env-child
+
+bench-env-child: ## The nested make bench-env starts; prints the uv it resolves
+	@echo "bench-env-child: uv $$(command -v uv) $$(uv --version)"
+
+# install-deps through standard.mk's own hook for a repo's command: the
+# fetch first, its failure held rather than raised, then the package install
+# standard.mk defines (its variable, not a copy of it), then the PATH check.
+# So a uv problem never stops the system packages; it still fails the
+# target, last, with the reason.
+ifeq ($(value _STD_INSTALL_DEPS_CMD),)
+$(error standard.mk no longer defines _STD_INSTALL_DEPS_CMD, which \
+    doppler's INSTALL_DEPS_CMD runs; re-derive it from standard.mk)
+endif
+define INSTALL_DEPS_CMD
+-@$(_UV_PIN_SKIP); $(_UV_PIN_FETCH)
+$(_STD_INSTALL_DEPS_CMD)
+@$(_UV_PIN_SKIP); $(_UV_PIN_ON_PATH)
+endef
+
 # The supported Pythons as a JSON list, from pyproject.toml's classifiers --
 # the list ci.yml's matrix is built from -- for release.yml's post-release
 # PyPI smoke, which installs one wheel per Python on each platform
@@ -4458,7 +4729,7 @@ CHANGELOG_BASE ?= origin/main
 # its first `]`, and [clang-rt.apt] reporting a real failure (no network, no
 # sudo, no clang) as a bundled runtime. The script refuses both, running that
 # command against stubbed apt for every case it must tell apart.
-bootstrap-cmd-check: ## bootstrap.toml cmds are reader-safe; clang-rt.apt fails on real failures
+bootstrap-cmd-check: ## bootstrap.toml cmds are reader-safe; clang-rt.apt, nats and bench.apt run against stubs
 	@$(UV) run python scripts/check_bootstrap_cmd.py
 
 issue-link-check: ## A branch changing code must declare Closes #N or No-issue:
@@ -5300,8 +5571,52 @@ ccache-stats: ## Print compiler-cache hit statistics (no-op without ccache)
 # a link error that looks like a code bug. Same separation, same reason, as
 # glibc-gate's build-glibc228.
 CI_IMAGE     ?= $(CI_IMAGE_2404)
+# The bench image: the one base whose CI_IMAGE_BASE_GROUPS carries `bench`,
+# with the GCC 16 toolchain. `bench-ready` proves it and every
+# ci-bench-* run measures in it, so the box and the run name one image
+# (#3709). Not CI_IMAGE_2404, which is the default for ordinary ci-run.
+CI_BENCH_IMAGE = $(CI_IMAGE_2610)
 CI_BUILD_DIR ?= build-ci
 CI_DOCKER_RUN = docker run --rm $(call CONTAINER_CHECKOUT,$(CI_BUILD_DIR))
+# Extra `docker run` flags for one ci-run. Only the ci-bench-* targets set
+# it (CI_BENCH_EXTRA below); every other ci-run leaves it empty.
+CI_RUN_EXTRA ?=
+
+# The host side of a bench run in the pinned image (#3709). The container has
+# no git credentials, so the host fetches origin first: the refs the run
+# reads are then current, and the bench scripts skip their own fetch
+# (DOPPLER_FETCHED_ON_HOST). It also passes what only the host can see: its
+# platform profile (a container hides /sys/firmware/acpi); a ccache directory
+# that outlives the --rm container, whose /tmp cache is otherwise cold every
+# run; and the pinned uv ci-run-bootstrap.sh installs in the build tree, as
+# BENCH_UV_BIN, so the pin guard checks a pin that is really in the container.
+# The bench venv is in the container's /tmp, never the bind mount: its
+# bin/python links into /tmp, where uv keeps the Python install (#3589), and
+# that /tmp goes with the --rm container, so a venv left in the mount would
+# dangle for the next run (#3709). CONTAINER_CHECKOUT sets the checkout's
+# UV_PROJECT_ENVIRONMENT (/w/<build>/.venv) earlier on the docker line; this
+# later -e wins, since docker keeps the last value of a repeated name. A bench
+# run never reads or writes the checkout's .venv.
+CI_BENCH_EXTRA = -v $$HOME/.cache/doppler-bench-ccache:/ccache -e CCACHE_DIR=/ccache -e DOPPLER_FETCHED_ON_HOST=1 -e BENCH_PLATFORM_PROFILE=$$(cat /sys/firmware/acpi/platform_profile 2>/dev/null || echo absent) -e BENCH_UV_BIN=/w/$(CI_BUILD_DIR)/uv-bin -e UV_PROJECT_ENVIRONMENT=/tmp/doppler-bench-venv
+# The outcome a watcher waits on (release.md). The container's inner recipe
+# writes the same path, and scripts/ci_bench_run.py writes it last, so a
+# failure before the container starts still leaves a nonzero code (#3709).
+CI_BENCH_RC = $(CI_BUILD_DIR)/bench-runs/$(if $(VERSION),$(VERSION),preflight).rc
+# Plain python3, not $(UV) run: this writes the outer .rc before any uv is
+# proven on the host, so a missing uv is a failure the .rc must report.
+define CI_BENCH
+	@python3 scripts/ci_bench_run.py '$(CI_BENCH_RC)' -- make ci-run TARGET='$(1) $(2)' CI_RUN_EXTRA="$(CI_BENCH_EXTRA)" CI_IMAGE=$(CI_BENCH_IMAGE)
+endef
+
+ci-bench-preflight: ## Run bench-preflight in the pinned image; the host fetches origin first (#3709)
+	$(call CI_BENCH,bench-preflight,$(if $(BENCH_COMMIT_BASE),BENCH_COMMIT_BASE=$(BENCH_COMMIT_BASE),))
+
+ci-bench-interleaved: ## Run bench-interleaved in the pinned image (VERSION= [K=] [GROUP=]); host fetches first (#3709)
+ifndef VERSION
+	@echo "usage: make ci-bench-interleaved VERSION=X.Y.Z [K=3] [GROUP=<group>]"
+	@exit 2
+endif
+	$(call CI_BENCH,bench-interleaved,VERSION=$(VERSION) $(if $(K),K=$(K),) $(if $(GROUP),GROUP=$(GROUP),) $(if $(BENCH_PYTHON_CHANGE),BENCH_PYTHON_CHANGE=$(BENCH_PYTHON_CHANGE),) $(if $(BENCH_COMMIT_BASE),BENCH_COMMIT_BASE=$(BENCH_COMMIT_BASE),))
 
 ci-run: ## Run `make TARGET=<goals>` inside the PINNED CI image
 	@if [ -z "$(TARGET)" ]; then \
@@ -5310,7 +5625,7 @@ ci-run: ## Run `make TARGET=<goals>` inside the PINNED CI image
 	    echo "    make ci-run TARGET=lint"; \
 	    exit 2; \
 	 fi
-	$(CI_DOCKER_RUN) -e DOPPLER_BUILD_DIR=/w/$(CI_BUILD_DIR) \
+	$(CI_DOCKER_RUN) $(CI_RUN_EXTRA) -e DOPPLER_BUILD_DIR=/w/$(CI_BUILD_DIR) \
 	    -e UV_VERSION=$(UV_VERSION) $(CI_IMAGE) \
 	    sh scripts/ci-run-bootstrap.sh /w/$(CI_BUILD_DIR) \
 	    make $(TARGET) BUILD_DIR=$(CI_BUILD_DIR) \
@@ -5714,9 +6029,11 @@ test-example-downstream-python: ## Build + test the downstream example (Python)
 # stamped with the compiler + flags. Measure on a REAL machine, not CI.
 #
 # bench-interleaved is the canonical path: it builds portable + native in two
-# git worktrees and runs them alternately K times (K=5; override with K=N),
-# keeping the per-benchmark best so the *%Δ* column isn't corrupted by
-# cross-run drift. bench-publish stamps a single build by hand if you need it.
+# git worktrees, runs the whole suite once per build, then re-runs only the
+# units whose rows moved, up to K passes (K=3 is the cap; override with K=N),
+# keeping each benchmark's minimum over the passes that measured it (a noise
+# filter; the interleaving is what puts a pass's drift on both builds).
+# bench-publish stamps a single build by hand if you need it.
 # The Python microbenchmarks, MEASURED -- serially, because pytest-benchmark
 # disables itself under xdist and a number it refuses to produce is better
 # than one taken on eight busy cores.
@@ -5751,7 +6068,9 @@ bench-preflight: ## Clear the last release's bench outputs once main has them
 	    --base $(BENCH_COMMIT_BASE)
 
 #
-# The run takes most of an hour and is launched in the background over ssh,
+# The run's length is set by pass 1 (every unit, both builds, after two
+# worktree builds) and by the re-run passes; docs/dev/release.md says what is
+# measured and what is not. It is launched in the background over ssh,
 # so it leaves its outcome where a watcher can wait on it (#2681): the log
 # at $(BENCH_RUN_DIR)/<VERSION>.log and, written LAST, the exit code at
 # $(BENCH_RUN_DIR)/<VERSION>.rc -- on success and on any failure, including
@@ -5760,16 +6079,24 @@ bench-preflight: ## Clear the last release's bench outputs once main has them
 # the run end, and v0.77.0's failed run read "running" for hours that way.
 BENCH_RUN_DIR ?= $(BUILD_DIR)/bench-runs
 BENCH_RUN_RC   = $(BENCH_RUN_DIR)/$(VERSION).rc
-bench-interleaved: ## Measure portable + native alternately, denoised (VERSION=)
+bench-interleaved: ## Measure portable + native, denoised; re-runs what moved (VERSION=; K= a cap; GROUP= for a fragment)
 ifndef VERSION
-	@echo "usage: make bench-interleaved VERSION=X.Y.Z [K=5]"
+	@echo "usage: make bench-interleaved VERSION=X.Y.Z [K=3] [GROUP=<group>]"
 	@echo "  in the bench box's one clone, after: git fetch origin &&"
 	@echo "  make bench-preflight && git checkout --detach origin/main"
 	@exit 1
 endif
 	@mkdir -p $(BENCH_RUN_DIR) && rm -f $(BENCH_RUN_RC) $(BENCH_RUN_RC).tmp
-	@{ $(UV) run python scripts/bench_interleaved.py $(VERSION) \
-	    $(if $(K),-k $(K),) --base $(BENCH_COMMIT_BASE); \
+	@{ $(_BENCH_PIN_TEST) \
+	  && python3 scripts/python_versions.py --bench \
+	    --venv "$(or $(UV_PROJECT_ENVIRONMENT),.venv)" >/dev/null \
+	  && { echo "launch load (1/5/15 min): $$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || echo unavailable)"; \
+	  echo "launch processes (by CPU):"; \
+	  { ps -eo pid,pcpu,etimes,comm --sort=-pcpu 2>/dev/null || echo "  ps unavailable"; } | head -15; \
+	  DOPPLER_BENCH_RUN_DIR=$(BENCH_RUN_DIR) $(UV) run python scripts/bench_interleaved.py $(VERSION) \
+	    $(if $(K),-k $(K),) --base $(BENCH_COMMIT_BASE) \
+	    $(if $(BENCH_PYTHON_CHANGE),--python-change,) \
+	    $(if $(GROUP),--group $(GROUP),); }; \
 	  echo $$? > $(BENCH_RUN_RC).tmp; } 2>&1 \
 	  | tee $(BENCH_RUN_DIR)/$(VERSION).log; \
 	  mv $(BENCH_RUN_RC).tmp $(BENCH_RUN_RC); exit $$(cat $(BENCH_RUN_RC))
@@ -5787,18 +6114,47 @@ endif
 # table the benchmarks page and the label gate read: A's c:acq::<row> is
 # judged against B's c:correlator::<row>, suffix for suffix. A renamed row
 # on one side only fails.
-bench-ab: ## A/B two commits, per row min-of-K, band and verdict (A= B= [K>=3] [BUILD=])
+# PARALLEL=1 is the other mode: A and B at the same instant on two cores of
+# one class, each row the median of its K per-pass B / A ratios against its
+# band and a 5% floor, K at least 4. PARALLEL=0 or unset is the sequential
+# mode above; any other value is an error.
+bench-groups: ## Regenerate benchmarks/groups.toml (RECORD=<timing.json>)
+ifndef RECORD
+	@echo "usage: make bench-groups RECORD=build/bench-runs/v<ver>-timing.json"
+	@echo "       [SNAPSHOTS=<dir of that set's JSON, default beside the record>] [MACHINES='box-a box-b box-c']"
+	@exit 2
+endif
+	$(UV) run python scripts/balance_bench_groups.py --record $(RECORD) \
+	    --snapshots $(or $(SNAPSHOTS),$(dir $(RECORD))$(patsubst %-timing.json,%,$(notdir $(RECORD)))) \
+	    $(if $(MACHINES),--machines $(MACHINES),)
+
+bench-groups-assign: ## Move one bench into a group (UNIT= GROUP=); the gate's fix
+ifndef UNIT
+	@echo "usage: make bench-groups-assign UNIT=<component or bench path> GROUP=<name>"
+	@exit 2
+endif
+ifndef GROUP
+	@echo "usage: make bench-groups-assign UNIT=<component or bench path> GROUP=<name>"
+	@exit 2
+endif
+	$(UV) run python scripts/balance_bench_groups.py --assign $(UNIT) $(GROUP)
+
+bench-ab: ## A/B two commits: min-of-K, or PARALLEL=1 paired medians (A= B= [K>=3, or >=4 with PARALLEL=1] [BUILD=] [PARALLEL=1])
 ifndef A
 	@echo "usage: make bench-ab A=<ref> B=<ref> [K=5] [BUILD=portable|native]"
-	@echo "       [JSON=out.json] [CONFIRM=first.json] [BENCH_ARGS=...]"
+	@echo "       [PARALLEL=1] [JSON=out.json] [CONFIRM=first.json] [BENCH_ARGS=...]"
 	@exit 2
 endif
 ifndef B
 	@echo "usage: make bench-ab A=<ref> B=<ref> [K=5] [BUILD=portable|native]"
 	@exit 2
 endif
-	$(UV) run python scripts/bench_ab.py $(A) $(B) $(if $(K),-k $(K),) \
-	    $(if $(BUILD),--build $(BUILD),) $(if $(JSON),--json $(JSON),) \
+	$(if $(or $(GROUP),$(ROW)),set -e; BENCH_ARGS="$$(BENCH_JM='$(UV) run just-makeit' $(UV) run python -u scripts/bench_select.py --print-args $(if $(GROUP),--group $(GROUP),) $(if $(ROW),--row '$(ROW)',))"; export BENCH_ARGS;,) \
+	DOPPLER_BENCH_RUN_DIR=$(BENCH_RUN_DIR) $(UV) run python scripts/bench_ab.py $(A) $(B) $(if $(K),-k $(K),) \
+	    $(if $(BUILD),--build $(BUILD),) \
+	    $(if $(filter 1,$(PARALLEL)),--parallel,$(if $(filter-out 0,$(PARALLEL)),$(error PARALLEL is 1 or 0, not '$(PARALLEL)'),)) \
+	    $(if $(JSON),--json $(JSON),) \
+	    $(if $(GROUP),--group $(GROUP),) $(if $(ROW),--row '$(ROW)',) \
 	    $(if $(CONFIRM),--confirm $(CONFIRM),)
 
 bench-publish: ## Stamp one build's numbers for a release (VERSION= BUILD=)
@@ -5806,7 +6162,20 @@ ifndef VERSION
 	@echo "usage: make bench-publish VERSION=X.Y.Z BUILD=portable|native"; exit 1
 endif
 	$(UV) run python scripts/bench_report.py --publish $(VERSION) \
-		--build $(or $(BUILD),portable)
+		--build $(or $(BUILD),portable) \
+		$(if $(BENCH_PYTHON_CHANGE),--python-change,)
+
+# bench-levels names the C rows whose per-start minimums split into more than
+# one level (#3649), from N fresh starts of each binary, pinned as a release
+# pins. It replaces benchmarks/levels/raw/$(VARIANT).json and regenerates
+# benchmarks/levels.toml; `make lint` (bench-coverage-check) fails unless that
+# table is the regeneration of the committed raw files. Commit the result.
+bench-levels-table: ## Regenerate benchmarks/levels.toml from the committed raw files (measures nothing)
+	$(UV) run python scripts/bench_levels.py --write-toml
+
+bench-levels: ## Measure C rows with more than one per-start level (VARIANT=portable|native N= COMPONENTS=)
+	@test -n "$(VARIANT)" || { echo "usage: make bench-levels VARIANT=portable|native"; exit 1; }
+	DOPPLER_BENCH_RUN_DIR=$(BENCH_RUN_DIR) $(UV) run python scripts/bench_levels.py --variant $(VARIANT) $(if $(N),--starts $(N),) $(COMPONENTS)
 
 bench-docs: ## Render docs/benchmarks.md from the published numbers
 	$(UV) run python scripts/bench_report.py --page --out docs/benchmarks.md

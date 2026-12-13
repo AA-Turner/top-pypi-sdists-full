@@ -20,22 +20,21 @@ from trilogy.core.enums import Derivation, Granularity, Purpose
 from trilogy.core.models.build import (
     BuildConcept,
     BuildFilterItem,
-    BuildRowsetItem,
     get_concept_row_arguments,
+    rowset_of,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
-
-from .concept_graph import (
-    _memberships,
-    _scope_and_phase,
-    _statement_scoped_relation_members,
-)
-from .constants import FINAL_NODE_ID, GROUPING_DERIVATIONS
-from .functional_dependency import (
+from trilogy.core.processing.functional_dependency import (
     build_fd_closure,
     build_fd_determines_all,
     strict_fd_closure,
 )
+
+from .concept_graph import (
+    _memberships,
+    _statement_scoped_relation_members,
+)
+from .constants import FINAL_NODE_ID, GROUPING_DERIVATIONS
 from .models import GroupAttrs, InputChannel, pairing_keys
 
 
@@ -415,7 +414,7 @@ def row_identity(
         not keys
         and group.derivation == Derivation.BASIC
         and not group.grain_components
-        and _scope_and_phase(group.label)[1] == "condition"
+        and group.is_condition
     ):
         keys |= _member_keys(group.primary_members, environment) & available
     return frozenset(keys) | (held & available)
@@ -599,25 +598,14 @@ def _boundary_columns(
     carries them all, projected or not (an axis-only side projects none, and
     is named by its grain). A grain spelled by a join key's mate (`t` keyed by
     `r.tag`) names the mate's rowset, whose columns `t`'s rows do not hold."""
-    names = _rowset_names(
-        {*group.output_concepts, *group.input_concepts, *group.members}, environment
-    ) or _rowset_names(set(group.grain_components), environment)
+    names = environment.rowsets_of(
+        {*group.output_concepts, *group.input_concepts, *group.members}
+    ) or environment.rowsets_of(group.grain_components)
     if not names:
         return frozenset()
     return frozenset(
-        c.address
-        for c in environment.concepts.values()
-        if isinstance(c.lineage, BuildRowsetItem) and c.lineage.rowset.name in names
+        c.address for c in environment.concepts.values() if rowset_of(c) in names
     )
-
-
-def _rowset_names(addresses: set[str], environment: BuildEnvironment) -> set[str]:
-    return {
-        c.lineage.rowset.name
-        for addr in addresses
-        if (c := environment.concepts.get(addr)) is not None
-        and isinstance(c.lineage, BuildRowsetItem)
-    }
 
 
 def _over_own_rows(group: GroupAttrs) -> frozenset[str]:
@@ -1314,7 +1302,7 @@ def plan_final_join(
         # aggregate's group only gates the rows, pairing on its own keys
         if (
             attrs[gid].derivation in GROUPING_DERIVATIONS
-            and _scope_and_phase(attrs[gid].label)[1] != "condition"
+            and not attrs[gid].is_condition
         ):
             held |= siblings
         # an extra row stream is joined as built: its input rows' columns are

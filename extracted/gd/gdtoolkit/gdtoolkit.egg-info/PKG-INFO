@@ -1,35 +1,33 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: gdtoolkit
-Version: 4.5.0
+Version: 4.8.0
 Summary: Independent set of tools for working with GDScript - parser, linter and formatter
-Home-page: https://github.com/Scony/godot-gdscript-toolkit
-Author: Pawel Lampe
-Author-email: pawel.lampe@gmail.com
-License: MIT
+Author-email: Pawel Lampe <pawel.lampe@gmail.com>
+License-Expression: MIT
+Project-URL: Homepage, https://github.com/Scony/godot-gdscript-toolkit
 Keywords: GODOT,GDSCRIPT,PARSER,LINTER,FORMATTER
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
-Classifier: License :: OSI Approved :: MIT License
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.7
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
-Requires-Python: >=3.7
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: lark[regex]==1.2.2
 Requires-Dist: docopt-ng==0.9.0
 Requires-Dist: pyyaml>=5.1
 Requires-Dist: radon==6.0.1
-Requires-Dist: setuptools
+Dynamic: license-file
 
 # GDScript Toolkit
 [![](https://github.com/Scony/godot-gdscript-toolkit/workflows/Tests/badge.svg)](https://github.com/Scony/godot-gdscript-toolkit/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
-[![Buy me a coffe](https://img.shields.io/badge/Buy%20me%20a%20coffe-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/pawel_lampe)
+[![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/pawel_lampe)
 
 This project provides a set of tools for daily work with `GDScript`. At the moment it provides:
 
@@ -70,7 +68,7 @@ pipx install git+https://github.com/Scony/godot-gdscript-toolkit.git
 
 ## Linting with gdlint [(more)](https://github.com/Scony/godot-gdscript-toolkit/wiki/3.-Linter)
 
-To run a linter you need to execute `gdlint` command like:
+To run a linter you need to execute the `gdlint` command like:
 
 ```
 $ gdlint misc/MarkovianPCG.gd
@@ -81,6 +79,15 @@ Which outputs messages like:
 ```
 misc/MarkovianPCG.gd:96: Error: Function argument name "aOrigin" is not valid (function-argument-name)
 misc/MarkovianPCG.gd:96: Error: Function argument name "aPos" is not valid (function-argument-name)
+```
+
+By default problems are printed in the human-readable format shown above. Passing
+`--format gitlab` instead prints a [GitLab Code Quality](https://docs.gitlab.com/ee/ci/testing/code_quality.html)
+report as JSON on standard output, which can be used directly as a `codequality`
+artifact in a CI pipeline:
+
+```
+$ gdlint --format gitlab source/ > gl-code-quality-report.json
 ```
 
 ## Formatting with gdformat [(more)](https://github.com/Scony/godot-gdscript-toolkit/wiki/4.-Formatter)
@@ -99,6 +106,9 @@ class X:
 			print('foo')
 func bar():
 	print('bar')
+	# gdformat: off
+	var  m=[1,0,  0,1]
+	# gdformat: on
 ```
 
 when you execute `gdformat test.gd` command, the `test.gd` file will be reformatted as follows:
@@ -119,6 +129,9 @@ class X:
 
 func bar():
 	print('bar')
+	# gdformat: off
+	var  m=[1,0,  0,1]
+	# gdformat: on
 ```
 
 ## Parsing with gdparse [(more)](https://github.com/Scony/godot-gdscript-toolkit/wiki/2.-Parser)
@@ -148,13 +161,13 @@ start
 
 ## Calculating cyclomatic complexity with gdradon
 
-To run cyclomatic complexity calculator you need to execute the `gdradon` command like:
+To run the cyclomatic complexity calculator you need to execute the `gdradon` command like:
 
 ```
 gdradon cc tests/formatter/input-output-pairs/simple-function-statements.in.gd tests/gd2py/input-output-pairs/
 ```
 
-The command outputs calculated metrics just like [Radon cc command](https://radon.readthedocs.io/en/latest/commandline.html#the-cc-command) does for Python code:
+The command outputs calculated metrics just like the [Radon cc command](https://radon.readthedocs.io/en/latest/commandline.html#the-cc-command) does for Python code:
 ```
 tests/formatter/input-output-pairs/simple-function-statements.in.gd
     C 1:0 X - A (2)
@@ -169,7 +182,7 @@ tests/gd2py/input-output-pairs/func-level-statements.in.gd
 
 ## Using gdtoolkit's GitHub action
 
-In order to setup a simple action with gdtoolkit's static checks, the base action from this repo can be used:
+In order to set up a simple action with gdtoolkit's static checks, the base action from this repo can be used:
 
 ```
 name: Static checks
@@ -185,7 +198,7 @@ jobs:
     name: 'Static checks'
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     - uses: Scony/godot-gdscript-toolkit@master
     - run: gdformat --check source/
     - run: gdlint source/
@@ -193,34 +206,20 @@ jobs:
 
 See the discussion in https://github.com/Scony/godot-gdscript-toolkit/issues/239 for more details.
 
-## Using gdtookit in pre-commit
+## Using gdtoolkit in pre-commit
 
-To add gdtookit as a pre-commit hook check the latest GitHub version (eg `4.2.2`) and add the followingto your `pre-commit-config.yaml` with the latest version.
+To add gdtoolkit as a pre-commit hook, check the latest GitHub version (e.g. `4.5.0`) and add the following to your `.pre-commit-config.yaml`:
 
 ```Yaml
 repos:
   # GDScript Toolkit
   - repo: https://github.com/Scony/godot-gdscript-toolkit
-    rev: 4.2.2
+    rev: 4.5.0
     hooks:
       - id: gdlint
-        name: gdlint
-        description: "gdlint - linter for GDScript"
-        entry: gdlint
-        language: python
-        language_version: python3
-        require_serial: true
-        types: [gdscript]
       - id: gdformat
-        name: gdformat
-        description: "gdformat - formatter for GDScript"
-        entry: gdformat
-        language: python
-        language_version: python3
-        require_serial: true
-        types: [gdscript]
 ```
 
 ## Development [(more)](https://github.com/Scony/godot-gdscript-toolkit/wiki/5.-Development)
 
-Everyone is free to fix bugs or introduce new features. For that, however, please refer to existing issue or create one before starting implementation.
+Everyone is free to fix bugs or introduce new features. For that, however, please refer to an existing issue or create one before starting implementation.

@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -13,32 +12,34 @@ from contextlib import suppress
 from datetime import datetime
 from functools import partial
 from pathlib import Path
+from subprocess import DEVNULL, Popen
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from packaging.utils import canonicalize_name
 
 from nab_index.cache import BuildWheelCache, OnDiskCache
-from nab_index.transport import HttpError, raise_unless_ok
-from nab_index.urllib3_async_transport import Urllib3AsyncTransport
-from nab_provider.pep508 import parse_requirement
+from nab_index.http.transport import raise_unless_ok
+from nab_index.http.urllib3 import Urllib3AsyncTransport
+from nab_provider.errors import HttpError
+from nab_provider.index.config import IndexConfig, SimpleSerialization
 from nab_provider.policy import BuildPolicy, DecisionOrder, MetadataPolicy
-from nab_provider.records import IndexConfig
-from nab_provider.requirements_file import InvalidProjectRequirementError
-from nab_provider.serialization import SimpleSerialization
+from nab_provider.requirements.pep508 import parse_requirement
+from nab_provider.requirements.project import InvalidProjectRequirementError
 
 from ..inputs import ResolveInputs
 from .errors import BuildBackendError
+from .pyproject import build_system, read_build_pyproject, static_metadata_from_document
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from packaging.requirements import Requirement
 
-    from nab_index.transport import HttpResponse
-    from nab_provider.policy import LocalSource
+    from nab_index.http.transport import HttpResponse
+    from nab_provider.sources.model import LocalSource
 
-    from ..lockfile import WheelArtifact
+    from ..lockfile.model import WheelArtifact
 
 # Bound each of the two jobs to one listing, one sidecar, and one small wheel.
 _MAX_PREPARED_SOURCES = 2
@@ -101,18 +102,18 @@ class BuildInputPreparation:
     def __init__(
         self, paths: tuple[Path, ...], inputs: ResolveInputs, directory: Path
     ) -> None:
-        self.paths = paths
-        self.inputs = inputs
-        self.index = inputs.indexes[0]
-        self.directory = directory
+        self._paths = paths
+        self._inputs = inputs
+        self._index = inputs.indexes[0]
+        self._directory = directory
         self._started = False
         self._scratch: tempfile.TemporaryDirectory[str] | None = None
-        self._process: subprocess.Popen[bytes] | None = None
+        self._process: Popen[bytes] | None = None
         self._prepared: dict[tuple[str, ...], Path] = {}
 
     def cache_for(self, source: Path, requirements: tuple[str, ...]) -> Path | None:
         """Start at the first actual build and locate the cache for a later one."""
-        if source not in self.paths or len(requirements) != 1:
+        if source not in self._paths or len(requirements) != 1:
             return None
         if not self._started:
             self._started = True
@@ -127,24 +128,21 @@ class BuildInputPreparation:
         return path / "cache"
 
     def _plans(self, source: Path, current: str) -> list[str]:
-        # Both readers also serve the actual backend path, which reports failures.
-        from ..build_backend import extract_static_metadata
-        from .runner import read_build_requirements
-
         cache = OnDiskCache(
-            self.directory, self.index.url, serialization=self.index.serialization
+            self._directory, self._index.url, serialization=self._index.serialization
         )
-        overridden = {item.name for item in self.inputs.package_overrides}
+        overridden = {item.name for item in self._inputs.package_overrides}
         requirements: list[str] = []
-        for path in self.paths:
+        for path in self._paths:
             if path == source:
                 continue
 
             try:
-                if extract_static_metadata(path) is not None:
+                data = read_build_pyproject(path)
+                if static_metadata_from_document(data) is not None:
                     continue
 
-                declared = read_build_requirements(path)
+                _, declared, _ = build_system(path, data)
                 if (
                     len(declared) != 1
                     or declared[0] == current
@@ -186,14 +184,14 @@ class BuildInputPreparation:
             )
             root = Path(self._scratch.name)
             command = root / "command.json"
-            cutoff = self.inputs.uploaded_prior_to
+            cutoff = self._inputs.uploaded_prior_to
             command.write_text(
                 json.dumps(
                     {
-                        "index": self.index.url,
-                        "serialization": self.index.serialization.value,
-                        "metadata_policy": self.inputs.metadata_policy.value,
-                        "decision_order": self.inputs.decision_order.value,
+                        "index": self._index.url,
+                        "serialization": self._index.serialization.value,
+                        "metadata_policy": self._inputs.metadata_policy.value,
+                        "decision_order": self._inputs.decision_order.value,
                         "cutoff": cutoff.isoformat() if cutoff is not None else None,
                         "requirements": requirements,
                     }
@@ -202,12 +200,12 @@ class BuildInputPreparation:
             )
 
             # The caller's working directory must not shadow the installed worker.
-            self._process = subprocess.Popen(  # noqa: S603 - this interpreter and an owned command file
+            self._process = Popen(  # noqa: S603 - this interpreter and an owned command file
                 [sys.executable, "-m", "nab_project._build.preparation", str(command)],
                 cwd=root,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stdin=DEVNULL,
+                stdout=DEVNULL,
+                stderr=DEVNULL,
             )
         except OSError:
             self.close()
@@ -274,14 +272,15 @@ async def _prepare_wheel(wheel: WheelArtifact, cache: BuildWheelCache) -> None:
 
 
 def _prepare_metadata(requirement: str, inputs: ResolveInputs, directory: Path) -> None:
-    from .env import NabBuildEnv
+    # The nested resolver can start a preparation worker itself.
+    from .env.requirements import BuildRequirements
 
     name = canonicalize_name(parse_requirement(requirement).name)
     listing = inputs.indexes[0].url.rstrip("/") + f"/{name}/"
     directory.mkdir()
     # A verified sidecar is still useful if subsequent demand exceeded the budget.
     with suppress(Exception):
-        selected = NabBuildEnv.prepare_requirement_metadata(
+        selected = BuildRequirements.prepare_requirement_metadata(
             requirement, inputs, directory, partial(_MetadataTransport, listing)
         )
         if selected is not None:

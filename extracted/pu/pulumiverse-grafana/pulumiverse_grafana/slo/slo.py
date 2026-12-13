@@ -1135,8 +1135,6 @@ class SLO(pulumi.CustomResource):
             __props__.__dict__["queries"] = queries
             __props__.__dict__["search_expression"] = search_expression
             __props__.__dict__["uuid"] = uuid
-        alias_opts = pulumi.ResourceOptions(aliases=[pulumi.Alias(type_="grafana:index/sLO:SLO")])
-        opts = pulumi.ResourceOptions.merge(opts, alias_opts)
         super(SLO, __self__).__init__(
             'grafana:slo/sLO:SLO',
             resource_name,

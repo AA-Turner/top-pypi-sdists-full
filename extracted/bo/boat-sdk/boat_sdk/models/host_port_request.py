@@ -29,7 +29,7 @@ class HostPortRequest(BaseModel):
     HostPortRequest
     """ # noqa: E501
     port: Annotated[int, Field(le=65535, strict=True, ge=1)] = Field(description="Port the service listens on inside the sandbox.")
-    public: Optional[StrictBool] = Field(default=False, description="Return an ungated URL instead of one that requires the `_token` query parameter.")
+    public: Optional[StrictBool] = Field(default=False, description="Skip the token and authentication cookie. The managed HTTPS allowlist still applies.")
     localhost: Optional[StrictBool] = Field(default=False, description="Set when the service listens on localhost (`127.0.0.1` or `::1`) only. The sandbox relays the URL to it. Leave unset for a service bound to `0.0.0.0`. Each call sets the value again.")
     title: Optional[StrictStr] = Field(default=None, description="Display title for the hosted port.")
     __properties: ClassVar[List[str]] = ["port", "public", "localhost", "title"]

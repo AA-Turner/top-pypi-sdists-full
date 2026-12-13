@@ -4,6 +4,7 @@
 use super::{
     default_agent_rows, management_chord, parse_prefix, reload_chord_key, Chords, ConfigFile,
     EffectiveConfig, ExitAction, Management, SoundSettings, AGENT_APPEND_KINDS,
+    MAX_SCROLLBACK_LINES,
 };
 
 /// The client-side half of a reload, PURE over the parsed file: re-derive
@@ -57,6 +58,8 @@ pub fn reload_client_chords(file: &ConfigFile, current: &Chords) -> Result<Chord
         rename_window: chord!(rename_window, "rename-window"),
         rename_pane: chord!(rename_pane, "rename-pane"),
         border_cycle: chord!(border_cycle, "border-cycle"),
+        border_color_cycle: chord!(border_color_cycle, "border-color-cycle"),
+        pane_color: chord!(pane_color, "pane-color"),
         label_toggle: chord!(label_toggle, "label-toggle"),
         workspace_picker: chord!(workspace_picker, "workspace-picker"),
         sidebar: chord!(sidebar, "sidebar"),
@@ -276,6 +279,9 @@ pub fn reload_report(applied: &mut EffectiveConfig, file: Option<&ConfigFile>) -
             "unchanged: daemon.state-dir",
             "unchanged: daemon.pane-endpoints",
             "unchanged: daemon.expose-control-socket",
+            "unchanged: daemon.scrollback-lines",
+            "unchanged: daemon.scrollback-budget-cells",
+            "unchanged: daemon.max-active-readers",
             "unchanged: daemon.remain-on-exit",
             "unchanged: daemon.exit-action",
             "unchanged: daemon.exit-empty",
@@ -331,6 +337,30 @@ pub fn reload_report(applied: &mut EffectiveConfig, file: Option<&ConfigFile>) -
             "daemon.xterm-resize-reflow",
             file.daemon.xterm_resize_reflow,
             applied.xterm_resize_reflow,
+        ),
+    ] {
+        lines.push(match stated {
+            Some(v) if v != current => format!("restart-required: {name}"),
+            _ => format!("unchanged: {name}"),
+        });
+    }
+    for (name, stated, current) in [
+        (
+            "daemon.scrollback-lines",
+            file.daemon
+                .scrollback_lines
+                .map(|v| v.min(MAX_SCROLLBACK_LINES)),
+            applied.scrollback_lines,
+        ),
+        (
+            "daemon.scrollback-budget-cells",
+            file.daemon.scrollback_budget_cells,
+            applied.scrollback_budget_cells,
+        ),
+        (
+            "daemon.max-active-readers",
+            file.daemon.max_active_readers,
+            applied.max_active_readers,
         ),
     ] {
         lines.push(match stated {

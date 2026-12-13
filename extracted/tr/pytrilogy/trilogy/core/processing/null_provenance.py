@@ -26,6 +26,7 @@ from trilogy.core.models.execute import (
 from trilogy.core.processing.utility import (
     PADS_LEFT_JOIN_TYPES,
     PADS_RIGHT_JOIN_TYPES,
+    equivalent_addresses,
     joined_right_ids,
     left_deep_joins,
 )
@@ -61,7 +62,6 @@ class NullProvenance:
         self._spans: dict[frozenset[str], frozenset[str]] = {}
         self._values: dict[str, bool] = {}
         self._driven: dict[int, bool] = {}
-        self._padders: dict[str, frozenset[str]] = {}
 
     @property
     def source(self) -> DataSource:
@@ -143,25 +143,6 @@ class NullProvenance:
             )
         return found
 
-    def padders(self, address: str) -> frozenset[str]:
-        """Identifiers of this source and those above it whose own rows carry
-        `address` nullable."""
-        found = self._padders.get(address)
-        if found is None:
-            found = frozenset()
-            if isinstance(self.source, QueryDatasource):
-                own = {c.address for c in self.source.nullable_concepts}
-                found = frozenset(
-                    ({self.source.identifier} if address in own else set()).union(
-                        *(
-                            provenance(p).padders(address)
-                            for p in self.source.datasources
-                        )
-                    )
-                )
-            self._padders[address] = found
-        return found
-
     def driven(self, join: SourceJoin) -> bool:
         """Whether one of the join's keys is NULL as a value on its side."""
         found = self._driven.get(id(join))
@@ -187,11 +168,7 @@ def _optional_leaf_addresses(datasource: BuildDatasource) -> set[str]:
     """What a table's own `?` bindings let it hold no member of. A column
     nullable only because its concept declares NULL names a member on every
     row, so it weakens no claim."""
-    out: set[str] = set()
-    for concept in datasource.optional_concepts:
-        out.add(concept.address)
-        out.update(concept.pseudonyms)
-    return out
+    return equivalent_addresses(datasource.optional_concepts)
 
 
 def _no_leaf_addresses(datasource: BuildDatasource) -> set[str]:
@@ -323,11 +300,3 @@ def nulls_are_values(
         (args & nc.equivalent_addresses) and nulls_are_values(nc, side, seen)
         for nc in side.nullable_concepts
     )
-
-
-def padding_sources(side: DataSource, keys: set[str]) -> set[str]:
-    """Identifiers of the sources at or above `side` whose own rows carry the
-    key as join-analysis padding. A leaf datasource never pads: a NULL in its
-    column is a value, which the caller has already exempted."""
-    stamp = provenance(side)
-    return set().union(*(stamp.padders(key) for key in keys))

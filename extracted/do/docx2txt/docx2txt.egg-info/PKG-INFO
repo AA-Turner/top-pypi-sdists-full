@@ -1,17 +1,56 @@
 Metadata-Version: 2.4
 Name: docx2txt
-Version: 0.9
+Version: 0.10
 Summary: A pure python-based utility to extract text and images from docx files.
-Home-page: https://github.com/ankushshah89/python-docx2txt
-Download-URL: https://github.com/ankushshah89/python-docx2txt/tarball/0.9
-Author: Ankush Shah
-Author-email: ankush.shah.nitk@gmail.com
+Author-email: Ankush Shah <ankush.shah.nitk@gmail.com>
+License-Expression: MIT
+Project-URL: Homepage, https://github.com/ankushshah89/python-docx2txt
+Project-URL: Repository, https://github.com/ankushshah89/python-docx2txt
+Project-URL: Issues, https://github.com/ankushshah89/python-docx2txt/issues
 Keywords: python,docx,text,images,extract
+Classifier: Development Status :: 5 - Production/Stable
+Classifier: Intended Audience :: Developers
+Classifier: Operating System :: OS Independent
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.9
+Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Topic :: Text Processing
+Requires-Python: >=3.9
+Description-Content-Type: text/markdown
 License-File: LICENSE.txt
-Dynamic: author
-Dynamic: author-email
-Dynamic: download-url
-Dynamic: home-page
-Dynamic: keywords
 Dynamic: license-file
-Dynamic: summary
+
+# python-docx2txt #
+
+A pure python-based utility to extract text from docx files. 
+
+The code is taken and adapted from [python-docx](https://github.com/python-openxml/python-docx). It can however also extract text from header, footer and hyperlinks. __It can now also extract images.__ 
+
+## How to install? ##
+```bash
+pip install docx2txt
+```
+
+## How to run? ##
+
+a. From command line:
+```bash
+# extract text
+docx2txt file.docx
+# extract text and images
+docx2txt -i /tmp/img_dir file.docx
+```
+b. From python:
+```python
+import docx2txt
+
+# extract text
+text = docx2txt.process("file.docx")
+
+# extract text and write images in /tmp/img_dir
+text = docx2txt.process("file.docx", "/tmp/img_dir") 
+```

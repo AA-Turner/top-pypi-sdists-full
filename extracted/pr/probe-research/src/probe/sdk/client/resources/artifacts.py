@@ -17,6 +17,7 @@ from ... import errors
 from ...artifact.listing import read_artifact_rows
 from ...artifact.filetype import name_with_extension
 from ...artifact.hashing import fingerprint
+from ...artifact.kept_coordinates import get_journal_dir, note_kept_coordinates
 # scanning disabled: from .secret_gate import ArtifactRedactedWarning, check_upload, freeze_upload, prepare_upload
 from ...secret_gate import InspectionResult, PreparedUpload, freeze_upload
 
@@ -266,7 +267,12 @@ class ArtifactsMixin:
         body = req.model_dump(mode="json", exclude_none=True)
         if meta and _is_project_preview(anchor, name):
             body["meta"] = meta
-        return self._presign_anchored(anchor, anchor_id, body, direct=direct)
+        answer = self._presign_anchored(anchor, anchor_id, body, direct=direct)
+        if anchor is Anchor.RUN:
+            # A queued upload's drain and captured outputs come through here: their warning, and the journal's
+            # record for the training process (`kept_coordinates.py`).
+            note_kept_coordinates(get_journal_dir(self), body, answer, run=str(anchor_id))
+        return answer
 
     @freeze_upload
     def upload_fingerprinted(

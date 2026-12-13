@@ -1,0 +1,64 @@
+# See https://pre-commit.com for more information
+# See https://pre-commit.com/hooks.html for more hooks
+ci:
+  autoupdate_schedule: monthly
+
+repos:
+- repo: https://github.com/pre-commit/pre-commit-hooks
+  rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
+  hooks:
+  - id: check-builtin-literals
+  - id: check-added-large-files
+  - id: check-case-conflict
+  - id: check-toml
+  - id: check-yaml
+  - id: debug-statements
+  - id: end-of-file-fixer
+  - id: forbid-new-submodules
+  - id: trailing-whitespace
+
+- repo: https://github.com/astral-sh/ruff-pre-commit
+  rev: 9026c9127e153371d7a78dfcb0c45ae2046a3d10  # frozen: v0.17.6
+  hooks:
+  - id: ruff-check
+    args: ["--fix", "--show-fixes"]
+  - id: ruff-format
+
+- repo: local
+  hooks:
+  - id: mypy
+    name: mypy 3.9
+    entry: mypy
+    language: python
+    language_version: "3.12"
+    stages: [manual]
+    'types_or': [ python, pyi ]
+    exclude: docs|tools|noxfile.py
+    args: ["--python-version=3.9"]
+    additional_dependencies:
+      - mypy==1.20.2
+      - packaging<26.4
+      - pytest<9
+
+- repo: https://github.com/pre-commit/mirrors-mypy
+  rev: ad26ebfa797fcb9b8f83275937c1c1d6e126719c  # frozen: v2.4.1
+  hooks:
+  - id: mypy
+    name: mypy 3.10
+    exclude: docs|tools
+    args: ["--python-version=3.10"]
+    additional_dependencies:
+      - nox
+      - pytest
+  - id: mypy
+    name: mypy 3.14
+    exclude: docs
+    args: ["--python-version=3.14"]
+    additional_dependencies:
+      - nox
+      - pytest
+
+- repo: https://github.com/zizmorcore/zizmor-pre-commit
+  rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8  # frozen: v1.33.1
+  hooks:
+  - id: zizmor

@@ -2123,8 +2123,6 @@ def prompt_parts(store, tid: int, turn: bool = False, upto: int = None) -> tuple
     # ...and how this task ENDS. Only where an ending means something: a task somebody wrote in
     # about has an answer owed, and closing it drafts that answer. A task the owner opened to
     # think out loud in has nobody waiting, so it stays open until they say otherwise.
-    # ...and never on a task the owner keeps to complete themselves (stay:open, A14): the close would be refused, so the
-    # chat is not told it may make one
     # ...and a connector card's walk owes nobody an answer: it ends when the card's Test passes (aisetup.CARD_TOOLS), never by
     # closing the task and drafting a reply to a sender there is not
     # ...and facts about whom a reply goes to: a task nobody wrote in about, or a notice no one reads replies to, says so
@@ -2818,10 +2816,6 @@ class GeneralSession(Session):
         from . import sessionrecord
         try: sessionrecord.keep_live(self.task_id, self.trace)
         except OSError as e: logger.debug(f'task {self.task_id}: the turn now beginning was not kept on disk - {e}')
-        # A NEW TURN MAY FINISH AGAIN (the email walk, 2026-10-29): the mark a self-close leaves stops two hooks wrapping one turn,
-        # and it outlived the turn - Continue on an agent that had closed once refused its next `--done`, parked "waiting on you"
-        from . import selfclose
-        selfclose.forget(self.task_id)
         t0 = self.last                       # the turn's own time, kept with its record (sessionrecord.record sums them)
         self._cancel = cancel if cancel is not None else threading.Event()
         cancel = self._cancel
@@ -3348,8 +3342,12 @@ class GeneralSession(Session):
         # conservative time to ask once; duplicate close calls are no-ops, and learning can never
         # prevent the session itself from closing.
         was_alive = self.alive
-        # ...and its CLI stops too: a closed task keeps no live process (clipool)
-        from . import clipool; clipool.close(f'general:{self.task_id}'); clipool.close(f'dock:{self.task_id}')
+        # ...and its CLI stops too: a closed task keeps no live process (clipool) - ITS OWN, never its successor's (CI, 2026-12-11): a failed
+        # turn's close runs a tenth of a second on (_end_soon), and the task's next session, already up on the same key, was killed mid-turn
+        from . import clipool, terminal
+        if not any(x is not self and isinstance(x, GeneralSession) and x.alive and x.task_id == self.task_id and getattr(x, 'store', None) in (None, self.store)
+                   for x in list(terminal.SESSIONS.values())):
+            clipool.close(f'general:{self.task_id}'); clipool.close(f'dock:{self.task_id}')
         # The application-level dock is already offered the Hub publishing road on each turn.
         # Mining it again on New chat launched a hidden Claude process for an ordinary archive;
         # repeated New chats could overlap those minute-long closeout calls and make the next
@@ -3431,9 +3429,6 @@ def reopen(store, tid: int, actor='owner', why: str = 'reopened_by_typing', deta
         # one it stood as "You reopened it" under his typed line, which is the reopen (walk 2, 2026-11-19)
         if closed: store.audit('task', tid, why, actor, 'human' if actor == 'owner' else 'agent', detail)
         store.update_task(tid, {'Status': 'open', 'RemindAt': ''}, actor)
-        if closed:
-            from . import selfclose
-            selfclose.forget(tid)
         t = store.get_task(tid) or t
     return t
 
@@ -3582,7 +3577,8 @@ def take_line(store, tid: int, text: str, files=None, actor='owner', line_id=Non
         if begun[0]: answered(tid, every=True, store=store)
         raise
     if line_id is None: return wid                          # ...held behind a stranger's Trust (origin.keeps_him): kept, no turn
-    # ...AND WHERE A CALL OF ITS AGENT IS HELD AT A CARD (agenttools.held) HIS LINE IS THAT CALL'S ANSWER: his answer to its question, or the chat
+    # ...AND WHERE A CALL OF ITS AGENT IS HELD AT A CARD (agenttools.held) HIS LINE IS THAT CALL'S ANSWER: his answer to its CLI's own question
+    # (agenttools.asked - ask_owner holds nothing: its question ended the turn and his line starts the next, below), or the chat
     # moving past the card it waits at (proposals.set_aside_drafts) - heard as the call is let go, drawn under its card, and never a turn or a
     # steer of its own besides (the hold probe, 2026-12-01: a line steered into a session held in a call cut that call on Claude, and on Codex a
     # prompt into a turn at work is a cancel and a new turn - the held call's answer lost on both)
@@ -3615,8 +3611,7 @@ def _keep_line(store, tid: int, text: str, files, actor, line_id, built: bool, b
     # ...A TASK A STRANGER'S MAIL STARTED HANDS NOTHING TO AN AGENT (origin.keeps_him): his line is kept and waits by the box, behind the Trust
     # action - on his own task a stranger only joined, his line goes on (origin.his_own)
     if (h := origin.keeps_him(store, tid)): return t, None, {'kept': wait_line(store, tid, text, files, line_id), 'held': h['line']}, None
-    # ...A TASK HE TYPES INTO IS HIS TO END (selfclose.claim, as a session he opened): its agent answers and waits - told to close the task when
-    # finished, a coding agent spent a plain question's answer on wrapping up (the recorded walk, 2026-11-11)
+    # ...A TASK HE TYPES INTO IS HIS (selfclose.claim, as a session he opened)
     if not handles(t):
         from . import selfclose
         selfclose.claim(store, tid, actor)

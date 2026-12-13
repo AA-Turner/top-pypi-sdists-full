@@ -6,6 +6,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from typing import Any, Mapping
 
+from ....foundation.coordinates import MAX_COORDS, MAX_LABELS, PREFIX_CHARS, CoordinateChange, FitReason, fit_coordinate
+from ....foundation.safe_warn import safe_warn as _diagnostics
 from ...guard import guard_methods
 from .failure import identifiers, remember
 
@@ -28,35 +30,90 @@ def failure_values(run_id: str | None, explicit: dict[str, Any] | None = None) -
     return {**(values if run_id and owner == run_id else {}), **identifiers(explicit or {})}
 
 
-def _flat(mapping: Mapping[str, Any] | None, what: str) -> dict[str, Any]:
-    """A defensive copy of ``mapping``, shape-checked as a flat scalar map.
+#: (map, key's start, reason) already warned about: once per process. Bounded: past _MAX_WARNED entries, one more
+#: warning per (map, reason) and then none, however many distinct keys a run sends.
+_WARNED: set[tuple[str, str, FitReason]] = set()
+_MAX_WARNED = 256
+_WARNED_KEY_CHARS = 64
 
-    Mirrors the cheap half of the server's ``validate_flat_map`` (string keys,
-    no nested containers) so the common mistakes fail here with a useful
-    traceback; budgets (key counts, value lengths) stay server-enforced.
-    """
+
+def _flat(mapping: Mapping[str, Any] | None, what: str) -> dict[str, Any]:
+    """A copy of ``mapping``. Its keys and values are fitted at send (`fit_coordinate`); only a map that is not a
+    mapping at all raises, a typo the caller sees on the first run."""
     if mapping is None:
         return {}
     if not isinstance(mapping, Mapping):
         raise TypeError(f"{what} must be a flat mapping, got {type(mapping).__name__}")
-    for key, value in mapping.items():
-        if not isinstance(key, str) or not key:
-            raise ValueError(f"{what} keys must be non-empty strings, got {key!r}")
-        if isinstance(value, (Mapping, list, tuple, set)):
-            raise ValueError(
-                f"{what}[{key!r}] must be a scalar (flat map), got {type(value).__name__}"
-            )
     return dict(mapping)
 
 
-def _check_disjoint(coords: dict[str, Any], labels: dict[str, Any]) -> None:
-    overlap = sorted(coords.keys() & labels.keys())
-    if overlap:
-        raise ValueError(
-            f"key(s) {overlap} appear in both coords and labels after merging; "
-            "a key is either a grouping axis (coords) or a per-sample id (labels), "
-            "never both (the server rejects this with a 422)"
+def _get_warned_key(change: CoordinateChange) -> tuple[str, str, FitReason]:
+    if len(_WARNED) >= _MAX_WARNED:
+        return change.map_name, "", change.reason
+    return change.map_name, change.key[:_WARNED_KEY_CHARS], change.reason
+
+
+def _warn_changes(changes: tuple[CoordinateChange, ...]) -> None:
+    """Say once per process what the fit stored other than as sent, at the caller's line that sent it."""
+    fresh = []
+    for change in changes:
+        warned_key = _get_warned_key(change)
+        if warned_key not in _WARNED:
+            _WARNED.add(warned_key)
+            fresh.append(change)
+    if not fresh:
+        return
+    stacklevel = _diagnostics.get_user_stacklevel()
+    folded: dict[tuple[str, str], list[str]] = {}
+    for change in fresh:
+        if change.reason is FitReason.FOLDED:
+            folded.setdefault((change.map_name, change.stored_key), []).append(change.key)
+        else:
+            _diagnostics.warn(_describe(change), stacklevel=stacklevel)
+    for (map_name, stored_key), keys in folded.items():
+        limit = MAX_COORDS if map_name == "coords" else MAX_LABELS
+        _diagnostics.warn(
+            f"probe: {map_name} holds more keys than the {limit} Probe stores one by one, so "
+            f"{', '.join(_show(key) for key in keys[:5])}{' and more' if len(keys) > 5 else ''} went into "
+            f"{map_name}[{stored_key!r}]; keys folded there cannot be filtered by their own name.",
+            stacklevel=stacklevel,
         )
+
+
+def _describe(change: CoordinateChange) -> str:
+    where = f"{change.map_name}[{_show(change.key)}]"
+    if change.reason is FitReason.MOVED:
+        return (f"probe: {_show(change.key)} is both a coord and a label, with different values; the coord keeps the "
+                f"key and the label is stored as labels[{change.stored_key!r}].")
+    if change.reason is FitReason.MOVED_FOLDED:
+        return (f"probe: {_show(change.key)} is both a coord and a label, with different values; the coord keeps the "
+                f"key and the label went into labels[{change.stored_key!r}] with other keys, where a filter cannot "
+                "name it by its own key.")
+    if change.reason is FitReason.NOT_TEXT_KEY:
+        return f"probe: the {change.map_name} key {_show(change.key)} is not text; Probe stores it as text plus a fingerprint."
+    if change.reason is FitReason.LONG_TEXT:
+        return (f"probe: {where} is {change.size:,} chars; Probe stores the first {PREFIX_CHARS} plus a fingerprint. "
+                "Put long text in a sample or a file.")
+    said = {
+        FitReason.UNSTORABLE_TEXT: "holds a NUL or an invalid character; Probe stores it escaped",
+        FitReason.NESTED: "is not a flat value; Probe stores its JSON text",
+        FitReason.NOT_FINITE: "is NaN or infinite; Probe stores it as text",
+        FitReason.BIG_INT: "is past the 64-bit integer range; Probe stores its digits",
+    }[change.reason]
+    return f"probe: {where} {said} plus a fingerprint; a filter with the value as sent still finds it."
+
+
+def _show(key: str) -> str:
+    return repr(key if len(key) <= 60 else key[:57] + "...")
+
+
+def _fit(coords: dict[str, Any], labels: dict[str, Any] | None) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The maps as the server stores them (closing leftovers item 1): fitted once, here, at the last merge before a
+    send, so how units nest never changes what is stored (O3). Warns once per change."""
+    fitted = fit_coordinate(coords, labels)
+    if fitted.changes:
+        _warn_changes(fitted.changes)
+    return fitted.coords, fitted.labels
 
 
 def current() -> tuple[dict[str, Any], dict[str, Any]]:
@@ -69,16 +126,22 @@ def merged(
     coords: Mapping[str, Any] | None = None,
     labels: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Ambient maps with explicit call-site maps merged over them.
+    """Ambient maps with explicit call-site maps merged over them, as a write sends them.
 
-    The call site wins per key. Raises ``ValueError`` when a key lands in both
-    maps after merging — the client-side mirror of the server's 422.
+    The call site wins per key. The result is fitted (`_fit`): a key in both maps
+    stays a coord and a different label value moves to ``<key>.label``.
     """
+    return _fit(*merge_maps(coords, labels))
+
+
+def merge_maps(
+    coords: Mapping[str, Any] | None = None,
+    labels: Mapping[str, Any] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """`merged` without the fit: for a caller that hands the maps on to the producers, which fit them at send. Merging
+    the result over the same ambient unit again gives it back unchanged (O3)."""
     ambient_coords, ambient_labels = _STATE.get()
-    out_coords = {**ambient_coords, **_flat(coords, "coords")}
-    out_labels = {**ambient_labels, **_flat(labels, "labels")}
-    _check_disjoint(out_coords, out_labels)
-    return out_coords, out_labels
+    return {**ambient_coords, **_flat(coords, "coords")}, {**ambient_labels, **_flat(labels, "labels")}
 
 
 @contextmanager
@@ -102,7 +165,7 @@ def merged_coords(coords: Mapping[str, Any] | None = None) -> dict[str, Any]:
     coords/labels overlap check on a map it does not send.
     """
     ambient_coords, _ = _STATE.get()
-    return {**ambient_coords, **_flat(coords, "coords")}
+    return _fit({**ambient_coords, **_flat(coords, "coords")}, None)[0]
 
 
 class UnitContext:
@@ -119,7 +182,7 @@ class UnitContext:
         labels: Mapping[str, Any] | None = None,
         run_id: str | None = None,
     ) -> None:
-        # Validate shape eagerly, at the declaration site.
+        # A non-mapping raises here, at the declaration site; everything else is fitted at send.
         self._coords = _flat(coords, "coords")
         self._labels = _flat(labels, "labels")
         self._token: Token | None = None
@@ -130,7 +193,6 @@ class UnitContext:
         parent_coords, parent_labels = _STATE.get()
         coords = {**parent_coords, **self._coords}
         labels = {**parent_labels, **self._labels}
-        _check_disjoint(coords, labels)
         self._token = _STATE.set((coords, labels))
         self._failure_token = _FAILURE_STATE.set((self._run_id, {
             **failure_values(self._run_id), **identifiers({**self._coords, **self._labels}),
@@ -213,6 +275,6 @@ def _return_context(context: Any, *_args: Any) -> Any:
     return context
 
 
-# Enter and exit never stop the block for a Probe reason (an overlapping label warns); the block's own error passes.
+# Enter and exit never stop the block for a Probe reason (a map that is not a mapping warns); the block's own error passes.
 guard_methods(UnitContext, prefix="run.unit", fallbacks={"__enter__": _return_context})
 guard_methods(FailureContext, prefix="probe.context", fallbacks={"__enter__": _return_context})

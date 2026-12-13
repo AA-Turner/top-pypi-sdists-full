@@ -893,7 +893,7 @@ def finish(store, task_id: int, run_id: int = None, actor: str = 'agent',
 
 
 def _ended(store, tid: int, close: bool, actor: str):
-    """The session is over by the owner's (or the agent's) decision. With the task kept open that is `session saved`: its
+    """The session is over by the owner's decision. With the task kept open that is `session saved`: its
     result is written, nobody is working it, and it is not "left without finishing" (A1/A2, 2026-09-25). The pty's own
     end no longer reopens the task (terminal.close is on purpose), so the status is set here."""
     from . import terminal as term
@@ -1000,8 +1000,8 @@ def _stage(tid, name):
 
 def last_words(store, tid, final_message: str = '') -> tuple:
     """(the agent's own last words, cut off) - read off the live session, before it is closed. THE RUN'S REPORT IS ITS LAST WORDS (locked rule
-    6): the explicit `--done` sentence recorded as the run's Finished event, the whole final turn the witness kept (witness.turn_text: the reply
-    written just before a `--done` summary was in neither, 2026-10-13), and said plainly when it was cut off mid-turn - never a model's retelling."""
+    6): the whole final turn the witness kept (witness.turn_text), a run's recorded Finished result beside it, and said plainly when it was cut
+    off mid-turn - never a model's retelling."""
     from . import terminal as term, workerstate as ws
     live = term.session_for(tid)
     word = ws.status(store, tid)

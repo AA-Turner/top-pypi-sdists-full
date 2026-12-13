@@ -7,7 +7,6 @@ from muxtower.nodes.processes import platform_of
 from muxtower.sessions.models import Session, SessionRole
 from muxtower.sessions.ports import SessionSource
 
-HARNESSES = {"claude-code": "Claude Code", "codex": "Codex"}
 # Where it was started, from `origin` (as the app's facets.ts reads it).
 ORIGINS = (
     ("desktop", "desktop app"), ("android", "Android app"), ("ios", "iOS app"), ("mobile", "mobile app"),
@@ -42,9 +41,14 @@ def device(s: Session) -> str:
     return f"unknown device ({kind}, by its folder)" if kind else "unknown device"
 
 
+def label(s: Session) -> str:
+    """Its runtime's label (`RuntimeConfig.label`), or its name from a daemon too old to send one."""
+    return s.runtime_label or s.runtime
+
+
 def harness(s: Session) -> str:
-    name = HARNESSES.get(s.runtime, s.runtime)
-    if s.source is SessionSource.CODEX:
+    name = label(s)
+    if s.capabilities.headless:  # its source says it runs without a terminal
         return f"{name} (headless)"
     origin = (s.origin or "").lower()
     started = next((label for key, label in ORIGINS if key in origin), None)
@@ -53,16 +57,21 @@ def harness(s: Session) -> str:
 
 def reached(s: Session, hub: str) -> str:
     daemon = f"muxtower on {s.node or hub}"
-    shared = f", also in {HARNESSES.get(s.runtime, s.runtime)}'s shared app-server"
-    also = (shared if s.capabilities.linked_thread else ", also Remote Control") if s.remote_id else ""
+    also = ""
+    if s.remote_id and s.capabilities.linked_thread:
+        also = f", also in {label(s)}'s shared app-server"
+    elif s.capabilities.remote_control or (s.capabilities.remote_control is None and s.remote_id):
+        also = ", also Remote Control"  # (None: a node before the field, where `remote_id` meant it)
+    elif s.remote_id:
+        also = f", also on {label(s)}'s server"  # a pane linked to its agent's own server
     if s.source is SessionSource.LAUNCHED:
         return f"{daemon}: started in tmux{also}"
     if s.source is SessionSource.ADOPTED:
         return f"{daemon}: found in tmux{also}"
-    if s.source is SessionSource.CODEX:
+    if s.capabilities.headless:
         return f"{daemon}: headless"
     if s.source is SessionSource.CODEX_SHARED:
-        return f"{daemon}: in Codex's shared app-server"
+        return f"{daemon}: in {label(s)}'s shared app-server"
     return "the Claude account's Remote Control"
 
 

@@ -454,7 +454,8 @@ def build_sessions_router(deps: RouterDeps) -> APIRouter:
             limit=limit,
             offset=offset,
         )
-        return [run_record(r) for r in rows]
+        labels = deps.model_labels()
+        return [run_record(r, labels) for r in rows]
 
     @router.delete("/api/sessions")
     async def delete_all_sessions() -> dict[str, bool]:
@@ -471,6 +472,8 @@ def build_sessions_router(deps: RouterDeps) -> APIRouter:
             deps.supervisor.forget_all()  # runs suspended there end too
             # Reap every chat's workspace session (and its background processes).
             await deps.workspaces.aclose(keep_records=False)
+            if deps.config_runtime is not None:
+                await deps.config_runtime.mcp.close()
             await store.delete_all()
         deps.emit("session_deleted", SessionDeletedData(session_ids=[], all=True))
         return {"ok": True}
@@ -793,6 +796,9 @@ def build_sessions_router(deps: RouterDeps) -> APIRouter:
                 # background processes deliberately survive run ends, so this
                 # is where they die.
                 await deps.workspaces.close(sid, keep_records=False)
+                if deps.config_runtime is not None:
+                    # And the MCP connections it kept between its runs.
+                    await deps.config_runtime.mcp.close(sid)
             await store.delete(session_id)
         # One notice for the whole tree: a chat may have many tasks.
         deps.emit(

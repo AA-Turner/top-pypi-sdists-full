@@ -5,6 +5,8 @@ from .blocks import (
     ActionsBlock,
     AlertBlock,
     AlertLevel,
+    AuthProviderBlock,
+    AuthProviderFallback,
     Block,
     CardBlock,
     CarouselBlock,
@@ -111,9 +113,13 @@ from .objects import (
 )
 from .rich_text.elements import (
     RichText,
+    RichTextCanvasMessageUnfurl,
     RichTextChannel,
+    RichTextColor,
+    RichTextDate,
     RichTextElement,
     RichTextEmoji,
+    RichTextFile,
     RichTextLink,
     RichTextUser,
     RichTextUserGroup,
@@ -131,12 +137,14 @@ name = "slackblocks"
 
 # The version of the shared conformance spec (spec/SPEC.md) this
 # implementation conforms to.
-SPEC_VERSION: str = "1.6.0"
+SPEC_VERSION: str = "1.10.0"
 
 # Literal exports are visible to strict external type checkers.
 __all__ = [
     "ActionsBlock",
     "AlertBlock",
+    "AuthProviderBlock",
+    "AuthProviderFallback",
     "AlertLevel",
     "AreaChart",
     "Attachment",
@@ -224,6 +232,10 @@ __all__ = [
     "RichTextCodeBlock",
     "RichTextElement",
     "RichTextEmoji",
+    "RichTextDate",
+    "RichTextColor",
+    "RichTextFile",
+    "RichTextCanvasMessageUnfurl",
     "RichTextInput",
     "RichTextLink",
     "RichTextList",

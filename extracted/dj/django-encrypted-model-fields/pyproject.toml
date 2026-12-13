@@ -1,6 +1,6 @@
 [project]
 name = "django-encrypted-model-fields"
-version = "1.0.0"
+version = "1.2.0"
 description = "A set of fields that wrap standard Django fields with encryption provided by the python cryptography library."
 readme = "README.md"
 license = "MIT"
@@ -10,7 +10,7 @@ keywords = [
     "django",
     "fields",
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "Django>=5.2,<7",
     "cryptography>=42",
@@ -26,15 +26,16 @@ classifiers = [
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Framework :: Django",
     "Framework :: Django :: 5.2",
     "Framework :: Django :: 6.0",
     "Framework :: Django :: 6.1",
+    "Typing :: Typed",
 ]
 
 [[project.authors]]
@@ -48,6 +49,8 @@ Changelog = "https://github.com/lanshark/django-encrypted-model-fields/blob/main
 
 [dependency-groups]
 dev = [
+    "django-stubs[compatible-mypy]>=6.1",
+    "mypy>=1.16",
     "pre-commit>=4",
     "pytest>=8",
     "pytest-cov>=6",
@@ -68,7 +71,7 @@ source-include = ["CHANGELOG.md"]
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py311"
 extend-exclude = ["*/migrations/*"]
 
 [tool.ruff.lint]
@@ -93,6 +96,18 @@ known-first-party = [
 
 [tool.ruff.format]
 quote-style = "double"
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = [
+    "encrypted_model_fields",
+    "testapp/typing_checks.py",
+]
+plugins = ["mypy_django_plugin.main"]
+
+[tool.django-stubs]
+django_settings_module = "testapp.settings"
 
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "testapp.settings"

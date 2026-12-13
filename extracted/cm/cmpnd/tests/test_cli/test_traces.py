@@ -359,6 +359,18 @@ class TestTracesShowFile:
 
 
 class TestTracesFollow:
+    def test_open_error_keeps_following_until_completion(self, monkeypatch):
+        calls = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(request)
+            body = _doc([], status="error", token="t").json()
+            body["trace"]["lifecycle"] = "open" if len(calls) == 1 else "closed"
+            return httpx.Response(200, json=body)
+
+        _run_cli(monkeypatch, ["traces", "follow", TRACE_ID, "--interval", "0"], handler)
+        assert len(calls) == 2
+
     def test_follow_reads_only_changes_after_its_first_walk(self, monkeypatch, capsys):
         """One walk, then each poll asks for changes_after its last token and
         never fetches a span it already has."""

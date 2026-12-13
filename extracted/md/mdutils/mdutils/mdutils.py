@@ -24,10 +24,10 @@ from mdutils.fileutils.fileutils import MarkDownFile
 from mdutils.tools.Header import Header, HeaderStyle
 from mdutils.tools.Image import Image
 from mdutils.tools.Link import Inline, Reference
-from mdutils.tools.TextUtils import TextUtils
+from mdutils.tools.TextUtils import Align, TextUtils
 from mdutils.tools.MDList import MDList, MDCheckbox
 from textwrap import fill
-from typing import Union, Optional, List
+from typing import Union, Optional, List, Tuple
 
 
 class MdUtils:
@@ -61,7 +61,7 @@ class MdUtils:
         self.title = str(Header(level=1, title=title, style=HeaderStyle[title_header_style.upper()]))
         self.table_of_contents = ""
         self.file_data_text = ""
-        self._table_titles = []
+        self._table_titles: List[Tuple[int, str]] = []
         self.reference = Reference()
         self.image = Image(reference=self.reference)
 
@@ -69,24 +69,26 @@ class MdUtils:
         """It creates a new Markdown file.
         :return: return an instance of a MarkDownFile."""
         md_file = MarkDownFile(self.file_name)
-        md_file.rewrite_all_file(
-            data=self.title
-            + self.table_of_contents
-            + self.file_data_text
-            + self.reference.get_references_as_markdown()
-        )
+        md_file.rewrite_all_file(data=self.get_md_text())
         return md_file
 
     def get_md_text(self) -> str:
         """Instead of writing the markdown text into a file it returns it as a string.
 
+        The title, table of contents, body and references are separated by a single blank line. The text never
+        starts with blank lines and ends with exactly one newline, or is empty if nothing was added.
+
         :return: return a string with the markdown text."""
-        return (
-            self.title
-            + self.table_of_contents
-            + self.file_data_text
-            + self.reference.get_references_as_markdown()
+        sections = (
+            self.title,
+            self.table_of_contents,
+            self.file_data_text,
+            self.reference.get_references_as_markdown(),
         )
+        text = "\n\n".join(
+            section.strip("\n") for section in sections if section.strip("\n")
+        )
+        return text + "\n" if text else ""
 
     def read_md_file(self, file_name: str) -> str:
         """Reads a Markdown file and save it to global class `file_data_text`.
@@ -122,6 +124,8 @@ class MdUtils:
         :type add_table_of_contents: str
         :param header_id: ID of the header for extended Markdown syntax
         :type header_id: str
+        :return: the header in markdown format. Not necessary to take it, if only has to be written to the file.
+        :rtype: str
 
         :Example:
         >>> from mdutils import MdUtils
@@ -139,25 +143,18 @@ class MdUtils:
         )
         return str(Header(level, title, HeaderStyle[style.upper()], header_id))
 
-    def __add_new_item_table_of_content(self, level: int, item: Union[List[str], str]):
+    def __add_new_item_table_of_content(self, level: int, item: str):
         """Automatically add new atx headers to the table of contents.
+
+        Headers are stored as ``(level, title)`` tuples, so any level can be added first or skipped.
 
         :param level: add levels up to 6.
         :type level: int
-        :param item: items to add.
-        :type item: list or str
+        :param item: header title to add.
+        :type item: str
 
         """
-
-        curr = self._table_titles
-
-        for i in range(level - 1):
-            curr = curr[-1]
-
-        curr.append(item)
-
-        if level < 6:
-            curr.append([])
+        self._table_titles.append((level, item))
 
     def new_table_of_contents(
         self, table_title: str = "Table of contents", depth: int = 1, marker: str = ""
@@ -232,10 +229,17 @@ class MdUtils:
         :Example:
         >>> from mdutils import MdUtils
         >>> md = MdUtils(file_name='Example')
-        >>> text_list = ['List of Items', 'Description', 'Result', 'Item 1', 'Description of item 1', '10', 'Item 2', 'Description of item 2', '0']
+        >>> text_list = ['List of Items', 'Description', 'Result',
+        ...              'Item 1', 'Description of item 1', '10',
+        ...              'Item 2', 'Description of item 2', '0']
         >>> table = md.new_table(columns=3, rows=3, text=text_list, text_align='center')
-        >>> print(repr(table))
-        '\\n|List of Items|Description|Result|\\n| :---: | :---: | :---: |\\n|Item 1|Description of item 1|10|\\n|Item 2|Description of item 2|0|\\n'
+        >>> print(table)
+        <BLANKLINE>
+        |List of Items|Description|Result|
+        | :---: | :---: | :---: |
+        |Item 1|Description of item 1|10|
+        |Item 2|Description of item 2|0|
+        <BLANKLINE>
 
 
             .. csv-table:: **Table result on Markdown**
@@ -254,7 +258,7 @@ class MdUtils:
             self.___update_file_data(text_table)
 
         return text_table
-    
+
     def new_table_array(self, data: List[List[str]], text_align: Optional[Union[str, list]] = None, marker: str = ""):
         """
         Create a table from a list of lists.
@@ -273,7 +277,7 @@ class MdUtils:
         text: str = "",
         bold_italics_code: str = "",
         color: str = "black",
-        align: str = "",
+        align: Union[str, Align] = "",
         wrap_width: int = 0,
     ) -> str:
         """Add a new paragraph to Markdown file. The text is saved to the global variable file_data_text.
@@ -284,8 +288,11 @@ class MdUtils:
         :type bold_italics_code: str
         :param color: Can change text color. For example: ``'red'``, ``'green'``, ``'orange'``...
         :type color: str
-        :param align: Using this parameter you can align text.
-        :type align: str
+        :param align: ``Align.LEFT``, ``Align.CENTER`` or ``Align.RIGHT`` (or ``'left'``, ``'center'``, ``'right'``).
+                      Wraps the paragraph in ``<div align="...">`` so block content such as tables is still rendered.
+                      It aligns the content in HTML renderers only; where a table sits in a PDF is up to the converter
+                      (pandoc centers tables). Use :meth:`new_table`'s ``text_align`` to align table columns.
+        :type align: Union[str, Align]
         :param wrap_width: wraps text with designated width by number of characters. By default, long words are not
                            broken. Use width of 0 to disable wrapping.
         :type wrap_width: int
@@ -304,13 +311,11 @@ class MdUtils:
                 drop_whitespace=False,
             )
 
-        if bold_italics_code or color != "black" or align:
-            self.___update_file_data(
-                "\n\n"
-                + self.textUtils.text_format(text, bold_italics_code, color, align)
-            )
-        else:
-            self.___update_file_data("\n\n" + text)
+        if bold_italics_code or color != "black":
+            text = self.textUtils.text_format(text, bold_italics_code, color)
+        text = self.textUtils.align_block(text, align)
+
+        self.___update_file_data("\n\n" + text)
 
         return self.file_data_text
 
@@ -319,7 +324,7 @@ class MdUtils:
         text: str = "",
         bold_italics_code: str = "",
         color: str = "black",
-        align: str = "",
+        align: Union[str, Align] = "",
         wrap_width: int = 0,
     ) -> str:
         """Add a new line to Markdown file. The text is saved to the global variable file_data_text.
@@ -331,7 +336,7 @@ class MdUtils:
         :param color: Can change text color. For example: ``'red'``, ``'green'``, ``'orange'``...
         :type color: str
         :param align: Using this parameter you can align text. For example ``'right'``, ``'left'`` or ``'center'``.
-        :type align: str
+        :type align: Union[str, Align]
         :param wrap_width: wraps text with designated width by number of characters. By default, long words are not
                            broken. Use width of 0 to disable wrapping.
         :type wrap_width: int
@@ -364,7 +369,7 @@ class MdUtils:
         text: str = "",
         bold_italics_code: str = "",
         color: str = "black",
-        align: str = "",
+        align: Union[str, Align] = "",
         marker: str = "",
         wrap_width: int = 0,
     ) -> str:
@@ -377,7 +382,7 @@ class MdUtils:
         :param color: Can change text color. For example: ``'red'``, ``'green'``, ``'orange'``...
         :type color: str
         :param align: Using this parameter you can align text. For example ``'right'``, ``'left'`` or ``'center'``.
-        :type align: str
+        :type align: Union[str, Align]
         :param wrap_width: wraps text with designated width by number of characters. By default, long words are not
                            broken. Use width of 0 to disable wrapping.
         :type wrap_width: int
@@ -455,12 +460,12 @@ class MdUtils:
     def ___update_file_data(self, file_data):
         self.file_data_text += file_data
 
+    @staticmethod
     def new_inline_link(
-        self,
         link: str,
         text: Optional[str] = None,
         bold_italics_code: str = "",
-        align: str = "",
+        align: Union[str, Align] = "",
     ) -> str:
         """Creates a inline link in markdown format.
 
@@ -471,7 +476,7 @@ class MdUtils:
         :param bold_italics_code: Using ``'b'``: **bold**, ``'i'``: *italics* and ``'c'``: ``inline_code``...
         :type bold_italics_code: str
         :param align: Using this parameter you can align text. For example ``'right'``, ``'left'`` or ``'center'``.
-        :type align: str
+        :type align: Union[str, Align]
         :return: returns the link in markdown format ``'[ + text + '](' + link + ')'``. If text is not defined returns \
         ``'<' + link + '>'``.
         :rtype: str
@@ -486,7 +491,7 @@ class MdUtils:
             n_text = text
 
         if bold_italics_code or align:
-            n_text = self.textUtils.text_format(
+            n_text = TextUtils.text_format(
                 text=n_text, bold_italics_code=bold_italics_code, align=align
             )
 
@@ -498,7 +503,7 @@ class MdUtils:
         text: str,
         reference_tag: Optional[str] = None,
         bold_italics_code: str = "",
-        align: str = "",
+        align: Union[str, Align] = "",
     ) -> str:
         """Creates a reference link in markdown format. All references will be stored at the end of the markdown file.
 
@@ -512,7 +517,7 @@ class MdUtils:
         :param bold_italics_code: Using ``'b'``: **bold**, ``'i'``: *italics* and ``'c'``: ``inline_code``...
         :type bold_italics_code: str
         :param align: Using this parameter you can align text. For example ``'right'``, ``'left'`` or ``'center'``.
-        :type align: str
+        :type align: Union[str, Align]
         :return: returns the link in markdown format ``'[ + text + '][' + link + ]'``.
         :rtype: str
 
@@ -530,7 +535,8 @@ class MdUtils:
         >>> md.new_link(link)
         >>> print(repr(link))
         '[mdutils]'
-        >>> link = md.new_line(md.new_reference_link(link='https://github.com/didix21/mdutils', text='mdutils', reference_tag='md', bold_italics_code='b'))
+        >>> link = md.new_line(md.new_reference_link(link='https://github.com/didix21/mdutils', text='mdutils',
+        ...                                          reference_tag='md', bold_italics_code='b'))
         >>> md.new_link(link)
         >>> print(repr(link))
         '[**mdutils**][md]'
@@ -593,7 +599,7 @@ class MdUtils:
             text=text, path=path, reference_tag=reference_tag
         )
 
-    def new_list(self, items: List[str], marked_with: str = "-"):
+    def new_list(self, items: List[str], marked_with: str = "-") -> str:
         """Add unordered or ordered list in MarkDown file.
 
         :param items: Array of items for generating the list.
@@ -601,23 +607,28 @@ class MdUtils:
         :param marked_with: By default has the value of ``'-'``, can be ``'+'``, ``'*'``. If you want to generate
          an ordered list then set to ``'1'``.
         :type marked_with: str
-        :return:
+        :return: the list in markdown format, ``'\\n' + list``. Not necessary to take it, if only has to be \
+        written to the file.
+        :rtype: str
         """
-        mdlist = MDList(items, marked_with)
-        self.___update_file_data("\n" + mdlist.get_md())
+        md_list = "\n" + MDList(items, marked_with).get_md()
+        self.___update_file_data(md_list)
+        return md_list
 
-    def new_checkbox_list(self, items: List[str], checked: bool = False):
+    def new_checkbox_list(self, items: List[str], checked: bool = False) -> str:
         """Add checkbox list in MarkDown file.
 
         :param items: Array of items for generating the checkbox list.
         :type items: [str]
         :param checked: if you set this to ``True``. All checkbox will be checked. By default is ``False``.
         :type checked: bool
-        :return:
+        :return: the checkbox list in markdown format, ``'\\n' + list``. Not necessary to take it, if only has \
+        to be written to the file.
+        :rtype: str
         """
-
-        mdcheckbox = MDCheckbox(items=items, checked=checked)
-        self.___update_file_data("\n" + mdcheckbox.get_md())
+        md_checkbox_list = "\n" + MDCheckbox(items=items, checked=checked).get_md()
+        self.___update_file_data(md_checkbox_list)
+        return md_checkbox_list
 
 
 if __name__ == "__main__":

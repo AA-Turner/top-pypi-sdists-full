@@ -17,12 +17,24 @@ _DIFF_BASES = ("parent", "seed", "winner")
 def _add_list_args(p: ArgumentParser) -> None:
     p.add_argument(
         "--status",
-        help="Filter by status (queued, running, interrupted, paused, completed, failed, cancelled). "
+        action="append",
+        help="Repeat to include several statuses. Filter by status "
+        "(queued, running, interrupted, paused, completed, failed, cancelled). "
         "running, interrupted and paused runs are open. "
         "queued lists every run waiting for a slot, in the order they will start, without paging",
     )
-    p.add_argument("--program", dest="program_name", type=programs.program_slot, help="Filter by program name")
-    p.add_argument("--optimizer-type", help="Filter by optimizer type")
+    p.add_argument(
+        "--program",
+        dest="program_name",
+        action="append",
+        type=programs.program_slot,
+        help="Filter by program name; repeat for several names",
+    )
+    p.add_argument("--program-id", help="Filter by the stable p_ program ID")
+    p.add_argument("--optimizer-type", action="append", help="Filter by optimizer type; repeat for several types")
+    p.add_argument("--model", dest="models", action="append", help="Filter by model; repeat for several models")
+    p.add_argument("--q", help="Search for text in the program name")
+    p.add_argument("--owner", choices=["mine", "others"], help="Limit runs to your own or other users' runs")
     p.add_argument("--min-score", type=float, help="Minimum best score")
     pagination.add_args(p, with_page_aliases=True, default_limit=50)
     views.add_text_flag(p)
@@ -354,7 +366,8 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
 
 
 def handle_list(client: api_client.ApiClient, args: Any) -> Any:
-    if getattr(args, "status", None) == "queued":
+    statuses = getattr(args, "status", None)
+    if statuses == "queued" or statuses == ["queued"]:
         payload = _list_queued(client, args)
         if getattr(args, "text", False):
             _render_queued(payload)
@@ -363,15 +376,22 @@ def handle_list(client: api_client.ApiClient, args: Any) -> Any:
     # This route paginates by page/per_page; the shared helper maps the
     # user-facing --limit/--offset onto that pair.
     body: dict[str, Any] = pagination.wire(args, "per_page")
-    for attr, key in [
-        ("status", "status"),
-        ("program_name", "program_name"),
-        ("optimizer_type", "optimizer_type"),
-        ("min_score", "min_score"),
+    if isinstance(statuses, list) and "queued" in statuses:
+        raise api_client.CliError("Use --status queued on its own to list runs waiting to start.")
+    for singular, plural in [
+        ("status", "statuses"),
+        ("program_name", "program_names"),
+        ("optimizer_type", "optimizer_types"),
     ]:
-        val = getattr(args, attr, None)
+        values = getattr(args, singular, None)
+        if isinstance(values, list) and len(values) == 1:
+            values = values[0]
+        if values:
+            body[plural if isinstance(values, list) else singular] = values
+    for field in ("program_id", "models", "q", "owner", "min_score"):
+        val = getattr(args, field, None)
         if val is not None:
-            body[key] = val
+            body[field] = val
     payload = client.post("/api/v1/optimizations/search", json=body)
     if getattr(args, "text", False):
         _render_runs(payload)
@@ -516,7 +536,15 @@ def _list_queued(client: api_client.ApiClient, args: Any) -> Any:
     # A queued run waits for a slot and has no run record until it starts, so the run
     # search cannot find it. Its own route lists the org's waiting runs in line order.
     # The list is unfiltered, so the search filters do not apply.
-    search_only = [("program_name", "--program"), ("optimizer_type", "--optimizer-type"), ("min_score", "--min-score")]
+    search_only = [
+        ("program_name", "--program"),
+        ("optimizer_type", "--optimizer-type"),
+        ("min_score", "--min-score"),
+        ("program_id", "--program-id"),
+        ("models", "--model"),
+        ("q", "--q"),
+        ("owner", "--owner"),
+    ]
     for attr, flag in search_only:
         if getattr(args, attr, None) is not None:
             raise api_client.CliError(f"{flag} does not apply to --status queued, which lists every waiting run")

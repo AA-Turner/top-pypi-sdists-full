@@ -132,13 +132,8 @@ class _AlertRuleState:
         pulumi.set(self, "spec", value)
 
 
-warnings.warn("""This resource uses the v0alpha1 API. Use grafana.alerting.v1beta1.AlertRule instead""", DeprecationWarning)
-
-
 @pulumi.type_token("grafana:alerting/v0alpha1/alertRule:AlertRule")
 class AlertRule(pulumi.CustomResource):
-    warnings.warn("""This resource uses the v0alpha1 API. Use grafana.alerting.v1beta1.AlertRule instead""", DeprecationWarning)
-
     @overload
     def __init__(__self__,
                  resource_name: str,
@@ -392,7 +387,6 @@ class AlertRule(pulumi.CustomResource):
                  options: pulumi.Input[Optional[Union['AlertRuleOptionsArgs', 'AlertRuleOptionsArgsDict', 'outputs.AlertRuleOptions']]] = None,
                  spec: pulumi.Input[Optional[Union['AlertRuleSpecArgs', 'AlertRuleSpecArgsDict', 'outputs.AlertRuleSpec']]] = None,
                  __props__=None):
-        pulumi.log.warn("""AlertRule is deprecated: This resource uses the v0alpha1 API. Use grafana.alerting.v1beta1.AlertRule instead""")
         opts = pulumi.ResourceOptions.merge(_utilities.get_resource_opts_defaults(), opts)
         if not isinstance(opts, pulumi.ResourceOptions):
             raise TypeError('Expected resource options to be a ResourceOptions instance')
@@ -404,8 +398,6 @@ class AlertRule(pulumi.CustomResource):
             __props__.__dict__["metadata"] = metadata
             __props__.__dict__["options"] = options
             __props__.__dict__["spec"] = spec
-        alias_opts = pulumi.ResourceOptions(aliases=[pulumi.Alias(type_="grafana:alerting/alertRuleV0Alpha1:AlertRuleV0Alpha1")])
-        opts = pulumi.ResourceOptions.merge(opts, alias_opts)
         super(AlertRule, __self__).__init__(
             'grafana:alerting/v0alpha1/alertRule:AlertRule',
             resource_name,

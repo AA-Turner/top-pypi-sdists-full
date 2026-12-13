@@ -251,9 +251,6 @@ async def _lifespan(_app):
         # Preserve the owner's existing opt-out before bridges, catch-up, or drain
         # admission can ingest anything. Failure must not enable unattended work.
         store.upgrade_auto_start()
-        from . import selfclose as _selfclose
-        try: _selfclose.settle_legacy(store)          # 'ask' was a second mode that no longer differs
-        except Exception as e: logger.warning(f'self-close setting upgrade skipped: {e}')
         from . import firstrun as _firstrun
         try: _firstrun.settle_existing(store)         # a working install is not sent back into setup by the new Finish button
         except Exception as e: logger.warning(f'first-run finish flag not settled: {e}')
@@ -368,6 +365,10 @@ async def _lifespan(_app):
     _heal_owner_docs()
     _refresh_soul_connections()
     memory.migrate(store)          # LEARNED.md read into the three stores, once (r10, 2026-11-23) - before anything else writes the memory
+    try:                           # ...and what is owed, read into its ledger once (owed.py, 2026-12-12)
+        from . import owed
+        if (n := owed.migrate(store)): logger.info(f'owed: {n} open ask(s) and promise(s) read into the ledger')
+    except Exception as e: logger.warning(f'owed: the ledger was not read in: {e}')
     try:                           # the app-wide mark-read setting as each card's own choice, once (2026-11-16) - before any poll reads it
         from . import filing
         if (n := filing.migrate(store)): logger.info(f'mark-read choice moved onto {n} card(s)')
@@ -3427,11 +3428,6 @@ def update_task(task_id: int, body: TaskBody, background: BackgroundTasks = None
     if closing:
         from . import concierge
         concierge.close_task(store, task_id, ACTOR, save=closing == 'done', status=closing)
-    if t.get('Status') in ('done', 'dropped') and fields.get('Status') in ('open', 'in_progress', 'waiting'):
-        # A self-close is remembered in-process to prevent duplicate hooks. Reopening is a new
-        # lifecycle, so a later automated run must be allowed to settle again.
-        from . import selfclose
-        selfclose.forget(task_id)
     # A task already closed, marked again, ends an agent left on it too: a live session left running on a finished task is an agent
     # nobody is coming back for. close() files the transcript first, so the record survives the pty as always.
     if fields.get('Status') in ('done', 'dropped'):
@@ -6276,8 +6272,6 @@ def own_note(body: OwnNoteBody):
     try: return ownwork.note(store, body.title, body.body, body.when, ACTOR)
     except ValueError as e: raise HTTPException(422, str(e))
 
-class AgentDoneBody(BaseModel): task_id: int; summary: str = ''; agent: str = 'agent'; no_reply: bool = False; sid: str = ''
-
 # WHO ACTED IS THE TOKEN'S TO SAY, NEVER THE BODY'S (red team round 6: a session's call that named itself the owner filed its letter as his own -
 # none of an agent's checks ran on it, and it read "your email"). A session names its agent; a name Taskuary's own code or the owner acts
 # under is not one, and reads as plain 'agent'. The owner's own call says what it likes.
@@ -6296,22 +6290,9 @@ def _own_task_only(request: Request, tid: int, body=None):
     `agent` is then the name its token may carry (_session_actor)."""
     if not guard.owns_task(cfg['server'], request.headers, tid):
         logger.warning(f'agent refused {request.method} {request.url.path} on task {tid} - not its own task')
-        raise HTTPException(403, 'agents cannot do this: a session drafts and finishes its OWN task only. '
-                                 'Run `taskuary --reply/--done` from the session that is working it.')
+        raise HTTPException(403, 'agents cannot do this: a session drafts on its OWN task only. '
+                                 'Run `taskuary --reply` from the session that is working it.')
     if getattr(body, 'agent', None) is not None: body.agent = _session_actor(request, body.agent)
-
-@app.post('/api/agent/done')
-def agent_done(body: AgentDoneBody, request: Request):
-    """`taskuary --done "..."` from inside an agent's own shell: the session says it has finished.
-
-    This is the ending the Done button used to be the only door to - and the button is a person
-    looking at a screen, which is exactly what an agent working at 2am does not have. Same wrap,
-    same report, same drafted reply waiting on the owner's approval; only the thing that noticed
-    the work was over has changed (selfclose.declare)."""
-    from . import selfclose
-    _own_task_only(request, body.task_id, body)
-    if not store.get_task(body.task_id): raise HTTPException(404, 'no such task')
-    return selfclose.declare(store, body.task_id, body.summary, body.agent, no_reply=body.no_reply, sid=body.sid or None)
 
 def _owner_history(request: Request, tid: int):
     """A session reads the owner's history on its OWN task, and never on a stranger's: the middleware refuses a stranger's token
@@ -6446,7 +6427,7 @@ def agent_item(body: AgentItemBody, request: Request):
     from . import batch
     _own_task_only(request, body.task_id, body)
     if not store.get_task(body.task_id): raise HTTPException(404, 'no such task')
-    if not batch.is_batch(store, body.task_id): raise HTTPException(422, 'this task is not a batch - report with --done or --reply')
+    if not batch.is_batch(store, body.task_id): raise HTTPException(422, 'this task is not a batch - report with --reply')
     return batch.report(store, body.task_id, body.item, body.result, body.overlap, body.settled, body.agent, body.propose)
 
 class AgentTickBody(BaseModel): task_id: int; item: str; done: bool = True; agent: str = 'agent'
@@ -6618,7 +6599,7 @@ def new_task_from(from_tid: int, title: str, ask: str, kind: str = 'general', mo
             via = asks.of(store.get_task(from_tid)) or 'desktop'
             new = store.create_task({'Title': title, 'Summary': ask, 'Kind': kind, 'AskedVia': via, 'OriginBase': 'owner'}, agent)
             from . import selfclose
-            selfclose.claim(store, new, ACTOR)           # the owner's own work: its agent never closes it by itself
+            selfclose.claim(store, new, ACTOR)           # the owner's own work
             store.audit('task', new, 'create', agent, detail={'from_task': from_tid, 'title': title})
     out = {'ok': True, 'task': task_ref(new), 'title': title, 'kind': kind, **({'same_work': f'{task_ref(same)} looks like the same work'} if same else {})}
     # ...a checkout named for what is not a coding task (developer mode off made it general) is said dropped, never silently
@@ -6915,7 +6896,7 @@ def agent_propose(body: AgentProposeBody, request: Request):
             if q.get('already') else "Waiting on the owner's press - nothing happens until they approve it.")}
 
 # ...and the calendar and a share, SET UP like an email (calwrite.answer / meeting, sharing.agent_share): a card with the owner's press
-class AgentInviteBody(BaseModel): task_id: int; answer: str; start: str | None = None; end: str | None = None; note: str | None = None
+class AgentInviteBody(BaseModel): task_id: int; answer: str; start: str | None = None; end: str | None = None; note: str | None = None; answers: int | None = None
 class AgentMeetingBody(BaseModel):
     task_id: int; title: str = ''; minutes: int = 30; within: str = ''; start: str | None = None; end: str | None = None; note: str = ''
     online: bool = True; people: list[str] = Field([], alias='with'); guessed: list[str] = []; grid: dict | None = None
@@ -6935,7 +6916,7 @@ def _agent_set_up(request: Request, tid: int, fn):
 def agent_answer_invite(body: AgentInviteBody, request: Request):
     """The answer to the invite on the session's OWN task, drafted for the owner's press (calwrite.answer). Nothing reaches the calendar."""
     from . import calwrite
-    return _agent_set_up(request, body.task_id, lambda: calwrite.answer(store, body.task_id, body.answer, body.start, body.end, body.note))
+    return _agent_set_up(request, body.task_id, lambda: calwrite.answer(store, body.task_id, body.answer, body.start, body.end, body.note, mid=body.answers))
 
 @app.post('/api/agent/meeting')
 def agent_meeting(body: AgentMeetingBody, request: Request):
@@ -11126,6 +11107,19 @@ def learned_graph():
     """The Memory page: what the owner said, the facts, and what was learned - confirmed, or waiting on his word (memory.page)."""
     return memory.page(store)
 
+@app.get('/api/owed')
+def owed_rows():
+    """The opening page's what is owed (owed.opening - no model): the people waiting on him, the promises due, each opening its task."""
+    from . import owed
+    return {'rows': owed.opening(store)}
+
+@app.post('/api/owed/{oid}/not-owed')
+def owed_not(oid: int):
+    """His press: this row is not owed (owed.not_owed) - the row closes, nothing is sent."""
+    from . import owed
+    try: return owed.not_owed(store, oid, ACTOR)
+    except LookupError as e: raise HTTPException(404, str(e))
+
 @app.get('/api/since')
 def since_summary():
     """The opening screen's two lines: what happened since last night, and what was learned this week (since.py - no model)."""
@@ -12224,9 +12218,7 @@ class WrapBody(BaseModel):
     background: bool = False; then_close: bool = False
 
 def _wrap_task(tid: int, close: bool, sid: str = None, no_reply: bool = False, background: bool = False, then_close: bool = False):
-    """The route's thin end of wrapup.wrap - which is also what a self-closing agent calls
-    (selfclose.py), so "the agent decided it was done" and "you clicked Done" travel the
-    same road and leave the same record."""
+    "The route's thin end of wrapup.wrap."
     try:
         if background:
             from . import writeup
@@ -12689,7 +12681,7 @@ def terminal_browser(sid: str):
     # ...with whether it is on his screen, the one fact his view draws by (browserview.pane)
     return {**st, **browserview.pane(store, tid, sid)}
 
-class BrowserFoldBody(BaseModel): hidden: bool = True
+class BrowserFoldBody(BaseModel): hidden: bool | None = True     # ...None: his Hide is over (browserview.fold)
 
 @app.post('/api/terminals/{sid}/browser/hide')
 def terminal_browser_hide(sid: str, body: BrowserFoldBody):
@@ -12985,6 +12977,14 @@ def ai_routes(task: int = None, limit: int = 20):
     """The newest brain routes - which AI each call ran on and why - for one task or all. Read-only; no prompt or answer is kept."""
     if task is None: return {'routes': _brainroute().recent(store, limit=max(1, min(int(limit), 200)))}
     return {'routes': store.brain_routes(task, limit=max(1, min(int(limit), 200)))}
+
+
+@app.get('/api/storage')
+def storage():
+    """HOW MUCH OF THIS COMPUTER TASKUARY USES (the owner, 2026-12-11: "We can't have just never ending size of the data.."): the daily cleanup's
+    last survey of both homes and what it removed, said in one line (retention.storage_line) - read-only, never a walk of the disk here."""
+    from . import retention
+    return retention.storage_line(store)
 
 
 @app.get('/api/ai/today')

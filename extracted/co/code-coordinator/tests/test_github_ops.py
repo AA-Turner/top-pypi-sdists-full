@@ -1153,6 +1153,40 @@ _EPIC_ISSUE = json.dumps({
 })
 
 
+class TestLabelsIncludeEpic:
+    """#4435: ``labels_include_epic`` is the one shared answer to "does
+    this label list carry the tracking/epic label" — both ``is_epic_issue``
+    and ``coord.board_doctor._issue_carries_epic_label`` call it."""
+
+    def test_true_when_the_epic_label_is_present(self) -> None:
+        assert github_ops.labels_include_epic(
+            [{"name": "bug"}, {"name": "epic"}]
+        ) is True
+
+    def test_false_for_an_empty_or_missing_label_list(self) -> None:
+        assert github_ops.labels_include_epic([]) is False
+        assert github_ops.labels_include_epic(None) is False
+
+    def test_false_when_the_epic_label_is_absent(self) -> None:
+        assert github_ops.labels_include_epic([{"name": "bug"}]) is False
+
+
+class TestGetRelatednessCandidateIssuesTruncation:
+    def test_warns_when_the_listing_hits_the_limit(self, caplog) -> None:
+        full = [{"number": n} for n in range(500)]
+        with patch("coord.github_ops._gh_json", return_value=full):
+            with caplog.at_level("WARNING", logger="coord.github_ops"):
+                out = github_ops.get_relatedness_candidate_issues("o/r")
+        assert len(out) == 500
+        assert "--limit cap" in caplog.text
+
+    def test_no_warning_below_the_limit(self, caplog) -> None:
+        with patch("coord.github_ops._gh_json", return_value=[{"number": 1}]):
+            with caplog.at_level("WARNING", logger="coord.github_ops"):
+                github_ops.get_relatedness_candidate_issues("o/r")
+        assert "--limit cap" not in caplog.text
+
+
 class TestIsEpicIssue:
     def test_true_for_epic_labelled_issue(self) -> None:
         with patch("coord.github_ops._gh", return_value=_EPIC_ISSUE):

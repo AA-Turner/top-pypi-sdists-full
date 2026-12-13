@@ -248,6 +248,110 @@ fn a_resume_session_report_may_replace_a_live_identity() {
     );
 }
 
+/// An identity report that carries no start source is no fresh start, so
+/// the nested-agent guard lets it re-key a live claim — the shape the agy
+/// hook sends ahead of its working and idle states. agy starts another
+/// conversation inside one process, and the SessionStart it fires for that
+/// reads as a nested fresh start, so the refresh is what keeps the pane's
+/// resume on the conversation it is actually on: a state report alone
+/// re-keys the id but leaves the stored argv naming the first conversation,
+/// and the stored argv is what the resume path runs (Paul, 2026-12-08:
+/// agy came back on its first conversation after every daemon restart).
+#[test]
+fn an_identity_refresh_without_a_start_source_re_keys_the_resume_argv() {
+    use crate::mux::agent_resume::resume_invocation;
+    use crate::mux::persist::PersistAgentSession;
+
+    let (tree, pane_id) = tree_with_pane();
+    let argv = |parts: &[&str]| Some(parts.iter().map(|part| part.to_string()).collect());
+    let resume_of = |tree: &Arc<Mutex<MuxTree>>| {
+        let guard = tree.lock();
+        let claim = guard
+            .pane(pane_id)
+            .expect("pane exists")
+            .agent_claim()
+            .expect("claimed");
+        resume_invocation(&PersistAgentSession {
+            agent: claim.agent.clone(),
+            session_id: claim.session_id.clone(),
+            session_path: claim.session_path.clone(),
+            source: claim.source.clone(),
+            resume_argv: claim
+                .resume_argv
+                .clone()
+                .map(|argv| serde_json::to_string(&argv).expect("the argv is JSON")),
+            agent_pid: None,
+            agent_cwd: None,
+            state: None,
+            state_source: None,
+            message: None,
+            env: None,
+        })
+    };
+    let session_report = |seq: u64, id: &str, start: Option<&str>| {
+        let start = start
+            .map(|value| format!(r#""session_start_source":"{value}","#))
+            .unwrap_or_default();
+        format!(
+            r#"{{"id":"t-{seq}","method":"pane.report_agent_session","params":{{"pane_id":"{pane_id}","agent":"agy","seq":{seq},{}"agent_session_id":"{id}","session_resume_argv":["agy","--conversation","{id}"],"source":"par-mux:agy"}}}}"#,
+            start
+        )
+    };
+
+    let (reply, _) = handle_report(&session_report(1_000, "c-1", Some("startup")), &tree);
+    assert!(reply.contains(r#""result":"ok""#), "{reply}");
+    assert_eq!(
+        resume_of(&tree),
+        argv(&["agy", "--conversation", "c-1"]),
+        "precondition: the first conversation is the pane's identity"
+    );
+
+    // The SessionStart agy fires for its next conversation arrives first,
+    // while the pane still holds the first one: a fresh start that would
+    // replace a live identity, so the daemon drops it as a nested agent's.
+    let (reply, _) = handle_report(&session_report(2_000, "c-2", Some("startup")), &tree);
+    assert!(reply.contains(r#""result":"ok""#), "silent no-op: {reply}");
+    assert_eq!(
+        resume_of(&tree),
+        argv(&["agy", "--conversation", "c-1"]),
+        "the fresh start under a live identity is dropped"
+    );
+
+    // What the hook used to send for a turn in that conversation: the state
+    // alone.
+    let state_only = format!(
+        r#"{{"id":"t-3","method":"pane.report_agent","params":{{"pane_id":"{pane_id}","agent":"agy","seq":3000,"agent_session_id":"c-2","state":"working","source":"par-mux:agy"}}}}"#
+    );
+    handle_report(&state_only, &tree);
+    {
+        let guard = tree.lock();
+        let claim = guard
+            .pane(pane_id)
+            .expect("pane exists")
+            .agent_claim()
+            .expect("claimed");
+        assert_eq!(
+            claim.session_id.as_deref(),
+            Some("c-2"),
+            "the state report re-keys the id"
+        );
+    }
+    assert_eq!(
+        resume_of(&tree),
+        argv(&["agy", "--conversation", "c-1"]),
+        "but not the stored argv: the resume still names the first conversation"
+    );
+
+    // The refresh the hook now sends ahead of the state.
+    let (reply, _) = handle_report(&session_report(4_000, "c-2", None), &tree);
+    assert!(reply.contains(r#""result":"ok""#), "{reply}");
+    assert_eq!(
+        resume_of(&tree),
+        argv(&["agy", "--conversation", "c-2"]),
+        "the resume follows the conversation the pane is on"
+    );
+}
+
 /// The release proof: a `pane.release_agent` carrying a session id that is
 /// not the claim's is a nested agent's exit — it must NOT clear the
 /// parent's claim, so the parent stays on the roster and its session id
@@ -1058,16 +1162,17 @@ fn reports_with_an_invalid_state_or_label_are_rejected_without_broadcast() {
     let (_, notification) = handle_report(&state_report(pane_id, "kimi", "working", 1_000), &tree);
     assert!(notification.is_some(), "a valid report still lands");
 
-    // ZWJ joins emoji sequences and Indic/Persian text, so it stays legal.
+    // ZWJ is invisible: an agent label has no emoji or Indic text to join,
+    // and `a<ZWJ>b` would read as `ab` in the roster (PM-057).
     let (reply, notification) = handle_report(
         &state_report(pane_id, "a\u{200D}b", "working", 2_000),
         &tree,
     );
     assert!(
-        reply.contains(r#""result":"ok""#),
-        "a ZWJ label is accepted: {reply}"
+        reply.contains("agent label must not contain"),
+        "a ZWJ label is refused: {reply}"
     );
-    assert!(notification.is_some(), "a ZWJ label is broadcast");
+    assert_eq!(notification, None, "a ZWJ label is not broadcast");
 }
 
 /// SEC-105: free-text report values are bounded — an oversized label,
@@ -1136,8 +1241,8 @@ fn stale_sequence_reports_are_dropped_without_write_or_broadcast() {
         let (reply, notification) =
             handle_report(&state_report(pane_id, "kimi", "blocked", stale_seq), &tree);
         assert!(
-            reply.contains(r#""result":"ok""#),
-            "dropped is not an error"
+            reply.contains(r#""result":"stale""#),
+            "dropped is not an error, and names itself: {reply}"
         );
         assert_eq!(notification, None, "seq {stale_seq} must not broadcast");
     }
@@ -1208,6 +1313,172 @@ fn malformed_reports_and_unknown_methods_error() {
         &tree,
     );
     assert!(reply.contains("missing seq"), "{reply}");
+}
+
+/// PM-058: pane existence is checked before the `unknown` short-circuit.
+#[test]
+fn an_unknown_state_report_for_a_missing_pane_errors_like_any_other_state() {
+    let (tree, _) = tree_with_pane();
+    for state in ["unknown", "working"] {
+        let (reply, notification) =
+            handle_report(&state_report(PaneId(9_999), "kimi", state, 1_000), &tree);
+        assert!(reply.contains("no such pane"), "{state}: {reply}");
+        assert_eq!(notification, None);
+    }
+}
+
+/// PM-059: a state report never lands a claim on a held-dead pane.
+#[test]
+fn a_state_report_for_a_dead_pane_is_refused() {
+    let (tree, pane_id) = tree_with_pane();
+    tree.lock().pane_mut(pane_id).expect("pane").mark_dead();
+    let (reply, notification) =
+        handle_report(&state_report(pane_id, "kimi", "working", 1_000), &tree);
+    assert!(reply.contains("has exited"), "{reply}");
+    assert_eq!(notification, None);
+    assert!(
+        tree.lock()
+            .pane(pane_id)
+            .expect("pane")
+            .agent_claim()
+            .is_none(),
+        "no claim was written"
+    );
+}
+
+/// PM-017: a report dropped for a stale seq says so, so a hook that sent
+/// a clock too coarse to order two reports can see the drop.
+#[test]
+fn a_stale_state_report_replies_stale_and_writes_nothing() {
+    let (tree, pane_id) = tree_with_pane();
+    let (reply, _) = handle_report(&state_report(pane_id, "kimi", "working", 1_000), &tree);
+    assert!(reply.contains(r#""result":"ok""#), "{reply}");
+    let (reply, notification) =
+        handle_report(&state_report(pane_id, "kimi", "blocked", 1_000), &tree);
+    assert!(reply.contains(r#""result":"stale""#), "{reply}");
+    assert_eq!(notification, None);
+    assert_eq!(
+        tree.lock()
+            .pane(pane_id)
+            .expect("pane")
+            .metadata()
+            .get("agent_state")
+            .map(String::as_str),
+        Some("working"),
+        "the dropped report wrote nothing"
+    );
+}
+
+/// PM-049: the request id is echoed byte-identical through both entry
+/// points, and an id that is not a string, integer, or null is refused.
+#[test]
+fn the_request_id_echoes_byte_identical_and_non_scalar_ids_are_refused() {
+    let (tree, pane_id) = tree_with_pane();
+    let bound = pane_id;
+    let body = format!(
+        r#""method":"pane.report_agent","params":{{"pane_id":"{pane_id}","agent":"kimi","state":"working","seq":1}}"#
+    );
+    for id in ["18446744073709551616", "-3", "null", r#""a-1""#, "0"] {
+        let line = format!(r#"{{"id":{id},{body}}}"#);
+        for (entry, reply) in [
+            ("handle_report", handle_report(&line, &tree).0),
+            (
+                "handle_report_for",
+                handle_report_for(bound, &line, &tree).0,
+            ),
+        ] {
+            assert!(
+                reply.contains(&format!(r#""id":{id},"#))
+                    || reply.contains(&format!(r#""id":{id}}}"#)),
+                "{entry}: id {id} must echo verbatim: {reply}"
+            );
+        }
+    }
+    for id in ["{}", r#"{"a":1}"#, "[1]", "1.5", "true"] {
+        let line = format!(r#"{{"id":{id},{body}}}"#);
+        for (entry, reply) in [
+            ("handle_report", handle_report(&line, &tree).0),
+            (
+                "handle_report_for",
+                handle_report_for(bound, &line, &tree).0,
+            ),
+        ] {
+            assert!(
+                reply.contains("invalid id") && !reply.contains(r#""result""#),
+                "{entry}: id {id} must be refused: {reply}"
+            );
+        }
+    }
+}
+
+/// PM-057: invisible format characters and id-like text are refused as an
+/// agent label, as the error text promises.
+#[test]
+fn an_agent_label_with_invisible_or_id_like_text_is_refused() {
+    let (tree, pane_id) = tree_with_pane();
+    for cp in [
+        '\u{00AD}',
+        '\u{034F}',
+        '\u{180E}',
+        '\u{2060}',
+        '\u{200C}',
+        '\u{200D}',
+        '\u{3164}',
+        '\u{E0041}',
+    ] {
+        let label = format!("clau{cp}de");
+        let (reply, notification) =
+            handle_report(&state_report(pane_id, &label, "working", 1_000), &tree);
+        assert!(
+            reply.contains("agent label must not contain"),
+            "U+{:04X} must be refused: {reply}",
+            cp as u32
+        );
+        assert_eq!(notification, None);
+    }
+    for label in ["%1", "$0", "@2", "+3"] {
+        let (reply, _) = handle_report(&state_report(pane_id, label, "working", 1_000), &tree);
+        assert!(reply.contains("agent label"), "{label}: {reply}");
+    }
+    assert!(
+        tree.lock()
+            .pane(pane_id)
+            .expect("pane")
+            .agent_claim()
+            .is_none(),
+        "no refused label wrote a claim"
+    );
+    // Ordinary labels, including a mid-string sigil, still land.
+    for label in ["claude", "claude-code", "a%1"] {
+        let (reply, _) = handle_report(&state_report(pane_id, label, "working", 2_000), &tree);
+        assert!(
+            reply.contains(r#""result""#) && !reply.contains("error"),
+            "{label}: {reply}"
+        );
+    }
+}
+
+/// PM-048: a present-but-wrongly-typed `seq` names the received value and
+/// says integer; only an absent `seq` reads as missing.
+#[test]
+fn a_wrongly_typed_seq_is_not_reported_as_missing() {
+    let (tree, pane_id) = tree_with_pane();
+    for raw in ["-1", "1.5", "\"7\"", "18446744073709551616", "null", "[1]"] {
+        let (reply, _) = handle_report(
+            &format!(
+                r#"{{"id":4,"method":"pane.report_agent","params":{{"pane_id":"{pane_id}","agent":"kimi","state":"working","seq":{raw}}}}}"#
+            ),
+            &tree,
+        );
+        assert!(
+            reply.contains("seq") && reply.contains("integer") && !reply.contains("missing"),
+            "seq {raw}: {reply}"
+        );
+        assert!(
+            reply.contains("got"),
+            "the reply names the received value for seq {raw}: {reply}"
+        );
+    }
 }
 
 #[test]

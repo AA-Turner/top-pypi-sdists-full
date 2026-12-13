@@ -680,8 +680,9 @@ class TestARealCallCarriesTheCredential:
     def test_no_credential(self, tool_server, tmp_path):
         _write(tmp_path, _server(url=tool_server.url, credential_name="", placement=""))
 
-        tool = mcp_servers.mcp_tools(tool_server.url)[0]
+        tool = mcp_servers.mcp_tool(tool_server.url, "catalog_answer", result_mode="structured")
 
+        assert "blue" in _answer_text(tool(question="the sky?", style="word"))
         assert "blue" in _answer_text(asyncio.run(tool.acall(question="the sky?", style="word")))
 
     @pytest.mark.parametrize("tool_server", [{"CMPND_FAKE_TOOL_SERVER_CREDENTIAL": _SECRET}], indirect=True)

@@ -6,14 +6,14 @@ import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import TypeIs
 
 import pytest
 from beartype.door import TypeHint
 from sphinx.testing.util import SphinxTestApp
-from typing_extensions import TypeIs
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Build:
     """Inputs for one side of an equivalence case."""
 
@@ -23,7 +23,7 @@ class Build:
     exception_on_warning: bool
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Case:
     """Two Sphinx builds whose selected HTML output must match."""
 
@@ -44,7 +44,7 @@ def _is_list(value: object, /) -> TypeIs[list[object]]:
     return isinstance(value, list)
 
 
-def _mapping(value: object, *, context: str) -> dict[str, object]:
+def _mapping(*, value: object, context: str) -> dict[str, object]:
     """Validate and narrow a TOML table."""
     if not _is_mapping(value):
         msg = f"{context} must be a table"
@@ -52,7 +52,7 @@ def _mapping(value: object, *, context: str) -> dict[str, object]:
     return value
 
 
-def _string(value: object, *, context: str) -> str:
+def _string(*, value: object, context: str) -> str:
     """Validate and narrow a TOML string."""
     if not isinstance(value, str):
         msg = f"{context} must be a string"
@@ -60,7 +60,7 @@ def _string(value: object, *, context: str) -> str:
     return value
 
 
-def _string_mapping(value: object, *, context: str) -> dict[str, str]:
+def _string_mapping(*, value: object, context: str) -> dict[str, str]:
     """Validate and narrow a table whose values are strings."""
     table = _mapping(value=value, context=context)
     return {
@@ -69,7 +69,7 @@ def _string_mapping(value: object, *, context: str) -> dict[str, str]:
     }
 
 
-def _check_keys(data: dict[str, object], *, context: str) -> None:
+def _check_keys(*, data: dict[str, object], context: str) -> None:
     """Reject unknown keys left after parsing a table."""
     if len(data) > 0:
         unknown_keys = ", ".join(sorted(data))
@@ -77,7 +77,7 @@ def _check_keys(data: dict[str, object], *, context: str) -> None:
         raise ValueError(msg)
 
 
-def _parse_build(value: object, *, context: str) -> Build:
+def _parse_build(*, value: object, context: str) -> Build:
     """Parse one build table."""
     data = _mapping(value=value, context=context)
     files = _string_mapping(
@@ -105,7 +105,7 @@ def _parse_build(value: object, *, context: str) -> Build:
     )
 
 
-def _parse_case(value: object, *, index: int) -> Case:
+def _parse_case(*, value: object, index: int) -> Case:
     """Parse one equivalence case table."""
     context = f"cases[{index}]"
     data = _mapping(value=value, context=context)
@@ -169,7 +169,7 @@ def _destination(*, source_directory: Path, relative_path: str) -> Path:
 
 
 def _write_build(*, source_directory: Path, build: Build) -> None:
-    """Materialize one build's files."""
+    """Write the files for one build."""
     overlap = build.files.keys() & build.binary_files.keys()
     if len(overlap) > 0:
         msg = f"Files cannot be both text and binary: {sorted(overlap)}"
@@ -215,10 +215,12 @@ def _build_html(
 
 @pytest.mark.parametrize(
     argnames="case",
-    argvalues=_load_cases(
-        cases_path=Path(__file__).with_name(name="equivalence_cases.toml"),
-    ),
-    ids=lambda case: case.id,
+    argvalues=[
+        pytest.param(case, id=case.id)
+        for case in _load_cases(
+            cases_path=Path(__file__).with_name(name="equivalence_cases.toml"),
+        )
+    ],
 )
 def test_equivalent_builds(
     *,
@@ -368,7 +370,7 @@ def test_destination_rejects_unsafe_path(
         )
 
 
-def test_write_build_rejects_overlapping_files(tmp_path: Path) -> None:
+def test_write_build_rejects_overlapping_files(*, tmp_path: Path) -> None:
     """Reject a file declared as both text and binary."""
     build = Build(
         files={"index.rst": "text"},

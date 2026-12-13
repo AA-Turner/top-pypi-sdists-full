@@ -821,6 +821,7 @@ __all__ = [
     "GetRepseProfileParams",
     "GetRepseReturnParams",
     "GetResicoAnnualReturnParams",
+    "GetRetentionBatchParams",
     "GetRetentionParams",
     "GetRetentionPdfParams",
     "GetRetentionXmlParams",
@@ -1270,6 +1271,16 @@ __all__ = [
     "OrgChart",
     "OrgChartAreasItem",
     "OrgChartPeopleItem",
+    "PartnerClient",
+    "PartnerClientList",
+    "PartnerLedgerEntry",
+    "PartnerLedgerEntryClient",
+    "PartnerLedgerEntryList",
+    "PartnerPayout",
+    "PartnerPayoutList",
+    "PartnerSummary",
+    "PartnerSummaryBalances",
+    "PartnerSummaryClients",
     "PausePayoutsParams",
     "PayableInvoice",
     "PayableInvoiceCreditNotesSubtractedItem",
@@ -2915,11 +2926,15 @@ class AccountLimits(TypedDict):
     requests: int
     """Solicitudes que acepta la cuenta en este modo cada window_seconds (RateLimit-Limit): 100, o más si Fiscalisto se lo subió a su cuenta (solo producción)."""
     stamps_per_issuer: int
-    """Comprobantes individuales que timbra o cancela cada emisor cada window_seconds en este modo (stamp_rate_limit al pasarlos): 20 en producción, o más si Fiscalisto se lo subió a su cuenta; 5 en pruebas. Los lotes de constancias de retenciones usan retention_batch_stamps_per_issuer."""
+    """Comprobantes individuales que timbra o cancela cada emisor cada window_seconds en este modo (stamp_rate_limit al pasarlos): 20 en producción, o más si Fiscalisto se lo subió a su cuenta (hasta 500); 5 en pruebas. Los lotes de constancias de retenciones usan retention_batch_stamps_per_issuer."""
     retention_batch_stamps_per_issuer: int
-    """Ritmo de timbrado de lotes de constancias de retenciones (POST /v1/retention_batches) por emisor cada window_seconds en este modo: 20 por omisión, o más si Fiscalisto lo subió para su cuenta (hasta 500 en producción y 1,000 en pruebas)."""
+    """Ritmo de timbrado de lotes de constancias de retenciones (POST /v1/retention_batches) por emisor cada window_seconds en este modo: 20 por omisión, o más si Fiscalisto lo subió para su cuenta: hasta 1,000 en pruebas; en producción pasan de 500 (hasta 1,000) solo las partes del lote con timbres apartados, las demás van a lo más a 500."""
     retention_batch_items: int
     """Constancias por lote en POST /v1/retention_batches: 1,000, o más si Fiscalisto se lo subió a su cuenta."""
+    retention_batch_only_events: bool
+    """true cuando los lotes de retenciones solo emiten retention_batch.completed al terminar y omiten retention.stamped y retention.failed por constancia (cuentas de alto volumen). retention.canceled y POST /v1/retentions siempre emiten sus eventos."""
+    event_retention_days: int
+    """Días que se conservan los eventos, entregas de webhooks y registros de solicitudes de esta cuenta: 30 por omisión, o 7 en cuentas de alto volumen."""
     test_stamps_per_day: int
     """Comprobantes que la cuenta timbra en pruebas por día de la Ciudad de México: 1,000, o más si Fiscalisto se lo subió."""
 
@@ -5944,7 +5959,7 @@ class RetentionBatch(TypedDict):
     completed_at: str | None
     """Cuándo terminó."""
     retentions: NotRequired[list[RetentionBatchRetentionsItem]]
-    """Cada constancia, en el orden en que las mandó (no viene en listas)."""
+    """Cada constancia, en el orden en que las mandó (no viene en listas ni con include_retentions=false)."""
 
 
 class PayrollBankFilePaymentsItem(TypedDict):
@@ -8704,6 +8719,157 @@ class Sandbox(TypedDict):
     """Cuándo se creó, ISO 8601 con la hora de la Ciudad de México (-06:00)."""
     deleted: NotRequired[bool]
     """Siempre true."""
+
+
+class PartnerSummaryBalances(TypedDict):
+    """Sus comisiones por estado, en centavos de peso (IVA aparte). Suman total."""
+    held_cents: int
+    """En garantía: comisiones de pagos recientes que se liberan al cumplir los días de garantía."""
+    dispute_frozen_cents: int
+    """Congeladas mientras el cliente tiene un contracargo abierto."""
+    payable_cents: int
+    """Disponibles: entran en el próximo corte si suman el pago mínimo."""
+    in_payout_cents: int
+    """En un pago que se está preparando o enviando."""
+    paid_cents: int
+    """Ya pagadas."""
+    total_cents: int
+    """Todo lo ganado, neto de reversas: la suma de los cinco estados."""
+
+
+class PartnerSummaryClients(TypedDict):
+    """Cuántos clientes tiene, por estado."""
+    pending_first_payment: int
+    """Llegaron con su liga o código y aún no hacen su primer pago."""
+    locked: int
+    """Ya pagaron: generan comisión durante su ventana."""
+    disqualified: int
+    """Descalificados (no generan comisión)."""
+    total: int
+    """Todos sus clientes."""
+
+
+class PartnerSummary(TypedDict):
+    """El resumen de un socio comercial: sus comisiones por estado, sus clientes y sus condiciones."""
+    object: Literal["partner_summary"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    status: Literal["onboarding", "active", "paused"]
+    """El estado del socio en el programa: onboarding (completando sus datos), active o paused (sin clientes nuevos; lo ganado se sigue pagando)."""
+    balances: PartnerSummaryBalances
+    """Sus comisiones por estado, en centavos de peso (IVA aparte). Suman total."""
+    clients: PartnerSummaryClients
+    """Cuántos clientes tiene, por estado."""
+    next_cut_at: str
+    """El próximo corte mensual (día 1 a las 04:00, hora de la Ciudad de México), ISO 8601."""
+    next_release_at: str | None
+    """Cuándo se libera la próxima comisión en garantía, o null si no hay."""
+    rate_bps: int
+    """Su porcentaje de comisión para clientes nuevos, en puntos base (2500 = 25 %)."""
+    window_months: int
+    """Los meses que cada cliente genera comisión desde su primer pago."""
+    hold_days: int
+    """Los días de garantía antes de que una comisión quede disponible."""
+    min_payout_cents: int
+    """El pago mínimo en centavos: debajo de él, lo disponible pasa al siguiente corte."""
+
+
+class PartnerClient(TypedDict):
+    """Un cliente que llegó con su liga o su código: solo su alias, nunca su nombre, RFC ni correo."""
+    id: str
+    """El id de la atribución (pat_…): identifica al cliente en esta API sin revelar quién es."""
+    object: Literal["partner_client"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    alias: str
+    """El alias del cliente (CLI-4821 · María L.): nunca su nombre completo, RFC ni correo."""
+    status: Literal["pending_first_payment", "locked", "disqualified"]
+    """pending_first_payment (aún no paga), locked (pagó y genera comisión) o disqualified (descalificado)."""
+    source: Literal["link", "code_signup", "code_checkout", "manual_operator"]
+    """Cómo llegó: link (su liga), code_signup (su código al registrarse), code_checkout (su código al pagar) o manual_operator (lo asignó Fiscalisto)."""
+    rate_bps: int
+    """El porcentaje de comisión de este cliente, fijado en su primer pago, en puntos base (2500 = 25 %)."""
+    attributed_at: str
+    """Cuándo llegó con su liga o su código, ISO 8601."""
+    first_paid_at: str | None
+    """Cuándo hizo su primer pago, o null si aún no paga."""
+    window_ends_at: str | None
+    """Hasta cuándo genera comisión, o null si aún no paga."""
+    commission_cents: int
+    """Lo que le ha generado, neto de reversas, en centavos."""
+    paid_commission_cents: int
+    """De eso, lo que ya se le pagó, en centavos."""
+
+
+class PartnerLedgerEntryClient(TypedDict):
+    id: str
+    """El id de la atribución (pat_…), el de GET /v1/partner/clients."""
+    alias: str
+    """El alias del cliente."""
+
+
+class PartnerLedgerEntry(TypedDict):
+    """Un movimiento del estado de cuenta del socio: una comisión, su reversa o un ajuste. Sus montos nunca cambian."""
+    id: str
+    """El id del movimiento (ple_…)."""
+    object: Literal["partner_ledger_entry"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    type: Literal["commission", "refund_reversal", "credit_note_reversal", "credit_note_reinstatement", "dispute_clawback", "disqualification_reversal", "manual_adjustment"]
+    """commission (comisión de un pago), refund_reversal (reembolso), credit_note_reversal (nota de crédito), credit_note_reinstatement (nota de crédito cancelada), dispute_clawback (contracargo perdido), disqualification_reversal (cliente descalificado) o manual_adjustment (ajuste de Fiscalisto)."""
+    description: str
+    """Qué fue, en palabras."""
+    state: Literal["held", "dispute_frozen", "payable", "in_payout", "paid"]
+    """held (en garantía), dispute_frozen (congelado por un contracargo), payable (disponible), in_payout (en proceso de pago) o paid (pagado)."""
+    client: PartnerLedgerEntryClient | None
+    """El cliente del movimiento (su id pat_… y su alias), o null en un ajuste sin cliente."""
+    invoice_number: str | None
+    """El número de la factura de Fiscalisto que pagó el cliente, o null."""
+    gross_paid_cents: int
+    """Lo que pagó el cliente por esta línea, IVA incluido, en centavos; negativo si se devolvió."""
+    iva_cents: int
+    """El IVA de ese pago, en centavos."""
+    eligible_base_cents: int
+    """La base de la comisión: lo pagado sin IVA y sin lo que no comisiona (timbres sueltos), en centavos."""
+    rate_bps: int
+    """El porcentaje aplicado, en puntos base (2500 = 25 %)."""
+    commission_cents: int
+    """La comisión en centavos, sin IVA: positiva si la ganó, negativa si se revirtió."""
+    paid_at: str
+    """Cuándo se movió el dinero (el pago, el reembolso o el ajuste), ISO 8601."""
+    hold_until: str | None
+    """Desde cuándo queda disponible, o null si no tiene garantía."""
+    released_at: str | None
+    """Cuándo salió de garantía, o null."""
+    reason: str | None
+    """Por qué, en una reversa o un ajuste; null en una comisión."""
+
+
+class PartnerPayout(TypedDict):
+    """Un pago mensual de comisiones al socio, por SPEI."""
+    id: str
+    """El id del pago (ppo_…)."""
+    object: Literal["partner_payout"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    period_month: str
+    """El mes del corte, AAAA-MM."""
+    status: Literal["draft", "awaiting_cfdi", "cfdi_verified", "approved", "sending", "paid", "failed", "canceled"]
+    """draft, awaiting_cfdi (espera su CFDI), cfdi_verified, approved, sending, paid, failed o canceled."""
+    subtotal_cents: int
+    """Las comisiones del pago, sin IVA, en centavos."""
+    iva_cents: int
+    """El IVA trasladado de su CFDI, en centavos."""
+    isr_withheld_cents: int
+    """El ISR retenido, en centavos (0 si no aplica)."""
+    iva_withheld_cents: int
+    """El IVA retenido, en centavos (0 si no aplica)."""
+    net_cents: int
+    """Lo que se le transfiere: subtotal + IVA − retenciones, en centavos."""
+    payment_rail: Literal["manual_spei", "fintoc_spei"]
+    """Cómo se envía: manual_spei o fintoc_spei."""
+    spei_tracking_key: str | None
+    """La clave de rastreo del SPEI (Banxico), o null hasta que se envía."""
+    paid_at: str | None
+    """Cuándo se pagó, o null."""
+    created_at: str
+    """Cuándo se preparó, ISO 8601."""
 
 
 class TestClockAdvanced(TypedDict):
@@ -22272,6 +22438,39 @@ class ApiKeyList(TypedDict):
     """La ruta de esta lista."""
 
 
+class PartnerClientList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[PartnerClient]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
+class PartnerLedgerEntryList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[PartnerLedgerEntry]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
+class PartnerPayoutList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[PartnerPayout]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
 class WebhookEndpointList(TypedDict):
     object: Literal["list"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
@@ -26580,6 +26779,12 @@ ListRetentionBatchesParams = TypedDict(
         "created[lt]": "NotRequired[str]",
     },
 )
+
+
+class GetRetentionBatchParams(TypedDict):
+    """Los parámetros de GET /v1/retention_batches/{id}."""
+    include_retentions: NotRequired[bool]
+    """false omite el arreglo retentions y devuelve solo los totales al momento, útil para consultar el avance de lotes grandes. Por omisión true."""
 
 
 class GetRetentionParams(TypedDict):
@@ -36605,7 +36810,7 @@ ListWebhookDeliveriesParams = TypedDict(
 
 class RecoverWebhookEndpointParams(TypedDict):
     since: str
-    """Desde cuándo (ISO 8601, de los últimos 30 días): por ejemplo, cuando empezó a fallar su servidor (failing_since del webhook)."""
+    """Desde cuándo (ISO 8601, de los últimos 30 días, o 7 días en cuentas de alto volumen): por ejemplo, cuando empezó a fallar su servidor (failing_since del webhook)."""
 
 
 # Los parámetros de GET /v1/events.

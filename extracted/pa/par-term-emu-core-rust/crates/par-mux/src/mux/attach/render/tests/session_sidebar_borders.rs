@@ -719,29 +719,130 @@ fn sidebar_thumb_hover_takes_the_row_resize_pointer() {
     );
 }
 
-/// The thumb paints in the overlay scrollbars' accent — bold, never dim
-/// like the divider it covers — on the theme background.
+/// The thumb's weight is its own, never the divider's: with a configured
+/// color it paints bold and not dim over the dim divider it covers, on the
+/// theme background. (Unset, the thumb is the accent dim — the default
+/// shade's own suite is below.)
 #[test]
 fn sidebar_thumb_paints_in_the_accent_over_the_dim_divider() {
     let (_, _conn, mut session, _) = overflowing_sidebar("sidebar-thumb-paint");
+    let orange = RtColor::Rgb(255, 127, 0);
     session
         .renderer
         .set_background(Some(RtColor::Rgb(10, 10, 10)));
+    session.renderer.set_scrollbar_thumb_color(Some(orange));
     session.renderer.paint_sidebar();
     let thumb = session.renderer.cell(19, 2).expect("cell");
     let divider = session.renderer.cell(19, 7).expect("cell");
     assert_eq!(
         (thumb.symbol(), thumb.fg, thumb.bg),
-        ("┃", RtColor::Indexed(14), RtColor::Rgb(10, 10, 10))
+        ("┃", orange, RtColor::Rgb(10, 10, 10))
     );
     assert!(
         thumb.modifier.contains(RtModifier::BOLD) && !thumb.modifier.contains(RtModifier::DIM),
-        "the thumb is bold in the accent, not dim: {:?}",
+        "a configured color paints bold, not dim: {:?}",
         thumb.modifier
     );
     assert!(
         divider.modifier.contains(RtModifier::DIM),
         "the divider outside the thumb stays dim"
+    );
+}
+
+/// `[client] scrollbar-thumb-color`: the side panel's area thumbs take
+/// the configured color through the launch/reload path (`apply_chords`)
+/// — still bold, still on the theme background, the divider outside the
+/// thumb still dim — and a reload that drops the key returns them to the
+/// accent.
+#[test]
+fn sidebar_thumb_color_follows_the_config_file() {
+    let (_, _conn, mut session, _) = overflowing_sidebar("sidebar-thumb-color");
+    let orange = RtColor::Rgb(255, 127, 0);
+    session
+        .renderer
+        .set_background(Some(RtColor::Rgb(10, 10, 10)));
+    let apply = |session: &mut WindowSession, text: &str| {
+        let file: crate::mux::config::ConfigFile = toml::from_str(text).expect("parses");
+        let chords = crate::mux::config::reload_client_chords(
+            &file,
+            &crate::mux::config::Chords::with_defaults(),
+        )
+        .expect("resolves");
+        session.apply_chords(&chords, &file);
+    };
+    let thumb = |session: &WindowSession| {
+        let cell = session.renderer.cell(19, 2).expect("thumb cell");
+        (cell.symbol().to_string(), cell.fg, cell.bg)
+    };
+    session.renderer.paint_sidebar();
+    assert_eq!(
+        thumb(&session).1,
+        RtColor::Indexed(14),
+        "no key: the built-in accent"
+    );
+
+    apply(
+        &mut session,
+        "[client]\nscrollbar-thumb-color = \"#ff7f00\"\n",
+    );
+    session.renderer.paint_sidebar();
+    let (symbol, fg, bg) = thumb(&session);
+    assert_eq!(
+        (symbol.as_str(), fg, bg),
+        ("┃", orange, RtColor::Rgb(10, 10, 10)),
+        "the configured color on the theme background"
+    );
+    assert!(session
+        .renderer
+        .cell(19, 2)
+        .expect("cell")
+        .modifier
+        .contains(RtModifier::BOLD));
+    assert!(
+        session
+            .renderer
+            .cell(19, 7)
+            .expect("cell")
+            .modifier
+            .contains(RtModifier::DIM),
+        "the divider outside the thumb stays dim"
+    );
+
+    apply(&mut session, "[client]\n");
+    session.renderer.paint_sidebar();
+    assert_eq!(
+        thumb(&session).1,
+        RtColor::Indexed(14),
+        "a reload without the key returns to the built-in"
+    );
+}
+
+/// With no `scrollbar-thumb-color` the side panel's area thumbs are a
+/// shade apart from the border by default: the accent in force, dim and
+/// not bold, where the border is the same accent bold. A configured color
+/// keeps the bold weight (the suite above).
+#[test]
+fn default_sidebar_thumb_is_a_dimmer_shade_than_the_border() {
+    let (_, _conn, mut session, _) = overflowing_sidebar("sidebar-thumb-shade");
+    session.renderer.paint_sidebar();
+    let cell = session.renderer.cell(19, 2).expect("thumb cell");
+    assert_eq!(cell.symbol(), "┃");
+    assert_eq!(cell.fg, RtColor::Indexed(14), "the accent in force");
+    assert!(
+        cell.modifier.contains(RtModifier::DIM),
+        "the default thumb is dim: {:?}",
+        cell.modifier
+    );
+    assert!(
+        !cell.modifier.contains(RtModifier::BOLD),
+        "the default thumb is not the border's bold: {:?}",
+        cell.modifier
+    );
+    let border = super::super::pane_chrome::active_border_style(None);
+    assert!(
+        border.add_modifier.contains(RtModifier::BOLD)
+            && !border.add_modifier.contains(RtModifier::DIM),
+        "the focused border stays the bold accent: {border:?}"
     );
 }
 

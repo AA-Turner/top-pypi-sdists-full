@@ -2865,6 +2865,40 @@ candidates:
     - https://github.com/PolicyEngine/policyengine-us/pull/10640
   state: ruled
   note: "Follows the manual: Connecticut is a 209(b) state. Ruled by the project lead, 2026-11-02: https://github.com/PolicyEngine/policyengine-us/pull/10640#issuecomment-6591157776"
+- id: us-ct:chet-surviving-spouse-cap
+  program: income-tax
+  years:
+    from: 2022
+    type: tax
+  question: Does a qualifying surviving spouse receive the individual or joint-return CHET contribution subtraction cap?
+  sources:
+  - kind: statute
+    citation: Conn. Gen. Stat. § 12-701a
+    url: https://www.cga.ct.gov/2025/pub/chap_229.htm#sec_12-701a
+  - kind: instructions
+    citation: 2022 Form CT-1040 Instructions, Schedule 1 Line 48, PDF page 9
+    url: https://portal.ct.gov/-/media/DRS/Forms/2022/Income/2022-CT-1040-Instructions_1222.pdf#page=9
+  - kind: instructions
+    citation: 2025 Form CT-1040 Instructions, Schedule 1 Line 48, PDF page 9
+    url: https://portal.ct.gov/-/media/drs/forms/2025/income/2025-ct-1040-instructions_1225.pdf#page=9
+  - kind: guidance
+    citation: IRS Publication 17 (2025), Qualifying Surviving Spouse
+    url: https://www.irs.gov/publications/p17
+  readings:
+    statute: Section 12-701a limits the subtraction to $5,000 per individual taxpayer and $10,000 for taxpayers
+      who file jointly. A qualifying surviving spouse files an individual return, even though they use joint tax rates.
+    other: The CT-1040 instructions, Schedule 1 Line 48, allow the $10,000 cap for qualifying surviving spouses as
+      well as joint filers.
+  example: A qualifying surviving spouse contributing $7,000 to CHET in 2025 can subtract $5,000 under the statute
+    or $7,000 under the instructions.
+  pe_us:
+    follows: statute
+    code:
+    - policyengine_us/parameters/gov/states/ct/tax/income/subtractions/tuition/cap.yaml
+    prs: []
+  state: unreviewed
+  note: The CHET correction retains the existing $5,000 cap under the standing statute-first rule; no case-specific
+    ruling is claimed. The 2022 and 2025 instructions establish the disagreement. Earlier instructions were not checked.
 - id: us-ct:liheap-income-floor-vs-smi-limit
   program: liheap
   years:
@@ -16938,6 +16972,46 @@ candidates:
   note: 'PE-US requires a filer who is both aged 65 or older or disabled and not claimed (ri_property_tax_credit_eligible.py).
     Household members may choose the claimant between themselves, so either spouse may claim. Only the 2025 form was
     read; earlier editions are not checked.'
+- id: us-ri:property-tax-relief-september-cpi
+  program: property-tax-relief
+  years:
+    from: 2025
+    to: 2026
+    type: tax
+  question: Which income bands, eligibility ceiling and maximum credit apply when the Division's published amounts
+    diverge from annual September CPI-U indexing under R.I. Gen. Laws § 44-33-9?
+  sources:
+  - kind: statute
+    citation: R.I. Gen. Laws § 44-33-9(1)–(2)
+    url: https://webserver.rilegislature.gov/Statutes/TITLE44/44-33/44-33-9.htm
+  - kind: guidance
+    citation: RI Division of Taxation ADV 2026-24, Property Tax Relief Credit
+    url: https://tax.ri.gov/sites/g/files/xkgbur541/files/2026-11/ADV_2026_24_Inflation_Adjustments.pdf#page=5
+  - kind: guidance
+    citation: BLS historical CPI-U, September 12-month percentage changes for all items, U.S. city average, NSA
+    url: https://www.bls.gov/regions/mid-atlantic/data/consumerpriceindexhistorical_us_table.htm
+  readings:
+    statute: Apply the published September-over-September percentage increase to the preceding year's rounded
+      band endpoints, eligibility ceiling and maximum credit. Round each result up to $5 and prevent decreases.
+      The income ceilings are $40,220 in 2025 and $41,430 in 2026, with credit caps of $695 and $720.
+    other: Apply the Division's published income bands and ceilings of $40,730 in 2025 and $41,425 in 2026,
+      with credit caps of $700 and $715.
+  example: An otherwise eligible 2025 single homeowner with $40,500 of household income and $4,000 in property tax
+    is over the statutory ceiling and receives $0. Under the Division's table, $4,000 minus 6% of $40,500 is
+    $1,570, so the homeowner qualifies for the published $700 maximum.
+  pe_us:
+    follows: statute
+    code:
+    - policyengine_us/parameters/uprating_extensions.py
+    - policyengine_us/parameters/gov/states/ri/tax/income/credits/property_tax/max_amount.yaml
+    - policyengine_us/parameters/gov/states/ri/tax/income/credits/property_tax/rate/one_person.yaml
+    - policyengine_us/parameters/gov/states/ri/tax/income/credits/property_tax/rate/multiple_people.yaml
+    prs: []
+  state: ruled
+  note: Annual rounding reproduces the 2023 and 2024 Division tables. The 2025 published amounts can be reproduced
+    by repeating the prior year's 3.7% increase instead of September 2024's 2.4%. The 2026 amounts can be reproduced
+    by compounding from 2022 and rounding only the final result. The Division's advisory gives the amounts without
+    specifying either calculation. Source extracts are in source_conflicts/sources/us-ri/.
 - id: us-ri:ssp-category-d-without-federal-ssi
   program: ssi-state-supplement
   years:
@@ -22240,6 +22314,35 @@ candidates:
     treats the 2016 ratio as a conversion over matching months. The separate vintage cutoff in 1(f)(6)(A) is tied to
     the preceding year's initial August release; the projection uses the vintages in the model inputs. The procedures
     state dollar amounts without identifying their windows. Published limits are encoded through 2027.
+- id: us:hud-hotma-medical-expense-threshold-effective-date
+  program: housing-assistance
+  years:
+    from: 2024
+    to: 2026
+    type: calendar
+  question: Which medical expense threshold applies to the national baseline for new admissions during the HOTMA compliance transition?
+  sources:
+  - kind: statute
+    citation: 42 USC § 1437a(b)(5)(D)
+    url: https://uscode.house.gov/us/usc/t42/s1437a/
+  - kind: regulation
+    citation: HOTMA final rule, 88 FR 9600 and 9659 (24 CFR § 5.611(a)(3))
+    url: https://www.govinfo.gov/content/pkg/FR-2023-02-14/pdf/2023-01617.pdf#page=1
+  - kind: guidance
+    citation: HUD Notice PIH 2026-15, Appendices A and B
+    url: https://www.hud.gov/sites/dfiles/hudclips/documents/PIH-2026-15.pdf#page=5
+  readings:
+    statute: Apply the 10% threshold in 42 USC § 1437a(b)(5)(D) beginning January 1, 2024, the effective date of the final rule implementing it.
+    other: Under HUD's enforcement schedule, PHAs that had yet to implement the deduction could still use the legacy 3% threshold. The July 1, 2025 deadline covered selected provisions. For most PHAs, HUD begins enforcing full compliance on January 1, 2027.
+  example: In 2025, a new applicant age 65 with $10,000 of HUD annual income and $1,500 in unreimbursed medical expenses has $8,975 of adjusted income under HOTMA ($500 medical and $525 elderly deductions). Using both legacy deductions would give $8,400 ($1,200 medical and $400 elderly deductions). The old model combined the legacy medical threshold with the HOTMA elderly deduction and gave $8,275.
+  pe_us:
+    follows: statute
+    code:
+    - policyengine_us/parameters/gov/hud/adjusted_income/deductions/moop/threshold.yaml
+    prs:
+    - https://github.com/PolicyEngine/policyengine-us/pull/11961
+  state: ruled
+  note: The standard rule assumes a new admission without a hardship exemption. Agency-specific implementation dates and the hardship provisions under 24 CFR § 5.611(c) are outside this calculation.
 - id: us:idr-10-year-cap-before-spousal-proration
   program: student-loans
   years:
@@ -29911,3 +30014,33 @@ candidates:
   note: 'PolicyEngine uses the Medicaid value, 0 from 2014, until KS-15-0005 can be read. That KS-15-0005 made the same
     correction as the Medicaid amendment is an inference from its year and its retroactive date, not a reading. No Kansas
     CHIP rule or manual text on the point was found; K.A.R. 129-6-34(a)(8) covers Medicaid.'
+- id: us-ca:sf-caap-eight-person-paes-grant
+  program: ca_sf_caap
+  years:
+    from: 2026
+    type: calendar
+  question: Does the monthly San Francisco PAES maximum for eight people rise to $2,688 or fall to $2,504 on October 1, 2026?
+  sources:
+  - kind: statute
+    citation: San Francisco Administrative Code section 20.7-21(f), reproduced in the October 2026 CAAP Eligibility Manual, PDF page 56
+    url: https://www.sfhsa.org/sites/default/files/media/document/2026-10/manual_caap_eligibility_10_5_2026_.pdf#page=56
+  - kind: guidance
+    citation: California Department of Social Services All County Letter 26-66, PDF page 2
+    url: https://cdss.ca.gov/portals/9/Additional-Resources/Letters-and-Notices/ACLs/2026/26-66.pdf#page=2
+  - kind: manual
+    citation: July 2026 CAAP Eligibility Manual, section 20.7-21(b), Maximum PAES Grant Amount, PDF page 43
+    url: https://www.sfhsa.org/sites/default/files/media/document/2026-07/manual_caap_eligibility_7_6_2026.pdf#page=43
+  - kind: manual
+    citation: October 2026 CAAP Eligibility Manual, section 99.1-1, Maximum PAES/SSIP/CALM Grant Amount, PDF page 553
+    url: https://www.sfhsa.org/sites/default/files/media/document/2026-10/manual_caap_eligibility_10_5_2026_.pdf#page=553
+  readings:
+    statute: Section 20.7-21(f) increases PAES maximums by the same percentage and on the same schedule as CalWORKs.
+      The October 1, 2026 increase of 1.8% raises the previous $2,640 to $2,687.52, or $2,688 rounded to the nearest dollar.
+    other: The October chart lists $2,504 for eight people, down from $2,640. It lists $2,466 for seven and $2,912 for nine.
+  pe_us:
+    follows: statute
+    code:
+    - policyengine_us/parameters/gov/local/ca/sf/caap/amount/paes/by_family_size.yaml
+    prs:
+    - https://github.com/PolicyEngine/policyengine-us/pull/12308
+  state: open

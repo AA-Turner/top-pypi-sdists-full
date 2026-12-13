@@ -7,6 +7,7 @@ import contextlib
 import errno
 import os
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -18,13 +19,16 @@ from .. import sink as _sink
 if TYPE_CHECKING:
     from ..ops.ops import SentWrite
 from ..journal.artifact_names.artifact_names import warn_skipped_name
+from ..journal.headroom import OutboxFull
 from ..journal.journal import Journal
 from ..notices import get_drop_cause
 from ..status_fields import StatusField
 from ..ops.classify import classify as _journal_classify
-from ..sender import SendPolicy, count_queued_write, is_queue_only
+from ..sender import CallWrites, SendPolicy, WriteOutcome, count_call_write, get_call_writes, warn_about_answer
+from ..sender.resend_rule import mint_sent_write, to_fallback
 from ..sink import HeldClient, SinkKind
 from ... import errors, routes
+from ...answer_records import to_answer
 
 #: Outbox directories this process has already warned about falling back from.
 _FALLBACK_WARNED: set[str] = set()
@@ -168,17 +172,17 @@ class QueuedSink:
         client = self._client
         if not self.queues(strict=policy.strict, sync=policy.sync):
             return client._delivery.sender.land(method, path, body, policy=policy, blocking=blocking, admitted=admitted)
-        if client._send_instead_of_queueing(method, path, body):
-            return None
-        if client._enqueue(
-            method,
-            path,
-            body,
-            blocking=blocking,
-            prepared=True,
-            direct_ok=True,
-            admitted=admitted,
-        ):
+        sent = None
+        if self._can_send_around(path):
+            # One key for the write on every path out (`Sender.land`'s rule, T9.1): a send whose answer was lost is
+            # queued under the key it went with, so its resend replays the stored row, never writes a second.
+            sent = mint_sent_write(method, path)
+            failure = self._send_around(method, path, body, sent)
+            if failure is None:
+                return None
+            sent = to_fallback(sent, failure)
+        if client._enqueue(method, path, body, blocking=blocking, prepared=True, direct_ok=True, admitted=admitted,
+                           sent=sent):
             client._after_enqueue()
         return None
 
@@ -200,17 +204,17 @@ class QueuedSink:
         as a capture gap unless the append lock was busy.
         KeyboardInterrupt/SystemExit propagate. ``direct_ok``: try a direct send before dropping for
         want of space (plan 1.5). ``prepared``: the body was normalized and checked already. ``sent``: the
-        live send it falls back from (`Journal.append_http`). Counted on the enclosing `queue_only()` too."""
-        is_landed = self._append_op(method, path, body, is_blocking=blocking, validation_error=validation_error,
-                                    is_prepared=prepared, is_admitted=admitted, can_send_direct=direct_ok, sent=sent)
-        count_queued_write(is_landed)
-        return is_landed
+        live send it falls back from (`Journal.append_http`). Counted on the enclosing `track_call_writes()` too, and
+        inside one that hands writes back, a write the outbox cannot take is handed back instead, uncounted."""
+        return self._append_op(method, path, body, is_blocking=blocking, validation_error=validation_error,
+                               is_prepared=prepared, is_admitted=admitted, can_send_direct=direct_ok, sent=sent)
 
     def _append_op(
         self, method: str, path: str, body: dict | None, *, is_blocking: bool, validation_error: str | None,
         is_prepared: bool, is_admitted: bool, can_send_direct: bool, sent: SentWrite | None,
     ) -> bool:
         client = self._client
+        call = get_call_writes()
         try:
             options: dict[str, Any] = (
                 {"validation_error": validation_error} if validation_error is not None else {}
@@ -228,9 +232,12 @@ class QueuedSink:
             if is_admitted:
                 options["admitted"] = True
             else:
-                # A write held for a busy append lock (B-3) that fails later counts as this drop would have.
-                options["on_late_drop"] = lambda exc: self._count_drop(method, path, exc)
+                # A write held for a busy append lock (B-3) that fails later is settled as this one would be, on
+                # its own call; the journal leaves its loss to this, the write's last attempt (O6).
+                options["on_late_drop"] = lambda exc: self._settle_lost_write(
+                    f"{method} {path}", exc, call, run_ref=routes.run_ref_of(path))
             client.journal.append_http(method, path, body, blocking=is_blocking, **options)
+            count_call_write(WriteOutcome.LANDED, call)
             return True
         except (KeyboardInterrupt, SystemExit):
             # A Ctrl-C (or `sys.exit`) mid-append is the user stopping the process, not a
@@ -242,6 +249,7 @@ class QueuedSink:
         except errors.UnsendableName as refused:
             # An artifact name Probe refuses (T2): never queued, as every resend is refused; said once by name.
             warn_skipped_name(refused.name, refused.problem)
+            count_call_write(WriteOutcome.REFUSED, call)
             return False
         except (errors.ForeignRunWrite, errors.CreateRefused) as refused:
             # Another run's write under this process's run token, or a slug whose create Probe refused (T9.13):
@@ -254,10 +262,10 @@ class QueuedSink:
                 can_send_direct
                 and isinstance(enqueue_error, OSError)
                 and enqueue_error.errno in _OUT_OF_SPACE
-                and client._send_instead_of_queueing(method, path, body, out_of_space=True)
+                and self.send_instead_of_queueing(method, path, body, out_of_space=True, sent=sent)
             ):
                 return True
-            self._count_drop(method, path, enqueue_error)
+            self._settle_lost_write(f"{method} {path}", enqueue_error, call, run_ref=routes.run_ref_of(path))
             return False
 
     def set_aside(self, method: str, path: str, body: dict | None, *, sent: SentWrite,
@@ -275,35 +283,49 @@ class QueuedSink:
             client._record_refused_write({"method": method, "path": path, "run_ref": refused.target_run}, refused)
             return None
         except BaseException as set_aside_error:  # noqa: BLE001
-            self._count_drop(method, path, set_aside_error)
+            self._count_drop(f"{method} {path}", set_aside_error, None, run_ref=routes.run_ref_of(path),
+                             site="client.enqueue_dropped")
             return None
         client._record_set_aside(letter, method, path)
         return str(letter.get("op_id"))
 
-    def _count_drop(self, method: str, path: str, enqueue_error: BaseException) -> None:
+    def _settle_lost_write(self, what: str, exc: BaseException, call: CallWrites | None, *, run_ref: object,
+                           site: str = "client.enqueue_dropped") -> None:
+        """The one place a write the outbox could not take is settled, by its last attempt (O6): handed back to a
+        call that sends it itself (`track_call_writes(should_hand_back=True)`), else counted as dropped. ``what``: the
+        write, as its warning names it."""
+        if call is not None and call.take_back(what):
+            return
+        self._count_drop(what, exc, call, run_ref=run_ref, site=site)
+
+    def _count_drop(self, what: str, enqueue_error: BaseException, call: CallWrites | None, *, run_ref: object,
+                    site: str) -> None:
         """A write that reached neither the journal nor the server: counted on `dropped_writes` (close reports it as
-        `probe_finish.dropped_writes`), a capture gap, one warning line and the swallowed-error report."""
+        `probe_finish.dropped_writes`) and on its call, a capture gap, one warning line and the swallowed-error
+        report."""
         client = self._client
         client.dropped_writes += 1
         with contextlib.suppress(Exception):
-            client._count_drop_cause(get_drop_cause(enqueue_error), routes.run_ref_of(path))
+            client._count_drop_cause(get_drop_cause(enqueue_error), run_ref, call)
         try:
-            # Once per drop: a refusal at the cap was already recorded by the journal
-            # (review of #2014: each drop rewrote the producer file twice).
+            # Once per drop (review of #2014: each drop rewrote the producer file twice).
             # A busy append lock is not sent around (a holder may be publishing this run's
             # write) nor recorded as a gap here: recording takes the same busy lock (the backlog records it later).
             if not getattr(enqueue_error, "gap_recorded", False) and not isinstance(enqueue_error, AppendLockBusy):
-                client.journal.note_capture_gap(str(enqueue_error))
+                if isinstance(enqueue_error, OutboxFull):
+                    client.journal.note_refusal(enqueue_error)
+                else:
+                    client.journal.note_capture_gap(str(enqueue_error))
         except Exception:  # noqa: BLE001 -- the journal is the thing that broke
             pass
         # One line per kind, then at most one per 5 min with the running count (plan
         # 1.7): a warning per drop was 44 lines for 50 drops.
-        client._note_drop(f"{method} {path}: {_diagnostics.describe(enqueue_error)}")
+        client._note_drop(f"{what}: {_diagnostics.describe(enqueue_error)}")
         # The warning reaches the operator's terminal and nothing else. This is DATA
         # LOSS (neither server nor journal got the write): exactly what must not stay local.
         _sink._capture_swallowed(
             enqueue_error,
-            site="client.enqueue_dropped",
+            site=site,
             base_url=client.settings.base_url,
             spool_dir=str(client.journal.dir),
         )
@@ -312,8 +334,9 @@ class QueuedSink:
         """Journal one byte upload; returns the journal's result, or None when it could not be queued, and
         never raises for a failure of ours. Catches ``Exception``, not ``BaseException``, so Ctrl-C still
         interrupts a multi-GB copy. Built-in redaction is off (scanning disabled); a caller's `_redact`
-        still runs on ``meta``. ``notes`` is dropped."""
+        still runs on ``meta``. ``notes`` is dropped. Settled as `enqueue`'s writes are, on the enclosing call."""
         client = self._client
+        call = get_call_writes()
         check_upload(kwargs.get("src_path"))
         try:
             # INSIDE the try: redaction is arbitrary code (the caller's especially) and one
@@ -340,44 +363,43 @@ class QueuedSink:
                 # redactor returned an allowlisted subset.
                 kwargs["meta"] = client._redact(kwargs["meta"])
             # scanning disabled: kwargs = default_scrub(kwargs)
-            return client.journal.append_upload(**kwargs)
+            queued = client.journal.append_upload(**kwargs, is_loss_owned=True)
         except errors.UnsendableName as refused:
             warn_skipped_name(refused.name, refused.problem)  # as `enqueue`'s (T2)
+            count_call_write(WriteOutcome.REFUSED, call)
             return None
         except errors.ForeignRunWrite as refused:
             client._record_refused_write({"kind": "upload", "run_ref": refused.target_run}, refused)
             return None
         except Exception as enqueue_error:  # noqa: BLE001 -- see the docstring
-            client.dropped_writes += 1
-            with contextlib.suppress(Exception):
-                client._count_drop_cause(get_drop_cause(enqueue_error), kwargs.get("run_ref"))
-            try:
-                if not getattr(enqueue_error, "gap_recorded", False):
-                    client.journal.note_capture_gap(str(enqueue_error))
-            except Exception:  # noqa: BLE001 -- the journal is the thing that broke
-                pass
-            client._note_drop(
-                f"upload {kwargs.get('name')!r}: {_diagnostics.describe(enqueue_error)}"
-            )
-            _sink._capture_swallowed(
-                enqueue_error,
-                site="client.enqueue_upload_dropped",
-                base_url=client.settings.base_url,
-                spool_dir=str(client.journal.dir),
-            )
+            self._settle_lost_write(f"upload {kwargs.get('name')!r}", enqueue_error, call,
+                                    run_ref=kwargs.get("run_ref"), site="client.enqueue_upload_dropped")
             return None
+        if isinstance(queued, dict) and queued.get("op_id") is not None:
+            count_call_write(WriteOutcome.LANDED, call)
+        return queued
 
     def send_instead_of_queueing(
-        self, method: str, path: str, body: dict | None, *, out_of_space: bool = False
+        self, method: str, path: str, body: dict | None, *, out_of_space: bool = False, sent: SentWrite | None = None,
     ) -> bool:
         """Below the outbox's free-space floor, send ``body`` now rather than drop it (plan 1.5); True when
-        it landed. Only while the run has nothing queued (the first write of a series and step wins),
-        bounded in time, never for an offline or paused queue. ``out_of_space``: the append itself hit ENOSPC."""
+        it landed. ``out_of_space``: the append itself hit ENOSPC. ``sent``: the key the write already went
+        under (`land`), else a new one."""
+        if not self._can_send_around(path, is_out_of_space=out_of_space):
+            return False
+        return self._send_around(method, path, body, sent or mint_sent_write(method, path)) is None
+
+    def _can_send_around(self, path: str, *, is_out_of_space: bool = False) -> bool:
+        """Whether a write may go to Probe now around the queue (`send_instead_of_queueing`): only while the run has
+        nothing queued (the first write of a series and step wins), never for an offline or paused queue, inside
+        `queue_only()`, or for a call that sends a write the outbox cannot take itself (`track_call_writes`)."""
         client = self._client
-        if getattr(client, "_drains_by_hand", False) or is_queue_only():
+        call = get_call_writes()
+        if getattr(client, "_drains_by_hand", False) or (
+                call is not None and (call.is_queue_only or call.should_hand_back)):
             return False
         journal = client.journal
-        if not out_of_space:
+        if not is_out_of_space:
             try:
                 if journal.below_floor() is None:
                     return False
@@ -420,13 +442,20 @@ class QueuedSink:
                 return False
         except Exception:  # noqa: BLE001 -- cannot prove the run is clear: queue it
             return False
-        from ..transport.deadlines import deadline_scope
+        return True
 
+    def _send_around(self, method: str, path: str, body: dict | None, sent: SentWrite | None) -> BaseException | None:
+        """Send one write now, bounded in time, under ``sent``'s key: None when it landed, else the failure."""
+        from ..transport.deadlines import deadline_scope
+        from ..transport.transport import use_idempotency_key
+
+        client = self._client
         try:
             from ..ops.op_handler import gate_write_body
 
-            with deadline_scope(now + client.DIRECT_SEND_TIMEOUT_SECONDS):
-                client.transport.request(method, path, json_body=gate_write_body(client, method, path, body))
+            with deadline_scope(time.monotonic() + client.DIRECT_SEND_TIMEOUT_SECONDS), (
+                    use_idempotency_key(sent.key) if sent is not None else nullcontext()):
+                response = client.transport.request(method, path, json_body=gate_write_body(client, method, path, body))
         except Exception as exc:  # noqa: BLE001 -- the write falls back to the queue
             if isinstance(exc, errors.TeamWriteSlowedError):
                 from ..ops.slowed_mark import save_client_slowed_mark
@@ -444,8 +473,10 @@ class QueuedSink:
                         client._direct_closed_until = time.monotonic() + wait
             except Exception:  # noqa: BLE001 -- the breaker may never raise out of write()
                 pass
-            return False
+            return exc
         with client._direct_lock:
             client._direct_failures = 0
             client.direct_sends += 1
-        return True
+        count_call_write(WriteOutcome.SENT)
+        warn_about_answer(method, path, body, to_answer(response))
+        return None

@@ -132,13 +132,8 @@ class _RecordingRuleState:
         pulumi.set(self, "spec", value)
 
 
-warnings.warn("""This resource uses the v0alpha1 API. Use grafana.alerting.v1beta1.RecordingRule instead""", DeprecationWarning)
-
-
 @pulumi.type_token("grafana:alerting/v0alpha1/recordingRule:RecordingRule")
 class RecordingRule(pulumi.CustomResource):
-    warnings.warn("""This resource uses the v0alpha1 API. Use grafana.alerting.v1beta1.RecordingRule instead""", DeprecationWarning)
-
     @overload
     def __init__(__self__,
                  resource_name: str,
@@ -286,7 +281,6 @@ class RecordingRule(pulumi.CustomResource):
                  options: pulumi.Input[Optional[Union['RecordingRuleOptionsArgs', 'RecordingRuleOptionsArgsDict', 'outputs.RecordingRuleOptions']]] = None,
                  spec: pulumi.Input[Optional[Union['RecordingRuleSpecArgs', 'RecordingRuleSpecArgsDict', 'outputs.RecordingRuleSpec']]] = None,
                  __props__=None):
-        pulumi.log.warn("""RecordingRule is deprecated: This resource uses the v0alpha1 API. Use grafana.alerting.v1beta1.RecordingRule instead""")
         opts = pulumi.ResourceOptions.merge(_utilities.get_resource_opts_defaults(), opts)
         if not isinstance(opts, pulumi.ResourceOptions):
             raise TypeError('Expected resource options to be a ResourceOptions instance')
@@ -298,8 +292,6 @@ class RecordingRule(pulumi.CustomResource):
             __props__.__dict__["metadata"] = metadata
             __props__.__dict__["options"] = options
             __props__.__dict__["spec"] = spec
-        alias_opts = pulumi.ResourceOptions(aliases=[pulumi.Alias(type_="grafana:alerting/recordingRuleV0Alpha1:RecordingRuleV0Alpha1")])
-        opts = pulumi.ResourceOptions.merge(opts, alias_opts)
         super(RecordingRule, __self__).__init__(
             'grafana:alerting/v0alpha1/recordingRule:RecordingRule',
             resource_name,

@@ -69,6 +69,7 @@ from pyicloud.services.reminders.models import (
     ListRemindersResult,
     LocationTrigger,
     Proximity,
+    RecurrenceDayOfWeek,
     RecurrenceFrequency,
     RecurrenceRule,
     Reminder,
@@ -1581,6 +1582,122 @@ class TestRecordToRecurrenceRule:
         assert rr.frequency == RecurrenceFrequency.DAILY
         assert rr.frequency_invalid
 
+    def test_hourly_recurrence(self, service: RemindersService) -> None:
+        """Frequency 4 is hourly, not an unknown frequency."""
+        rec = _ck_record(
+            "RecurrenceRule",
+            "RecurrenceRule/RR-004",
+            {
+                "Reminder": {
+                    "type": "REFERENCE",
+                    "value": {"recordName": "REM-004"},
+                },
+                "Frequency": {"type": "INT64", "value": 4},
+                "Interval": {"type": "INT64", "value": 2},
+            },
+        )
+        rr = service._record_to_recurrence_rule(rec)
+
+        assert rr.frequency == RecurrenceFrequency.HOURLY
+        assert not rr.frequency_invalid
+        assert rr.interval == 2
+
+    def test_selector_fields(self, service: RemindersService) -> None:
+        """Selector fields are preserved, including BYTES-encoded days of week."""
+        days = [
+            {"dayOfTheWeek": 2, "weekNumber": 0},
+            {"dayOfTheWeek": 4, "weekNumber": 1},
+        ]
+        rec = _ck_record(
+            "RecurrenceRule",
+            "RecurrenceRule/RR-006",
+            {
+                "Reminder": {
+                    "type": "REFERENCE",
+                    "value": {"recordName": "REM-006"},
+                },
+                "Frequency": {"type": "INT64", "value": 1},
+                "DaysOfTheWeek": {
+                    "type": "BYTES",
+                    "value": base64.b64encode(json.dumps(days).encode()).decode(),
+                },
+                "DaysOfTheMonth": {"type": "INT64_LIST", "value": [1, 15]},
+                "MonthsOfTheYear": {"type": "EMPTY_LIST", "value": []},
+                "WeeksOfTheYear": {"type": "INT64_LIST", "value": [2]},
+                "DaysOfTheYear": {"type": "INT64_LIST", "value": [-1]},
+                "SetPositions": {"type": "INT64_LIST", "value": [1, -1]},
+            },
+        )
+        rr = service._record_to_recurrence_rule(rec)
+
+        assert rr.days_of_the_week == [
+            RecurrenceDayOfWeek(day_of_the_week=2),
+            RecurrenceDayOfWeek(day_of_the_week=4, week_number=1),
+        ]
+        assert rr.days_of_the_month == [1, 15]
+        assert rr.months_of_the_year == []
+        assert rr.weeks_of_the_year == [2]
+        assert rr.days_of_the_year == [-1]
+        assert rr.set_positions == [1, -1]
+
+    def test_undecodable_selectors_warn_and_stay_empty(
+        self, service: RemindersService, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Malformed selector values are reported, not silently dropped."""
+        rec = _ck_record(
+            "RecurrenceRule",
+            "RecurrenceRule/RR-007",
+            {
+                "Reminder": {
+                    "type": "REFERENCE",
+                    "value": {"recordName": "REM-007"},
+                },
+                "DaysOfTheWeek": {"type": "STRING", "value": "not json"},
+                "DaysOfTheMonth": {"type": "STRING", "value": "not a number"},
+            },
+        )
+
+        with caplog.at_level(logging.WARNING):
+            rr = service._record_to_recurrence_rule(rec)
+
+        assert rr.days_of_the_week == []
+        assert rr.days_of_the_month == []
+        messages = [record.getMessage() for record in caplog.records]
+        assert any("DaysOfTheWeek" in message for message in messages)
+        assert any("DaysOfTheMonth" in message for message in messages)
+
+    def test_unknown_frequency_warns_with_reminder(
+        self, service: RemindersService, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """An unrecognised frequency warns on every read and names the reminder."""
+        rec = _ck_record(
+            "RecurrenceRule",
+            "RecurrenceRule/RR-005",
+            {
+                "Reminder": {
+                    "type": "REFERENCE",
+                    "value": {"recordName": "REM-005"},
+                },
+                "Frequency": {"type": "INT64", "value": 99},
+            },
+        )
+
+        with caplog.at_level(logging.WARNING):
+            first = service._record_to_recurrence_rule(rec)
+            second = service._record_to_recurrence_rule(rec)
+
+        warnings = [
+            record
+            for record in caplog.records
+            if "Recurrence frequency" in record.getMessage()
+        ]
+        assert len(warnings) == 2
+        assert all("REM-005" in record.getMessage() for record in warnings)
+        assert first.frequency == RecurrenceFrequency.DAILY
+        assert first.frequency_invalid
+        assert second.frequency == RecurrenceFrequency.DAILY
+        assert second.frequency_invalid
+
 
 # ---------------------------------------------------------------------------
 # Tests: modify serialization + mutation failure handling
@@ -2263,25 +2380,45 @@ class TestAdditionalWriteApis:
             interval=2,
             occurrence_count=0,
             first_day_of_week=1,
+            days_of_the_week=[
+                RecurrenceDayOfWeek(day_of_the_week=2),
+                RecurrenceDayOfWeek(day_of_the_week=4, week_number=1),
+            ],
+            days_of_the_month=[1, 15],
         )
         assert rr.id.startswith("RecurrenceRule/")
         assert rr.frequency == RecurrenceFrequency.WEEKLY
         assert len(reminder.recurrence_rule_ids) == 1
         create_ops = svc._raw.modify.call_args.kwargs["operations"]
         assert create_ops[1].record.recordType == "RecurrenceRule"
-        assert create_ops[1].record.fields["Frequency"].value == int(
-            RecurrenceFrequency.WEEKLY
-        )
+        create_fields = create_ops[1].record.fields
+        assert create_fields["Frequency"].value == int(RecurrenceFrequency.WEEKLY)
+        assert create_fields["DaysOfTheMonth"].value == [1, 15]
+        assert create_fields["MonthsOfTheYear"].type_tag == "EMPTY_LIST"
+        assert json.loads(create_fields["DaysOfTheWeek"].value) == [
+            {"dayOfTheWeek": 2, "weekNumber": 0},
+            {"dayOfTheWeek": 4, "weekNumber": 1},
+        ]
 
         svc._raw.modify.reset_mock()
         svc._raw.modify.return_value = self._ok_modify()
-        svc.update_recurrence_rule(rr, interval=3, occurrence_count=5)
+        svc.update_recurrence_rule(
+            rr,
+            interval=3,
+            occurrence_count=5,
+            days_of_the_month=[],
+            set_positions=[2],
+        )
         assert rr.interval == 3
         assert rr.occurrence_count == 5
+        assert rr.days_of_the_month == []
+        assert rr.set_positions == [2]
         update_ops = svc._raw.modify.call_args.kwargs["operations"]
         assert len(update_ops) == 1
         assert update_ops[0].record.fields["Interval"].value == 3
         assert update_ops[0].record.fields["OccurrenceCount"].value == 5
+        assert update_ops[0].record.fields["DaysOfTheMonth"].type_tag == "EMPTY_LIST"
+        assert update_ops[0].record.fields["SetPositions"].value == [2]
 
         svc._raw.modify.reset_mock()
         svc._raw.modify.return_value = self._ok_modify()
@@ -2986,10 +3123,9 @@ class TestReminderReadPaths:
         svc._shared_raw.zones_list.return_value = CKZoneListResponse(
             zones=[CKZoneListZone(zoneID=shared_zone)]
         )
-        svc._shared_raw.changes.return_value = self._changes_response(
-            [_ck_record("List", "List/SHARED", {"Name": {"value": "Shared"}})],
-            sync_token="shared-token",
-            more_coming=False,
+        svc._shared_raw.query.return_value = CKQueryResponse(
+            records=[_ck_record("List", "List/SHARED", {"Name": {"value": "Shared"}})],
+            continuationMarker=None,
         )
 
         lists = list(svc.lists())
@@ -3000,7 +3136,13 @@ class TestReminderReadPaths:
             "Reminders",
             "OWNER",
         )
-        svc._shared_raw.changes.assert_called_once()
+        svc._shared_raw.changes.assert_not_called()
+        query_zone = svc._shared_raw.query.call_args.kwargs["zone_id"]
+        assert (query_zone.zoneName, query_zone.ownerRecordName) == (
+            "Reminders",
+            "OWNER",
+        )
+        assert svc._shared_raw.query.call_args.kwargs["query"].recordType == "List"
 
     @pytest.mark.parametrize(
         "entry_point", ["list_reminders", "reminders", "discovered"]
@@ -3022,12 +3164,15 @@ class TestReminderReadPaths:
                 )
             ]
         )
-        svc._shared_raw.changes.return_value = self._changes_response(
-            [_ck_record("List", "List/SHARED", {"Name": {"value": "Shared"}})],
-            sync_token="shared-token",
-            more_coming=False,
-        )
-        svc._shared_raw.query.return_value = CKQueryResponse(records=[])
+        svc._shared_raw.query.side_effect = [
+            CKQueryResponse(
+                records=[
+                    _ck_record("List", "List/SHARED", {"Name": {"value": "Shared"}})
+                ],
+                continuationMarker=None,
+            ),
+            CKQueryResponse(records=[]),
+        ]
 
         if entry_point == "reminders":
             assert not list(svc.reminders(list_id="List/SHARED"))
@@ -3059,6 +3204,7 @@ class TestReminderReadPaths:
                 for owner in ["UNAVAILABLE", "AVAILABLE"]
             ]
         )
+        svc._shared_raw.query.side_effect = RemindersApiError("List query failed")
         svc._shared_raw.changes.side_effect = [
             RemindersApiError("Zone changes failed"),
             self._changes_response(
@@ -3098,7 +3244,7 @@ class TestReminderReadPaths:
             sync_token="shared-token",
             more_coming=False,
         )
-        svc._shared_raw.query.return_value = CKQueryResponse(
+        compound_response = CKQueryResponse(
             records=[
                 _ck_record(
                     "Reminder",
@@ -3112,6 +3258,14 @@ class TestReminderReadPaths:
                 )
             ]
         )
+
+        def query_side_effect(*, query: Any, **_kwargs: Any) -> CKQueryResponse:
+            """Fail List discovery queries; serve compound reminder queries."""
+            if query.recordType == "List":
+                raise RemindersApiError("List query failed")
+            return compound_response
+
+        svc._shared_raw.query.side_effect = query_side_effect
 
         lists = list(svc.lists())
         assert len(svc._list_zones) == 2
@@ -3258,6 +3412,7 @@ class TestReminderReadPaths:
                 )
             ]
         )
+        svc._shared_raw.query.side_effect = RemindersApiError("List query failed")
         svc._shared_raw.changes.side_effect = RemindersAuthError(
             "Authentication failed"
         )

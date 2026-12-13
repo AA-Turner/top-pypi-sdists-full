@@ -7,14 +7,15 @@ from pathlib import Path
 
 from nab.cli import run
 from nab_project import toml_io
-from nab_provider.records import DistFile, IndexConfig
+from nab_provider.index.config import IndexConfig
+from nab_provider.index.files import DistFile
 from nab_provider.testing import (
     FakeFetchPort,
     make_coordinator,
     make_metadata,
     make_wheel,
 )
-from nab_provider.yanking import append_yanked_file
+from nab_provider.yanked.files import append_yanked_file
 
 
 class Registry:
@@ -29,7 +30,7 @@ class Registry:
             "b": {"1": ()},
         }
         self.requires_python: dict[tuple[str, str], str] = {}
-        self.withdrawn: set[tuple[str, str]] = set()
+        self.yanked: set[tuple[str, str]] = set()
         self.domain = "https://current.example"
         self.digest = "b" * 64
         self.upload_time: str | None = None
@@ -68,7 +69,7 @@ class Registry:
                     *dependencies,
                     requires_python=self.requires_python.get((package, version)),
                 )
-                if (package, version) in self.withdrawn:
+                if (package, version) in self.yanked:
                     files = append_yanked_file(files, wheel, reason="withdrawn")
                 else:
                     files.append(wheel)

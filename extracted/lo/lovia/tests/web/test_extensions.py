@@ -77,21 +77,29 @@ def _own_imports() -> Iterator[None]:
 
 
 def _place(home: Path, name: str, code: str, version: str = "0.1.0") -> Path:
-    """Install ``code`` as the extension ``name`` by hand: what ``pip install
-    --target`` leaves, without the network."""
-    module = "ext_" + name.replace("-", "_")
+    """Install ``code`` as the extension ``name`` by hand, in the layout
+    without an ``extension.json``: a bare ``site/``."""
     site = home / "extensions" / name / "site"
+    _package(site, name, code, version)
+    return site.parent
+
+
+def _package(site: Path, name: str, code: str, version: str) -> None:
+    """What ``pip install --target site`` leaves of the extension ``name``,
+    without the network."""
+    module = "ext_" + name.replace("-", "_")
     (site / module).mkdir(parents=True)
     (site / module / "__init__.py").write_text(code, "utf-8")
     info = site / f"{module}-{version}.dist-info"
     info.mkdir()
     (info / "METADATA").write_text(
-        f"Metadata-Version: 2.1\nName: {module}\nVersion: {version}\n", "utf-8"
+        f"Metadata-Version: 2.1\nName: {module}\nVersion: {version}\n"
+        f"Summary: {name} for lovia web\n",
+        "utf-8",
     )
     (info / "entry_points.txt").write_text(
         f"[{ext.GROUP}]\n{name} = {module}:extension\n", "utf-8"
     )
-    return site.parent
 
 
 @pytest.fixture
@@ -141,6 +149,7 @@ def test_an_extension_adds_its_page_routes_and_tool(serve: Any) -> None:
         assert _rows(c)["hello"] == {
             "id": "hello",
             "version": "0.1.0",
+            "description": "hello for lovia web",
             "source": "",
             "status": "running",
             "error": None,
@@ -601,6 +610,10 @@ def test_a_source_is_resolved_to_what_the_installer_gets(tmp_path: Path) -> None
 def test_the_install_command(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     target, pins = tmp_path / "site", tmp_path / "c.txt"
     tail = ["--target", str(target), "--constraint", str(pins), "--", "pkg"]
+    for name in ("UV_DEFAULT_INDEX", "UV_INDEX", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL"):
+        monkeypatch.delenv(name, raising=False)
+    for name in ("PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(ext.importlib.util, "find_spec", lambda name: object())
     assert ext.install_command(target, pins, "pkg") == [
         sys.executable,
@@ -622,6 +635,18 @@ def test_the_install_command(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
         sys.executable,
         *tail,
     ]
+    # A mirror set up for pip reaches uv, unless uv has an index of its own.
+    monkeypatch.setenv("PIP_INDEX_URL", "https://mirror/simple")
+    monkeypatch.setenv("PIP_EXTRA_INDEX_URL", "https://a/simple https://b/simple")
+    head = ["/bin/uv", "pip", "install", "--python", sys.executable]
+    assert ext.install_command(target, pins, "pkg") == [
+        *head,
+        *["--default-index", "https://mirror/simple"],
+        *["--index", "https://a/simple", "--index", "https://b/simple"],
+        *tail,
+    ]
+    monkeypatch.setenv("UV_DEFAULT_INDEX", "https://uv/simple")
+    assert ext.install_command(target, pins, "pkg") == [*head, *tail]
     monkeypatch.setattr(ext.shutil, "which", lambda name: None)
     with pytest.raises(UserError, match="neither pip nor uv") as err:
         ext.install_command(target, pins, "pkg")
@@ -688,6 +713,7 @@ def test_install_restart_use_update_remove(serve: Any, tmp_path: Path) -> None:
         assert res.json() == {
             "id": "reading-list",
             "version": "0.1.0",
+            "description": "",  # its METADATA has no Summary
             "source": str(wheel.resolve()),
             "status": "pending",
             "error": None,
@@ -719,15 +745,24 @@ def test_install_restart_use_update_remove(serve: Any, tmp_path: Path) -> None:
         res = c.post("/api/extensions/reading-list/update")
         assert res.status_code == 200, res.text
         assert res.json()["status"] == "pending"
-        # The new site/ waits beside the one this process imports from.
-        assert (home / ext._NEXT / "lovia_reading_list").is_dir()
-        assert (home / "site" / "lovia_reading_list").is_dir()
+        # The new site directory waits beside the one this process imports
+        # from.
+        sites = list(home.glob("site-*"))
+        assert len(sites) == 2
+        assert all((site / "lovia_reading_list").is_dir() for site in sites)
         assert c.get("/ext/reading-list/links").json() == [link]
 
+    # A start is a new process: nothing of the old site directory is on its
+    # path or imported.
+    sys.path[:] = [p for p in sys.path if not Path(p).is_relative_to(home)]
+    for module in [m for m in sys.modules if m.startswith("lovia_reading_list")]:
+        del sys.modules[module]
     with _client(serve()) as c:
-        # The next start swapped it in; data/ stayed.
+        # The next start loaded the new one and deleted the old; data/ stayed.
         assert _rows(c)["reading-list"]["status"] == "running"
-        assert not (home / ext._NEXT).exists()
+        assert [site.name for site in home.glob("site*")] == [
+            json.loads((home / "extension.json").read_text("utf-8"))["site"]
+        ]
         assert c.get("/ext/reading-list/links").json() == [link]
         removed = c.delete("/ext/reading-list/links", params={"url": link["url"]})
         assert removed.json() == []
@@ -735,7 +770,7 @@ def test_install_restart_use_update_remove(serve: Any, tmp_path: Path) -> None:
         assert c.delete("/api/extensions/reading-list").status_code == 204
         # Marked, not deleted: this process still runs its code.
         assert (home / ext._REMOVED).exists()
-        assert (home / "site" / "lovia_reading_list").is_dir()
+        assert (next(home.glob("site-*")) / "lovia_reading_list").is_dir()
         assert _rows(c)["reading-list"]["status"] == "removed"
         again = c.post("/api/extensions", json={"source": str(wheel)})
         assert again.status_code == 400
@@ -812,6 +847,185 @@ def test_a_failed_install_says_the_installers_last_lines(
     assert list((serve.home / "extensions").iterdir()) == []
 
 
+BARE = """
+from lovia.web.extensions import Extension
+
+
+def extension(ctx):
+    return Extension()
+"""
+
+
+@pytest.fixture
+def release(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    """The installer, stood in for: it installs the extension ``hello`` at
+    ``release["version"]``."""
+    release = {"version": "1.0"}
+
+    async def fake_run(command: list[str]) -> None:
+        site = Path(command[command.index("--target") + 1])
+        _package(site, "hello", BARE, release["version"])
+
+    monkeypatch.setattr(ext, "_run", fake_run)
+    return release
+
+
+@pytest.fixture
+def held(monkeypatch: pytest.MonkeyPatch) -> set[Path]:
+    """Files no delete gets rid of, as on Windows while a process has them
+    open: ``shutil.rmtree`` deletes what it can around them."""
+    held: set[Path] = set()
+    real = shutil.rmtree
+
+    def rmtree(path: Any, ignore_errors: bool = False, **kwargs: Any) -> None:
+        if not any(Path(path) in file.parents for file in held):
+            return real(path, ignore_errors=ignore_errors, **kwargs)
+        for entry in sorted(Path(path).rglob("*"), reverse=True):  # children first
+            if entry in held or any(entry in file.parents for file in held):
+                continue
+            entry.rmdir() if entry.is_dir() else entry.unlink()
+        if not ignore_errors:
+            raise PermissionError(13, "in use", str(path))
+
+    monkeypatch.setattr(shutil, "rmtree", rmtree)
+    return held
+
+
+def _started(home: Path) -> ext.Extensions:
+    return ext.Extensions(home, base_url="http://127.0.0.1:9").load()
+
+
+def _row(extensions: ext.Extensions) -> tuple[str, str]:
+    (row,) = extensions.list()
+    return row.status, row.version
+
+
+def _on_disk(directory: Path) -> tuple[str, list[str]]:
+    """The site directory ``extension.json`` names, and those there are."""
+    meta = json.loads((directory / "extension.json").read_text("utf-8"))
+    return meta["site"], sorted(d.name for d in directory.glob("site*"))
+
+
+async def test_an_update_is_a_new_site_directory_and_the_old_one_goes_at_the_start(
+    tmp_path: Path, release: dict[str, str]
+) -> None:
+    home = tmp_path / "extensions" / "hello"
+    first = _started(tmp_path)
+    assert await first.install("hello") == "hello"
+    one, sites = _on_disk(home)
+    assert one.startswith("site-") and sites == [one]
+    assert _row(first) == ("pending", "1.0")
+
+    second = _started(tmp_path)
+    assert _row(second) == ("running", "1.0")
+    release["version"] = "2.0"
+    await second.update("hello")
+    two, sites = _on_disk(home)
+    # Beside the one this process loaded, which nothing touched.
+    assert two != one and sites == sorted([one, two])
+    assert (home / one / "ext_hello-1.0.dist-info" / "METADATA").is_file()
+    assert _row(second) == ("pending", "2.0")
+    # Updated again before a restart: the row says what the next start loads.
+    release["version"] = "3.0"
+    await second.update("hello")
+    three, sites = _on_disk(home)
+    assert len(sites) == 3 and _row(second) == ("pending", "3.0")
+
+    third = _started(tmp_path)
+    assert _row(third) == ("running", "3.0")
+    assert third.loaded["hello"].error is None
+    assert _on_disk(home) == (three, [three])
+    assert (home / "data").is_dir()
+
+
+async def test_a_replaced_site_directory_still_in_use_is_left_for_a_later_start(
+    tmp_path: Path, release: dict[str, str], held: set[Path]
+) -> None:
+    home = tmp_path / "extensions" / "hello"
+    first = _started(tmp_path)
+    await first.install("hello")
+    one, _ = _on_disk(home)
+    release["version"] = "2.0"
+    await _started(tmp_path).update("hello")
+    two, _ = _on_disk(home)
+
+    native = home / one / "ext_hello" / "__init__.py"
+    held.add(native)
+    started = _started(tmp_path)
+    assert _row(started) == ("running", "2.0")
+    # Deleted in part: nothing reads it again.
+    assert native.is_file() and not (home / one / "ext_hello-1.0.dist-info").exists()
+    assert _on_disk(home) == (two, sorted([one, two]))
+
+    held.clear()
+    assert _row(_started(tmp_path)) == ("running", "2.0")
+    assert _on_disk(home) == (two, [two])
+
+
+async def test_an_extension_installed_before_site_directories_had_names(
+    tmp_path: Path, release: dict[str, str]
+) -> None:
+    home = _place(tmp_path, "hello", BARE, "0.9")
+    (home / "extension.json").write_text(
+        json.dumps({"source": "hello", "installed_at": 1.0}), "utf-8"
+    )
+    (home / "site.next").mkdir()  # an update that waited for its swap
+    started = _started(tmp_path)
+    assert _row(started) == ("running", "0.9")
+    assert sorted(d.name for d in home.glob("site*")) == ["site"]
+
+    await started.update("hello")
+    assert _row(started) == ("pending", "1.0")
+    assert (home / "site" / "ext_hello").is_dir()
+    assert _row(_started(tmp_path)) == ("running", "1.0")
+    named, sites = _on_disk(home)
+    assert named.startswith("site-") and sites == [named]
+
+
+async def test_a_removed_extension_still_in_use_stays_removed_until_it_can_go(
+    tmp_path: Path, release: dict[str, str], held: set[Path]
+) -> None:
+    home = tmp_path / "extensions" / "hello"
+    await _started(tmp_path).install("hello")
+    running = _started(tmp_path)
+    await running.remove("hello")
+    assert _row(running) == ("removed", "1.0")
+    site, _ = _on_disk(home)
+
+    native = home / site / "ext_hello" / "__init__.py"
+    held.add(native)
+    for _ in range(2):
+        started = _started(tmp_path)
+        assert started.list() == [] and started.loaded == {}
+        assert sorted(entry.name for entry in home.iterdir()) == [".removed", site]
+        assert native.is_file()
+
+    held.clear()
+    assert _started(tmp_path).list() == []
+    assert not home.exists()
+
+
+async def test_removing_one_never_loaded_leaves_no_half_of_it_installed(
+    tmp_path: Path, release: dict[str, str], held: set[Path]
+) -> None:
+    home = tmp_path / "extensions" / "hello"
+    extensions = _started(tmp_path)
+    await extensions.install("hello")
+    site, _ = _on_disk(home)
+    held.add(home / site / "ext_hello" / "__init__.py")
+    await extensions.remove("hello")
+    assert extensions.list() == []
+    assert sorted(entry.name for entry in home.iterdir()) == [".removed", site]
+
+    held.clear()
+    assert _started(tmp_path).list() == []
+    assert not home.exists()
+    # Nothing held: gone at once.
+    await extensions.install("hello")
+    await extensions.remove("hello")
+    assert not home.exists()
+
+
 async def test_a_second_change_while_one_runs_is_refused(tmp_path: Path) -> None:
     extensions = ext.Extensions(tmp_path, base_url="http://127.0.0.1:9")
 
@@ -823,6 +1037,148 @@ async def test_a_second_change_while_one_runs_is_refused(tmp_path: Path) -> None
             await extensions._changing(change())
     assert (refused.value.status_code, refused.value.code) == (409, "extension_busy")
     assert await extensions._changing(change()) == "done"
+
+
+# ------------------------------------------------------------- restart -
+
+
+def test_restart_is_accepted_and_stops_the_server(serve: Any) -> None:
+    app = serve()
+    restart = app.state.listen["restart"]
+    assert restart.server is None and not restart.asked  # _listen attaches it
+    assert _client(app).post("/api/extensions/restart").status_code == 202
+    assert restart.asked
+
+    # Not offered where no extension is loaded, nor by an Extensions that
+    # was given no way to restart (one built in code).
+    assert (
+        _client(serve("--no-extensions")).post("/api/extensions/restart").status_code
+        == 404
+    )
+    bare = ext.Extensions(serve.home, base_url="http://127.0.0.1:9")._router()
+    assert "/api/extensions/restart" not in [r.path for r in bare.routes]  # type: ignore[attr-defined]
+
+
+async def test_restart_waits_for_an_install(tmp_path: Path) -> None:
+    asked: list[int] = []
+    extensions = ext.Extensions(
+        tmp_path, base_url="http://127.0.0.1:9", restart=lambda: asked.append(1)
+    )
+    endpoint = next(
+        r.endpoint  # type: ignore[attr-defined]
+        for r in extensions._router().routes
+        if r.path == "/api/extensions/restart"  # type: ignore[attr-defined]
+    )
+    async with extensions._busy:
+        with pytest.raises(WebError) as refused:
+            await endpoint()
+    assert (refused.value.status_code, refused.value.code) == (409, "extension_busy")
+    assert asked == []
+    await endpoint()
+    assert asked == [1]
+
+
+class _Exec(Exception):
+    """``os.execve``, had it been real: nothing after it runs."""
+
+
+@pytest.fixture
+def restarting(
+    serve: Any, monkeypatch: pytest.MonkeyPatch
+) -> Callable[..., dict[str, Any]]:
+    """``lovia web ARGS`` whose server is asked to restart as soon as it
+    listens (or ``during`` raises there); what happened, by name."""
+
+    def run(*argv: str, during: BaseException | None = None) -> dict[str, Any]:
+        seen: dict[str, Any] = {}
+
+        def listen(app: Any, **kw: Any) -> None:
+            seen["token"] = app.state.lovia_serving.token
+            seen["banner"] = kw["banner"]
+            kw["restart"]()
+            if during is not None:
+                raise during
+
+        def execve(path: str, args: list[str], env: dict[str, str]) -> None:
+            seen["exec"] = (path, args, env)
+            raise _Exec
+
+        monkeypatch.setattr(cli, "_listen", listen)
+        monkeypatch.setattr(cli.os, "execve", execve)
+        try:
+            seen["code"] = cli.main(["--home", str(serve.home), *argv])
+        except _Exec:
+            pass
+        return seen
+
+    return run
+
+
+def test_a_restart_runs_the_same_command_line_in_the_launch_environment(
+    restarting: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("LOVIA_WEB_TOKEN", raising=False)
+    monkeypatch.setenv("LOVIA_PROVIDER_TIMEOUT", "7")
+    monkeypatch.setattr(cli, "_WINDOWS", False)
+    seen = restarting("--host", "0.0.0.0", "--provider-timeout", "5")
+    path, args, env = seen["exec"]
+    assert path == sys.executable
+    assert args == [sys.executable, *sys.orig_argv[1:]]
+    # As launched, not as main() left it.
+    assert cli.os.environ["LOVIA_PROVIDER_TIMEOUT"] == "5.0"
+    assert env["LOVIA_PROVIDER_TIMEOUT"] == "7"
+    # The generated token goes along: the pages hold it.
+    assert seen["token"] and json.loads(env["LOVIA_WEB_RESTART"]) == {
+        "token": seen["token"]
+    }
+
+    # ... and the restarted process takes it, out of what commands inherit.
+    monkeypatch.setenv("LOVIA_WEB_RESTART", json.dumps({"token": "kept"}))
+    again = restarting("--host", "0.0.0.0")
+    assert again["token"] == "kept"
+    assert "token generated for this run" in again["banner"]
+    assert "LOVIA_WEB_RESTART" not in cli.os.environ
+    assert json.loads(again["exec"][2]["LOVIA_WEB_RESTART"]) == {"token": "kept"}
+
+
+def test_a_stop_or_a_failure_while_restarting_restarts_nothing(
+    restarting: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, "_WINDOWS", False)
+    stopped = restarting(during=KeyboardInterrupt())
+    assert stopped["code"] == 130 and "exec" not in stopped
+    failed = restarting(during=cli.CliError("port 1 is in use"))
+    assert failed["code"] == 2 and "exec" not in failed
+
+
+def test_on_windows_the_first_process_waits_on_each_restarted_one(
+    restarting: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, "_WINDOWS", True)
+    ignored: list[Any] = []
+    monkeypatch.setattr(cli.signal, "signal", lambda sig, how: ignored.append(how))
+    codes = [cli._AGAIN, cli._AGAIN, 0]
+    calls: list[tuple[list[str], dict[str, str]]] = []
+
+    def call(argv: list[str], env: dict[str, str]) -> int:
+        calls.append((argv, env))
+        return codes[len(calls) - 1]
+
+    monkeypatch.setattr(cli.subprocess, "call", call)
+    seen = restarting()
+    assert seen["code"] == 0 and "exec" not in seen
+    assert [argv for argv, _ in calls] == [[sys.executable, *sys.orig_argv[1:]]] * 3
+    assert json.loads(calls[0][1]["LOVIA_WEB_RESTART"]) == {
+        "token": None,
+        "child": True,
+    }
+    # Ctrl+C is the child's to handle: the wait must outlive it.
+    assert ignored and set(ignored) == {cli.signal.SIG_IGN}
+
+    # The child asked to restart leaves that to the process waiting on it.
+    monkeypatch.setenv("LOVIA_WEB_RESTART", json.dumps({"child": True}))
+    child = restarting()
+    assert child["code"] == cli._AGAIN and len(calls) == 3
 
 
 def test_leftovers_are_cleared_at_the_next_start(serve: Any) -> None:
@@ -846,3 +1202,73 @@ def test_the_assistant_cannot_write_into_installed_extensions() -> None:
         assert write.action == "deny" and "extensions" in write.reason
     read = WorkspacePolicy.trusted().decide_path(rel=None, abs_posix=target, op="read")
     assert read.action != "deny"
+
+
+# ---------------------------------------------------------------- catalog -
+
+
+def test_the_official_list_is_fetched_once_a_day_and_empty_offline(
+    serve: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answers: list[Any] = [
+        OSError("offline"),
+        {
+            "extensions": [
+                {
+                    "id": "todos",
+                    "source": "https://github.com/cymoo/lovia-extensions/tree/main/todos",
+                    "description": {"en": "To-dos", "zh": "待办"},
+                },
+                {"id": "Bad Id", "source": "https://x"},  # skipped
+                {"id": "plain", "source": "file:///etc"},  # skipped
+                {"id": "no-source"},  # skipped
+            ]
+        },
+        OSError("gone again"),
+    ]
+
+    async def fetch() -> list[ext.Official]:
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return ext._catalog(answer)
+
+    monkeypatch.setattr(ext, "fetch_catalog", fetch)
+    with _client(serve()) as c:
+        # Can't be reached: nothing offered, and asked again next time.
+        assert c.get("/api/extensions/official").json() == []
+        todos = {
+            "id": "todos",
+            "source": "https://github.com/cymoo/lovia-extensions/tree/main/todos",
+            "description": {"en": "To-dos", "zh": "待办"},
+        }
+        assert c.get("/api/extensions/official").json() == [todos]
+        assert c.get("/api/extensions/official").json() == [todos]  # not asked
+        assert len(answers) == 1
+        monkeypatch.setattr(ext, "CATALOG_EVERY", 0.0)  # a day on
+        # A day on, a failed ask keeps the last list.
+        assert c.get("/api/extensions/official").json() == [todos]
+        assert answers == []
+
+
+def test_a_catalog_source_is_an_https_url_or_a_pypi_name() -> None:
+    sources = [
+        "lovia-todos",
+        "Lovia_Snake.x",
+        "https://github.com/cymoo/lovia-extensions/tree/main/todos",
+        "-r",
+        "../todos",
+        "lovia-todos ",
+        "lovia-todos==0.1",
+        "file:///etc",
+    ]
+    offered = ext._catalog(
+        {"extensions": [{"id": f"x{i}", "source": s} for i, s in enumerate(sources)]}
+    )
+    assert [o.source for o in offered] == sources[:3]
+
+
+def test_a_catalog_of_another_shape_offers_nothing() -> None:
+    assert ext._catalog([]) == []
+    assert ext._catalog({"extensions": "todos"}) == []
+    assert ext._catalog({}) == []

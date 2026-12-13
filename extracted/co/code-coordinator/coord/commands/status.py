@@ -2352,10 +2352,14 @@ def doctor(
     import time as _time  # noqa: PLC0415
 
     from coord.board_service import read_board  # noqa: PLC0415
-    from coord.machine_pause import cordons as fetch_release_cordons  # noqa: PLC0415
+    from coord.machine_pause import (  # noqa: PLC0415
+        cordons as fetch_release_cordons,
+        set_cordon as write_release_cordon,
+    )
     from coord.release_cordon import (  # noqa: PLC0415
         CordonedIdle,
         UncordonedBehind,
+        cordon_reason,
         idle_overdue_cordons,
         uncordoned_behind_hosts,
     )
@@ -2394,6 +2398,7 @@ def doctor(
     # Uses the SAME `host_versions`/`idle_names`/cordon store already built
     # above for `overdue_idle` — one read, two pure questions asked of it.
     uncordoned_behind: tuple[UncordonedBehind, ...] = ()
+    uncordoned_behind_error: str | None = None
     if busy_names is not None:
         try:
             confirmed_cordoned, confirmed_target = _last_tick_cordon_verdict()
@@ -2406,17 +2411,75 @@ def doctor(
                 confirmed_cordoned=confirmed_cordoned,
                 confirmed_target_version=confirmed_target,
             )
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            # #4418: degrade WITH visibility, same as `release_cordon_idle`'s
+            # own probe (`Severity.UNKNOWN` / "could not read the cordon
+            # store: {exc}") — an empty tuple here is indistinguishable from
+            # "nothing wrong" unless we say the check itself didn't run.
             uncordoned_behind = ()
-    if overdue_idle or uncordoned_behind:
+            uncordoned_behind_error = str(exc)
+    # #4416: #4392's CRIT above was entirely passive — the host stayed
+    # exactly as eligible for new dispatch as before the finding existed,
+    # which is how the original incident ran for 3+ hours despite `coord
+    # status` already (passively) showing it. This is the write: `coord
+    # doctor` has, by construction, already confirmed each of these hosts
+    # meets the exact condition `UncordonedBehind` describes (a past tick's
+    # own verdict, idle, behind, no live cordon) — so it writes the cordon
+    # back through the SAME cordon-store API `coord release propagate`
+    # itself writes through (`coord.machine_pause.set_cordon`), using the
+    # identical `reason` string (`release_cordon.cordon_reason`) a fresh
+    # propagate-issued cordon would carry. #2096: success is confirmed by a
+    # FRESH read of the store afterwards, never by the mere absence of an
+    # exception from the write call — a write that silently failed to reach
+    # the daemon must not be reported as "fixed".
+    auto_cordoned: set[str] = set()
+    auto_cordon_errors: dict[str, str] = {}
+    for stuck in uncordoned_behind:
+        try:
+            write_release_cordon(
+                stuck.machine,
+                reason=cordon_reason(stuck.target_version),
+                target_version=stuck.target_version,
+            )
+            refreshed = fetch_release_cordons().get(stuck.machine)
+            if refreshed is not None and refreshed.active(_time.time()):
+                auto_cordoned.add(stuck.machine)
+            else:
+                auto_cordon_errors[stuck.machine] = (
+                    "wrote the cordon but a fresh read did not show it active"
+                )
+        except Exception as exc:  # noqa: BLE001 — doctor must still report everything else
+            auto_cordon_errors[stuck.machine] = str(exc)
+    if overdue_idle or uncordoned_behind or uncordoned_behind_error:
         click.echo("")
         click.echo("release cordons (coord release cordon):")
+        if uncordoned_behind_error is not None:
+            # #4418: UNKNOWN, not a problem — surfaced so an unreadable
+            # cordon store is never indistinguishable from "nothing wrong",
+            # but it does not fail `doctor` the way a CRIT would.
+            click.echo(
+                "  ⚠ could not evaluate the uncordoned-behind check: "
+                f"{uncordoned_behind_error}"
+            )
         for overdue in overdue_idle:
             any_problem = True
             click.echo(f"  ✗ CRIT: {overdue.message}")
         for stuck in uncordoned_behind:
             any_problem = True
             click.echo(f"  ✗ CRIT: {stuck.message}")
+            if stuck.machine in auto_cordoned:
+                click.echo(
+                    f"      → auto-cordoned {stuck.machine} just now (#4416) "
+                    "— new work will not route there until it catches up and "
+                    "a propagate run clears it"
+                )
+            else:
+                click.echo(
+                    f"      → tried to auto-cordon {stuck.machine} but it "
+                    f"did not take effect: {auto_cordon_errors.get(stuck.machine, 'unknown error')} "
+                    f"— set it by hand: `coord release cordon {stuck.machine} "
+                    f"--target {stuck.target_version}`"
+                )
 
     # #2607: name the #2587 roll-pending marker here too, not just in `coord
     # drive-queue status` — an operator running `coord doctor` to ask "why

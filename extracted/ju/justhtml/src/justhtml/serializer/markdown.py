@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from justhtml.core.constants import HTML_SPACE_CHARACTERS
+from justhtml.core.text import unicode_scalar_text
 from justhtml.dom import Element, _to_text_collect
 from justhtml.serializer.html import _node_to_html_compact
 
@@ -31,8 +32,8 @@ def _markdown_code_text(node: NodeType) -> str:
 def _markdown_escape_text(s: str) -> str:
     if not s:
         return ""
-    # Escape Markdown syntax and HTML-significant characters so text content
-    # cannot turn into raw HTML when rendered from Markdown.
+    # Keep text literal when rendered from Markdown. In particular, a literal
+    # exclamation mark must not turn a following link into an image.
     out: list[str] = []
     for ch in s:
         if ch == "&":
@@ -41,7 +42,7 @@ def _markdown_escape_text(s: str) -> str:
         if ch == "<":
             out.append("&lt;")
             continue
-        if ch in "\\`*_[]":
+        if ch in "\\`*_[]!":
             out.append("\\")
         out.append(ch)
     return "".join(out)
@@ -158,7 +159,7 @@ def _markdown_link_destination(url: str) -> str:
     `[text](<https://example.com/a(b)c>)`
     """
 
-    u = (url or "").strip()
+    u = unicode_scalar_text((url or "").strip())
     if not u:
         return ""
 

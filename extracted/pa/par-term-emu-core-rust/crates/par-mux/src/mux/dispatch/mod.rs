@@ -20,17 +20,17 @@ use crate::mux::foreground::ProcessTable;
 use crate::mux::ids::{AnyTarget, PaneId, SessionId, Target, WindowId, WorkspaceId};
 use crate::mux::layout::SplitDirection;
 use crate::mux::pane::{MuxError, OutputSink, PaneFactory};
-use crate::mux::persist::{PersistState, SaveOrigin};
+use crate::mux::persist::SaveOrigin;
 use crate::mux::server::{
     broadcast_layout_change, capture_range, layout_change_notification, pane_output_sink,
-    record_and_broadcast, replay_pane_exited_lines, replay_window_add_lines, Clients, OutputEpoch,
+    record_and_broadcast, replay_pane_exited_lines, replay_window_add_lines, ClientTx, Clients,
+    OutputEpoch, PersistTx, ShutdownSignal,
 };
 use crate::mux::tree::{MuxTree, SpawnPlan};
 use base64::Engine as _;
 use par_term_emu_core::tmux_control::TmuxNotification;
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Sender, SyncSender};
 use std::sync::Arc;
 
 /// Default pane size for sessions and windows created without an explicit
@@ -97,9 +97,9 @@ pub(super) struct Ctx<'a> {
     /// The issuing client's per-connection command counter — the `%begin`/
     /// `%end` number the reply block carries.
     pub(super) command_number: u32,
-    /// The server's shutdown flag, for `kill-server`. `None` for embedders
-    /// and tests that dispatch without a running accept loop.
-    pub(super) shutdown: Option<&'a std::sync::atomic::AtomicBool>,
+    /// The server's shutdown request, for `kill-server`. `None` for
+    /// embedders and tests that dispatch without a running accept loop.
+    pub(super) shutdown: Option<&'a ShutdownSignal>,
     /// The daemon's applied settings copy, behind its lock — what
     /// `reload-config` compares a re-read file against and what it would
     /// update. `None` for embedders and tests that dispatch without a
@@ -208,8 +208,8 @@ impl Outcome {
 pub(super) fn dispatch_command(
     command: MuxCommand,
     ctx: &Ctx<'_>,
-    persist: Option<&Sender<(SaveOrigin, PersistState)>>,
-    issuer: Option<&SyncSender<String>>,
+    persist: Option<&PersistTx>,
+    issuer: Option<&ClientTx>,
 ) -> String {
     // QA-113 test hook: force a dispatcher panic to exercise the client
     // thread's containment (see `dispatch_contained`).
@@ -218,27 +218,36 @@ pub(super) fn dispatch_command(
         panic!("injected dispatcher panic (QA-113)");
     }
     let mutates = command.mutates();
+    let reloads_settings = matches!(
+        command,
+        MuxCommand::ReloadConfig | MuxCommand::SetOption { .. }
+    );
     let outcome = route_command(command, ctx, issuer);
     emit_outcome(&outcome, ctx, issuer);
     let seen = crate::mux::hooks::mark_viewed_done_seen(&mut ctx.tree.lock());
     for notification in &seen {
         record_and_broadcast(ctx.tree, ctx.clients, notification);
     }
-    if mutates && outcome.succeeded {
+    let changed = mutates && outcome.succeeded;
+    if changed {
         persist_state(ctx, persist);
     }
     crate::mux::tree::deliver_pending_observer_events(ctx.tree);
+    // The cadence worker sleeps between its passes (IMP-004), so whatever a
+    // command changed reaches it through a wake rather than its next
+    // deadline: a mutated tree may have a pane to scrape, or be empty and
+    // start exit-when-empty; a reloaded setting is read fresh by the
+    // workers that park on it (badges, exit-when-empty).
+    if changed || reloads_settings {
+        crate::mux::background::wake();
+    }
     outcome.reply
 }
 
 /// Route a command to its handler group. Wildcard-free on purpose: a new
 /// [`MuxCommand`] variant fails to compile here until it is assigned a
 /// group, and the group router then needs its arm.
-fn route_command(
-    command: MuxCommand,
-    ctx: &Ctx<'_>,
-    issuer: Option<&SyncSender<String>>,
-) -> Outcome {
+fn route_command(command: MuxCommand, ctx: &Ctx<'_>, issuer: Option<&ClientTx>) -> Outcome {
     match command {
         command @ (MuxCommand::NewSession { .. }
         | MuxCommand::RenameSession { .. }
@@ -322,7 +331,7 @@ fn route_command(
 /// `%layout-change` first (it carries the geometry the pane-changed
 /// notification is read against), then lifecycle broadcasts, then the
 /// issuer-only notifications.
-fn emit_outcome(outcome: &Outcome, ctx: &Ctx<'_>, issuer: Option<&SyncSender<String>>) {
+fn emit_outcome(outcome: &Outcome, ctx: &Ctx<'_>, issuer: Option<&ClientTx>) {
     for window_id in &outcome.layout_changed {
         broadcast_layout_change(ctx.tree, ctx.clients, *window_id);
     }
@@ -382,11 +391,17 @@ pub(super) fn format_expansion(format: &str, vars: &[(&str, &str)]) -> String {
 /// stall every client (ARC-032) — and hand off to the worker, which
 /// serializes and fsyncs off the lock (ARC-003). A send fails only if the
 /// worker is gone; the shutdown save is the durability backstop.
-fn persist_state(ctx: &Ctx<'_>, persist: Option<&Sender<(SaveOrigin, PersistState)>>) {
+fn persist_state(ctx: &Ctx<'_>, persist: Option<&PersistTx>) {
     if let Some(tx) = persist {
         let capture = ctx.tree.lock().collect_persist_capture();
-        let state = capture.capture();
-        let _ = tx.send((SaveOrigin::Command, state));
+        // A failed capture sends nothing: the worker keeps the last good
+        // state on disk rather than publishing a partial one.
+        match capture.try_capture() {
+            Ok(state) => {
+                let _ = tx.send((SaveOrigin::Command, state));
+            }
+            Err(err) => log::warn!("par-mux: command save skipped: {err}"),
+        }
     }
 }
 
@@ -413,6 +428,18 @@ fn spawn_and_wire<P: SpawnPlan>(
 ) -> Result<P::Done, MuxError> {
     let pane_id = plan.pane_id();
     let (cols, rows) = plan.size();
+    // The request names itself once. The spawn's own `[PTY_SPAWN]` line
+    // carries no client, so two of them for one command line cannot say
+    // whether one request ran twice or two requests arrived (card
+    // 01a257fc96e2: it was two).
+    par_term_emu_core::debug_info!(
+        "MUX",
+        "command #{} from client {} spawning pane {}",
+        ctx.command_number,
+        ctx.client_id
+            .map_or_else(|| "-".to_string(), |id| id.to_string()),
+        pane_id
+    );
     let sink = OutputSink(Arc::new(pane_output_sink(
         ctx.clients,
         pane_id,

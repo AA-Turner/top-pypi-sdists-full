@@ -22,6 +22,7 @@ use ratatui::style::Modifier as RtModifier;
 use std::io::BufRead as _;
 use std::io::Write as _;
 
+mod border_colors;
 mod cell_borders;
 mod chords;
 mod copy_mode_tests;
@@ -44,6 +45,7 @@ mod session_seed_push;
 mod session_seed_teardown;
 mod session_settings;
 mod session_sidebar_borders;
+mod session_small_sizes;
 mod session_status_snapshot;
 mod session_strip;
 
@@ -65,7 +67,7 @@ fn content_view_area_equals_the_pty_grid_in_every_combination() {
             for gap in [0u16, 1, 2, 5] {
                 for (width, height) in [(80, 22), (40, 11), (3, 3), (2, 9), (9, 2), (1, 1), (5, 4)]
                 {
-                    let mut renderer = PaneRenderer::new(100, 30, Glyphs::Herdr);
+                    let mut renderer = PaneRenderer::new(100, 30, Glyphs::Boxes);
                     renderer.set_pane_borders(border);
                     renderer.set_scrollbar_gutter(gutter);
                     renderer.set_pane_gaps(gap);
@@ -103,7 +105,7 @@ fn content_view_area_equals_the_pty_grid_in_every_combination() {
 /// mirroring the full rect, exactly the pre-declaration behavior.
 #[test]
 fn unreserved_chrome_keeps_full_rect_emulators() {
-    let mut renderer = PaneRenderer::new(80, 24, Glyphs::Herdr);
+    let mut renderer = PaneRenderer::new(80, 24, Glyphs::Boxes);
     renderer.set_pane_borders(true);
     let rect = PaneRect {
         pane: 1,
@@ -1647,6 +1649,9 @@ struct FakeScript {
     /// Replies whose closing line carries the given flag space verbatim
     /// (`gen=` plus what rides beside it, such as `reflow=1`).
     flag_replies: std::collections::HashMap<String, (String, String)>,
+    /// A line that makes the fake hang up instead of answering (the
+    /// daemon dying underneath an attached client).
+    close_on: Option<String>,
 }
 
 fn fake_daemon(
@@ -1663,6 +1668,7 @@ fn fake_daemon(
         delays,
         gen_replies,
         flag_replies,
+        close_on,
     } = script;
     let mut path = std::env::temp_dir();
     path.push(format!("par-mux-render-{tag}-{}.sock", std::process::id()));
@@ -1689,6 +1695,9 @@ fn fake_daemon(
             let trimmed = line.trim_end();
             if trimmed.is_empty() {
                 continue;
+            }
+            if close_on.as_deref() == Some(trimmed) {
+                break;
             }
             let name = trimmed.split_whitespace().next().unwrap_or("").to_owned();
             let wildcard = format!("{name} *");
@@ -2199,7 +2208,7 @@ fn group_boundaries_groups_and_sorts_along() {
 /// ARC-131: client defaults come from one place. A fresh session's keys
 /// are `Chords::with_defaults()`'s, and applying that chord set (what an
 /// absent config file resolves to) yields its display defaults: the
-/// herdr glyphs and the label on.
+/// `boxes` glyphs and the label on.
 #[test]
 fn session_defaults_come_from_chords_with_defaults() {
     let defaults = crate::mux::config::Chords::with_defaults();
@@ -2213,6 +2222,13 @@ fn session_defaults_come_from_chords_with_defaults() {
     let file = crate::mux::config::ConfigFile::default();
     assert!(session.apply_chords(&defaults, &file));
     assert_eq!(session.render_opts.glyphs.name(), defaults.border_lines);
+    // Per-pane boxes are the default border style: the default glyph set
+    // is the one that draws a box around every pane (Paul, 2026-12-08).
+    assert_eq!(defaults.border_lines, "boxes");
+    assert!(
+        session.render_opts.pane_borders && session.renderer.pane_borders,
+        "per-pane boxes are the default border style"
+    );
     assert_eq!(
         session.render_opts.show_label_in_border,
         defaults.show_label_in_border

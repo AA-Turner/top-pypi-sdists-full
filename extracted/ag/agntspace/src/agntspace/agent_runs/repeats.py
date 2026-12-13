@@ -105,6 +105,16 @@ _LOG_FAILURE = re.compile(
     r"|.*\blint/[a-zA-Z]+/[a-zA-Z]+\b.*)$"  # biome
 )
 _LOG_ERROR = re.compile(r"^##\[error\](.+)$")
+# GitHub's own log markers: a step's header (the script it runs, echoed) sits between ``##[group]`` and
+# ``##[endgroup]``; ``##[...]`` and ``::...::`` lines are workflow commands, never what the step printed.
+_LOG_GROUP = re.compile(r"^##\[(?:end)?group\]")
+_LOG_COMMAND = re.compile(r"^(?:##\[[a-z]+\]|::[a-z-]+[ :])")
+# arch:deterministic — lines of a step's own output read back from GitHub's wrapper line for its reason
+REASON_LOOKBACK_LINES = 40
+# arch:deterministic — a stable error code a check prints in brackets (``[MIG-DEPLOY-001]``,
+# ``[MGX-COMPAT-REPLAY-SECRET-001]``): upper-case parts joined by hyphens, ending in a number
+_ERROR_CODE = re.compile(r"\[([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d{2,5})\]")
+_CODE_SLOT = 0xE000  # arch:deterministic — first Unicode private-use code point: ``fold`` parks codes there while it folds numbers
 # arch:deterministic — a lesson file larger than this is left out (and counted): it bounds parsing work per file
 LESSON_TEXT_MAX = 2_000_000
 # arch:deterministic — lesson text read per repository, newest files first; older files beyond it are left out
@@ -157,27 +167,73 @@ def error_from_log(log_text: str) -> str:
     "Process completed with exit code 1"), and such failures then group by job and step alone:
     every different failing test in "Run tests" reads as one repeat. The log names the test. A
     test runner's, compiler's or linter's own failure line comes first; failing that, the first
-    ``##[error]`` line that is not GitHub's wrapper.
+    ``##[error]`` line that is not GitHub's wrapper; failing that, what the step printed just before
+    the wrapper (``reason_before_wrapper``).
     """
-    fallback = ""
+    fallback = before_wrapper = ""
+    output: list[str] = []  # the current step's own output lines, since its header ended
     for raw in (log_text or "")[-LOG_TAIL_CHARS:].splitlines():
         line = _ANSI.sub("", _LOG_STAMP.sub("", raw)).rstrip()
         if not line.strip():
             continue
         if _LOG_FAILURE.match(line):
             return re.sub(r"^[ \t]*(?:FAILED|ERROR|FAIL|×|✗)[ \t]+", "", line).strip()[:ERROR_CHARS]
-        if not fallback:
-            marked = _LOG_ERROR.match(line)
-            if marked and not _GENERIC_ERROR.match(marked.group(1).strip()):
-                fallback = marked.group(1).strip()[:ERROR_CHARS]
-    return fallback
+        if _LOG_GROUP.match(line):
+            output = []  # a header starts or ends: what came before belongs to another step
+            continue
+        marked = _LOG_ERROR.match(line)
+        if marked and _GENERIC_ERROR.match(marked.group(1).strip()):
+            if not before_wrapper:
+                before_wrapper = reason_before_wrapper(output)
+            output = []
+            continue
+        if marked and not fallback:
+            fallback = marked.group(1).strip()[:ERROR_CHARS]
+        if not _LOG_COMMAND.match(line.lstrip()):
+            output.append(line.strip())
+            del output[:-REASON_LOOKBACK_LINES]
+    return fallback or before_wrapper
+
+
+def reason_before_wrapper(output: list[str]) -> str:
+    """Why a script step failed, from the lines it printed before GitHub's "exit code 1" wrapper.
+
+    A check that prints its reason and exits 1 gets no annotation and matches no tool's format, so
+    without this every such failure in one step reads as one repeat (2026-12-13: ModelGraphX
+    ``migration-parity``, where unapplied migrations, a missing token and a network error were one
+    card). Only a line that carries a stable error code counts, the nearest one: a check prints its
+    code with its reason, while any other last line ("tests/test_a.py::test_ok PASSED", "Try again
+    with --debug") would pass for a cause it is not.
+    """
+    for line in reversed(output):
+        if _ERROR_CODE.search(line):
+            return line[:ERROR_CHARS]
+    return ""
+
+
+def error_codes(text: str) -> list[str]:
+    """The stable error codes in an error line (``MIG-DEPLOY-001``), in order."""
+    return _ERROR_CODE.findall(text or "")
 
 
 def fold(text: str) -> str:
-    """The error line with what changes between runs folded away."""
-    t = re.sub(r"/tmp/[^\s'\"]+", "/tmp/…", text or "")
+    """The error line with what changes between runs folded away.
+
+    A stable error code (``[MIG-DEPLOY-001]``) is kept whole: its number names the cause, and
+    ``MIG-DEPLOY-001`` and ``MIG-DEPLOY-002`` are different failures of one check.
+    """
+    codes: list[str] = []
+
+    def keep(match: re.Match[str]) -> str:
+        codes.append(match.group(0))
+        return chr(_CODE_SLOT + len(codes) - 1)  # one private-use character, no digit for the folds to touch
+
+    t = _ERROR_CODE.sub(keep, text or "")
+    t = re.sub(r"/tmp/[^\s'\"]+", "/tmp/…", t)
     t = re.sub(r"\b[0-9a-f]{7,40}\b", "#", t)
     t = re.sub(r"\d+(?:\.\d+)?", "#", t)
+    for i, code in enumerate(codes):
+        t = t.replace(chr(_CODE_SLOT + i), code)
     return re.sub(r"\s+", " ", t).strip()
 
 
@@ -535,9 +591,12 @@ def _needles(item: dict) -> dict[str, bool]:
     (only adds to a lesson a strong needle found): a shorter part of a clause, a hyphenated name (``dam-safety``
     names a module, not a cause), and anything read from a job name (``unit-tests`` names a job). File paths are
     left out of the words: a lesson that names a file in the same folder is not about the same failure.
+    A stable error code of the error line (``MIG-DEPLOY-002``) is strong too: a check gives one cause one code,
+    so a lesson that quotes the code is about that cause, however it words the rest.
     """
     error = item.get("error") or ""
     out: dict[str, bool] = {m.lower(): True for m in _TEST_ID.findall(error)}
+    out.update({code.lower(): True for code in error_codes(error)})
 
     def add(needle: str, strong: bool) -> None:
         out[needle] = out.get(needle, False) or strong

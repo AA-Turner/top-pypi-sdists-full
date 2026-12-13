@@ -1090,17 +1090,50 @@ fn row24_furthest_col_on(bytes: &[u8], row_want: u16) -> usize {
     furthest
 }
 
-/// Prints `marker` on a fresh pane line. The leading empty `echo` keeps the
-/// output off any wrapped typed line, and the `""` split keeps the typed
-/// literal from containing the marker: pane prompts vary by host (24 chars
-/// on CI runners), and without both the CUP geometry reads report the wrap
+/// Wait until `pane` has printed something. A pane created lines earlier
+/// may still be starting its shell, and keys written before the shell
+/// reads can be lost: under `/bin/sh` on macOS the line echoes but its
+/// Enter never runs. The shell's first output is its prompt, and keys
+/// typed after it are read.
+#[cfg(unix)]
+fn wait_pane_output(client: &mut par_mux::mux::MuxClient, pane: &str) {
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let screen = common::send(client, &format!("capture-pane -t {pane}"))
+            .expect("capture-pane")
+            .join("\n");
+        if !screen.trim().is_empty() {
+            return;
+        }
+        assert!(
+            Instant::now() < end,
+            "{pane} never printed a prompt: {screen}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Prints `marker` on a fresh pane line, once the pane's shell takes keys
+/// ([`wait_pane_output`]). The leading empty `echo` keeps the output off
+/// any wrapped typed line, and the `""` split keeps the typed literal from
+/// containing the marker: pane prompts vary by host (24 chars on CI
+/// runners), and without both the CUP geometry reads report the wrap
 /// continuation's column instead of the pane's content column.
+///
+/// The trailing empty `echo`s leave five blank rows between the marker
+/// and the next prompt. A refit that narrows the pane re-wraps the lines
+/// above the prompt while the terminal keeps the cursor on its old row,
+/// so the shell's prompt redraw lands one or more rows above the prompt;
+/// without the gap it erased the marker under `/bin/sh`.
 #[cfg(unix)]
 fn print_marker_line(client: &mut par_mux::mux::MuxClient, pane: &str, marker: &str) {
+    wait_pane_output(client, pane);
     let (head, tail) = marker.split_at(marker.len() / 2);
     common::send(
         client,
-        &format!("send-keys -t {pane} -l 'echo; echo {head}\"\"{tail}'"),
+        &format!(
+            "send-keys -t {pane} -l 'echo; echo {head}\"\"{tail}; echo; echo; echo; echo; echo'"
+        ),
     )
     .expect("marker");
     common::send(client, &format!("send-keys -t {pane} Enter")).expect("Enter");
@@ -1146,6 +1179,60 @@ fn wait_pane_echo(client: &mut par_mux::mux::MuxClient, pane: &str, marker: &str
     }
 }
 
+/// The `rows cols` that `stty size` printed after `marker` in a pane
+/// capture, or `None` while the reply has not landed. The reply follows
+/// the marker on its line, but an interactive bash can print a line
+/// between the two (`child setpgid: Operation not permitted`, under
+/// load), and its pid pair is not the size: only a line that is two
+/// numbers and nothing else is the reply.
+#[cfg(unix)]
+fn stty_size_after(marker: &str, capture: &str) -> Option<(u16, u16)> {
+    let after = capture.split_once(marker)?.1;
+    let mut lines = after.lines();
+    lines
+        .next()
+        .into_iter()
+        .chain(&mut lines)
+        .find_map(size_pair)
+}
+
+/// `rows cols` as one line carries it, and nothing else on the line.
+#[cfg(unix)]
+fn size_pair(line: &str) -> Option<(u16, u16)> {
+    let mut fields = line.split_whitespace();
+    let rows = fields.next()?.parse().ok()?;
+    let cols = fields.next()?.parse().ok()?;
+    fields.next().is_none().then_some((rows, cols))
+}
+
+/// The reply is read past a line the pane's shell printed between the
+/// marker and it, and not before it has arrived.
+#[cfg(unix)]
+#[test]
+fn stty_size_after_reads_the_reply_past_a_shell_line() {
+    let typed = "sh-3.2$ printf \"SIZE%sIS \" -; stty size\n";
+    let prompt = "sh-3.2$ ";
+    // The gate log of 2026-12-12: bash's `child setpgid` line landed
+    // between the marker and stty's reply.
+    let interleaved = format!(
+        "{typed}SIZE-IS sh: child setpgid (44341 to 44341): Operation not permitted\n\
+         20 78\n{prompt}"
+    );
+    assert_eq!(stty_size_after("SIZE-IS", &interleaved), Some((20, 78)));
+    assert_eq!(
+        stty_size_after("SIZE-IS", &format!("{typed}SIZE-IS 20 78\n{prompt}")),
+        Some((20, 78))
+    );
+    // Captured between the marker and the reply: keep waiting.
+    assert_eq!(
+        stty_size_after("SIZE-IS", &format!("{typed}SIZE-IS ")),
+        None
+    );
+    // The command typed, nothing executed yet: the `%s` split keeps the
+    // echoed line from carrying the marker.
+    assert_eq!(stty_size_after("SIZE-IS", typed), None);
+}
+
 /// The shown pane and a background window's pane of a fresh session —
 /// the two-window shape the notify-delivery tests drive.
 #[cfg(unix)]
@@ -1169,9 +1256,11 @@ fn shown_and_background_panes(client: &mut par_mux::mux::MuxClient) -> (String, 
     (shown, background)
 }
 
-/// Type `echo <marker>` + Enter into `pane`.
+/// Type `echo <marker>` + Enter into `pane`, once the pane's shell takes
+/// keys ([`wait_pane_output`]).
 #[cfg(unix)]
 fn echo_marker(client: &mut par_mux::mux::MuxClient, pane: &str, marker: &str) {
+    wait_pane_output(client, pane);
     client
         .send(&format!("send-keys -t {pane} -l 'echo {marker}'"))
         .expect("marker keys");

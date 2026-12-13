@@ -13,6 +13,7 @@ mod uses;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::classes::ClassHierarchy;
@@ -23,8 +24,8 @@ use crate::external::ExternalModules;
 use crate::files::{FileFacts, analyze_files};
 use crate::frameworks::{FrameworkRules, ProjectFile, Settings};
 use crate::models::{Finding, Framework};
-use crate::modules::{ModuleName, module_name, resolve, root_name};
-use crate::references::{Index, ModulePattern, Owner};
+use crate::modules::{Directories, ModuleName, import_root, module_name, resolve, root_name};
+use crate::references::{FileReads, Index, ModulePattern, Owner};
 use crate::resolver::Resolver;
 use crate::symbols::ModuleSymbols;
 use crate::timings::Timings;
@@ -49,6 +50,8 @@ type CodeId = usize;
 struct Project {
     /// The files that parse.
     files: Vec<Arc<Path>>,
+    /// Each file, resolved: where it leads after its links.
+    sources: Vec<PathBuf>,
     /// What each file defines and refers to.
     facts: Vec<FileFacts>,
     /// The module name of each file.
@@ -108,7 +111,12 @@ pub(crate) fn find_unused(
         .map(|path| resolve(path))
         .filter(|root| root.is_dir())
         .collect();
-    let mut names: Vec<ModuleName> = files.iter().map(|path| module_name(path, &roots)).collect();
+    // Naming a module reads the directories above it, which takes most of the time of this phase.
+    let directories = Directories::default();
+    let mut names: Vec<ModuleName> = files
+        .par_iter()
+        .map(|path| module_name(path, &roots, &directories))
+        .collect();
     let mut files_by_name: FxHashMap<String, Vec<usize>> = FxHashMap::default();
     for (index, name) in names.iter().enumerate() {
         files_by_name
@@ -117,10 +125,17 @@ pub(crate) fn find_unused(
             .push(index);
     }
     let project_root = resolve(&options.root);
-    let root_names: Vec<Option<String>> = files
+    // Each file is resolved once, here, as it reads the links on the way to it.
+    let sources: Vec<PathBuf> = files.par_iter().map(|path| resolve(path)).collect();
+    let import_roots: Vec<PathBuf> = sources
         .iter()
         .zip(&names)
-        .map(|(path, name)| root_name(path, name, &project_root))
+        .map(|(source, name)| import_root(source, name))
+        .collect();
+    let root_names: Vec<Option<String>> = import_roots
+        .iter()
+        .zip(&names)
+        .map(|(import_root, name)| root_name(import_root, name, &project_root))
         .collect();
     for (index, root_name) in root_names.iter().enumerate() {
         names[index].root.clone_from(root_name);
@@ -128,13 +143,16 @@ pub(crate) fn find_unused(
             files_by_name.entry(other.clone()).or_default().push(index);
         }
     }
-    let mut external = ExternalModules::new(search_path(&files, &names, options.python.as_deref()));
+    let mut external = ExternalModules::new(search_path(import_roots, options.python.as_deref()));
     import_siblings(&mut facts, &names, &files_by_name, &mut external);
     timings.end("module names and sibling imports");
 
-    let mut definitions = Vec::new();
-    let mut definition_files = Vec::new();
-    let mut first_definition = Vec::new();
+    // The lists are as long as the project is large, so they are given their size at once: a list that
+    // grows holds up to twice what it needs.
+    let count: usize = facts.iter().map(|facts| facts.definitions.len()).sum();
+    let mut definitions = Vec::with_capacity(count);
+    let mut definition_files = Vec::with_capacity(count);
+    let mut first_definition = Vec::with_capacity(facts.len());
     for (index, file_facts) in facts.iter_mut().enumerate() {
         first_definition.push(definitions.len());
         let file_definitions = std::mem::take(&mut file_facts.definitions);
@@ -143,6 +161,7 @@ pub(crate) fn find_unused(
     }
     let mut project = Project {
         files,
+        sources,
         facts,
         names,
         root_names,
@@ -153,6 +172,7 @@ pub(crate) fn find_unused(
     };
 
     let modules: Vec<Arc<ModuleSymbols>> = (0..project.files.len())
+        .into_par_iter()
         .map(|index| {
             let file_facts = &project.facts[index];
             Arc::new(ModuleSymbols::of(
@@ -172,6 +192,12 @@ pub(crate) fn find_unused(
     let classes = Classes::new(&project, &hierarchy);
     let mut facts = std::mem::take(&mut project.facts);
     expand_name_patterns(&mut facts, &project, &classes);
+    // The reads that only the uses are found from are taken out of the facts, which are kept for the
+    // whole check, so that those of each file are freed once its uses are found.
+    let reads: Vec<FileReads> = facts
+        .iter_mut()
+        .map(|file_facts| std::mem::take(&mut file_facts.reads))
+        .collect();
     project.facts = facts;
     timings.end("TypedDict and enum attributes, classes");
 
@@ -205,7 +231,7 @@ pub(crate) fn find_unused(
         },
     );
     timings.end("framework rules");
-    let uses = find_uses(&project, &classes, &rules.typed_dict_reads());
+    let uses = find_uses(&project, &classes, reads, &rules.typed_dict_reads());
     timings.end("uses");
     let (kept, ignored) = find_roots(&project, &hierarchy, options, &rules);
     timings.end("roots");
@@ -341,9 +367,9 @@ impl Project {
 /// Mark a definition used if it is used in another file of the same source. A link to a file is a
 /// module of its own, with its own name, but deleting a definition from it deletes it from both.
 fn share_used(project: &Project, used: &mut [bool]) {
-    let mut by_source: FxHashMap<PathBuf, Vec<usize>> = FxHashMap::default();
-    for (file, path) in project.files.iter().enumerate() {
-        by_source.entry(resolve(path)).or_default().push(file);
+    let mut by_source: FxHashMap<&Path, Vec<usize>> = FxHashMap::default();
+    for (file, source) in project.sources.iter().enumerate() {
+        by_source.entry(source.as_path()).or_default().push(file);
     }
     for files in by_source.values().filter(|files| files.len() > 1) {
         // The files have the same source, so they have the same definitions in the same order.

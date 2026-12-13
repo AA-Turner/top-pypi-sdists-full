@@ -1872,9 +1872,15 @@ from .cdn_redirect_rule import CdnRedirectRule
 from .cdn_redirect_rule_match import CdnRedirectRuleMatch
 from .cdn_redirect_rule_status import CdnRedirectRuleStatus
 from .cdn_security_level import CdnSecurityLevel
+from .cdn_settings_carry_plan import CdnSettingsCarryPlan
+from .cdn_settings_carry_report import CdnSettingsCarryReport
+from .cdn_settings_carry_report_target import CdnSettingsCarryReportTarget
 from .cdn_ssl_mode import CdnSslMode
 from .cdn_swap import CdnSwap
 from .cdn_swap_check import CdnSwapCheck
+from .cdn_swap_gap_probe import CdnSwapGapProbe
+from .cdn_swap_gap_probe_state import CdnSwapGapProbeState
+from .cdn_swap_move_back import CdnSwapMoveBack
 from .cdn_swap_record import CdnSwapRecord
 from .cdn_swap_record_type import CdnSwapRecordType
 from .cdn_swap_request import CdnSwapRequest
@@ -1971,6 +1977,8 @@ from .check_outbound_mail_body import CheckOutboundMailBody
 from .check_outbound_mail_body_config import CheckOutboundMailBodyConfig
 from .check_outbound_mail_body_provider import CheckOutboundMailBodyProvider
 from .check_outbound_mail_response_200 import CheckOutboundMailResponse200
+from .check_publisher_application_body import CheckPublisherApplicationBody
+from .check_publisher_application_body_method import CheckPublisherApplicationBodyMethod
 from .check_site_app_version_body import CheckSiteAppVersionBody
 from .check_site_cdn_swap_nameservers_response_200 import CheckSiteCdnSwapNameserversResponse200
 from .check_site_public_expect_status import CheckSitePublicExpectStatus
@@ -2392,6 +2400,8 @@ from .connect_seo_data_key_source import ConnectSeoDataKeySource
 from .connect_seo_report_sink_body import ConnectSeoReportSinkBody
 from .connect_seo_report_sink_response_201 import ConnectSeoReportSinkResponse201
 from .connect_site_report_sink_body import ConnectSiteReportSinkBody
+from .connect_social_canva_body import ConnectSocialCanvaBody
+from .connect_social_canva_response_200 import ConnectSocialCanvaResponse200
 from .connected_domain import ConnectedDomain
 from .connected_server import ConnectedServer
 from .connected_server_checks import ConnectedServerChecks
@@ -2471,6 +2481,7 @@ from .convert_site_word_press_to_network_body import ConvertSiteWordPressToNetwo
 from .convert_site_word_press_to_network_response_201 import ConvertSiteWordPressToNetworkResponse201
 from .convert_site_word_press_to_network_response_201_data_item import ConvertSiteWordPressToNetworkResponse201DataItem
 from .converted_purse import ConvertedPurse
+from .count_public_social_bio_click_body import CountPublicSocialBioClickBody
 from .coupon_quote import CouponQuote
 from .coupon_quote_item import CouponQuoteItem
 from .coupon_quote_item_interval import CouponQuoteItemInterval
@@ -3438,6 +3449,8 @@ from .get_guest_post_ai_draft_price_response_200 import GetGuestPostAiDraftPrice
 from .get_lead_store_share_feed_project import GetLeadStoreShareFeedProject
 from .get_lead_store_share_feed_response_200 import GetLeadStoreShareFeedResponse200
 from .get_lead_store_share_feed_response_200_records_item import GetLeadStoreShareFeedResponse200RecordsItem
+from .get_lead_store_share_outbound_refused_pool import GetLeadStoreShareOutboundRefusedPool
+from .get_lead_store_share_outbound_refused_project import GetLeadStoreShareOutboundRefusedProject
 from .get_lead_store_share_outbound_room_project import GetLeadStoreShareOutboundRoomProject
 from .get_lead_store_share_outbound_room_response_200 import GetLeadStoreShareOutboundRoomResponse200
 from .get_lead_store_share_outbound_room_response_200_pools_item import (
@@ -3737,6 +3750,7 @@ from .lead_purchase_item import LeadPurchaseItem
 from .lead_purchase_item_found_via import LeadPurchaseItemFoundVia
 from .lead_purchase_item_page import LeadPurchaseItemPage
 from .lead_purchase_page import LeadPurchasePage
+from .lead_share_refused_set import LeadShareRefusedSet
 from .leads_balance_response_200 import LeadsBalanceResponse200
 from .leads_balance_response_200_affordable import LeadsBalanceResponse200Affordable
 from .leads_balance_response_200_unit_price_micros import LeadsBalanceResponse200UnitPriceMicros
@@ -4093,6 +4107,7 @@ from .list_sync_changes_response_200 import ListSyncChangesResponse200
 from .list_sync_changes_response_200_items_item import ListSyncChangesResponse200ItemsItem
 from .list_sync_changes_response_200_items_item_document_type_0 import ListSyncChangesResponse200ItemsItemDocumentType0
 from .list_time_billing_runs_status import ListTimeBillingRunsStatus
+from .list_time_entry_proofs_response_200 import ListTimeEntryProofsResponse200
 from .list_tld_pricing_table_order import ListTldPricingTableOrder
 from .list_vector_indexes_response_200 import ListVectorIndexesResponse200
 from .list_visibility_audit_pages_response_200 import ListVisibilityAuditPagesResponse200
@@ -5400,6 +5415,19 @@ from .public_tld_pricing_page import PublicTldPricingPage
 from .public_tld_pricing_summary import PublicTldPricingSummary
 from .public_whois_answer import PublicWhoisAnswer
 from .public_whois_answer_state import PublicWhoisAnswerState
+from .publisher_application import PublisherApplication
+from .publisher_application_check import PublisherApplicationCheck
+from .publisher_application_check_result import PublisherApplicationCheckResult
+from .publisher_application_input import PublisherApplicationInput
+from .publisher_application_input_currency import PublisherApplicationInputCurrency
+from .publisher_application_input_payout_method import PublisherApplicationInputPayoutMethod
+from .publisher_application_list import PublisherApplicationList
+from .publisher_application_payout_method import PublisherApplicationPayoutMethod
+from .publisher_application_proof import PublisherApplicationProof
+from .publisher_application_proof_dns_txt import PublisherApplicationProofDnsTxt
+from .publisher_application_proof_file import PublisherApplicationProofFile
+from .publisher_application_proof_method import PublisherApplicationProofMethod
+from .publisher_application_state import PublisherApplicationState
 from .purchase_compute_server_addon_response_201 import PurchaseComputeServerAddonResponse201
 from .purchase_extra_response_202 import PurchaseExtraResponse202
 from .purge_seo_cdn_response_200 import PurgeSeoCdnResponse200
@@ -5412,6 +5440,9 @@ from .push_seo_work_log_response_200 import PushSeoWorkLogResponse200
 from .put_ads_crm_source_response_200 import PutAdsCrmSourceResponse200
 from .put_ads_crm_source_vendor import PutAdsCrmSourceVendor
 from .put_ads_video_body import PutAdsVideoBody
+from .put_lead_store_share_outbound_refused_body import PutLeadStoreShareOutboundRefusedBody
+from .put_lead_store_share_outbound_refused_body_pool import PutLeadStoreShareOutboundRefusedBodyPool
+from .put_lead_store_share_outbound_refused_project import PutLeadStoreShareOutboundRefusedProject
 from .put_site_backup_preferences_body import PutSiteBackupPreferencesBody
 from .put_site_file_content_body import PutSiteFileContentBody
 from .put_site_file_mode_body import PutSiteFileModeBody
@@ -5589,6 +5620,7 @@ from .renewal_method_mode import RenewalMethodMode
 from .renewal_method_request import RenewalMethodRequest
 from .renewal_method_request_method import RenewalMethodRequestMethod
 from .renewal_method_request_mode import RenewalMethodRequestMode
+from .reorder_social_bio_blocks_body import ReorderSocialBioBlocksBody
 from .replace_marketplace_guaranteed_link_body import ReplaceMarketplaceGuaranteedLinkBody
 from .reply_seo_business_review_body import ReplySeoBusinessReviewBody
 from .reply_seo_business_review_response_200 import ReplySeoBusinessReviewResponse200
@@ -5865,6 +5897,7 @@ from .search_ads_call_numbers_response_200 import SearchAdsCallNumbersResponse20
 from .search_local_places_response_200 import SearchLocalPlacesResponse200
 from .search_public_marketplace_sort import SearchPublicMarketplaceSort
 from .search_seo_offer_domains_body import SearchSeoOfferDomainsBody
+from .search_social_stock_source import SearchSocialStockSource
 from .sellable_line_kind import SellableLineKind
 from .sellable_listing_type import SellableListingType
 from .sellable_listing_type_list import SellableListingTypeList
@@ -5935,6 +5968,8 @@ from .seo_autopilot_brand_intake_input_company_type import SeoAutopilotBrandInta
 from .seo_autopilot_brand_intake_input_socials import SeoAutopilotBrandIntakeInputSocials
 from .seo_autopilot_brand_intake_input_team_size import SeoAutopilotBrandIntakeInputTeamSize
 from .seo_autopilot_brand_list import SeoAutopilotBrandList
+from .seo_autopilot_business_line import SeoAutopilotBusinessLine
+from .seo_autopilot_business_line_state import SeoAutopilotBusinessLineState
 from .seo_autopilot_estimate import SeoAutopilotEstimate
 from .seo_autopilot_estimate_band import SeoAutopilotEstimateBand
 from .seo_autopilot_estimate_band_basis import SeoAutopilotEstimateBandBasis
@@ -7186,10 +7221,15 @@ from .site_smart_update_list import SiteSmartUpdateList
 from .site_smart_update_run import SiteSmartUpdateRun
 from .site_smart_update_run_items_item import SiteSmartUpdateRunItemsItem
 from .site_smart_update_run_items_item_kind import SiteSmartUpdateRunItemsItemKind
+from .site_smart_update_run_pages_item import SiteSmartUpdateRunPagesItem
+from .site_smart_update_run_pages_item_broke import SiteSmartUpdateRunPagesItemBroke
 from .site_smart_update_run_reason_type_1 import SiteSmartUpdateRunReasonType1
 from .site_smart_update_run_reason_type_2_type_1 import SiteSmartUpdateRunReasonType2Type1
 from .site_smart_update_run_reason_type_3_type_1 import SiteSmartUpdateRunReasonType3Type1
 from .site_smart_update_run_status import SiteSmartUpdateRunStatus
+from .site_smart_update_run_undo_status_type_1 import SiteSmartUpdateRunUndoStatusType1
+from .site_smart_update_run_undo_status_type_2_type_1 import SiteSmartUpdateRunUndoStatusType2Type1
+from .site_smart_update_run_undo_status_type_3_type_1 import SiteSmartUpdateRunUndoStatusType3Type1
 from .site_smart_update_schedule import SiteSmartUpdateSchedule
 from .site_smart_update_schedule_input import SiteSmartUpdateScheduleInput
 from .site_smart_update_schedule_last_outcome_type_1 import SiteSmartUpdateScheduleLastOutcomeType1
@@ -7366,16 +7406,55 @@ from .social_ai_model_job import SocialAiModelJob
 from .social_ai_model_job_job import SocialAiModelJobJob
 from .social_ai_model_offer import SocialAiModelOffer
 from .social_ai_model_picker import SocialAiModelPicker
+from .social_bio_analytics import SocialBioAnalytics
+from .social_bio_analytics_blocks_item import SocialBioAnalyticsBlocksItem
+from .social_bio_block import SocialBioBlock
+from .social_bio_block_data import SocialBioBlockData
+from .social_bio_block_kind import SocialBioBlockKind
+from .social_bio_block_write import SocialBioBlockWrite
+from .social_bio_block_write_data import SocialBioBlockWriteData
+from .social_bio_block_write_kind import SocialBioBlockWriteKind
+from .social_bio_page import SocialBioPage
+from .social_bio_page_state import SocialBioPageState
+from .social_bio_page_theme import SocialBioPageTheme
+from .social_bio_page_write import SocialBioPageWrite
+from .social_bio_page_write_theme import SocialBioPageWriteTheme
+from .social_bio_snapshot import SocialBioSnapshot
+from .social_bio_snapshot_blocks_item import SocialBioSnapshotBlocksItem
+from .social_bio_snapshot_blocks_item_data import SocialBioSnapshotBlocksItemData
+from .social_bio_snapshot_blocks_item_posts_item import SocialBioSnapshotBlocksItemPostsItem
+from .social_bio_subscriber import SocialBioSubscriber
+from .social_bio_subscriber_page import SocialBioSubscriberPage
+from .social_bulk_request import SocialBulkRequest
+from .social_bulk_request_blank_time import SocialBulkRequestBlankTime
+from .social_bulk_result import SocialBulkResult
+from .social_bulk_row import SocialBulkRow
 from .social_calendar_item import SocialCalendarItem
+from .social_calendar_item_cover_type_0 import SocialCalendarItemCoverType0
 from .social_calendar_item_first_comment_status import SocialCalendarItemFirstCommentStatus
 from .social_calendar_item_source import SocialCalendarItemSource
+from .social_calendar_item_thread_posted_item import SocialCalendarItemThreadPostedItem
 from .social_calendar_page import SocialCalendarPage
+from .social_canva_design import SocialCanvaDesign
+from .social_canva_design_page import SocialCanvaDesignPage
+from .social_canva_import_request import SocialCanvaImportRequest
+from .social_canva_status import SocialCanvaStatus
+from .social_feed import SocialFeed
+from .social_feed_create import SocialFeedCreate
+from .social_feed_mode import SocialFeedMode
+from .social_feed_page import SocialFeedPage
+from .social_feed_update import SocialFeedUpdate
 from .social_hashtag_group import SocialHashtagGroup
 from .social_hashtag_group_create import SocialHashtagGroupCreate
 from .social_hashtag_group_page import SocialHashtagGroupPage
 from .social_hashtag_group_update import SocialHashtagGroupUpdate
 from .social_media_asset import SocialMediaAsset
 from .social_media_page import SocialMediaPage
+from .social_mention_check import SocialMentionCheck
+from .social_mention_check_request import SocialMentionCheckRequest
+from .social_mention_check_results_item import SocialMentionCheckResultsItem
+from .social_mention_match import SocialMentionMatch
+from .social_mention_match_state import SocialMentionMatchState
 from .social_post import SocialPost
 from .social_post_approval_state import SocialPostApprovalState
 from .social_post_create import SocialPostCreate
@@ -7384,6 +7463,14 @@ from .social_post_page import SocialPostPage
 from .social_queue_slot import SocialQueueSlot
 from .social_queue_slot_create import SocialQueueSlotCreate
 from .social_queue_slot_page import SocialQueueSlotPage
+from .social_stock_attribution import SocialStockAttribution
+from .social_stock_attribution_licence import SocialStockAttributionLicence
+from .social_stock_attribution_source import SocialStockAttributionSource
+from .social_stock_import_request import SocialStockImportRequest
+from .social_stock_import_request_source import SocialStockImportRequestSource
+from .social_stock_item import SocialStockItem
+from .social_stock_page import SocialStockPage
+from .social_stock_page_sources_item import SocialStockPageSourcesItem
 from .social_variant_create import SocialVariantCreate
 from .social_variant_update import SocialVariantUpdate
 from .speed_up_recommendation import SpeedUpRecommendation
@@ -7557,6 +7644,7 @@ from .submit_seo_sitemap_response_200 import SubmitSeoSitemapResponse200
 from .submit_store_form_body import SubmitStoreFormBody
 from .submit_store_form_response_202 import SubmitStoreFormResponse202
 from .submit_store_form_response_202_result import SubmitStoreFormResponse202Result
+from .subscribe_public_social_bio_body import SubscribePublicSocialBioBody
 from .subscribe_zinn_news_response_202 import SubscribeZinnNewsResponse202
 from .subscribe_zinn_news_response_202_status import SubscribeZinnNewsResponse202Status
 from .subscription import Subscription
@@ -7632,6 +7720,7 @@ from .syndication_connection import SyndicationConnection
 from .syndication_connection_create import SyndicationConnectionCreate
 from .syndication_connection_create_credentials import SyndicationConnectionCreateCredentials
 from .syndication_connection_page import SyndicationConnectionPage
+from .syndication_connection_public_fields import SyndicationConnectionPublicFields
 from .syndication_connection_status import SyndicationConnectionStatus
 from .syndication_connection_update import SyndicationConnectionUpdate
 from .syndication_connection_update_credentials import SyndicationConnectionUpdateCredentials
@@ -7727,6 +7816,10 @@ from .time_checkout_bill_void import TimeCheckoutBillVoid
 from .time_entry import TimeEntry
 from .time_entry_create import TimeEntryCreate
 from .time_entry_page import TimeEntryPage
+from .time_entry_proof import TimeEntryProof
+from .time_entry_proof_create import TimeEntryProofCreate
+from .time_entry_proof_create_kind import TimeEntryProofCreateKind
+from .time_entry_proof_kind import TimeEntryProofKind
 from .time_entry_rate_kind import TimeEntryRateKind
 from .time_entry_rate_scope import TimeEntryRateScope
 from .time_entry_update import TimeEntryUpdate
@@ -7765,6 +7858,9 @@ from .tld_requirements_entity import TldRequirementsEntity
 from .tld_requirements_response import TldRequirementsResponse
 from .tld_requirements_response_sources import TldRequirementsResponseSources
 from .token_validation import TokenValidation
+from .token_validation_reason_type_1 import TokenValidationReasonType1
+from .token_validation_reason_type_2_type_1 import TokenValidationReasonType2Type1
+from .token_validation_reason_type_3_type_1 import TokenValidationReasonType3Type1
 from .top_up_and_pay_request import TopUpAndPayRequest
 from .top_up_and_pay_result import TopUpAndPayResult
 from .top_up_and_pay_result_outcome import TopUpAndPayResultOutcome
@@ -10052,9 +10148,15 @@ __all__ = (
     "CdnRedirectRuleMatch",
     "CdnRedirectRuleStatus",
     "CdnSecurityLevel",
+    "CdnSettingsCarryPlan",
+    "CdnSettingsCarryReport",
+    "CdnSettingsCarryReportTarget",
     "CdnSslMode",
     "CdnSwap",
     "CdnSwapCheck",
+    "CdnSwapGapProbe",
+    "CdnSwapGapProbeState",
+    "CdnSwapMoveBack",
     "CdnSwapRecord",
     "CdnSwapRecordType",
     "CdnSwapRequest",
@@ -10156,6 +10258,8 @@ __all__ = (
     "CheckoutRequest",
     "CheckoutRequestAvailabilityTokens",
     "CheckoutRequestRegistryData",
+    "CheckPublisherApplicationBody",
+    "CheckPublisherApplicationBodyMethod",
     "CheckSiteAppVersionBody",
     "CheckSiteCdnSwapNameserversResponse200",
     "CheckSitePublicExpectStatus",
@@ -10603,6 +10707,8 @@ __all__ = (
     "ConnectSeoReportSinkBody",
     "ConnectSeoReportSinkResponse201",
     "ConnectSiteReportSinkBody",
+    "ConnectSocialCanvaBody",
+    "ConnectSocialCanvaResponse200",
     "ContactMarketplaceFreelancerBody",
     "ContactMarketplaceFreelancerResponse201",
     "ContentCampaign",
@@ -10645,6 +10751,7 @@ __all__ = (
     "ConvertSiteWordPressToNetworkBody",
     "ConvertSiteWordPressToNetworkResponse201",
     "ConvertSiteWordPressToNetworkResponse201DataItem",
+    "CountPublicSocialBioClickBody",
     "CouponQuote",
     "CouponQuoteItem",
     "CouponQuoteItemInterval",
@@ -11570,6 +11677,8 @@ __all__ = (
     "GetLeadStoreShareFeedProject",
     "GetLeadStoreShareFeedResponse200",
     "GetLeadStoreShareFeedResponse200RecordsItem",
+    "GetLeadStoreShareOutboundRefusedPool",
+    "GetLeadStoreShareOutboundRefusedProject",
     "GetLeadStoreShareOutboundRoomProject",
     "GetLeadStoreShareOutboundRoomResponse200",
     "GetLeadStoreShareOutboundRoomResponse200PoolsItem",
@@ -11864,6 +11973,7 @@ __all__ = (
     "LeadsFilters",
     "LeadsFiltersAudiencesItem",
     "LeadsFiltersGradesItem",
+    "LeadShareRefusedSet",
     "LeadsLiveQuery",
     "LeadsPrivacyAccepted",
     "LeadsPrivacyRequest",
@@ -12177,6 +12287,7 @@ __all__ = (
     "ListSyncChangesResponse200ItemsItem",
     "ListSyncChangesResponse200ItemsItemDocumentType0",
     "ListTimeBillingRunsStatus",
+    "ListTimeEntryProofsResponse200",
     "ListTldPricingTableOrder",
     "ListVectorIndexesResponse200",
     "ListVisibilityAuditPagesResponse200",
@@ -13424,6 +13535,19 @@ __all__ = (
     "PublicTldPricingSummary",
     "PublicWhoisAnswer",
     "PublicWhoisAnswerState",
+    "PublisherApplication",
+    "PublisherApplicationCheck",
+    "PublisherApplicationCheckResult",
+    "PublisherApplicationInput",
+    "PublisherApplicationInputCurrency",
+    "PublisherApplicationInputPayoutMethod",
+    "PublisherApplicationList",
+    "PublisherApplicationPayoutMethod",
+    "PublisherApplicationProof",
+    "PublisherApplicationProofDnsTxt",
+    "PublisherApplicationProofFile",
+    "PublisherApplicationProofMethod",
+    "PublisherApplicationState",
     "PurchaseComputeServerAddonResponse201",
     "PurchaseExtraResponse202",
     "PurgeSeoCdnResponse200",
@@ -13436,6 +13560,9 @@ __all__ = (
     "PutAdsCrmSourceResponse200",
     "PutAdsCrmSourceVendor",
     "PutAdsVideoBody",
+    "PutLeadStoreShareOutboundRefusedBody",
+    "PutLeadStoreShareOutboundRefusedBodyPool",
+    "PutLeadStoreShareOutboundRefusedProject",
     "PutSiteBackupPreferencesBody",
     "PutSiteFileContentBody",
     "PutSiteFileModeBody",
@@ -13607,6 +13734,7 @@ __all__ = (
     "RenewalMethodRequestMode",
     "RenewConnectedServerLineResponse200",
     "RenewNowOrder",
+    "ReorderSocialBioBlocksBody",
     "ReplaceMarketplaceGuaranteedLinkBody",
     "ReplySeoBusinessReviewBody",
     "ReplySeoBusinessReviewResponse200",
@@ -13875,6 +14003,7 @@ __all__ = (
     "SearchLocalPlacesResponse200",
     "SearchPublicMarketplaceSort",
     "SearchSeoOfferDomainsBody",
+    "SearchSocialStockSource",
     "SellableLineKind",
     "SellableListingType",
     "SellableListingTypeList",
@@ -13945,6 +14074,8 @@ __all__ = (
     "SeoAutopilotBrandIntakeInputSocials",
     "SeoAutopilotBrandIntakeInputTeamSize",
     "SeoAutopilotBrandList",
+    "SeoAutopilotBusinessLine",
+    "SeoAutopilotBusinessLineState",
     "SeoAutopilotEstimate",
     "SeoAutopilotEstimateBand",
     "SeoAutopilotEstimateBandBasis",
@@ -15162,10 +15293,15 @@ __all__ = (
     "SiteSmartUpdateRun",
     "SiteSmartUpdateRunItemsItem",
     "SiteSmartUpdateRunItemsItemKind",
+    "SiteSmartUpdateRunPagesItem",
+    "SiteSmartUpdateRunPagesItemBroke",
     "SiteSmartUpdateRunReasonType1",
     "SiteSmartUpdateRunReasonType2Type1",
     "SiteSmartUpdateRunReasonType3Type1",
     "SiteSmartUpdateRunStatus",
+    "SiteSmartUpdateRunUndoStatusType1",
+    "SiteSmartUpdateRunUndoStatusType2Type1",
+    "SiteSmartUpdateRunUndoStatusType3Type1",
     "SiteSmartUpdateSchedule",
     "SiteSmartUpdateScheduleInput",
     "SiteSmartUpdateScheduleLastOutcomeType1",
@@ -15342,16 +15478,55 @@ __all__ = (
     "SocialAiModelJobJob",
     "SocialAiModelOffer",
     "SocialAiModelPicker",
+    "SocialBioAnalytics",
+    "SocialBioAnalyticsBlocksItem",
+    "SocialBioBlock",
+    "SocialBioBlockData",
+    "SocialBioBlockKind",
+    "SocialBioBlockWrite",
+    "SocialBioBlockWriteData",
+    "SocialBioBlockWriteKind",
+    "SocialBioPage",
+    "SocialBioPageState",
+    "SocialBioPageTheme",
+    "SocialBioPageWrite",
+    "SocialBioPageWriteTheme",
+    "SocialBioSnapshot",
+    "SocialBioSnapshotBlocksItem",
+    "SocialBioSnapshotBlocksItemData",
+    "SocialBioSnapshotBlocksItemPostsItem",
+    "SocialBioSubscriber",
+    "SocialBioSubscriberPage",
+    "SocialBulkRequest",
+    "SocialBulkRequestBlankTime",
+    "SocialBulkResult",
+    "SocialBulkRow",
     "SocialCalendarItem",
+    "SocialCalendarItemCoverType0",
     "SocialCalendarItemFirstCommentStatus",
     "SocialCalendarItemSource",
+    "SocialCalendarItemThreadPostedItem",
     "SocialCalendarPage",
+    "SocialCanvaDesign",
+    "SocialCanvaDesignPage",
+    "SocialCanvaImportRequest",
+    "SocialCanvaStatus",
+    "SocialFeed",
+    "SocialFeedCreate",
+    "SocialFeedMode",
+    "SocialFeedPage",
+    "SocialFeedUpdate",
     "SocialHashtagGroup",
     "SocialHashtagGroupCreate",
     "SocialHashtagGroupPage",
     "SocialHashtagGroupUpdate",
     "SocialMediaAsset",
     "SocialMediaPage",
+    "SocialMentionCheck",
+    "SocialMentionCheckRequest",
+    "SocialMentionCheckResultsItem",
+    "SocialMentionMatch",
+    "SocialMentionMatchState",
     "SocialPost",
     "SocialPostApprovalState",
     "SocialPostCreate",
@@ -15360,6 +15535,14 @@ __all__ = (
     "SocialQueueSlot",
     "SocialQueueSlotCreate",
     "SocialQueueSlotPage",
+    "SocialStockAttribution",
+    "SocialStockAttributionLicence",
+    "SocialStockAttributionSource",
+    "SocialStockImportRequest",
+    "SocialStockImportRequestSource",
+    "SocialStockItem",
+    "SocialStockPage",
+    "SocialStockPageSourcesItem",
     "SocialVariantCreate",
     "SocialVariantUpdate",
     "SpeedUpRecommendation",
@@ -15527,6 +15710,7 @@ __all__ = (
     "SubmitStoreFormBody",
     "SubmitStoreFormResponse202",
     "SubmitStoreFormResponse202Result",
+    "SubscribePublicSocialBioBody",
     "SubscribeZinnNewsResponse202",
     "SubscribeZinnNewsResponse202Status",
     "Subscription",
@@ -15602,6 +15786,7 @@ __all__ = (
     "SyndicationConnectionCreate",
     "SyndicationConnectionCreateCredentials",
     "SyndicationConnectionPage",
+    "SyndicationConnectionPublicFields",
     "SyndicationConnectionStatus",
     "SyndicationConnectionUpdate",
     "SyndicationConnectionUpdateCredentials",
@@ -15697,6 +15882,10 @@ __all__ = (
     "TimeEntry",
     "TimeEntryCreate",
     "TimeEntryPage",
+    "TimeEntryProof",
+    "TimeEntryProofCreate",
+    "TimeEntryProofCreateKind",
+    "TimeEntryProofKind",
     "TimeEntryRateKind",
     "TimeEntryRateScope",
     "TimeEntryUpdate",
@@ -15735,6 +15924,9 @@ __all__ = (
     "TldRequirementsResponse",
     "TldRequirementsResponseSources",
     "TokenValidation",
+    "TokenValidationReasonType1",
+    "TokenValidationReasonType2Type1",
+    "TokenValidationReasonType3Type1",
     "TopUpAndPayRequest",
     "TopUpAndPayResult",
     "TopUpAndPayResultOutcome",

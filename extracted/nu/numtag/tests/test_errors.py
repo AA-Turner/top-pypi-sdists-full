@@ -84,7 +84,7 @@ def test_every_writer_maximum_reads_back_as_one_mention():
         mentions = tag_numbers(text, path.stem)
         assert [str(m.value) for m in mentions] == [maximum], path.stem
         checked += 1
-    assert checked == 53
+    assert checked == 54
 
 
 def test_a_fraction_with_a_zero_denominator_is_a_value_error():
@@ -94,7 +94,7 @@ def test_a_fraction_with_a_zero_denominator_is_a_value_error():
 
 
 # languages that have a lexicon and no writer
-NO_WRITER = ["el", "mt"]
+NO_WRITER = ["mt"]
 
 
 @pytest.mark.parametrize("lang", NO_WRITER)
@@ -192,8 +192,8 @@ def test_a_fraction_in_a_language_with_no_ordinal_raises_unsupported_form_error(
 
 
 def test_a_language_with_no_fraction_words_raises_unsupported_form_error():
-    with pytest.raises(numtag.UnsupportedFormError, match="^ar: no fraction form$"):
-        numtag.spell("3/4", "ar")
+    with pytest.raises(numtag.UnsupportedFormError, match="^mwl: no fraction form$"):
+        numtag.spell("3/4", "mwl")
 
 
 def test_a_language_with_no_scientific_reading_raises_unsupported_form_error():
@@ -265,7 +265,7 @@ def test_a_value_that_is_no_number_raises_invalid_number_error(value, message):
 
 @pytest.mark.parametrize("value, lang, kwargs, missing, message", [
     ("3", "an", {"form": "ordinal"}, "form", r"^an: no ordinal form$"),
-    ("3/4", "ar", {}, "form", r"^ar: no fraction form$"),
+    ("3/4", "an", {}, "form", r"^an: no fraction form$"),
     ("3", "ru", {"case": "genitive"}, "gender", r"^ru: case 'genitive' needs a gender of "),
     ("3", "en", {"case": "dative"}, "case", r"^en: no case 'dative'; it has \[\]$"),
     ("0", "eu", {"case": "inessive-plural"}, "case", r"^eu: case 'inessive-plural' has no form for 0$"),

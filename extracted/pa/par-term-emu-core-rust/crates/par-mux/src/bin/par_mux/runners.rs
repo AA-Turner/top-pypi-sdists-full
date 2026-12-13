@@ -26,14 +26,15 @@ pub(super) fn run_pane_stream(
     cli.name = at.name.or(cli.name.take());
     cli.socket = at.socket.or(cli.socket.take());
     cli.state_dir = at.state_dir.or(cli.state_dir.take());
+    // Exit 2 is the mid-stream drop; a refused invocation is 1.
     if refuse_reserved_server_name(cli.name.as_deref(), cli.socket.as_ref()) {
-        return std::process::ExitCode::from(2);
+        return std::process::ExitCode::from(1);
     }
     let size = match size.as_deref().map(parse_size).transpose() {
         Ok(size) => size,
         Err(message) => {
             eprintln!("par-mux: {message}");
-            return std::process::ExitCode::from(2);
+            return std::process::ExitCode::from(1);
         }
     };
     let path = resolve_cli_socket(cli);
@@ -46,12 +47,13 @@ pub(super) fn run_pane_stream(
     std::process::ExitCode::from(u8::try_from(code).unwrap_or(2))
 }
 
-/// `--size WxH`, both halves positive.
+/// `--size WxH`, both halves positive and within the daemon's cap.
 fn parse_size(raw: &str) -> Result<(u16, u16), String> {
     raw.split_once('x')
         .and_then(|(c, r)| Some((c.parse::<u16>().ok()?, r.parse::<u16>().ok()?)))
         .filter(|(c, r)| *c > 0 && *r > 0)
         .ok_or_else(|| format!("--size expects WxH, got {raw:?}"))
+        .and_then(par_mux::mux::pane_stream::check_size)
 }
 
 /// Run one control command against the daemon on `path` (client mode).
@@ -59,20 +61,34 @@ fn parse_size(raw: &str) -> Result<(u16, u16), String> {
 /// Returns the process exit code: 0 on `%end`, 1 on `%error` or when no
 /// daemon owns the socket, 2 on an empty command or a transport failure.
 pub(super) fn run_command(path: &std::path::Path, command: &str) -> std::process::ExitCode {
-    use std::io::Write;
+    run_command_budgeted(path, command, None)
+}
+
+/// [`run_command`] with the default reply budget — the one a command
+/// without a budget of its own waits for — replaced by `default_budget`
+/// when given, so a late reply can be driven in milliseconds.
+fn run_command_budgeted(
+    path: &std::path::Path,
+    command: &str,
+    default_budget: Option<std::time::Duration>,
+) -> std::process::ExitCode {
     use std::process::ExitCode;
     if command.trim().is_empty() {
         eprintln!("par-mux: empty command");
         return ExitCode::from(2);
     }
+    // The wire is line-based: a newline would end this command and start
+    // another, so text forwarded through a payload could run `kill-server`.
+    if command.contains(['\n', '\r']) {
+        eprintln!(
+            "par-mux: command contains a newline; one invocation carries one command (type \
+             multi-line text one line per send-keys, or as bytes with -H)"
+        );
+        return ExitCode::from(2);
+    }
     if command.trim() == "help" {
-        let mut out = std::io::stdout().lock();
-        for name in par_mux::mux::command::command_names() {
-            if writeln!(out, "{name}").is_err() {
-                break;
-            }
-        }
-        return ExitCode::SUCCESS;
+        let names = par_mux::mux::command::command_names();
+        return emit_stdout(&format!("{}\n", names.join("\n")));
     }
     let mut client = match par_mux::mux::MuxClient::connect(path) {
         Ok(client) => client,
@@ -87,28 +103,54 @@ pub(super) fn run_command(path: &std::path::Path, command: &str) -> std::process
         }
     };
     client.discard_notifications();
-    let sent = match par_mux::mux::command::reply_timeout(command) {
-        Some(budget) => client.send_checked_timeout(command, budget),
-        None => client.send_checked(command),
-    };
-    let reply = match sent {
-        Ok(reply) => reply,
+    let budget = par_mux::mux::command::reply_timeout(command)
+        .or(default_budget)
+        .unwrap_or(par_mux::mux::client::REPLY_TIMEOUT);
+    let deadline = std::time::Instant::now() + budget;
+    let remaining = || deadline.saturating_duration_since(std::time::Instant::now());
+    match client.send_checked_timeout(par_mux::mux::client::COMMAND_ONLY_PRELUDE, remaining()) {
+        Ok(reply) if reply.ok => {}
+        Ok(reply) => {
+            eprintln!(
+                "par-mux: command prelude rejected: {}",
+                reply.body.join("\n")
+            );
+            return ExitCode::from(1);
+        }
         Err(err) => {
-            // A pane endpoint (ENH-039) answers a control command with one
-            // {"error":"hook-only endpoint"} JSON line and closes — no
-            // %begin/%end block, so the client sees a closed connection.
-            // Re-probe raw to map that to the actionable message.
-            if pane_endpoint_refusal(path, command) {
+            // Hook-only endpoints close with an unframed JSON diagnostic.
+            if err.kind() == std::io::ErrorKind::ConnectionAborted
+                && pane_endpoint_refusal(path, remaining())
+            {
                 eprintln!(
                     "par-mux: this pane has hook-only access; start the daemon with \
-                     --expose-control-socket or pass --socket"
+                     --expose-control-socket"
                 );
                 return ExitCode::from(1);
             }
+            eprintln!("par-mux: command prelude failed: {err}; command not sent");
+            return ExitCode::from(2);
+        }
+    }
+    let remaining = remaining();
+    if remaining.is_zero() {
+        eprintln!("par-mux: reply budget expired during the command prelude; command not sent");
+        return ExitCode::from(2);
+    }
+    let reply = match client.send_checked_timeout(command, remaining) {
+        Ok(reply) => reply,
+        Err(err) => {
             // Only the command name: arguments may carry set-environment
             // values, which can be secrets.
             let name = command.split_whitespace().next().unwrap_or_default();
-            eprintln!("par-mux: {name} failed: {err}");
+            // A timed-out command was written to the daemon; only its
+            // reply is late, so it may have run.
+            let late = if err.kind() == std::io::ErrorKind::TimedOut {
+                "; the daemon may have run it, so check before retrying"
+            } else {
+                ""
+            };
+            eprintln!("par-mux: {name} failed: {err}{late}");
             return ExitCode::from(2);
         }
     };
@@ -116,16 +158,37 @@ pub(super) fn run_command(path: &std::path::Path, command: &str) -> std::process
         eprintln!("par-mux: {}", reply.body.join("\n"));
         return ExitCode::from(1);
     }
-    // A closed pipe (`par-mux -c ... | head -1`) ends the output quietly
-    // instead of panicking the way println! would.
-    let mut out = std::io::stdout().lock();
-    for line in &reply.body {
-        if writeln!(out, "{line}").is_err() {
-            break;
+    emit_stdout(&body_text(&reply.body))
+}
+
+/// The reply body as stdout text: one newline-terminated line per body
+/// line, and nothing at all for an empty body (`send-keys`, `kill-*`).
+fn body_text(body: &[String]) -> String {
+    body.iter().map(|line| format!("{line}\n")).collect()
+}
+
+/// Write `text` and flush. A closed pipe (`par-mux -c ... | head -1`) ends
+/// the output quietly; any other failure is returned as the message to
+/// report, because exit 0 must mean the output was delivered.
+fn write_text(out: &mut dyn std::io::Write, text: &str) -> Result<(), String> {
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Err(err) if err.kind() != std::io::ErrorKind::BrokenPipe => {
+            Err(format!("write error: {err}"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// [`write_text`] to stdout as an exit code: `println!` would panic (101)
+/// on a write error.
+pub(super) fn emit_stdout(text: &str) -> std::process::ExitCode {
+    match write_text(&mut std::io::stdout().lock(), text) {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("par-mux: {message}");
+            std::process::ExitCode::from(2)
         }
     }
-    let _ = out.flush();
-    ExitCode::SUCCESS
 }
 
 /// `par-mux --list-servers`: enumerate and probe every known server under
@@ -166,36 +229,44 @@ fn discovery_base(cli: &Cli) -> std::path::PathBuf {
     }
 }
 
-/// Whether `path` is a pane endpoint that just refused `command` (ENH-039):
-/// reconnect raw, resend, and look for the endpoint's hook-only error —
-/// the one-JSON-line reply a `MuxClient` cannot parse into a reply block.
-fn pane_endpoint_refusal(path: &std::path::Path, command: &str) -> bool {
+/// Whether `path` is a pane endpoint that refuses control commands
+/// (ENH-039): reconnect, send the read-only `version` query and look for
+/// the endpoint's hook-only error — the one-JSON-line reply a `MuxClient`
+/// cannot parse into a reply block.
+///
+/// The probe reads just one line: a control daemon answers `version` and
+/// keeps the connection open. It runs only before the user command is sent.
+fn pane_endpoint_refusal(path: &std::path::Path, budget: std::time::Duration) -> bool {
+    if budget.is_zero() {
+        return false;
+    }
+    let deadline = std::time::Instant::now() + budget;
     use interprocess::TryClone as _;
     use std::io::{BufRead, BufReader, Write as _};
+    use std::sync::mpsc;
+
     let Ok(stream) = par_mux::mux::connect_local_stream(path) else {
         return false;
     };
     let Ok(mut writer) = stream.try_clone() else {
         return false;
     };
-    if writeln!(writer, "{command}")
+    if writeln!(writer, "version")
         .and_then(|()| writer.flush())
         .is_err()
     {
         return false;
     }
-    let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    loop {
-        line.clear();
-        match reader.read_line(&mut line) {
-            Ok(0) | Err(_) => return false,
-            Ok(_) => {}
-        }
-        if line.contains("hook-only endpoint") {
-            return true;
-        }
-    }
+    // The read takes its own thread: a control daemon that answered holds
+    // the socket open, and the stream's read timeout is not portable.
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let read = BufReader::new(stream).read_line(&mut line);
+        let _ = tx.send(read.is_ok_and(|n| n > 0) && line.contains("hook-only endpoint"));
+    });
+    rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+        .unwrap_or(false)
 }
 
 /// The reserved daemon name "server" (`par-mux server stop` reads as
@@ -223,15 +294,21 @@ pub(super) fn refuse_reserved_server_name(
 /// The socket-path resolution every client-side verb and the daemon
 /// start share (the block main() used to inline): `--socket`, then NAME,
 /// then `$PAR_MUX_CONTROL_SOCKET`/`$PAR_MUX_SOCKET`, then the unnamed
-/// default.
+/// default. A relative path becomes absolute against the working
+/// directory: the daemon seeds every pane's `PAR_MUX_SOCKET` from this
+/// path, and a pane that changes directory cannot reach its daemon
+/// through a relative one.
 pub(super) fn resolve_cli_socket(cli: &Cli) -> std::path::PathBuf {
-    if cli.socket.is_some() || cli.name.is_some() {
+    let path = if cli.socket.is_some() || cli.name.is_some() {
         par_mux::mux::resolve_socket_path(cli.socket.as_deref(), cli.name.as_deref(), None)
     } else {
         let socket_env = std::env::var_os("PAR_MUX_SOCKET").filter(|v| !v.is_empty());
         let control_env = std::env::var_os("PAR_MUX_CONTROL_SOCKET").filter(|v| !v.is_empty());
         par_mux::mux::resolve_socket_path(None, None, control_env.or(socket_env).as_deref())
-    }
+    };
+    #[cfg(unix)]
+    let path = std::path::absolute(&path).unwrap_or(path);
+    path
 }
 
 /// `par-mux status` (R2): the one-shot orientation — build stamp,
@@ -240,6 +317,16 @@ pub(super) fn resolve_cli_socket(cli: &Cli) -> std::path::PathBuf {
 /// no new wire surface, and a daemon too old to answer one of them
 /// degrades that section to `?` instead of failing the whole reply.
 pub(super) fn run_status(path: &std::path::Path) -> std::process::ExitCode {
+    run_status_budgeted(path, STATUS_BUDGET)
+}
+
+/// Total time `status` spends waiting on replies across every section.
+const STATUS_BUDGET: std::time::Duration = std::time::Duration::from_secs(3);
+
+fn run_status_budgeted(
+    path: &std::path::Path,
+    budget: std::time::Duration,
+) -> std::process::ExitCode {
     let mut client = match par_mux::mux::MuxClient::connect(path) {
         Ok(client) => client,
         Err(err) => {
@@ -253,36 +340,48 @@ pub(super) fn run_status(path: &std::path::Path) -> std::process::ExitCode {
         }
     };
     // Best-effort sections: each query's failure degrades to `?` so one
-    // missing section never hides the rest.
-    let section = |client: &mut par_mux::mux::MuxClient, command: &str| -> Vec<String> {
-        client
-            .send(command)
-            .unwrap_or_else(|_| vec!["?".to_string()])
+    // missing section never hides the rest. One deadline bounds them all,
+    // and the first failure skips the remaining queries: an unresponsive
+    // daemon costs `budget` instead of the reply budget per section.
+    let deadline = std::time::Instant::now() + budget;
+    let mut failed = false;
+    let mut section = |client: &mut par_mux::mux::MuxClient, command: &str| -> Vec<String> {
+        if failed {
+            return vec!["?".to_string()];
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        match client.send_checked_timeout(command, remaining) {
+            Ok(reply) => reply.body,
+            Err(_) => {
+                failed = true;
+                vec!["?".to_string()]
+            }
+        }
     };
     let stamp = section(&mut client, "version")
         .into_iter()
         .next()
         .unwrap_or_else(|| "?".to_string());
-    println!("par-mux {}  {}", path.display(), stamp);
-    println!("workspaces:");
+    let mut out = format!("par-mux {}  {}\n", path.display(), stamp);
+    out.push_str("workspaces:\n");
     for line in section(&mut client, "list-workspaces") {
-        println!("  {line}");
+        out.push_str(&format!("  {line}\n"));
     }
-    println!("sessions:");
+    out.push_str("sessions:\n");
     for line in section(&mut client, "list-sessions") {
-        println!("  {line}");
+        out.push_str(&format!("  {line}\n"));
     }
     let displayed = section(&mut client, "switch-client")
         .into_iter()
         .next()
         .unwrap_or_else(|| "?".to_string());
-    println!("displayed: {displayed}");
+    out.push_str(&format!("displayed: {displayed}\n"));
     let panes = section(&mut client, "list-panes")
         .into_iter()
         .filter(|l| l.starts_with('%'))
         .count();
-    println!("panes: {panes}");
-    std::process::ExitCode::SUCCESS
+    out.push_str(&format!("panes: {panes}\n"));
+    emit_stdout(&out)
 }
 
 /// par-mux attach: subcommand form — run the attach client and exit
@@ -455,6 +554,32 @@ fn attach_explicit_target(
         })
 }
 
+#[cfg(test)]
+mod write_text_tests {
+    use super::write_text;
+
+    struct FailWith(std::io::ErrorKind);
+
+    impl std::io::Write for FailWith {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(self.0.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(self.0.into())
+        }
+    }
+
+    #[test]
+    fn a_full_disk_is_reported_and_a_closed_pipe_is_quiet() {
+        let err = write_text(&mut FailWith(std::io::ErrorKind::StorageFull), "x\n").unwrap_err();
+        assert!(err.starts_with("write error:"), "{err}");
+        assert!(write_text(&mut FailWith(std::io::ErrorKind::BrokenPipe), "x\n").is_ok());
+        let mut sink = Vec::new();
+        assert!(write_text(&mut sink, "ok\n").is_ok());
+        assert_eq!(sink, b"ok\n");
+    }
+}
+
 #[cfg(all(test, feature = "attach"))]
 mod attach_explicit_target_tests {
     use super::*;
@@ -505,5 +630,248 @@ mod attach_explicit_target_tests {
         assert_eq!(absolute, expected);
         let named = par_mux::mux::resolve_socket_path(None, Some("feed"), None);
         assert!(named.ends_with("par-mux-feed.sock"));
+    }
+}
+
+// The stand-ins below accept Unix-domain sockets, the transport the pane
+// endpoints this probe tells apart are bound on.
+#[cfg(all(test, unix))]
+mod run_command_tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_reply_prints_nothing_and_lines_stay_newline_terminated() {
+        assert_eq!(body_text(&[]), "");
+        assert_eq!(body_text(&["a".to_string(), "b".to_string()]), "a\nb\n");
+        assert_eq!(body_text(&[String::new()]), "\n", "a blank line is kept");
+    }
+
+    use interprocess::local_socket::traits::Listener as _;
+    use par_mux::mux::ipc::{bind_local_listener, LocalStream};
+    use std::io::{BufRead, BufReader, Write as _};
+    use std::path::PathBuf;
+    use std::sync::mpsc;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    /// The reply budget the late-reply test drives: milliseconds, where
+    /// production waits the ten-second default.
+    const TEST_BUDGET: Duration = Duration::from_millis(400);
+
+    /// How long the late-reply test keeps counting: past its stand-in's
+    /// late answer, so a re-send arriving with that answer is still read.
+    const NO_RESEND_GRACE: Duration = Duration::from_millis(1200);
+
+    /// How long a test waits for `run_command` to return.
+    const RETURN_BOUND: Duration = Duration::from_secs(10);
+
+    const PRELUDE: &str = "refresh-client --no-pane-output";
+
+    #[test]
+    fn command_only_consumes_the_prelude_reply_then_sends_the_command_once() {
+        let daemon = FakeDaemon::start("prelude", true, |_, _, mut reader| {
+            let stream = reader.get_mut();
+            write!(stream, "%begin 1 2 1\ncommand rejected\n%error 1 2 1\n").unwrap();
+            stream.flush().unwrap();
+        });
+        assert_eq!(
+            run_command(&daemon.path, "version"),
+            std::process::ExitCode::from(1)
+        );
+        assert_eq!(daemon.lines(), [PRELUDE, "version"]);
+    }
+
+    #[test]
+    fn command_only_stops_after_a_framed_prelude_rejection() {
+        let (done, trailing) = mpsc::channel();
+        let daemon = FakeDaemon::start("rejection", false, move |_, _, mut reader| {
+            let stream = reader.get_mut();
+            write!(stream, "%begin 1 1 1\nprelude rejected\n%error 1 1 1\n").unwrap();
+            stream.flush().unwrap();
+            let mut line = String::new();
+            let _ = done.send(reader.read_line(&mut line));
+        });
+        assert_eq!(
+            run_command(&daemon.path, "version"),
+            std::process::ExitCode::from(1)
+        );
+        assert_eq!(trailing.recv_timeout(RETURN_BOUND).unwrap().unwrap(), 0);
+        assert_eq!(daemon.lines(), [PRELUDE]);
+    }
+
+    /// A daemon stand-in on a fresh socket. Each connection is read on its
+    /// own thread. Read lines are recorded, and the first connection can
+    /// acknowledge the prelude before handing the next line to `answer`.
+    /// Returning from `answer` drops the connection.
+    struct FakeDaemon {
+        _dir: tempfile::TempDir,
+        path: PathBuf,
+        lines: mpsc::Receiver<String>,
+    }
+
+    impl FakeDaemon {
+        fn start(
+            tag: &str,
+            with_prelude: bool,
+            answer: impl Fn(usize, &str, BufReader<LocalStream>) + Send + Sync + 'static,
+        ) -> Self {
+            let dir = tempfile::Builder::new()
+                .prefix("par-mux-cmd-")
+                .tempdir()
+                .expect("create the stand-in's temp dir");
+            let path = dir.path().join(tag);
+            let listener = bind_local_listener(&path).expect("bind the stand-in's socket");
+            let (tx, lines) = mpsc::channel();
+            let answer = Arc::new(answer);
+            std::thread::spawn(move || {
+                for (index, stream) in std::iter::from_fn(|| listener.accept().ok()).enumerate() {
+                    let tx = tx.clone();
+                    let answer = Arc::clone(&answer);
+                    std::thread::spawn(move || {
+                        let mut reader = BufReader::new(stream);
+                        let mut line = String::new();
+                        if !reader.read_line(&mut line).is_ok_and(|n| n > 0) {
+                            return;
+                        }
+                        let _ = tx.send(line.trim_end().to_string());
+                        if with_prelude && index == 0 && line.trim_end() == PRELUDE {
+                            // The old daemon's no-op refresh-client still returns a framed success.
+                            let stream = reader.get_mut();
+                            if stream.write_all(b"%begin 1 1 1\n%end 1 1 1\n").is_err()
+                                || stream.flush().is_err()
+                            {
+                                return;
+                            }
+                            line.clear();
+                            if !reader.read_line(&mut line).is_ok_and(|n| n > 0) {
+                                return;
+                            }
+                            let _ = tx.send(line.trim_end().to_string());
+                        }
+                        answer(index, line.trim_end(), reader);
+                    });
+                }
+            });
+            Self {
+                _dir: dir,
+                path,
+                lines,
+            }
+        }
+
+        /// Every command line received so far.
+        fn lines(&self) -> Vec<String> {
+            self.lines.try_iter().collect()
+        }
+    }
+
+    /// Answer like a control daemon: one `%begin`/`%end` reply block.
+    fn reply_block(stream: &mut LocalStream, body: &str) {
+        let _ = write!(stream, "%begin 1 1 1\n{body}\n%end 1 1 1\n");
+        let _ = stream.flush();
+    }
+
+    /// Card 01a257fc96e2: one `par-mux -c new-window …` opened two worker
+    /// windows. The daemon ran the command on the first send; on a loaded
+    /// host its reply outlasted the client's budget, the hook-only
+    /// re-probe re-sent the command, and the daemon ran it again.
+    #[test]
+    fn a_command_whose_reply_outlasts_its_budget_is_sent_once() {
+        let daemon = FakeDaemon::start("lateanswer", true, move |_, _, mut reader| {
+            // A loaded daemon: the command has run and its reply is late.
+            std::thread::sleep(TEST_BUDGET * 2);
+            reply_block(reader.get_mut(), "@9");
+        });
+        let command = "new-window -t $0 -- echo once";
+
+        let code = run_command_budgeted(&daemon.path, command, Some(TEST_BUDGET));
+
+        assert_eq!(
+            code,
+            std::process::ExitCode::from(2),
+            "a reply past the budget fails the command"
+        );
+        std::thread::sleep(NO_RESEND_GRACE);
+        assert_eq!(
+            daemon.lines(),
+            [PRELUDE, command],
+            "the command reaches the daemon exactly once"
+        );
+    }
+
+    /// PM-047: `status` against a daemon that never answers waited the full
+    /// reply budget once per section (51 s measured). One deadline bounds
+    /// them all.
+    #[test]
+    fn status_against_an_unresponsive_daemon_returns_within_its_budget() {
+        let daemon = FakeDaemon::start("silent", false, |_, _, stream| {
+            // Hold the connection open and never answer.
+            std::thread::sleep(Duration::from_secs(30));
+            drop(stream);
+        });
+        let started = std::time::Instant::now();
+
+        let code = run_status_budgeted(&daemon.path, TEST_BUDGET);
+
+        assert_eq!(code, std::process::ExitCode::SUCCESS);
+        assert!(
+            started.elapsed() < TEST_BUDGET * 3,
+            "status waited {:?} for a {TEST_BUDGET:?} budget",
+            started.elapsed()
+        );
+    }
+
+    /// A pane endpoint answers with one JSON line and closes; the message
+    /// that names the condition is looked for by a probe, and the probe
+    /// must not carry the user command at all.
+    #[test]
+    fn command_only_hook_endpoint_is_named_without_sending_the_command() {
+        let daemon = FakeDaemon::start("hookonly", false, |_, _, mut reader| {
+            let stream = reader.get_mut();
+            let _ = writeln!(stream, "{{\"error\":\"hook-only endpoint\"}}");
+            let _ = stream.flush();
+        });
+
+        let code = run_command(&daemon.path, "list-panes");
+
+        assert_eq!(
+            code,
+            std::process::ExitCode::from(1),
+            "the hook-only refusal takes the exit-1 path"
+        );
+        assert_eq!(daemon.lines(), [PRELUDE, "version"]);
+    }
+
+    /// The probe used to read until the peer closed. A control daemon
+    /// answers and then keeps the connection open, so after any failed
+    /// send the CLI stayed blocked on it.
+    #[test]
+    fn a_probe_against_a_control_daemon_returns() {
+        let daemon = FakeDaemon::start("controlprobe", false, |index, _, mut reader| {
+            if index == 0 {
+                // The command's own connection: the daemon goes away
+                // before it answers.
+                return;
+            }
+            reply_block(reader.get_mut(), "par-mux 0.0.0");
+            // A control daemon keeps serving the connection it answered.
+            std::thread::sleep(Duration::from_secs(30));
+        });
+        let path = daemon.path.clone();
+        let (done, finished) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(run_command(&path, "new-window -t $0"));
+        });
+
+        let code = finished
+            .recv_timeout(RETURN_BOUND)
+            .expect("run_command returns without waiting for the peer to close");
+
+        assert_eq!(code, std::process::ExitCode::from(2));
+        assert_eq!(
+            daemon.lines(),
+            [PRELUDE, "version"],
+            "the failed prelude, then the read-only probe"
+        );
     }
 }

@@ -69,6 +69,10 @@ class MarketplaceOrderWorkspace:
         link_guarantee (MarketplaceLinkGuarantee | None | Unset): The watched page of a guaranteed link sale ([A283]);
             null before delivery or when not watched.
         delivery_due_at (datetime.datetime | None | Unset):
+        delivery_reminded_at (datetime.datetime | None | Unset): When the delivery chase last e-mailed the SELLER about
+            this order (due within a day, then overdue). Null until a reminder is sent.
+        brief_reminded_at (datetime.datetime | None | Unset): When the BUYER was reminded that the seller is waiting for
+            their brief. Null until a reminder is sent.
         currency (str | Unset):
         gross_minor (int | Unset): Integer minor units. Money is never a float.
         commission_minor (int | None | Unset): The platform's commission, as its own figure. Present for the SELLER and
@@ -114,6 +118,8 @@ class MarketplaceOrderWorkspace:
     guarantee: MarketplaceOrderWorkspaceGuaranteeType0 | None | Unset = UNSET
     link_guarantee: MarketplaceLinkGuarantee | None | Unset = UNSET
     delivery_due_at: datetime.datetime | None | Unset = UNSET
+    delivery_reminded_at: datetime.datetime | None | Unset = UNSET
+    brief_reminded_at: datetime.datetime | None | Unset = UNSET
     currency: str | Unset = UNSET
     gross_minor: int | Unset = UNSET
     commission_minor: int | None | Unset = UNSET
@@ -199,6 +205,22 @@ class MarketplaceOrderWorkspace:
             delivery_due_at = self.delivery_due_at.isoformat()
         else:
             delivery_due_at = self.delivery_due_at
+
+        delivery_reminded_at: None | str | Unset
+        if isinstance(self.delivery_reminded_at, Unset):
+            delivery_reminded_at = UNSET
+        elif isinstance(self.delivery_reminded_at, datetime.datetime):
+            delivery_reminded_at = self.delivery_reminded_at.isoformat()
+        else:
+            delivery_reminded_at = self.delivery_reminded_at
+
+        brief_reminded_at: None | str | Unset
+        if isinstance(self.brief_reminded_at, Unset):
+            brief_reminded_at = UNSET
+        elif isinstance(self.brief_reminded_at, datetime.datetime):
+            brief_reminded_at = self.brief_reminded_at.isoformat()
+        else:
+            brief_reminded_at = self.brief_reminded_at
 
         currency = self.currency
 
@@ -292,6 +314,10 @@ class MarketplaceOrderWorkspace:
             field_dict["link_guarantee"] = link_guarantee
         if delivery_due_at is not UNSET:
             field_dict["delivery_due_at"] = delivery_due_at
+        if delivery_reminded_at is not UNSET:
+            field_dict["delivery_reminded_at"] = delivery_reminded_at
+        if brief_reminded_at is not UNSET:
+            field_dict["brief_reminded_at"] = brief_reminded_at
         if currency is not UNSET:
             field_dict["currency"] = currency
         if gross_minor is not UNSET:
@@ -433,6 +459,40 @@ class MarketplaceOrderWorkspace:
 
         delivery_due_at = _parse_delivery_due_at(d.pop("delivery_due_at", UNSET))
 
+        def _parse_delivery_reminded_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                delivery_reminded_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return delivery_reminded_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        delivery_reminded_at = _parse_delivery_reminded_at(d.pop("delivery_reminded_at", UNSET))
+
+        def _parse_brief_reminded_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                brief_reminded_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return brief_reminded_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        brief_reminded_at = _parse_brief_reminded_at(d.pop("brief_reminded_at", UNSET))
+
         currency = d.pop("currency", UNSET)
 
         gross_minor = d.pop("gross_minor", UNSET)
@@ -533,6 +593,8 @@ class MarketplaceOrderWorkspace:
             guarantee=guarantee,
             link_guarantee=link_guarantee,
             delivery_due_at=delivery_due_at,
+            delivery_reminded_at=delivery_reminded_at,
+            brief_reminded_at=brief_reminded_at,
             currency=currency,
             gross_minor=gross_minor,
             commission_minor=commission_minor,

@@ -113,11 +113,19 @@ impl PaneRenderer {
         }
     }
 
+    /// The panel's painted width: its own, or the whole frame when that
+    /// is narrower. Nothing the panel composes or paints reaches past the
+    /// frame, so a host narrower than the panel shows the panel's left
+    /// edge instead of aborting the client.
+    fn panel_width(&self) -> u16 {
+        self.geometry.sidebar_w.min(self.frames.width)
+    }
+
     /// The panel's composed lines at its current width, height, split,
     /// collapse state, and scroll offsets — the one source painting and
     /// every hit-test read.
     pub(super) fn sidebar_lines(&self) -> Vec<SidebarLine> {
-        let w = self.geometry.sidebar_w;
+        let w = self.panel_width();
         let Some(sections) = self.sidebar_sections.as_ref().filter(|_| w > 0) else {
             return Vec::new();
         };
@@ -280,19 +288,19 @@ impl PaneRenderer {
     /// herdr's subtle band: every line of it on [`active_row_bg`], its
     /// first line in the full foreground + bold, later lines still dim,
     /// status glyphs keeping their color. An overflowing area's scrollbar
-    /// thumb rides the divider column in the overlay scrollbars' accent.
+    /// thumb rides the divider column in the scrollbar thumb style (config
+    /// `scrollbar-thumb-color`; by default the accent dim, a shade apart
+    /// from the border).
     /// The collapsed rail has no divider column (the pane area's own edge
     /// bounds it): its index digits paint dim and each status glyph in its
     /// state's color.
     pub(super) fn paint_sidebar(&mut self) {
-        let w = self.geometry.sidebar_w;
+        let w = self.panel_width();
         if w == 0 {
             return;
         }
         let dim = RtStyle::default().add_modifier(RtModifier::DIM);
-        let thumb_style = RtStyle::default()
-            .fg(self.accent())
-            .add_modifier(RtModifier::BOLD);
+        let thumb_style = self.scrollbar_thumb_style(true);
         let rail = self.sidebar_collapsed;
         // The expanded panel's text stops at its divider column.
         let content_w = if rail { w } else { w - 1 };

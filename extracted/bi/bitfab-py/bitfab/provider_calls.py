@@ -522,21 +522,42 @@ def _gemini_model(request: Mapping[str, Any], response: Any) -> str | None:
     return model.rsplit("/", 1)[-1] if model else None
 
 
+def _camel_case(name: str) -> str:
+    head, *rest = name.split("_")
+    return head + "".join(part.capitalize() for part in rest)
+
+
+def _snake_or_camel_field(value: Any, name: str) -> Any:
+    found = _field(value, name)
+    return found if found is not None else _field(value, _camel_case(name))
+
+
+def gemini_token_usage(response: Any) -> dict[str, Any] | None:
+    usage = _snake_or_camel_field(response, "usage_metadata")
+    if usage is None:
+        return None
+
+    def count(name: str) -> int | float | None:
+        return _number(_snake_or_camel_field(usage, name))
+
+    thoughts = count("thoughts_token_count")
+    return _present(
+        {
+            "inputTokens": _sum_tokens(
+                count("prompt_token_count"), count("tool_use_prompt_token_count")
+            ),
+            "outputTokens": _sum_tokens(count("candidates_token_count"), thoughts),
+            "cachedInputTokens": count("cached_content_token_count"),
+            "reasoningTokens": thoughts,
+        }
+    )
+
+
 def _gemini_usage(request: Mapping[str, Any], response: Any) -> dict[str, Any]:
-    usage = _field(response, "usage_metadata")
-    thoughts = _number(_field(usage, "thoughts_token_count"))
     return _present(
         {
             "model": _gemini_model(request, response),
-            "inputTokens": _sum_tokens(
-                _number(_field(usage, "prompt_token_count")),
-                _number(_field(usage, "tool_use_prompt_token_count")),
-            ),
-            "outputTokens": _sum_tokens(
-                _number(_field(usage, "candidates_token_count")), thoughts
-            ),
-            "cachedInputTokens": _number(_field(usage, "cached_content_token_count")),
-            "reasoningTokens": thoughts,
+            **(gemini_token_usage(response) or {}),
         }
     )
 

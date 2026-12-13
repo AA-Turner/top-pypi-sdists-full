@@ -27,6 +27,7 @@ from justhtml.serializer import (
     to_html,
     to_test_format,
 )
+from justhtml.serializer.html import _validate_short_attr_name, _validate_short_tag_name
 from tests.harness.scaling import assert_scales_linearly
 from tests.harness.whitespace import ASCII_WHITESPACE, NON_HTML_WHITESPACE
 
@@ -755,6 +756,21 @@ class TestSerialize(unittest.TestCase):
 
                 assert element.to_html(pretty=False) == f"<{name}>&lt;b&gt;markup&lt;/b&gt; &amp;amp;</{name}>"
 
+    def test_raw_text_serialization_checks_the_whole_element_content(self) -> None:
+        for name in ("style", "script", "iframe"):
+            element = Node(name)
+            element.append_child(Text("before </"))
+            element.append_child(Text(f"{name}> after"))
+            for pretty in (False, True):
+                assert element.to_html(pretty=pretty) == f"<{name}>before &lt;/{name}> after</{name}>"
+
+        outer = Node("style")
+        inner = Node("style")
+        inner.append_child(Text("a { color: red }"))
+        outer.append_child(inner)
+        for pretty in (False, True):
+            assert outer.to_html(pretty=pretty) == "<style><style>a { color: red }&lt;/style></style>"
+
     def test_programmatic_style_text_breakout_is_neutralized(self) -> None:
         root = Node("div")
         style = Node("style")
@@ -968,6 +984,22 @@ class TestSerialize(unittest.TestCase):
     def test_serialize_end_tag_rejects_unsafe_element_name(self):
         with self.assertRaisesRegex(ValueError, "Unsafe element name"):
             serialize_end_tag("div><img")
+
+    def test_serialization_validates_names_through_the_last_character(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Unsafe element name"):
+            serialize_end_tag("span\n")
+        with self.assertRaisesRegex(ValueError, "Unsafe attribute name"):
+            serialize_start_tag("span", {"class\n": "a"})
+        assert _serialize_doctype(Node("!doctype", data="html\n")) == "<!DOCTYPE>"
+
+    def test_long_valid_names_are_serialized_without_entering_caches(self) -> None:
+        tag = "custom-" + "x" * 256
+        attr = "data-" + "y" * 256
+        before = (_validate_short_tag_name.cache_info(), _validate_short_attr_name.cache_info())
+        expected = f'<{tag} {attr}="value"></{tag}>'
+        for pretty in (False, True):
+            assert Node(tag, attrs={attr: "value"}).to_html(pretty=pretty) == expected
+        assert (_validate_short_tag_name.cache_info(), _validate_short_attr_name.cache_info()) == before
 
     def test_programmatic_dom_serialization_rejects_unsafe_names(self):
         with self.assertRaisesRegex(ValueError, "Unsafe attribute name"):
@@ -1474,6 +1506,9 @@ class TestSerialize(unittest.TestCase):
 
     def test_escape_url_value_empty(self):
         assert _JustHTML.escape_url_value("") == ""
+
+    def test_escape_url_value_uses_unicode_scalar_values(self):
+        assert _JustHTML.escape_url_value("/\ud800/\ud83d\udcda") == "/%EF%BF%BD/%F0%9F%93%9A"
 
     def test_pretty_nested_inline_markup_scales_linearly(self):
         assert_scales_linearly(

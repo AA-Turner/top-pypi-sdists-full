@@ -14,6 +14,7 @@ from sarj_python_lint.rule_base import (
 from sarj_python_lint.rules._annotation_origins import AnnotationOrigins
 from sarj_python_lint.rules._annotation_semantics import AnnotationSemantics, bit_or_members
 from sarj_python_lint.rules._ast_names import is_none
+from sarj_python_lint.rules._binding_inventory import enclosing_scope, mutated_namespace
 from sarj_python_lint.rules._declared_contracts import DeclaredAnnotation, DeclaredClass, DeclaredContracts
 from sarj_python_lint.rules._imports import TYPING_SOURCES
 from sarj_python_lint.rules._paths import is_test_path
@@ -112,30 +113,55 @@ def level(reading: _Reading) -> Level:
     return Level(gauge=reading.gauge, level=reading.level, skipped_rows=reading.skipped_rows, offset=reading.offset)
 """
 
+_BARE_SOURCE = """\
+from dataclasses import dataclass
+from typing import Annotated
+
+from pydantic import BaseModel, Field
+
+type Share = Annotated[float, Field(ge=0, le=1)]
+
+
+@dataclass(frozen=True)
+class Tally:
+    share: float
+
+
+class Report(BaseModel):
+    share: Share
+
+
+def report(tally: Tally) -> Report:
+    return Report(share=tally.share)
+"""
+
 
 @final
 class NoErasedNumericBound(ProjectRule):
     id = "no-erased-numeric-bound"
     code = "SARJ604"
     documentation = RuleDocumentation(
-        default_level=Severity.WARNING,
-        summary="Keep a numeric field's bounds when its value is copied from a bounded field of another model.",
+        default_level=Severity.ERROR,
+        summary="Keep a numeric field's bounds when its value is copied between models or filled from a `len()` count.",
         rationale=(
             "When a parsed model declares `NonNegativeInt`, `Field(ge=0, le=1)` or a bounded alias and its value is "
-            "copied into a record whose field is a bare `int` or `float`, the record forgets a domain the code already "
-            "proved. Readers of the record re-check the range or trust a comment, other producers can store values the "
-            "source would reject, and the JSON schema or annotation no longer documents the unit interval or count."
+            "copied into a record whose field is a bare `int` or `float`, or the field is filled from `len()`, the record "
+            "forgets a domain the code already proved. Readers of the record re-check the range or trust a comment, other producers can store values the "
+            "source would reject, and the JSON schema or annotation no longer documents the unit interval or count. "
+            "In the other direction, a bare field copied into a bounded one lets its producer build values the "
+            "receiver rejects, so the bound belongs on the source too."
         ),
         remediation=(
-            "Declare the receiving field with the same bounded type, preferably one named alias shared by both "
+            "Declare both fields with the same bounded type, preferably one named alias shared by both "
             "models, so the bound is written once and travels with the value."
         ),
         category=RuleCategory.CORRECTNESS,
         autofix=AutofixPolicy.NONE,
         limitations=(
-            "Checks keyword arguments of calls that construct an import-proven dataclass, Pydantic model, NamedTuple or TypedDict whose field is a bare `int` or `float` (optionally `| None`) without bound metadata, when the argument reads the same-typed field of a bounded source.",
+            "Checks keyword arguments of calls that construct an import-proven dataclass, Pydantic model, NamedTuple or TypedDict whose field is a bare `int` or `float` (optionally `| None`) without bound metadata, when the argument reads the same-typed field of a bounded source or is a call to the builtin `len()`. Differences such as `len(a) - len(b)` are not proven non-negative and are ignored.",
             "A source is bounded when its field uses a Pydantic `PositiveInt`/`NonNegativeInt`/`PositiveFloat`/`NonNegativeFloat` family type, `conint`/`confloat`, `Annotated` bound metadata (`Field(ge=...)`, `annotated_types.Ge`, ...), a local or imported alias of those, or a `Field(...)` default with bound keywords.",
-            "The source object's class is resolved from parameter annotations, `self`, local assignments, constructor and `model_validate` calls, annotated method results, and element reads (`.get()`, subscripts, `for` loops, `.values()`) of a resolved field typed as a mapping or sequence of models. Other receivers, positional arguments, string bounds and tests are out of scope.",
+            "The source object's class is resolved from parameter annotations, `self`, local assignments whose name has no attribute store in the same scope, constructor and `model_validate` calls, annotated results of methods and of local or imported functions, and element reads (`.get()`, subscripts, `for` loops, `.values()`) of a resolved field, annotated parameter or annotated local typed as a mapping or sequence of models. Other receivers, positional arguments, string bounds and tests are out of scope.",
+            "The reverse copy, an unchanged read of a bare `int` or `float` field of a resolved first-party dataclass, Pydantic model, NamedTuple or TypedDict passed into a bounded field, is reported at warning level. Transformed values such as `min(...)` or arithmetic, plain classes and third-party sources are ignored.",
         ),
         examples={
             "bounded-reading-copied": RuleExample(
@@ -145,6 +171,14 @@ class NoErasedNumericBound(ProjectRule):
                 focus_path="app/levels.py",
                 expected_count=2,
                 public=True,
+            ),
+            "bare-source-copied": RuleExample(
+                title="A bare measurement is copied into a bounded report field",
+                outcome=ExampleOutcome.MATCH,
+                files={"app/report.py": _BARE_SOURCE},
+                focus_path="app/report.py",
+                expected_count=1,
+                public=False,
             ),
             "bounded-reading-kept": RuleExample(
                 title="The record reuses the reading's bounded types; an unbounded source stays int",
@@ -194,10 +228,52 @@ class _Checker:
             for keyword in call.keywords
             if keyword.arg is not None
             and (field := fields.get(keyword.arg)) is not None
-            and isinstance(keyword.value, ast.Attribute)
-            and _bare_number(field, target, self.contracts, self.facts)
-            and (finding := self._erased(target, keyword.arg, keyword.value)) is not None
+            and (finding := self._keyword_finding(target, field, keyword.arg, keyword.value)) is not None
         ]
+
+    def _keyword_finding(
+        self, target: DeclaredClass, field: ast.AnnAssign, name: str, value: ast.expr
+    ) -> Diagnostic | None:
+        if _bare_number(field, target, self.contracts, self.facts):
+            return self._finding(target, name, value)
+        if isinstance(value, ast.Attribute) and _bounded_field(field, target.unit, self.contracts):
+            return self._unbacked(target, name, value)
+        return None
+
+    def _finding(self, target: DeclaredClass, name: str, value: ast.expr) -> Diagnostic | None:
+        if isinstance(value, ast.Attribute):
+            return self._erased(target, name, value)
+        if isinstance(value, ast.Call) and self.facts.builtin(value.func, "len", value):
+            return Diagnostic(
+                self.context.path,
+                value.lineno,
+                value.col_offset + 1,
+                self.code,
+                f"`{target.declaration.name}.{name}` is a bare number but receives a `len()` count; declare it "
+                "`NonNegativeInt` so the record keeps the count's domain.",
+                severity=Severity.ERROR,
+            )
+        return None
+
+    def _unbacked(self, target: DeclaredClass, name: str, value: ast.Attribute) -> Diagnostic | None:
+        source = self.receivers.resolve(value.value, value)
+        if source is None or not value_model(
+            source, self.contracts, include_settings=True, include_typing_records=True
+        ):
+            return None
+        origin = self.contracts.model_fields(source, inherited=True).get(value.attr)
+        if origin is None or not _bare_number(origin, source, self.contracts, self.facts):
+            return None
+        return Diagnostic(
+            self.context.path,
+            value.lineno,
+            value.col_offset + 1,
+            self.code,
+            f"`{source.declaration.name}.{value.attr}` is a bare number but is copied into the bounded "
+            f"`{target.declaration.name}.{name}`; declare the source field with the same bounded type "
+            "(ideally one shared alias) so the record that produces the value states its domain.",
+            severity=Severity.WARNING,
+        )
 
     def _erased(self, target: DeclaredClass, name: str, value: ast.Attribute) -> Diagnostic | None:
         if (source := self.receivers.resolve(value.value, value)) is None:
@@ -213,7 +289,7 @@ class _Checker:
             f"`{target.declaration.name}.{name}` is a bare number but receives the bounded "
             f"`{source.declaration.name}.{value.attr}`; declare it with the same bounded type "
             "(ideally one shared alias) so the domain survives the copy.",
-            severity=Severity.WARNING,
+            severity=Severity.ERROR,
         )
 
 
@@ -345,7 +421,11 @@ class _Receivers:
             case ast.Call(func=ast.Attribute(value=owner, attr=method)):
                 return self._method(owner, method, at, depth)
             case ast.Call(func=function):
-                return self.declared(function, unit, at) or self.contracts.value(node)
+                return (
+                    self.declared(function, unit, at)
+                    or self.contracts.value(node)
+                    or self._imported_result(function, unit, at)
+                )
             case _:
                 return None
 
@@ -383,17 +463,20 @@ class _Receivers:
                 return False
 
     def _name(self, node: ast.Name, unit: SourceUnit, at: ast.AST, depth: int) -> DeclaredClass | None:
-        provenance = self.context.static_resource_provenance
-        binding = provenance.binding(node.id, at)
+        binding = self.context.static_resource_provenance.binding(node.id, at)
         match binding:
             case ast.arg(annotation=ast.expr() as annotation):
                 return self.annotation(annotation, unit, at)
             case ast.arg():
                 return self._self_class(binding, unit)
-            case ast.Name() if node.id not in provenance.mutated:
+            case ast.Name() if not self._attribute_stored(binding, node.id):
                 return self._assigned(binding, unit, at, depth)
             case _:
                 return None
+
+    def _attribute_stored(self, binding: ast.Name, name: str) -> bool:
+        scope = enclosing_scope(self.context.parents, binding) or self.context.tree
+        return scope is None or any(mutated_namespace(node) == name for node in ast.walk(scope))
 
     def _assigned(self, binding: ast.Name, unit: SourceUnit, at: ast.AST, depth: int) -> DeclaredClass | None:
         statement = self.context.parents.get(binding)
@@ -433,12 +516,54 @@ class _Receivers:
             case _:
                 return None
 
+    def _imported_result(self, function: ast.expr, unit: SourceUnit, at: ast.AST) -> DeclaredClass | None:
+        symbol = self.contracts.project.resolve(unit, function)
+        source = self.contracts.project.source_unit(symbol.module) if symbol is not None else None
+        if symbol is None or source is None or source is unit or source.tree is None:
+            return None
+        found = [
+            node
+            for node in source.tree.body
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name == symbol.name
+        ]
+        match found:
+            case [ast.FunctionDef(returns=ast.expr() as returns, decorator_list=[])] | [
+                ast.AsyncFunctionDef(returns=ast.expr() as returns, decorator_list=[])
+            ]:
+                return self.annotation(returns, source, at)
+            case _:
+                return None
+
     def _element(self, container: ast.expr, at: ast.AST, depth: int) -> DeclaredClass | None:
         match container:
             case ast.Call(func=ast.Attribute(value=inner, attr=view), args=[]) if view in _VIEWS:
                 return self._element(inner, at, depth + 1)
             case ast.Attribute(value=owner, attr=attribute):
                 return self._element_model(owner, attribute, at, depth)
+            case ast.Name():
+                return self._declared_element(container, at)
+            case _:
+                return None
+
+    def _declared_element(self, container: ast.Name, at: ast.AST) -> DeclaredClass | None:
+        unit = self.contracts.unit
+        annotation = self._declared_annotation(container, at)
+        if unit is None or annotation is None:
+            return None
+        element = _element_annotation(annotation, self.contracts.imports_for(unit))
+        return self.annotation(element, unit, at) if element is not None else None
+
+    def _declared_annotation(self, name: ast.Name, at: ast.AST) -> ast.expr | None:
+        binding = self.context.static_resource_provenance.binding(name.id, at)
+        match binding:
+            case ast.arg(annotation=ast.expr() as annotation):
+                return annotation
+            case ast.Name():
+                match self.context.parents.get(binding):
+                    case ast.AnnAssign(annotation=annotation):
+                        return annotation
+                    case _:
+                        return None
             case _:
                 return None
 

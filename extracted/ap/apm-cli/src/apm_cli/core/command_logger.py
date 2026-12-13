@@ -224,13 +224,20 @@ class CommandLogger:
 
     @staticmethod
     def _removed_paths(paths: Sequence[str], describe: Callable[[str], str]) -> int:
-        """Render one cleanup header whose count matches the paths listed under it."""
+        """Render one cleanup header whose count matches the paths listed under it.
+
+        Removed version-control metadata is named once per ``.git/`` folder
+        rather than file by file. Returns the number of removed paths.
+        """
         if not paths:
             return 0
-        noun = "path" if any(path.endswith("/") for path in paths) else "file"
-        noun += "" if len(paths) == 1 else "s"
-        _rich_info(f"Cleaned {len(paths)} {describe(noun)}:", symbol="info")
-        for path in paths:
+        from apm_cli.security.gate import group_vcs_metadata
+
+        shown = group_vcs_metadata(paths)
+        noun = "path" if any(path.endswith("/") for path in shown) else "file"
+        noun += "" if len(shown) == 1 else "s"
+        _rich_info(f"Cleaned {len(shown)} {describe(noun)}:", symbol="info")
+        for path in shown:
             _rich_info(f"  - {path}", soft_wrap=True)
         return len(paths)
 
@@ -939,6 +946,14 @@ class InstallLogger(CommandLogger):
             _rich_info(
                 "Could not determine org from git remote; policy auto-discovery skipped",
                 symbol="info",
+            )
+            return
+
+        if outcome == "remote_unreadable":
+            _rich_warning(
+                f"Could not read the project's git remote for org policy discovery "
+                f"({err_text}); proceeding without policy enforcement",
+                symbol="warning",
             )
             return
 

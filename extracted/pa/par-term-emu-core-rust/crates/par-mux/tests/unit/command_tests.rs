@@ -1034,11 +1034,11 @@ fn parses_capture_pane_with_and_without_history() {
         }
     );
     assert_eq!(
-        parse_command("capture-pane -t %3 -p -S 50 -E -1").unwrap(),
+        parse_command("capture-pane -t %3 -p -S 50 -E 99").unwrap(),
         MuxCommand::CapturePane {
             pane: Target::Id(PaneId(3)),
             start_line: Some(50),
-            end_line: Some(-1),
+            end_line: Some(99),
             escape: false
         }
     );
@@ -1219,6 +1219,7 @@ fn parses_select_and_swap_pane() {
         MuxCommand::SelectPane {
             pane: Target::Id(PaneId(2)),
             title: None,
+            border_color: None,
         }
     );
     assert_eq!(
@@ -1239,6 +1240,7 @@ fn parses_select_pane_title_flag() {
         MuxCommand::SelectPane {
             pane: Target::Id(PaneId(0)),
             title: Some("My build pane".to_string()),
+            border_color: None,
         }
     );
     // An explicitly empty -T is the CLEAR operation, not an error.
@@ -1247,6 +1249,7 @@ fn parses_select_pane_title_flag() {
         MuxCommand::SelectPane {
             pane: Target::Id(PaneId(0)),
             title: Some(String::new()),
+            border_color: None,
         }
     );
     // Unquoted single word, and no -T at all.
@@ -1255,10 +1258,61 @@ fn parses_select_pane_title_flag() {
         MuxCommand::SelectPane {
             pane: Target::Id(PaneId(0)),
             title: Some("logs".to_string()),
+            border_color: None,
         }
     );
     // -T with nothing following it is malformed, not "clear".
     assert!(parse_command("select-pane -t %0 -T").is_err());
+}
+
+#[test]
+fn parses_select_pane_border_color_flag() {
+    // The color is stored in one spelling — lower-case `#rrggbb` — so the
+    // stored value, `#{pane_border_color}` and the notification agree
+    // whatever case the caller typed.
+    assert_eq!(
+        parse_command("select-pane -t %0 -b '#FF8800'").unwrap(),
+        MuxCommand::SelectPane {
+            pane: Target::Id(PaneId(0)),
+            title: None,
+            border_color: Some("#ff8800".to_string()),
+        }
+    );
+    // Title and color ride one command.
+    assert_eq!(
+        parse_command("select-pane -t %0 -T 'build tool' -b '#00ff00'").unwrap(),
+        MuxCommand::SelectPane {
+            pane: Target::Id(PaneId(0)),
+            title: Some("build tool".to_string()),
+            border_color: Some("#00ff00".to_string()),
+        }
+    );
+    // An explicitly empty -b is the CLEAR operation, not an error.
+    assert_eq!(
+        parse_command("select-pane -t %0 -b ''").unwrap(),
+        MuxCommand::SelectPane {
+            pane: Target::Id(PaneId(0)),
+            title: None,
+            border_color: Some(String::new()),
+        }
+    );
+    // Anything that is not #rrggbb is refused at the parser.
+    let err = parse_command("select-pane -t %0 -b red").unwrap_err();
+    assert!(err.contains("-b expects #rrggbb"), "{err}");
+    let err = parse_command("select-pane -t %0 -b '#ff00'").unwrap_err();
+    assert!(err.contains("-b expects #rrggbb"), "{err}");
+    // -b with nothing following it is malformed, not "clear".
+    let err = parse_command("select-pane -t %0 -b").unwrap_err();
+    assert!(err.contains("-b requires a value"), "{err}");
+    // A flag-looking target name stays a name, as it does for -T.
+    assert_eq!(
+        parse_command("select-pane -t -b").unwrap(),
+        MuxCommand::SelectPane {
+            pane: Target::Name("-b".into()),
+            title: None,
+            border_color: None,
+        }
+    );
 }
 
 #[test]
@@ -1373,6 +1427,40 @@ fn resize_pane_absolute_rejects_zero_and_mixed_forms() {
         parse_command("resize-pane -t %0 -x 120 -R").is_err(),
         "absolute and relative forms cannot combine"
     );
+}
+
+/// `-x`/`-y` take the same ceiling as the size pair: a client cannot ask
+/// `new-session` or `resize-pane` for a grid big enough to abort the
+/// daemon on allocation.
+#[test]
+fn single_dimension_sizes_reject_values_over_the_caps() {
+    for line in [
+        "new-session -s huge -x 65535 -y 65535",
+        "new-session -x 1001",
+        "new-session -y 501",
+        "resize-pane -t %0 -x 65535 -y 65535",
+        "resize-pane -t %0 -x 1001",
+        "resize-pane -t %0 -y 501",
+    ] {
+        let err = parse_command(line).expect_err(line);
+        assert!(err.contains("exceeds"), "{line}: {err}");
+    }
+    assert_eq!(
+        parse_command("resize-pane -t %0 -x 1000 -y 500").unwrap(),
+        MuxCommand::ResizePane {
+            pane: Target::Id(PaneId(0)),
+            adjustment: ResizeAdjustment::Absolute {
+                cols: Some(MAX_CLIENT_COLS),
+                rows: Some(MAX_CLIENT_ROWS)
+            }
+        }
+    );
+    let MuxCommand::NewSession { cols, rows, .. } =
+        parse_command("new-session -x 1000 -y 500").unwrap()
+    else {
+        panic!("not new-session");
+    };
+    assert_eq!((cols, rows), (Some(1000), Some(500)));
 }
 
 #[test]
@@ -1938,6 +2026,7 @@ fn mutates_marks_exactly_the_structural_commands() {
         MuxCommand::SelectPane {
             pane: Target::Id(PaneId(0)),
             title: None,
+            border_color: None,
         },
         MuxCommand::ResizePane {
             pane: Target::Id(PaneId(0)),
@@ -2734,6 +2823,11 @@ fn parses_agent_prompt() {
         ("agent-prompt -t %1 -T 5 hi", "-T requires -w"),
         ("agent-prompt -t %1 -u idle hi", "-u requires -w"),
         ("agent-prompt -t %1 -w -u sleeping hi", "invalid -u state"),
+        ("agent-prompt -t %1 -w -T 0 hi", "-T must be between 1 and"),
+        (
+            "agent-prompt -t %1 -w -T 18446744073709551615 hi",
+            "-T must be between 1 and",
+        ),
         (
             "agent-prompt --to agent@h:p -t %1 hi",
             "--to requires --mesh",
@@ -3282,6 +3376,7 @@ fn select_pane_title_is_not_read_from_a_quoted_target() {
         MuxCommand::SelectPane {
             pane: Target::Name("a -T b".into()),
             title: None,
+            border_color: None,
         }
     );
     assert_eq!(
@@ -3289,6 +3384,7 @@ fn select_pane_title_is_not_read_from_a_quoted_target() {
         MuxCommand::SelectPane {
             pane: Target::Name("a -T b".into()),
             title: Some("new".into()),
+            border_color: None,
         }
     );
 }
@@ -3615,6 +3711,7 @@ fn flag_spelled_value_is_read_once() {
         MuxCommand::SelectPane {
             pane: Target::Name("-T".into()),
             title: None,
+            border_color: None,
         }
     );
     assert_eq!(
@@ -3869,6 +3966,52 @@ fn parses_new_session_restore_start_command() {
 }
 
 #[test]
+fn argument_free_verbs_refuse_strays_without_start_command_advice() {
+    for line in ["show-options foo", "events since", "list-layouts extra"] {
+        let err = parse_command(line).unwrap_err();
+        assert!(err.contains("unexpected argument"), "{line}: {err}");
+        assert!(!err.contains("respawn-pane"), "{line}: {err}");
+    }
+    for line in [
+        "pane-exited-replay garbage",
+        "pane-exited-replay %1",
+        "show-options -g -1",
+    ] {
+        assert!(parse_command(line).is_err(), "{line} must be refused");
+    }
+    assert!(parse_command("pane-exited-replay").is_ok());
+    assert!(parse_command("show-options").is_ok());
+    assert!(parse_command("show-options -g").is_ok());
+}
+
+#[test]
+fn layout_verbs_unquote_their_name_like_every_other_verb() {
+    for quoted in ["'good'", "\"good\"", "good"] {
+        assert_eq!(
+            parse_command(&format!("save-layout {quoted}")).unwrap(),
+            MuxCommand::SaveLayout {
+                name: "good".to_string()
+            },
+            "save-layout {quoted}"
+        );
+        assert_eq!(
+            parse_command(&format!("kill-layout {quoted}")).unwrap(),
+            MuxCommand::KillLayout {
+                name: "good".to_string()
+            },
+            "kill-layout {quoted}"
+        );
+    }
+    assert_eq!(
+        parse_command("load-layout -f 'good'").unwrap(),
+        MuxCommand::LoadLayout {
+            name: "good".to_string(),
+            force: true
+        }
+    );
+}
+
+#[test]
 fn new_session_restore_flag_rejects_bad_values_and_a_missing_start_command() {
     assert!(
         parse_command("new-session --restore agent-resume claude").is_err(),
@@ -3878,4 +4021,163 @@ fn new_session_restore_flag_rejects_bad_values_and_a_missing_start_command() {
         parse_command("new-session --restore start-command").is_err(),
         "a default shell has nothing to keep"
     );
+}
+
+/// PM-015: an unread flag on `split-window` is refused by name, so its
+/// value is never run as the start command (`-x 0` once ran `0`).
+#[test]
+fn split_window_refuses_unknown_flags_by_name() {
+    for (line, flag) in [
+        ("split-window -t %0 -d -x 0 sleep 1", "-x"),
+        ("split-window -t %0 -d -Q", "-Q"),
+    ] {
+        let err = parse_command(line).unwrap_err();
+        assert!(err.contains(flag), "{line}: {err}");
+    }
+    // tmux's harmless bare flags, par-term's own forms, and a `--` command.
+    for line in [
+        "split-window -h -t %0",
+        "split-window -t %0 -d -P -b -p 30",
+        "split-window -t %0 -- -x",
+        "split-window -t %0 sleep 1 -x",
+    ] {
+        assert!(parse_command(line).is_ok(), "{line}");
+    }
+}
+
+/// PM-015: a relative resize count must be a positive integer; a flag-like
+/// next word still means "no count" (tmux's default of 5).
+#[test]
+fn resize_pane_refuses_a_malformed_cell_count() {
+    for bad in ["abc", "-5", "1.5", "0"] {
+        let line = format!("resize-pane -t %0 -U {bad}");
+        let err = parse_command(&line).unwrap_err();
+        assert!(err.contains(bad), "{line}: {err}");
+    }
+    for line in ["resize-pane -t %0 -U", "resize-pane -U -t %0"] {
+        assert!(
+            matches!(
+                parse_command(line).unwrap(),
+                MuxCommand::ResizePane {
+                    adjustment: ResizeAdjustment::Relative { cells: 5, .. },
+                    ..
+                }
+            ),
+            "{line}"
+        );
+    }
+}
+
+/// PM-046: destructive and list verbs refuse unread flags and surplus
+/// words before acting, with messages naming the offending token.
+#[test]
+fn destructive_verbs_refuse_unread_flags_and_extra_words() {
+    for (line, token) in [
+        ("kill-pane -t %1 -Z", "-Z"),
+        ("kill-pane -t %1 -a", "-a"),
+        ("kill-session -t s1 extra", "extra"),
+        ("kill-session -t s1 -a", "-a"),
+        ("kill-window -t @1 -a", "-a"),
+        ("list-sessions -x", "-x"),
+        ("list-panes extra", "extra"),
+        ("select-pane -t %0 -x", "-x"),
+    ] {
+        let err = parse_command(line).unwrap_err();
+        assert!(err.contains(token), "{line}: {err}");
+    }
+    let err = parse_command("list-windows extra").unwrap_err();
+    assert!(!err.contains("start command"), "{err}");
+    let err = parse_command("new-window -c ''").unwrap_err();
+    assert!(err.contains("directory"), "{err}");
+    // The forms par-term sends stay valid.
+    for line in [
+        "kill-pane -t %1",
+        "kill-session -t 'it'\\''s mine'",
+        "list-sessions -F '#{session_id}'",
+        "select-pane -t %0 -L",
+        "select-pane -t %0 -T title",
+    ] {
+        assert!(parse_command(line).is_ok(), "{line}");
+    }
+}
+
+/// PM-046: `u32::from_str` takes a leading `+`, so `%+5` used to mean `%5`.
+#[test]
+fn id_targets_reject_a_signed_number() {
+    assert!(parse_command("kill-pane -t %+5").is_err());
+    assert!(parse_command("kill-window -t @+1").is_err());
+    assert!(parse_command("split-window -t %+5").is_err());
+    assert!(parse_command("kill-pane -t %5").is_ok());
+}
+
+/// PM-037: `capture-pane` and `wait-output` share one range grammar: a bad
+/// offset is a usage error naming the value, `-` spans history/screen, and a
+/// start past the end is refused in both.
+#[test]
+fn capture_pane_and_wait_output_share_the_range_grammar() {
+    for bad in ["abc", "1.5", "0x10", "-99999999999999999999"] {
+        for flag in ["-S", "-E"] {
+            let line = format!("capture-pane -t %0 {flag} {bad}");
+            let err = parse_command(&line).unwrap_err();
+            assert!(err.contains(bad) && err.contains(flag), "{line}: {err}");
+        }
+    }
+    assert_eq!(
+        parse_command("capture-pane -t %0 -S - -E -").unwrap(),
+        MuxCommand::CapturePane {
+            pane: Target::Id(PaneId(0)),
+            start_line: Some(i64::MIN),
+            end_line: Some(i64::MAX),
+            escape: false
+        }
+    );
+    for line in [
+        "capture-pane -t %0 -S -5 -E -10",
+        "wait-output -t %0 -m x -S -5 -E -10",
+    ] {
+        let err = parse_command(line).unwrap_err();
+        assert!(err.contains("after -E"), "{line}: {err}");
+    }
+    assert!(parse_command("capture-pane -t %0 -S -10 -E -5").is_ok());
+}
+
+/// PM-016 (security-flagged): a name spelled like an id (`$5`, `%0`, `@1`,
+/// `+0`) is unaddressable by name, since an id-shaped `-t` always means the
+/// id, so `kill-session -t '$5'` hit another object. Creating or renaming to
+/// one is refused. `:` and `.` stay valid: the resolver gives them no
+/// meaning, so such a name is addressable.
+#[test]
+fn names_spelled_like_ids_are_refused() {
+    for name in ["$5", "%0", "@1", "+0"] {
+        for line in [
+            format!("new-session -d -s '{name}'"),
+            format!("new-session -d -n '{name}'"),
+            format!("new-window -n '{name}'"),
+            format!("rename-session -t s1 '{name}'"),
+            format!("rename-window -t @1 {name}"),
+            format!("rename-workspace -t +1 '{name}'"),
+            format!("new-workspace -n '{name}'"),
+            format!("new-workspace --session-name '{name}'"),
+            format!("break-pane -s %1 -n '{name}'"),
+        ] {
+            let err = parse_command(&line).unwrap_err();
+            assert!(
+                err.contains(name) && err.contains("looks like"),
+                "{line}: {err}"
+            );
+        }
+    }
+    for name in ["a:b", "v1.2", "$x", "%", "5", "+", "main-2"] {
+        assert!(
+            parse_command(&format!("new-session -d -s '{name}'")).is_ok(),
+            "{name}"
+        );
+    }
+}
+
+/// PM-056: a value-taking flag with no value is a usage error.
+#[test]
+fn worktree_create_refuses_a_valueless_base() {
+    let err = parse_command("worktree-create -c /tmp/r -b nb --base").unwrap_err();
+    assert!(err.contains("--base requires a value"), "{err}");
 }

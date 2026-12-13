@@ -1,6 +1,13 @@
+from datetime import datetime, timedelta, timezone
 from unittest import TestCase
 
-from xsdata.utils.dates import parse_date_args, validate_date, validate_time
+from xsdata.utils.dates import (
+    calculate_offset,
+    parse_date_args,
+    validate_date,
+    validate_offset,
+    validate_time,
+)
 
 
 class DatesUtilsTests(TestCase):
@@ -50,6 +57,9 @@ class DatesUtilsTests(TestCase):
         args = parse_date_args("9999", "%Y")
         self.assertEqual(9999, next(args))
 
+        args = parse_date_args("12002", "%Y")
+        self.assertEqual(12002, next(args))
+
         with self.assertRaises(ValueError):
             next(parse_date_args("09999", "%Y"))
 
@@ -88,6 +98,20 @@ class DatesUtilsTests(TestCase):
             "2002-1-01": "%Y",  # Minimum required digits
             "2002": "%Y-%M",  # Run out of value
             "$": "%z",  # Unknown timezone
+            "2002-+1-01": "%Y-%m-%d",  # Sign is not a digit
+            "2002-12-0 1": "%Y-%m-%d",  # Whitespace is not a digit
+            "12:3 :00": "%H:%M:%S",  # Whitespace is not a digit
+            "2002-12-01+5:+3": "%Y-%m-%d%z",  # Sign in offset
+            "2002-12-0\u0661": "%Y-%m-%d",  # Non ascii digit
+            "+2024-01-01": "%Y-%m-%d",  # Sign in year
+            "200 -01-01": "%Y-%m-%d",  # Whitespace in year
+            "2_002-01-01": "%Y-%m-%d",  # Underscore in year
+            "\u0662\u0660\u0660\u0662-01-01": "%Y-%m-%d",  # Non ascii year
+            "2002\u0661-01-01": "%Y-%m-%d",  # Non ascii digit after year
+            "12:00:00.\u0665": "%H:%M:%S",  # Non ascii fractional second
+            "12:00:00.": "%H:%M:%S",  # Dot without fractional digits
+            "12:00:00.Z": "%H:%M:%S%z",  # Dot without fractional digits
+            "+13:60": "%z",  # Offset minutes above 59
         }
 
         for value, fmt in cases.items():
@@ -131,3 +155,22 @@ class DatesUtilsTests(TestCase):
                 validate_time(*args)
 
             self.assertEqual(msg, str(cm.exception))
+
+    def test_validate_offset(self) -> None:
+        for offset in (None, 0, -840, 840):
+            validate_offset(offset)
+
+        for offset in (-841, 841):
+            with self.assertRaises(ValueError) as cm:
+                validate_offset(offset)
+
+            self.assertEqual("Offset must be in -14:00..+14:00", str(cm.exception))
+
+    def test_calculate_offset(self) -> None:
+        tz = timezone(timedelta(hours=-5, minutes=-30))
+        self.assertEqual(-330, calculate_offset(datetime(2000, 1, 1, tzinfo=tz)))
+        self.assertIsNone(calculate_offset(datetime(2000, 1, 1)))
+
+        tz = timezone(timedelta(hours=15))
+        with self.assertRaises(ValueError):
+            calculate_offset(datetime(2000, 1, 1, tzinfo=tz))

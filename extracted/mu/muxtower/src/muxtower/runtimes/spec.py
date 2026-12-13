@@ -2,10 +2,12 @@
 by $XDG_CONFIG_HOME/muxtower/runtimes/<name>.toml. A user file with the same name replaces the shipped
 one entirely; a new file adds a runtime."""
 
+import json
 import logging
 import re
 import time
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib import resources
@@ -15,9 +17,14 @@ from typing import Annotated
 from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
 from muxtower.agents.logins.registry import LOGIN_ADAPTERS
+from muxtower.agents.plugins import PROCESS_PLUGINS
 from muxtower.matching import TIMED_OUT, Unfinished
-from muxtower.runtimes.models import APPROVABLE_STATES, DIALOG, AgentState, Option, Queue
+from muxtower.runtimes.models import APPROVABLE_STATES, DIALOG, PANEL, AgentState, Option, Queue
 from muxtower.runtimes.patterns import DOTALL, MULTILINE, ScreenPattern
+from muxtower.sessions.transcript_formats import TRANSCRIPT_FORMATS
+from muxtower.sources.linked import LINKED_PROTOCOLS, pins_loopback
+from muxtower.summaries.cli import SUMMARIZERS
+from muxtower.tokens.spec import UsageConfig, checked_usage
 
 logger = logging.getLogger("muxtower.runtimes")
 
@@ -68,22 +75,28 @@ class RuleConfig(BaseModel):
     takes_text: StrictBool = False
     login: StrictBool = False
     deliver_after: StrictBool = False
-    # This dialog replaces the normal input box, so it cannot be a panel above it.
+    # This dialog (or panel) replaces the normal input box, so it cannot be one above it: not tried while the box shows.
     replaces_prompt: StrictBool = False
     # What kind of prompt it is, when the app shows it its own way (`peer_message`: a message from another
-    # agent session, held for the owner to deliver or deny), and who it is from: group 1 of `sender`.
+    # agent session, held for the owner to deliver or deny), and who it is from: group 1 of `sender`. `panel`
+    # (with a state that asks nothing, `idle`): the agent's own screen the owner opened, e.g. its settings; the
+    # agent's state is then what its hooks say, and no choices are read off it (`PANEL`).
     kind: str | None = None
     sender: str | None = None
+    # Its choices are a list of settings, each showing its value in one column ("Thinking mode     on"): a line
+    # there without a value is a note the list draws, never a choice (`_notes`). Off by default: in another menu
+    # (a permission's, a question's) labels with aligned gaps would lose a choice, and with it a way to answer.
+    menu_notes: StrictBool = False
     # What it is about, for a rule that knows better than `[context] detail`: tried in their place, on the
     # same text (the dialog from its top line). A dialog the rules do not know by name says its title.
     detail: list[str] | None = None
 
     @model_validator(mode="after")
     def dialog_flags(self) -> "RuleConfig":
-        if (
-            self.takes_text or self.login or self.replaces_prompt or self.deliver_after
-        ) and self.state not in APPROVABLE_STATES:
+        if (self.takes_text or self.login or self.deliver_after) and self.state not in APPROVABLE_STATES:
             raise ValueError("dialog flags require a dialog state")
+        if self.kind == PANEL and (self.state in APPROVABLE_STATES or self.takes_text or self.login or self.sender):
+            raise ValueError("a panel asks nothing: give it a state that is no prompt, and no dialog flags")
         if self.deliver_after and (self.takes_text or self.login):
             raise ValueError("text and login dialogs cannot deliver held input")
         return self
@@ -108,6 +121,20 @@ class MenuConfig(BaseModel):
     # first-start sign-in uses ">").
     other_cursors: list[str] = Field(default_factory=list)
     search_last_lines: int = 40
+    # Lines inside a list that are never a choice, whatever their column (searched in the stripped line): a
+    # scroll hint ("↓ 20 more", "▼ 3 more below"), a search field ("⌕ Search settings…"). They end the block.
+    not_choices: list[str] = Field(
+        default_factory=lambda: [
+            r"^[↑↓▲▼⬆⬇][ \t]*\d+[ \t]+more\b",
+            r"^\d+[ \t]+more[ \t]+(?:above|below)\b",
+            r"^[⌕🔍]",
+        ]
+    )
+
+    @field_validator("not_choices")
+    @classmethod
+    def anchored_not_choices(cls, patterns: list[str]) -> list[str]:
+        return [_anchored(p) for p in patterns]
 
 
 class ApproveConfig(BaseModel):
@@ -123,6 +150,13 @@ class ApproveConfig(BaseModel):
 
 class DenyConfig(BaseModel):
     send: list[Step] = Field(default_factory=lambda: [Step(key="Escape")])
+
+
+class PanelConfig(BaseModel):
+    """The agent's own panel the owner opened (a rule's `kind = "panel"`): the keys that close it. Unset: the
+    runtime's `[deny] send`."""
+
+    close: list[Step] | None = None
 
 
 class SuggestionConfig(BaseModel):
@@ -220,6 +254,29 @@ class ContextConfig(BaseModel):
         return [_anchored(p) for p in patterns]
 
 
+class ServerConfig(BaseModel):
+    """The pane's agent serves an API muxtower links to (`sources/linked.py`): which protocol, the arguments that
+    make it listen (on 127.0.0.1, its port found through procfs), and how it is told its password (an
+    environment variable, through the launch file: never argv)."""
+
+    protocol: str  # a key of LINKED_PROTOCOLS
+    args: list[str] = Field(default_factory=list)
+    password_env: str = Field(min_length=1, pattern=r"^[A-Z_][A-Z0-9_]*$")
+    username: str = Field(min_length=1)
+
+
+class StopConfig(BaseModel):
+    """What follows when muxtower closes a session's pane (`sessions/stopping.py`). tmux's hangup is all an
+    agent gets unless `escalate`: then, `grace_seconds` later, the processes the pane ran that still run get
+    SIGTERM, and `grace_seconds` after that SIGKILL, by pid, each checked to be the same process.
+
+    It ends everything the pane started, to 8 generations (`infra/reaper.py`): the agent, its tools, and any
+    server or watcher the agent spawned that outlived the pane. A runtime TOML that turns it on says so."""
+
+    grace_seconds: float = Field(default=5.0, ge=1, le=60)
+    escalate: StrictBool = False
+
+
 class PermissionMode(BaseModel):
     """A way to start the agent with more or less asked of the owner: what it adds to the command line."""
 
@@ -240,12 +297,25 @@ class Shipped:
 
 
 SHIPPED = Shipped()
+LABEL_CHARS = 40  # a runtime's label: longer, it is dropped (its name shows), logged
 
 
 class RuntimeConfig(BaseModel):
     name: str
+    # Its name as people read it ("Claude Code"): what the app and the agents' tools show. None: `name`.
+    label: Annotated[str | None, SHIPPED] = Field(default=None, max_length=LABEL_CHARS)
     binary: str
     hooks: str | None = None  # name of a hook integration, e.g. "claude-code"
+    # An agent can connect to the team without reporting hook events. Its inline configuration
+    # refers to the session token by environment variable, so it never contains credentials.
+    mcp_env: Annotated[dict[str, str], SHIPPED] = Field(default_factory=dict)
+    # Variables of `mcp_env` holding JSON that the session may already inherit (the owner's own), each with
+    # the dotted path of the object whose entries muxtower's replace one by one ("mcp": its "muxtower"
+    # server replaces theirs; their other servers and keys stay). Not named here: muxtower's value replaces.
+    mcp_env_merge: Annotated[dict[str, str], SHIPPED] = Field(default_factory=dict)
+    # The arguments that hand the agent its first prompt ("{prompt}" in them, as in `name_args`): one each, never
+    # split again, so `["--prompt={prompt}"]` and `["-p", "{prompt}"]` both work. Empty: it goes last, after `--`.
+    prompt_args: Annotated[list[str], SHIPPED] = Field(default_factory=list)
     account_home_env: Annotated[str | None, SHIPPED] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     account_default_folder: Annotated[str | None, SHIPPED] = None
     auth_overrides: Annotated[list[str], SHIPPED] = Field(default_factory=list)
@@ -255,7 +325,34 @@ class RuntimeConfig(BaseModel):
     # None: no plan. An unknown one turns off that runtime's plan usage, logged (`subscriptions/wiring.py`).
     plan: Annotated[str | None, SHIPPED] = None
 
+    # The permission mode a trigger's session starts in unless `triggers.start_mode` says (one of
+    # `permission_modes`; another is dropped at load, logged). None: the launch default.
+    trigger_start_mode: Annotated[str | None, SHIPPED] = None
+    # How this runtime's CLI summarizes long replies, when `summaries.provider` names it: an adapter of
+    # `summaries/cli.py` SUMMARIZERS ("claude-print", "codex-exec"); another is dropped at load, logged.
+    summarizer: Annotated[str | None, SHIPPED] = None
+    # What links its panes to its own files (session, transcript, name): an adapter of `agents/plugins.py`
+    # PROCESS_PLUGINS ("claude", "codex"); another is dropped at load, logged. None: no such plugin.
+    processes: Annotated[str | None, SHIPPED] = None
+    # How its transcript files are read: a format of `sessions/transcript_formats.py` TRANSCRIPT_FORMATS
+    # ("claude-jsonl", "codex-rollout"); another is dropped at load, logged. None: told by a file's name.
+    # It travels with `processes`: the plugin finds a pane's transcript, this reads it (one without, warned).
+    transcript: Annotated[str | None, SHIPPED] = None
+    # How its sessions' token usage and context pressure are read (`tokens/spec.py`): a reader of its logs, the
+    # model windows and API prices (an estimate), where it keeps its auto-compact window. None: none shown.
+    usage: Annotated[UsageConfig | None, SHIPPED] = None
+
+    @property
+    def display_label(self) -> str:
+        """Its name as people read it: `label`, else `name`."""
+        return self.label or self.name
+
     @field_validator(
+        "label",
+        "trigger_start_mode",
+        "summarizer",
+        "processes",
+        "transcript",
         "rename_command",
         "login_command",
         "login_check",
@@ -300,6 +397,8 @@ class RuntimeConfig(BaseModel):
     # Seconds between typed text and the Enter that sends it. A TUI that takes quickly typed characters
     # for a paste (Codex) turns an Enter right behind them into a new line instead of sending.
     enter_delay: Annotated[float, SHIPPED] = Field(default=0.0, ge=0, le=2)
+    # Closing its pane: the hangup only (None, or `escalate = false`), or then SIGTERM and SIGKILL (`StopConfig`).
+    stop: Annotated[StopConfig | None, SHIPPED] = None
     # How to tell that a typed message was sent, and send it again with one more Enter when it was not
     # (`SubmitConfig`). None: nothing is checked (as before 0.1.273).
     submit: Annotated[SubmitConfig | None, SHIPPED] = None
@@ -321,6 +420,12 @@ class RuntimeConfig(BaseModel):
     # Its own command that retitles the conversation (Claude Code: `/rename <name>`): typed in, idle, when
     # the owner renames a session in muxtower (`sessions/titles.py`). None: it has no such command.
     rename_command: Annotated[str | None, SHIPPED] = None
+    # Only for a runtime with `[server]`: while its pane is linked, its slash commands are its terminal's, not its
+    # server's. A slash command (`/compact`, one word after the slash, never a path: `slash/service.parse`) is
+    # typed into its terminal, not sent over the link (OpenCode's /compact, /new, /sessions are its TUI's), held
+    # while it works as any message; the messages after it are typed too until its server shows activity (a
+    # /new switches the TUI's session unseen). Unlinked, every message is typed anyway.
+    slash_via_terminal: Annotated[StrictBool, SHIPPED] = False
     # Its prompt runs a line that starts with `!` as a shell command (Claude Code): the app offers to put code in so.
     bang_commands: Annotated[StrictBool, SHIPPED] = False
     # ← at its empty prompt moves the conversation to the background (Claude Code 2.1.322+): the app asks first.
@@ -332,6 +437,15 @@ class RuntimeConfig(BaseModel):
     # Where its conversation went on is looked up from its transcripts (Claude Code moves to a new file on
     # /clear, /compact or a resume), and the lookups kept (`recovery/resumable.py`).
     lookup_continued_transcript: Annotated[StrictBool, SHIPPED] = False
+    # Continue in terminal resumes a Remote Control session's conversation with it (`continuing/`): exactly
+    # one runtime may say so, else the feature is off, logged (`continuing.place.continuing_runtime`).
+    continues_remote_control: Annotated[StrictBool, SHIPPED] = False
+    # What stops its turn in its pane (POST /interrupt), sent as `[deny] send` is. Empty: it cannot be
+    # interrupted from muxtower (`Capabilities.interrupt` false); no default in code.
+    interrupt: Annotated[list[Step], SHIPPED] = Field(default_factory=list)
+    # Its agent serves an API muxtower links to, one link per pane (`ServerConfig`). An unknown protocol is
+    # dropped at load, logged: the runtime then runs unlinked (its screen rules), as without one.
+    server: Annotated[ServerConfig | None, SHIPPED] = None
     rules: list[RuleConfig] = Field(default_factory=list)
     # Starting it again after its machine restarted (`sessions/interrupted.py`): what resumes a conversation
     # (followed by its id), and which options take a value, to tell them from a first prompt (never resent).
@@ -356,6 +470,7 @@ class RuntimeConfig(BaseModel):
     send_queued: SendQueuedConfig | None = None
     approve: ApproveConfig = Field(default_factory=ApproveConfig)
     deny: DenyConfig = Field(default_factory=DenyConfig)
+    panel: PanelConfig = Field(default_factory=PanelConfig)
     # The permission modes it can be started in, least to most permissive (`sessions/launch.py`).
     permission_modes: list[PermissionMode] = Field(default_factory=list)
 
@@ -424,6 +539,27 @@ def left_of_preview(lines: list[str]) -> list[str]:
     return [line for line in out if not _NOTES.match(line)]
 
 
+_VALUE = re.compile(r"\S[ \t]{2,}(?=\S)")  # the gap between a setting's name and its value
+
+
+def _notes(lines: list[str], block: range, cursor: int, column: int, is_choice: Callable[[int], bool]) -> set[int]:
+    """The lines of a list of settings that are notes, not choices: where (nearly) every choice shows its value
+    in one column ("Thinking mode        on"), a line in that list without one ("Thinking can't be turned off
+    for this model") is a remark the list draws, which the cursor never lands on. Other lists have none."""
+    values: dict[int, int | None] = {}
+    for i in block:
+        if is_choice(i):
+            gap = _VALUE.search(lines[i], column)
+            values[i] = gap.end() if gap else None
+    columns = [c for c in values.values() if c is not None]
+    if len(columns) < 3:
+        return set()
+    common = max(set(columns), key=columns.count)
+    if columns.count(common) * 3 < len(values) * 2:
+        return set()
+    return {i for i, c in values.items() if c is None and i != cursor}
+
+
 CHOSEN = "✔"  # marks the choice in effect (Claude Code's theme), next to the cursor or on its own
 
 
@@ -467,6 +603,7 @@ class Runtime:
         self.context_tool = maybe("context.tool", context.tool)
         self.context_stop = maybe("context.tool_stop", context.tool_stop)
         self.context_detail = each("context.detail", context.detail)
+        self.not_choices = each("menu.not_choices", config.menu.not_choices)
 
     @property
     def name(self) -> str:
@@ -480,14 +617,21 @@ class Runtime:
             return found
         return shown + found.string.count("\n", 0, found.start())
 
-    def dialog_lines(self, lines: list[str], box: int | None | Unfinished) -> list[str] | None:
+    def dialog_lines(
+        self, lines: list[str], box: int | None | Unfinished, with_frame: bool = False
+    ) -> list[str] | None:
         """Where a dialog can be: the whole screen while no input box shows at the bottom; else only the panel
         framed right above the box (`panel_rule`), or nowhere (None). Nowhere too while it is not known
-        whether the box shows: the words of a dialog quoted above it would be taken for one."""
+        whether the box shows: the words of a dialog quoted above it would be taken for one. `with_frame` keeps
+        the panel's frame line (a menu's width, which tells a split word in a wrapped label, is read off it).
+        Never the conversation above the box: a past prompt echoed there ("❯ " and its wrapped lines,
+        indented) lines up like a list of choices."""
         if box is TIMED_OUT:
             return None
         top = self._panel_top(lines, box)
-        return lines if box is None else lines[top + 1 : box] if top is not None else None
+        if box is None:
+            return lines
+        return lines[top + (0 if with_frame else 1) : box] if top is not None else None
 
     def _panel_top(self, lines: list[str], box: int | None | Unfinished) -> int | None:
         """The rule line that frames the panel right above the input box, while the box shows."""
@@ -517,7 +661,9 @@ class Runtime:
             if slowest is None or took > slowest[1]:
                 slowest = (rule.name, took)
             if found:
-                menu = self.parse_menu(screen) if rule.state != AgentState.BUSY and not rule.takes_text else None
+                # Choices only for a rule that asks something: an error, idle or busy screen carries none.
+                reads_menu = rule.state in APPROVABLE_STATES and not rule.takes_text and rule.kind != PANEL
+                menu = self.parse_menu(screen, rule.menu_notes) if reads_menu else None
                 if rule.state in APPROVABLE_STATES and dialog is not None:
                     if rule.takes_text or rule.login:
                         # A text field can echo credentials. Its contents are never dialog detail.
@@ -549,7 +695,7 @@ class Runtime:
                         deliver_after=rule.deliver_after,
                         box_missing=missing,
                     )
-                return Classification(rule.state, rule.name, menu, slowest, box_missing=missing)
+                return Classification(rule.state, rule.name, menu, slowest, kind=rule.kind, box_missing=missing)
         return Classification(self.config.default_state, None, None, slowest, box_missing=missing)
 
     def suggestion_line_of(self, screen: str) -> str | None:
@@ -649,18 +795,21 @@ class Runtime:
                 return tool, cut
         return tool, None
 
-    def parse_menu(self, screen: str) -> Menu | None:
-        """The lowest block of 2+ choices around a cursor line. A lone cursor line is the prompt input."""
-        lines = left_of_preview(screen.splitlines()[-self.config.menu.search_last_lines :])
+    def parse_menu(self, screen: str, notes: bool = False) -> Menu | None:
+        """The lowest block of 2+ choices around a cursor line. A lone cursor line is the prompt input. With
+        `notes` (a rule's `menu_notes`: a list of settings), a line without a value is a note, not a choice."""
+        shown = screen.rstrip().splitlines()
+        where = self.dialog_lines(shown, self.box_at(shown), with_frame=True) or []
+        lines = left_of_preview(where[-self.config.menu.search_last_lines :])
         for cursor in (self.config.menu.cursor, *self.config.menu.other_cursors):
             for at in range(len(lines) - 1, -1, -1):
                 if lines[at].lstrip().startswith(cursor):
-                    menu = self._menu_at(lines, at, cursor)
+                    menu = self._menu_at(lines, at, cursor, notes)
                     if menu is not None and len(menu.options) >= 2:
                         return menu
         return None
 
-    def _menu_at(self, lines: list[str], at: int, cursor: str) -> Menu | None:
+    def _menu_at(self, lines: list[str], at: int, cursor: str, notes: bool = False) -> Menu | None:
         cursor_line = lines[at]
         if not cursor_line.lstrip()[len(cursor) :].strip():
             return None
@@ -680,6 +829,8 @@ class Runtime:
                 return "gap" if numbered_menu else None
             if not body.strip() or head.replace(cursor, "").replace(CHOSEN, "").strip():
                 return None
+            if self._not_a_choice(body.strip()):  # a scroll hint, a search field: the list ends there
+                return None
             if body[:1].isspace():
                 return "more"
             # Among numbered choices a line without a number is not one: Codex asks "Implement this plan?"
@@ -697,6 +848,8 @@ class Runtime:
         while kind(lines[last]) == "gap":
             last -= 1
         spaced = any(kind(lines[i]) == "gap" for i in range(first, last + 1))
+        block = range(first, last + 1)
+        dropped = _notes(lines, block, at, column, lambda i: kind(lines[i]) == "choice") if notes else set()
 
         # TUIs wrap at spaces and split a word only when it is longer than a whole line (long paths). So a
         # continuation joins without a space only after a full-width line that is one unbroken token. The
@@ -707,7 +860,7 @@ class Runtime:
         labels: list[str] = []
         cursor_index = 0
         for i in range(first, last + 1):
-            if kind(lines[i]) == "gap":
+            if kind(lines[i]) == "gap" or i in dropped:
                 continue
             text = lines[i][column:].strip()
             if kind(lines[i]) == "more" and labels:
@@ -725,6 +878,18 @@ class Runtime:
             key, text = (numbered.group(1), numbered.group(2)) if numbered else (str(position), label)
             options.append(Option(key=key, label=text.strip()))
         return Menu(options=options, cursor=cursor_index)
+
+    def _not_a_choice(self, text: str) -> bool:
+        for pattern in self.not_choices:
+            found = pattern.search(text)
+            if found is not None and found is not TIMED_OUT:
+                return True
+        return False
+
+    @property
+    def panel_close(self) -> list[Step]:
+        """The keys that close the agent's own panel (`[panel] close`, else its deny keys)."""
+        return self.config.panel.close if self.config.panel.close is not None else self.config.deny.send
 
     def choose_option(self, state: AgentState, options: list[Option]) -> str | None:
         """A state listed under [approve.prefer] uses only its own patterns (an empty list means a
@@ -786,17 +951,115 @@ def _load_dir(
                 except ValueError:
                     logger.error("ignoring [submit] in runtime file %s: typed messages are not checked", entry.name)
                     data["submit"] = None  # off, not the shipped one: the owner's file meant something else
+            if isinstance(stop := data.get("stop"), dict):
+                try:
+                    StopConfig.model_validate(stop)
+                except ValueError:
+                    logger.error("ignoring [stop] in runtime file %s: no escalation when its pane closes", entry.name)
+                    data["stop"] = None  # off, not the shipped one: the owner's file meant something else
+            if "usage" in data:  # a bad entry goes alone, logged; a bad table turns usage off for this runtime
+                data["usage"] = checked_usage(data["usage"], entry.name)
+            if "server" in data:
+                try:
+                    ServerConfig.model_validate(data["server"])
+                except ValueError:
+                    logger.error("ignoring [server] in runtime file %s: its panes run unlinked", entry.name)
+                    data["server"] = None  # unlinked, not the shipped one: the owner's file meant something else
+            if "label" in data and not (isinstance(data["label"], str) and len(data["label"]) <= LABEL_CHARS):
+                logger.error("ignoring label in runtime file %s: up to %d characters of text", entry.name, LABEL_CHARS)
+                data["label"] = None  # its name, not the shipped label: the owner's file meant something else
             named = data.get("name")
             default = shipped.get(named) if shipped and isinstance(named, str) else None
             if default is not None:
                 for name in inherited_fields():
                     data.setdefault(name, getattr(default.config, name))
-            config = RuntimeConfig.model_validate(data)
+            config = _checked_launch(RuntimeConfig.model_validate(data), entry.name)
             found[config.name] = Runtime(config, f"{source}:{entry.name}")
         except ValueError as exc:
             # A broken user file must not take the daemon down; log and keep the shipped default.
             logger.error("ignoring runtime file %s: %s", entry.name, exc)
     return found
+
+
+def merge_path(path: str) -> list[str]:
+    """The keys of an `mcp_env_merge` path ("mcp", "a.b")."""
+    return [part for part in path.split(".") if part]
+
+
+def _checked_launch(config: RuntimeConfig, file: str) -> RuntimeConfig:
+    """`config` without the launch entries it cannot use, each logged; the rest of the runtime stays. An
+    `mcp_env` value named in `mcp_env_merge` must be a JSON object with an object on its merge path once
+    `{mcp_url}` is filled in (else it could not be merged, and the owner's would be blamed): that variable goes.
+    `prompt_args` must take the prompt: else none are given, and the prompt goes after `--`."""
+    mcp_env, merge, prompt_args = dict(config.mcp_env), dict(config.mcp_env_merge), config.prompt_args
+    for key, path in config.mcp_env_merge.items():
+        try:
+            value: object = json.loads(mcp_env.get(key, "").replace("{mcp_url}", "http://127.0.0.1/v1/mcp"))
+        except ValueError:
+            value = None
+        for part in merge_path(path):
+            value = value.get(part) if isinstance(value, dict) else None
+        if not isinstance(value, dict):
+            logger.error(
+                "ignoring mcp_env %s in runtime file %s: not a JSON object with an object at %r", key, file, path
+            )
+            mcp_env.pop(key, None)
+            merge.pop(key)
+    if prompt_args and not any("{prompt}" in arg for arg in prompt_args):
+        logger.error("ignoring prompt_args in runtime file %s: none of them holds {prompt}", file)
+        prompt_args = []
+    trigger_mode = config.trigger_start_mode
+    if trigger_mode is not None and trigger_mode not in (m.id for m in config.permission_modes):
+        logger.error("ignoring trigger_start_mode in runtime file %s: not one of its permission_modes", file)
+        trigger_mode = None
+    summarizer = config.summarizer
+    if summarizer is not None and summarizer not in SUMMARIZERS:
+        logger.error("ignoring summarizer in runtime file %s: no such adapter (%s)", file, ", ".join(SUMMARIZERS))
+        summarizer = None
+    plugin = config.processes
+    if plugin is not None and plugin not in PROCESS_PLUGINS:
+        logger.error("ignoring processes in runtime file %s: no such plugin (%s)", file, ", ".join(PROCESS_PLUGINS))
+        plugin = None
+    transcript = config.transcript
+    if transcript is not None and transcript not in TRANSCRIPT_FORMATS:
+        logger.error("ignoring transcript in runtime file %s: no such format (%s)", file, ", ".join(TRANSCRIPT_FORMATS))
+        transcript = None
+    if plugin is not None and transcript is None:  # its panes are linked, but their transcripts read by a guess
+        logger.warning("runtime file %s names processes but no transcript: its transcripts are told by name", file)
+    server = config.server
+    if server is not None and server.protocol not in LINKED_PROTOCOLS:
+        logger.error("ignoring [server] in runtime file %s: no such protocol (%s)", file, ", ".join(LINKED_PROTOCOLS))
+        server = None
+    elif server is not None and not pins_loopback(LINKED_PROTOCOLS[server.protocol], server.args):
+        flag = LINKED_PROTOCOLS[server.protocol].host_flag
+        logger.error("ignoring [server] in runtime file %s: its args must give %s 127.0.0.1", file, flag)
+        server = None
+    elif server is not None and config.hooks:
+        # A hook and a link would both write the one state a session keeps of its agent (`LiveSession.hook`).
+        logger.error("ignoring [server] in runtime file %s: a runtime with hooks cannot also link", file)
+        server = None
+    continues = config.continues_remote_control
+    if continues and not config.resume:  # the conversation's id would be typed in as a first prompt
+        logger.error("ignoring continues_remote_control in runtime file %s: it has no resume arguments", file)
+        continues = False
+    if (mcp_env, merge, prompt_args, trigger_mode, summarizer, plugin, transcript, continues, server) == (
+        config.mcp_env, config.mcp_env_merge, config.prompt_args, config.trigger_start_mode, config.summarizer,
+        config.processes, config.transcript, config.continues_remote_control, config.server,
+    ):  # fmt: skip
+        return config
+    return config.model_copy(
+        update={
+            "mcp_env": mcp_env,
+            "mcp_env_merge": merge,
+            "prompt_args": prompt_args,
+            "trigger_start_mode": trigger_mode,
+            "summarizer": summarizer,
+            "processes": plugin,
+            "transcript": transcript,
+            "continues_remote_control": continues,
+            "server": server,
+        }
+    )
 
 
 def load_runtimes(user_dir: Path | None) -> dict[str, Runtime]:

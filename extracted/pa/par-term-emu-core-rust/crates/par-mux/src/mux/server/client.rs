@@ -3,6 +3,35 @@
 
 use super::*;
 
+/// The stack a connection's reader thread is spawned with: the thread that
+/// runs command dispatch, screen capture and the replay export. A release
+/// daemon's measured peak on this thread is 48 KiB (capture of a 30,000-line
+/// scrollback, the replay export and a 120-deep hook frame, linux/arm64,
+/// 2026-12-11); this is eight times that. The reader and writer stacks are
+/// what one observer adds to the daemon's virtual memory, so their size is
+/// what keeps an ordinary observer under 1 MiB: the platform adds 84 KiB to
+/// every thread on glibc and about 200 KiB on macOS, so an observer costs
+/// about 0.7 MiB on Linux and 0.9 MiB on macOS. `None` is the platform's
+/// default (2 MiB): a debug build keeps it, because the same work measured
+/// 264 KiB unoptimized and an unoptimized panic with a backtrace overflowed
+/// every stack under 1 MiB, which would turn a handler's contained panic
+/// into the daemon's abort.
+#[cfg(not(debug_assertions))]
+pub(super) const CLIENT_READER_STACK: Option<usize> = Some(384 * 1024);
+/// [`CLIENT_READER_STACK`] in a debug build: the platform default.
+#[cfg(debug_assertions)]
+pub(super) const CLIENT_READER_STACK: Option<usize> = None;
+
+/// The stack a connection's writer thread is spawned with. That thread
+/// dequeues lines and writes them; a release daemon's measured peak is
+/// 12 KiB (same measurement as [`CLIENT_READER_STACK`]), a tenth of this.
+/// Same rule for debug builds.
+#[cfg(not(debug_assertions))]
+pub(super) const CLIENT_WRITER_STACK: Option<usize> = Some(128 * 1024);
+/// [`CLIENT_WRITER_STACK`] in a debug build: the platform default.
+#[cfg(debug_assertions)]
+pub(super) const CLIENT_WRITER_STACK: Option<usize> = None;
+
 /// A connection's one-time join to the broadcast registry. Deferred until
 /// the first control command (or error reply), so hook-only connections
 /// never receive pushes; the abort handle moves into the registry then.
@@ -17,6 +46,7 @@ pub(super) struct Registration {
     /// missed.
     pub(super) announced: bool,
     pub(super) abort: Option<ConnectionAbort>,
+    pub(super) live_pane_output: bool,
 }
 
 impl Registration {
@@ -25,7 +55,7 @@ impl Registration {
         tree: &Arc<Mutex<MuxTree>>,
         clients: &Clients,
         client_id: u64,
-        tx: &SyncSender<String>,
+        tx: &ClientTx,
         queued: &Arc<AtomicUsize>,
         evicted: &Arc<AtomicBool>,
     ) {
@@ -51,6 +81,7 @@ impl Registration {
                 Arc::clone(queued),
                 Arc::clone(evicted),
                 self.abort.take().expect("abort is registered once"),
+                self.live_pane_output,
             ));
             lines
         };
@@ -60,6 +91,9 @@ impl Registration {
             }
         }
         self.done = true;
+        // The connected-client count is a gauge the cadence worker reads on
+        // each of its passes, and it sleeps between them.
+        crate::mux::background::wake();
     }
 
     /// Announce the connection once it holds a reported view. The push goes
@@ -164,8 +198,8 @@ pub(super) fn handle_client(
     stream: LocalStream,
     tree: Arc<Mutex<MuxTree>>,
     clients: Clients,
-    persist: Option<Sender<(SaveOrigin, PersistState)>>,
-    shutdown: Option<Arc<AtomicBool>>,
+    persist: Option<PersistTx>,
+    shutdown: Option<ShutdownSignal>,
     abort: ConnectionAbort,
     config: Option<Arc<Mutex<EffectiveConfig>>>,
     output_epoch: OutputEpoch,
@@ -179,17 +213,19 @@ pub(super) fn handle_client(
     // Bounded per ARC-011: a client that stops draining is evicted by
     // [`push_to_clients`] once its queue fills, rather than buffering every
     // `%output` line forever.
-    let (tx, rx) = sync_channel::<String>(CLIENT_QUEUE_MAX_ITEMS);
-    // Eviction's signal to this connection's threads (ENH-012). Both run
-    // with send/recv timeouts where the transport supports them (Unix): a
-    // wedged writer wakes every poll, sees the flag, and exits — dropping
-    // the queue; the reader does the same, and its exit closes the
-    // connection the client observes. Named pipes reject I/O timeouts, so
-    // on Windows the evictor aborts the blocked calls through
-    // [`ConnectionAbort::cancel_blocked_io`] instead — the flag stays the
-    // exit signal either way. Without one of the two, the writer stays
-    // blocked in a full socket buffer and the queued lines are retained
-    // forever (measured live).
+    let (tx, rx) = client_channel();
+    // Eviction's signal to this connection's threads (ENH-012): the
+    // [`evicted`] flag, and a wake to each thread parked on it, delivered
+    // through the registry entry's abort handle. The writer parks on its
+    // queue and on the evict signal; the reader (Unix) parks in `poll(2)` on
+    // its socket and on a wake pipe, so a connection with nothing to do has
+    // no timer at all — it used to wake twice every 200 ms to look at the
+    // flag. A wedged writer still learns of the flag at its send timeout.
+    // Named pipes (Windows) reject I/O timeouts and have no descriptor to
+    // poll, so there the evictor also aborts the blocked calls through
+    // `cancel_blocked_io`. Without one of these the writer stays blocked in a
+    // full socket buffer and the queued lines are retained forever (measured
+    // live).
     let evicted = Arc::new(AtomicBool::new(false));
     // The queued-line counter (ARC-008): the fan-out increments it on every
     // successful push, the writer decrements it as lines drain. The fan-out
@@ -197,17 +233,34 @@ pub(super) fn handle_client(
     // removed from the registry stop counting, so a client that leaves with
     // lines still queued cannot leak its share into the sum.
     let queued = Arc::new(AtomicUsize::new(0));
+    // The writer's wake. One signal says everything a burst would; the
+    // evictor never waits for the writer to take it.
+    let (evict_tx, evict_rx) = crossbeam_channel::bounded(1);
+    // The reader's wake. A connection that could not get a pipe keeps the
+    // recv-timeout poll (a leaked pipe would cost two descriptors).
+    #[cfg(unix)]
+    let reader_wake = crate::mux::server::wake::WakePipe::new().ok().map(Arc::new);
+    #[cfg(unix)]
+    let poll_input = reader_wake
+        .clone()
+        .and_then(|pipe| socket_raw_fd(&stream).map(|socket| (socket, pipe)));
+    #[cfg(unix)]
+    let abort = abort.with_wakes(evict_tx, reader_wake);
+    #[cfg(windows)]
+    let abort = abort.with_evict(evict_tx);
     // The abort handle moves to the registry on first registration — hook
     // connections never register and drop theirs with the frame.
     let registration = Registration {
         done: false,
         announced: false,
         abort: Some(abort),
+        live_pane_output: true,
     };
 
     if spawn_writer(
         &stream,
         rx,
+        evict_rx,
         Arc::clone(&queued),
         Arc::clone(&evicted),
         (Arc::clone(&clients), client_id),
@@ -217,6 +270,14 @@ pub(super) fn handle_client(
         return;
     }
 
+    // A polled reader only reads after `poll(2)` says its socket can be
+    // read, so it needs no recv timeout; without a wake pipe the connection
+    // keeps the timeout poll.
+    #[cfg(unix)]
+    if poll_input.is_none() {
+        let _ = stream.set_recv_timeout(Some(EVICTION_POLL));
+    }
+    #[cfg(not(unix))]
     let _ = stream.set_recv_timeout(Some(EVICTION_POLL));
     let mut reader = BufReader::new(stream);
     let mut connection = Connection {
@@ -233,24 +294,79 @@ pub(super) fn handle_client(
         registration,
         command_number: 0,
         stream: None,
+        #[cfg(unix)]
+        poll_input,
+        #[cfg(not(windows))]
+        stream_ended_at: None,
+        #[cfg(not(windows))]
+        stream_checked_at: std::time::Instant::now(),
+        hook_only: false,
         output_epoch,
         peer,
     };
+    // A connection with a wake pipe reads its socket itself, through the
+    // buffer's handle on it; any other reads through the buffer.
+    #[cfg(unix)]
+    if let Some((socket, wake)) = connection.poll_input.take() {
+        let mut lines = PolledLines::new();
+        connection.serve_polled(reader.get_mut(), &mut lines, socket, &wake);
+    } else {
+        connection.serve(&mut reader);
+    }
+    #[cfg(not(unix))]
     connection.serve(&mut reader);
     connection.teardown();
+}
+
+/// The accepted socket's descriptor, for `poll(2)`.
+#[cfg(unix)]
+fn socket_raw_fd(stream: &LocalStream) -> Option<std::os::fd::RawFd> {
+    use std::os::fd::AsRawFd as _;
+
+    match stream {
+        interprocess::local_socket::Stream::UdSocket(inner) => Some(inner.inner().as_raw_fd()),
+    }
+}
+
+/// Spawn a connection's reader thread — the accept loop's one thread per
+/// control connection, on which `serve` reads and dispatches its lines —
+/// on [`CLIENT_READER_STACK`].
+pub(super) fn spawn_client_reader(
+    serve: impl FnOnce() + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .stack_size_opt(CLIENT_READER_STACK)
+        .name("par-mux-client".into())
+        .spawn(serve)
+}
+
+/// [`thread::Builder::stack_size`] for a size the build profile decides.
+trait BuilderStackSize {
+    /// Set `stack` when the profile sets one; keep the platform default
+    /// otherwise.
+    fn stack_size_opt(self, stack: Option<usize>) -> Self;
+}
+
+impl BuilderStackSize for std::thread::Builder {
+    fn stack_size_opt(self, stack: Option<usize>) -> Self {
+        match stack {
+            Some(bytes) => self.stack_size(bytes),
+            None => self,
+        }
+    }
 }
 
 /// Start the connection's writer thread: it drains the client's queue to a
 /// clone of the socket until the queue closes, a write fails, eviction is
 /// flagged, or it has written a [`final_item`] — after which it raises the
 /// eviction flag and aborts the connection's blocked I/O through its
-/// registry entry (`owner`), so a Windows reader parked in `ReadFile` wakes
-/// (and the Unix reader's poll sees the flag) and the connection tears down
-/// without waiting for the client to hang up. Fails only when the socket
-/// cannot be cloned.
+/// registry entry (`owner`), so the reader wakes and the connection tears
+/// down without waiting for the client to hang up. Fails only when the
+/// socket cannot be cloned.
 fn spawn_writer(
     stream: &LocalStream,
-    rx: Receiver<String>,
+    rx: ClientRx,
+    evict: crossbeam_channel::Receiver<()>,
     queued: Arc<AtomicUsize>,
     evicted: Arc<AtomicBool>,
     owner: (Clients, u64),
@@ -259,12 +375,33 @@ fn spawn_writer(
 
     let mut writer = stream.try_clone()?;
     let _ = writer.set_send_timeout(Some(EVICTION_POLL));
+    std::thread::Builder::new()
+        .stack_size_opt(CLIENT_WRITER_STACK)
+        .name("par-mux-client-writer".into())
+        .spawn(move || write_client_queue(&mut writer, rx, evict, queued, evicted, owner))?;
+    Ok(())
+}
+
+/// A connection's writer loop: it drains the client's queue to `writer`
+/// until the queue closes, a write fails, the evict signal arrives, or it
+/// has written a [`final_item`] — after which it raises the eviction flag and
+/// aborts the connection's blocked I/O through its registry entry
+/// (`owner`), so the reader wakes and the connection tears down without
+/// waiting for the client to hang up.
+pub(super) fn write_client_queue(
+    writer: &mut LocalStream,
+    rx: ClientRx,
+    evict: crossbeam_channel::Receiver<()>,
+    queued: Arc<AtomicUsize>,
+    evicted: Arc<AtomicBool>,
+    owner: (Clients, u64),
+) {
     // The pane a raw stream narrowed this connection to — set by the
     // stream marker in queue order, so everything queued before the
     // stream's reply is delivered unfiltered and everything after it is
     // filtered.
     let mut stream_pane: Option<String> = None;
-    std::thread::spawn(move || loop {
+    loop {
         // Test-only scripted writer delay (card 01a1a5c2's regression):
         // while armed, the writer holds BEFORE dequeuing, so a test can
         // land the %exit teardown item in the queue and observe the
@@ -273,8 +410,16 @@ fn spawn_writer(
         // suite's writers for longer than the deadline.
         #[cfg(test)]
         test_writer_delay_wait();
-        match rx.recv_timeout(EVICTION_POLL) {
+        // The writer parks on its queue and on the evict signal together: it
+        // used to look at the eviction flag every 200 ms. An evictor raises
+        // the flag and sends the signal, so a parked writer wakes, and one
+        // still draining a backlog stops at its next item.
+        crossbeam_channel::select! {
+        recv(rx) -> next => match next {
             Ok(line) => {
+                if evicted.load(Ordering::Relaxed) {
+                    break;
+                }
                 // Every line that leaves the queue passes here while the
                 // entry is live; the counter is the fan-out's queued-byte
                 // estimate (broadcast pushes add the line's bytes; replies
@@ -305,7 +450,7 @@ fn spawn_writer(
                     .as_deref()
                     .is_none_or(|pane| pane_stream_passes(&line, pane));
                 let wrote = if passes {
-                    write_line(&mut writer, &line, &evicted)
+                    write_line(writer, &line, &evicted)
                 } else {
                     Ok(())
                 };
@@ -314,8 +459,8 @@ fn spawn_writer(
                 // `WriteFile` included. The eviction flag goes up HERE,
                 // after the bytes are on the wire — `end_connection_with`
                 // left it down while the line was only queued, so the
-                // writer's poll boundaries (the recv Timeout below,
-                // write_line's wake-abort on an earlier line) could not
+                // writer's poll boundaries (the eviction check at the top of
+                // the loop, write_line's wake-abort on an earlier line) could not
                 // abandon the queue and drop the %exit (card 01a1a5c2: the
                 // flag going up at queue time lost the notification under
                 // load).
@@ -328,15 +473,13 @@ fn spawn_writer(
                     break;
                 }
             }
-            Err(RecvTimeoutError::Timeout) => {
-                if evicted.load(Ordering::Relaxed) {
-                    break;
-                }
-            }
-            Err(RecvTimeoutError::Disconnected) => break,
+            // Every sender is gone.
+            Err(crossbeam_channel::RecvError) => break,
+        },
+        // Evicted: the flag is up and the evictor signalled.
+        recv(evict) -> _ => break,
         }
-    });
-    Ok(())
+    }
 }
 
 /// Whether the read loop keeps reading after a line was handled.
@@ -365,6 +508,10 @@ fn stream_marker(pane: PaneId) -> String {
     format!("\0{pane}\n")
 }
 
+/// The reply that ends a hook connection's first non-JSON line.
+const HOOK_ONLY_LINE: &str =
+    "{\"error\":\"this connection reports agent state and carries JSON lines only\"}\n";
+
 /// Split a queue item into its stream marker's pane id (if it carries
 /// one) and the bytes to write.
 fn take_stream_marker(item: String) -> (Option<String>, String) {
@@ -383,7 +530,7 @@ const FINAL_MARKER: char = '\u{1}';
 
 /// `line` as the connection's last item: the writer writes it, aborts the
 /// connection's blocked I/O, and exits.
-fn final_item(line: &str) -> String {
+pub(super) fn final_item(line: &str) -> String {
     format!("{FINAL_MARKER}{line}")
 }
 
@@ -401,7 +548,7 @@ fn take_final_marker(item: String) -> (bool, String) {
 /// wakes the threads, and a `CancelIoEx` on Windows, where nothing else
 /// would.
 fn cancel_connection_io(clients: &Clients, client_id: u64) {
-    if let Some((.., abort)) = clients.lock().iter().find(|(id, ..)| *id == client_id) {
+    if let Some((.., abort, _)) = clients.lock().iter().find(|(id, ..)| *id == client_id) {
         abort.cancel_blocked_io();
     }
 }
@@ -438,7 +585,7 @@ pub(super) fn pane_stream_passes(line: &str, pane: &str) -> bool {
 /// nothing the writer can deliver anyway, and the entry must tear down.
 fn end_connection_with(clients: &Clients, client_id: u64, line: &str) {
     let guard = clients.lock();
-    if let Some((_, tx, queued, evicted, _)) = guard.iter().find(|(id, ..)| *id == client_id) {
+    if let Some((_, tx, queued, evicted, ..)) = guard.iter().find(|(id, ..)| *id == client_id) {
         let item = final_item(line);
         if tx.try_send(item.clone()).is_ok() {
             queued.fetch_add(item.len(), Ordering::Relaxed);
@@ -453,18 +600,62 @@ fn end_connection_with(clients: &Clients, client_id: u64, line: &str) {
 struct PaneStreamMode {
     /// `control-pane`: later commands still dispatch.
     control: bool,
+    /// The streamed pane: once it leaves the tree the connection ends.
+    /// Unix only; on Windows the watch thread holds the pane itself.
+    #[cfg(not(windows))]
+    pane: PaneId,
 }
 
-/// How long an ended stream's connection may stay registered before the
-/// watch aborts its I/O itself: a client too wedged to drain `%exit` keeps
-/// the writer parked in its write, so the writer never reaches its own
-/// cancel.
+/// How long an ended stream's connection may stay registered before it is
+/// evicted: a client too wedged to drain `%exit` keeps the writer parked in
+/// its write, so the writer never reaches its own cancel.
 const STREAM_END_GRACE: Duration = Duration::from_secs(5);
 
-/// Watch a streamed pane until it leaves the tree, then end the
-/// connection with `%exit`; returns early once the connection itself is
-/// gone. Polled at the eviction cadence: a pane's removal has no
-/// per-connection signal to park on.
+/// Windows only. Watch a streamed pane until it leaves the tree, then end
+/// the connection with `%exit`; returns early once the connection itself is
+/// gone. A named pipe's reads and writes never time out, so a connection's
+/// own threads cannot wake to run the watch the way they do on Unix
+/// (`Connection::watch_stream`) — a silent observer's reader sits in
+/// `ReadFile` for as long as the client lives. This thread polls at the
+/// eviction cadence instead, and after [`STREAM_END_GRACE`] with the client
+/// still registered it flags the connection and aborts its blocked I/O: a
+/// client too slow to drain the `%exit` keeps the writer parked in its
+/// write, so the writer never reaches its own cancel.
+#[cfg(windows)]
+fn spawn_pane_stream_watch(
+    tree: Arc<Mutex<MuxTree>>,
+    clients: Clients,
+    client_id: u64,
+    pane: PaneId,
+) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("par-mux-stream-watch".into())
+        .spawn(move || loop {
+            std::thread::sleep(EVICTION_POLL);
+            if !clients.lock().iter().any(|(id, ..)| *id == client_id) {
+                return;
+            }
+            if crate::mux::tree::with_tree(&tree, |t| t.pane(pane).is_none()) {
+                end_connection_with(&clients, client_id, "%exit\n");
+                let deadline = std::time::Instant::now() + STREAM_END_GRACE;
+                while clients.lock().iter().any(|(id, ..)| *id == client_id) {
+                    if std::time::Instant::now() >= deadline {
+                        if let Some((_, _, _, evicted, ..)) =
+                            clients.lock().iter().find(|(id, ..)| *id == client_id)
+                        {
+                            evicted.store(true, Ordering::Relaxed);
+                        }
+                        cancel_connection_io(&clients, client_id);
+                        return;
+                    }
+                    std::thread::sleep(EVICTION_POLL);
+                }
+                return;
+            }
+        })
+        .map(drop)
+}
+
 /// The seed/replay export's race budget: how many times a raced export
 /// re-runs OFF the clients lock before one final export runs UNDER it.
 const MAX_SEED_EXPORT_RETRIES: u32 = 3;
@@ -492,7 +683,7 @@ fn stabilize_seed_export<'a, T>(
     let mut retries = MAX_SEED_EXPORT_RETRIES;
     loop {
         let guard = clients.lock();
-        let raced = epoch.load(std::sync::atomic::Ordering::Acquire) != before;
+        let raced = epoch.get() != before;
         if !raced {
             return (value, guard);
         }
@@ -504,45 +695,9 @@ fn stabilize_seed_export<'a, T>(
             return (reexport(), guard);
         }
         retries -= 1;
-        before = epoch.load(std::sync::atomic::Ordering::Acquire);
+        before = epoch.get();
         value = reexport();
     }
-}
-
-fn spawn_pane_stream_watch(
-    tree: Arc<Mutex<MuxTree>>,
-    clients: Clients,
-    client_id: u64,
-    pane: PaneId,
-) {
-    std::thread::spawn(move || loop {
-        std::thread::sleep(EVICTION_POLL);
-        if !clients.lock().iter().any(|(id, ..)| *id == client_id) {
-            return;
-        }
-        if tree.lock().pane(pane).is_none() {
-            end_connection_with(&clients, client_id, "%exit\n");
-            let deadline = std::time::Instant::now() + STREAM_END_GRACE;
-            while clients.lock().iter().any(|(id, ..)| *id == client_id) {
-                if std::time::Instant::now() >= deadline {
-                    // The wedged-client bound (a client too slow to drain
-                    // the %exit keeps the writer parked in its write):
-                    // raise the flag — the Unix writer's poll abandons the
-                    // connection — and abort the blocked pipe I/O the
-                    // Windows reader needs woken.
-                    if let Some((_, _, _, evicted, _)) =
-                        clients.lock().iter().find(|(id, ..)| *id == client_id)
-                    {
-                        evicted.store(true, Ordering::Relaxed);
-                    }
-                    cancel_connection_io(&clients, client_id);
-                    return;
-                }
-                std::thread::sleep(EVICTION_POLL);
-            }
-            return;
-        }
-    });
 }
 
 /// One control connection's reader-side state: what every line handler
@@ -551,18 +706,37 @@ struct Connection {
     client_id: u64,
     tree: Arc<Mutex<MuxTree>>,
     clients: Clients,
-    persist: Option<Sender<(SaveOrigin, PersistState)>>,
-    shutdown: Option<Arc<AtomicBool>>,
+    persist: Option<PersistTx>,
+    shutdown: Option<ShutdownSignal>,
     config: Option<Arc<Mutex<EffectiveConfig>>>,
     /// The daemon's layouts dir (the state dir's `layouts` sibling); `None`
     /// without a persisting server — the store keeps the platform default.
     layouts_dir: Option<PathBuf>,
-    tx: SyncSender<String>,
+    tx: ClientTx,
     queued: Arc<AtomicUsize>,
     evicted: Arc<AtomicBool>,
     registration: Registration,
     command_number: u32,
     stream: Option<PaneStreamMode>,
+    /// The socket and wake pipe the reader parks on (`poll(2)`) instead of
+    /// a recv timeout; `None` keeps the timeout poll.
+    #[cfg(unix)]
+    poll_input: Option<(std::os::fd::RawFd, Arc<crate::mux::server::wake::WakePipe>)>,
+    /// When the streamed pane was found gone and `%exit` was queued: the
+    /// grace after this bounds how long a client that never drains it stays
+    /// registered. Unix only: Windows runs the watch from a thread
+    /// ([`spawn_pane_stream_watch`]) that keeps this state itself.
+    #[cfg(not(windows))]
+    stream_ended_at: Option<std::time::Instant>,
+    /// When the stream watch last looked at the tree, so a reader busy with
+    /// commands takes the tree lock for it at most once per
+    /// [`EVICTION_POLL`]. Unix only, with the field above.
+    #[cfg(not(windows))]
+    stream_checked_at: std::time::Instant,
+    /// Set once the connection has sent an agent-state hook frame: it
+    /// carries JSON lines only from then on, so the rest of a split or
+    /// hostile frame is never dispatched as a control command.
+    hook_only: bool,
     /// The daemon-wide output epoch — the seed export's race check.
     output_epoch: OutputEpoch,
     /// What the transport said about the peer at accept (card 01a1b228).
@@ -574,7 +748,13 @@ impl Connection {
     /// until the connection closes or a handler ends it.
     fn serve<R: BufRead>(&mut self, reader: &mut R) {
         loop {
-            let flow = match read_control_line(reader, &self.evicted) {
+            self.watch_stream_if_due();
+            // A fresh handle: the wake callback borrows the rest of this
+            // connection while the line reader holds the flag.
+            let evicted = Arc::clone(&self.evicted);
+            let flow = match read_control_line_waking(reader, &evicted, PARTIAL_LINE_STALL, || {
+                self.watch_stream()
+            }) {
                 ControlLine::Line(line) => self.on_line(line),
                 ControlLine::Closed => Flow::Close,
                 ControlLine::Oversize => self.on_oversize(),
@@ -584,6 +764,112 @@ impl Connection {
                 break;
             }
         }
+    }
+
+    /// The read loop for a connection with a wake pipe: between lines the
+    /// thread parks in `poll(2)` on its socket and on the pipe, with no
+    /// timer unless a line is partly received or a raw pane stream's watch
+    /// is due. [`Self::serve`] is the path that wakes on the recv timeout.
+    #[cfg(unix)]
+    fn serve_polled<R: std::io::Read>(
+        &mut self,
+        socket: &mut R,
+        lines: &mut PolledLines,
+        socket_fd: std::os::fd::RawFd,
+        wake: &WakePipe,
+    ) {
+        loop {
+            self.watch_stream_if_due();
+            let evicted = Arc::clone(&self.evicted);
+            // A raw pane stream's watch keeps its cadence; any other
+            // connection has no timer at all.
+            let tick = self.stream.is_some().then_some(EVICTION_POLL);
+            let wake_fd = wake.read_raw_fd();
+            let flow = match lines.read_line(
+                socket,
+                &evicted,
+                PARTIAL_LINE_STALL,
+                tick,
+                |timeout| match wait_readable(
+                    [socket_fd, wake_fd],
+                    timeout.unwrap_or(Duration::MAX),
+                ) {
+                    Waited::Readable => Polled::Readable,
+                    Waited::Woken => {
+                        wake.drain();
+                        Polled::Woken
+                    }
+                    Waited::TimedOut => Polled::TimedOut,
+                },
+                || self.watch_stream(),
+            ) {
+                ControlLine::Line(line) => self.on_line(line),
+                ControlLine::Closed => Flow::Close,
+                ControlLine::Oversize => self.on_oversize(),
+                ControlLine::Undecodable(undecodable_len) => self.on_undecodable(undecodable_len),
+            };
+            if flow == Flow::Close {
+                break;
+            }
+        }
+    }
+
+    /// The raw pane stream's watch, between two lines. A reader busy with
+    /// commands is never woken by its recv timeout, so this keeps the
+    /// watch's cadence for it too. Windows runs the watch from
+    /// [`spawn_pane_stream_watch`] instead: nothing here.
+    #[cfg(not(windows))]
+    fn watch_stream_if_due(&mut self) {
+        if self.stream.is_some() && self.stream_checked_at.elapsed() >= EVICTION_POLL {
+            self.stream_checked_at = std::time::Instant::now();
+            self.watch_stream();
+        }
+    }
+
+    /// The raw pane stream's watch: queue `%exit` once the streamed pane has
+    /// left the tree, then evict a connection still registered after
+    /// [`STREAM_END_GRACE`]. A pane's removal has no per-connection signal to
+    /// park on, so this is polled — on this thread's own periodic wakes,
+    /// which the eviction poll already produces, so a stream costs no thread
+    /// of its own (PM-036: one did, 2 MiB of address space per observer).
+    /// Windows has no such wake: a named-pipe read never times out, so
+    /// [`spawn_pane_stream_watch`] keeps a thread there.
+    #[cfg(not(windows))]
+    fn watch_stream(&mut self) {
+        let Some(mode) = self.stream else {
+            return;
+        };
+        if self.stream_ended_at.is_none() {
+            if crate::mux::tree::with_tree(&self.tree, |t| t.pane(mode.pane).is_some()) {
+                return;
+            }
+            end_connection_with(&self.clients, self.client_id, "%exit\n");
+            self.stream_ended_at = Some(std::time::Instant::now());
+        } else if self
+            .stream_ended_at
+            .is_some_and(|since| since.elapsed() >= STREAM_END_GRACE)
+        {
+            self.evicted.store(true, Ordering::Relaxed);
+            cancel_connection_io(&self.clients, self.client_id);
+        }
+    }
+
+    #[cfg(windows)]
+    fn watch_stream_if_due(&mut self) {}
+
+    #[cfg(windows)]
+    fn watch_stream(&mut self) {}
+
+    /// Queue one item for this connection's writer. The queue is unbounded,
+    /// so the depth bound lives here: a client that pipelines commands
+    /// without reading their replies is closed at
+    /// [`CLIENT_QUEUE_MAX_ITEMS`] queued items rather than growing the
+    /// daemon without limit.
+    fn enqueue(&self, item: String) -> Result<(), ()> {
+        if self.tx.len() >= CLIENT_QUEUE_MAX_ITEMS {
+            return Err(());
+        }
+        self.tx.send(item).map_err(|_| ())
     }
 
     /// Register (once) and take the next command number — the shared
@@ -606,7 +892,7 @@ impl Connection {
     /// or still unterminated.
     fn on_oversize(&mut self) -> Flow {
         let command_number = self.next_command();
-        let _ = self.tx.send(emit_block(
+        let _ = self.enqueue(emit_block(
             command_number,
             "line exceeds 1 MiB budget, closing connection",
             false,
@@ -636,26 +922,83 @@ impl Connection {
     /// One line, two grammars: [`parse_line`] classifies. A hook report is
     /// answered in place (no registration, no command number); a control
     /// command — or a parse error — is a numbered dispatch.
+    ///
+    /// The grammar latches on the first hook frame: after it, only JSON
+    /// lines are read. A report split over several lines, or one whose
+    /// text carries a raw newline, otherwise had its later lines parsed as
+    /// control commands on a connection that then joined the broadcast. A
+    /// frame that is not JSON also ends the connection once its error has
+    /// been sent.
     fn on_line(&mut self, mut line: String) -> Flow {
         while line.ends_with('\n') || line.ends_with('\r') {
             line.pop();
         }
-        match parse_line(&line) {
-            Ok(Line::Hook(report)) => self.on_hook(&report),
-            Ok(Line::Control(command)) => self.on_control(command, &line),
-            Err(err) => self.on_parse_error(&err, &line),
+        if !line.trim_start().starts_with('{') {
+            if self.hook_only {
+                let _ = self.enqueue(HOOK_ONLY_LINE.to_string());
+                return Flow::Close;
+            }
+            return match parse_line(&line) {
+                Ok(Line::Hook(report)) => self.on_hook(&report),
+                Ok(Line::Control(command)) => self.on_control(command, &line),
+                Err(err) => self.on_parse_error(&err, &line),
+            };
+        }
+        self.hook_only = true;
+        let whole = serde_json::from_str::<serde_json::Value>(&line).is_ok();
+        let flow = self.on_hook(&line);
+        if whole {
+            flow
+        } else {
+            Flow::Close
         }
     }
 
     fn on_hook(&mut self, report: &str) -> Flow {
+        // A hook frame is a command like any other: a read-only stream
+        // refuses it, as a numbered block so the stream filter delivers
+        // the refusal.
+        if self.stream.is_some_and(|mode| !mode.control) {
+            let command_number = self.next_command();
+            return Flow::after_send(self.tx.send(emit_block(
+                command_number,
+                "observe-pane: this connection is a read-only pane stream",
+                false,
+            )));
+        }
         let (reply, broadcast) = crate::mux::hooks::handle_report(report, &self.tree);
         if let Some(notification) = broadcast {
             record_and_broadcast(&self.tree, &self.clients, &notification);
         }
-        Flow::after_send(self.tx.send(reply))
+        // A report is not a command, so the cadence worker is not woken for
+        // it by dispatch: the claim it wrote is what the liveness sweep and
+        // the progress tick read, and the worker sleeps between its passes.
+        crate::mux::background::wake();
+        // Counted before the send, so the writer's drain subtraction never
+        // runs ahead of the count; only a connection that stopped reading
+        // accumulates past the budget.
+        let reply_bytes = reply.len();
+        let queued = self.queued.fetch_add(reply_bytes, Ordering::Relaxed) + reply_bytes;
+        if self.enqueue(reply).is_err() {
+            return Flow::Close;
+        }
+        if queued >= HOOK_QUEUE_BYTES {
+            log::warn!(
+                "par-mux: closing hook connection {}: {queued} reply bytes undelivered \
+                 exceeds the {HOOK_QUEUE_BYTES} hook byte budget (not reading)",
+                self.client_id
+            );
+            self.evicted.store(true, Ordering::Relaxed);
+            return Flow::Close;
+        }
+        Flow::Continue
     }
 
     fn on_control(&mut self, command: crate::mux::command::MuxCommand, line: &str) -> Flow {
+        // Only the standalone prelude can opt out, and only on initial registration.
+        if !self.registration.done && line == crate::mux::client::COMMAND_ONLY_PRELUDE {
+            self.registration.live_pane_output = false;
+        }
         let command_number = self.next_command();
         let client_id = self.client_id;
         if let Some(mode) = self.stream {
@@ -667,7 +1010,7 @@ impl Connection {
                 None
             };
             if let Some(refusal) = refusal {
-                return Flow::after_send(self.tx.send(emit_block(command_number, refusal, false)));
+                return Flow::after_send(self.enqueue(emit_block(command_number, refusal, false)));
             }
         }
         if let crate::mux::command::MuxCommand::PaneStream { pane, control } = command {
@@ -700,7 +1043,7 @@ impl Connection {
             tree: &self.tree,
             clients: &self.clients,
             command_number,
-            shutdown: self.shutdown.as_deref(),
+            shutdown: self.shutdown.as_ref(),
             config: self.config.as_deref(),
             client_id: Some(client_id),
             layouts_dir: self.layouts_dir.as_deref(),
@@ -728,7 +1071,7 @@ impl Connection {
                 summarize_line(line)
             );
         }
-        if self.tx.send(reply).is_err() {
+        if self.enqueue(reply).is_err() {
             return Flow::Close;
         }
         self.registration
@@ -766,7 +1109,7 @@ impl Connection {
                 Ok(found) => found,
                 Err(err) => {
                     drop(guard);
-                    return Flow::after_send(self.tx.send(emit_block(
+                    return Flow::after_send(self.enqueue(emit_block(
                         command_number,
                         &format!("{verb}: {err}"),
                         false,
@@ -803,7 +1146,7 @@ impl Connection {
             // seed_export_racing_output_stays_ordered failure on the
             // macos runner: a load-slowed export lost markers that raced
             // it while the check compared two equal post-export loads.)
-            let before = self.output_epoch.load(std::sync::atomic::Ordering::Acquire);
+            let before = self.output_epoch.get();
             // The export-time apply stamp rides the seed (the pane-stream
             // consumer's fence anchor, card 01a205ba); captured in the SAME
             // terminal read as the export so the pair cannot split across a
@@ -833,18 +1176,30 @@ impl Connection {
                 &self.clients,
             );
             let item = seed_item(&seed.0, (seed.1).0, (seed.1).1, seed.2);
-            match self.tx.try_send(item) {
+            match self.enqueue(item) {
                 Ok(()) => pane_id,
-                Err(_) => return Flow::Close,
+                Err(()) => return Flow::Close,
             }
         };
-        self.stream = Some(PaneStreamMode { control });
-        spawn_pane_stream_watch(
+        self.stream = Some(PaneStreamMode {
+            control,
+            #[cfg(not(windows))]
+            pane: streamed,
+        });
+        // Windows only (see `spawn_pane_stream_watch`); without its watch an
+        // ended pane would never close this stream, so a refused thread
+        // closes the connection instead.
+        #[cfg(windows)]
+        if spawn_pane_stream_watch(
             Arc::clone(&self.tree),
             Arc::clone(&self.clients),
             self.client_id,
             streamed,
-        );
+        )
+        .is_err()
+        {
+            return Flow::Close;
+        }
         Flow::Continue
     }
 
@@ -860,11 +1215,8 @@ impl Connection {
     /// Lock discipline: the tree lock resolves the pane handle and is
     /// released BEFORE the clients lock is taken; the only nesting here is
     /// clients → terminal-read, the same nesting the observe-pane seed
-    /// uses. The reply send is try_send (a blocking send under the lock
-    /// would stall every client's fan-out on a full queue); a full queue
-    /// falls back to the normal blocking send after the lock drops — the
-    /// client is being evicted anyway, and an evicted client's ordering
-    /// no longer matters.
+    /// uses. The reply send never blocks under the lock: the queue is
+    /// unbounded, so a client past its depth bound is closed instead.
     fn on_ordered_replay(
         &mut self,
         command_number: u32,
@@ -891,7 +1243,7 @@ impl Connection {
             tree: &self.tree,
             clients: &self.clients,
             command_number,
-            shutdown: self.shutdown.as_deref(),
+            shutdown: self.shutdown.as_ref(),
             config: self.config.as_deref(),
             client_id: Some(self.client_id),
             layouts_dir: self.layouts_dir.as_deref(),
@@ -901,7 +1253,7 @@ impl Connection {
         // seed's lesson: sampling after only covers the lock-acquisition
         // gap — a load-slowed export loses markers that raced it while the
         // check compared two equal post-export loads).
-        let before = self.output_epoch.load(std::sync::atomic::Ordering::Acquire);
+        let before = self.output_epoch.get();
         let reply = dispatch_contained(command, &ctx, self.persist.as_ref(), Some(&self.tx));
         // Resolve the re-export handle off the clients lock (tree lock
         // released before the clients lock is taken). A pane that resolved
@@ -951,16 +1303,7 @@ impl Connection {
             }
             None => (reply, self.clients.lock()),
         };
-        match self.tx.try_send(reply) {
-            Ok(()) => Flow::Continue,
-            // Full queue under the clients lock: fall back to the normal
-            // blocking send after the lock drops (backpressure, the
-            // ordinary reply path's behavior). The client is at its
-            // eviction bound anyway, and an evicted client's wire order no
-            // longer matters.
-            Err(std::sync::mpsc::TrySendError::Full(item)) => Flow::after_send(self.tx.send(item)),
-            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => Flow::Close,
-        }
+        Flow::after_send(self.enqueue(reply))
     }
 
     /// The rejection-log suffix naming the peer (" (pid 123, exe …)" /
@@ -983,7 +1326,7 @@ impl Connection {
             summarize_line(line),
             err
         );
-        Flow::after_send(self.tx.send(emit_block(command_number, err, false)))
+        Flow::after_send(self.enqueue(emit_block(command_number, err, false)))
     }
 
     /// Every registered connection ends here — a clean disconnect, a socket
@@ -995,6 +1338,11 @@ impl Connection {
         }
         let client_id = self.client_id;
         self.clients.lock().retain(|(id, ..)| *id != client_id);
+        // A client leaving is what can leave only dead panes with nobody
+        // connected: the exit-when-empty shape. It also changes the
+        // connected-client gauge. The cadence worker sleeps between its
+        // passes (IMP-004), so it is woken for both.
+        crate::mux::background::wake();
         // The disconnect drops the connection's sizing contribution; the
         // windows it constrained may grow to the remaining viewers'
         // minimum, and the grown windows broadcast `%layout-change` to the
@@ -1208,6 +1556,80 @@ pub(super) fn test_writer_delay_release() {
     TEST_WRITER_DELAY.store(false, Ordering::Relaxed);
 }
 
+#[cfg(test)]
+mod output_subscription_tests {
+    use super::*;
+
+    #[test]
+    fn command_only_registration_skips_live_output_and_still_gets_lifecycle_pushes() {
+        let clients: Clients = Arc::default();
+        let tree = Arc::new(Mutex::new(MuxTree::new(Box::new(
+            crate::mux::dispatch::tests::DeadPaneFactory,
+        ))));
+        let epoch: OutputEpoch = Arc::default();
+        let connect = |client_id: u64| {
+            let (tx, rx) = client_channel();
+            let connection = Connection {
+                client_id,
+                tree: Arc::clone(&tree),
+                clients: Arc::clone(&clients),
+                persist: None,
+                shutdown: None,
+                config: None,
+                layouts_dir: None,
+                tx,
+                queued: Arc::default(),
+                evicted: Arc::default(),
+                registration: Registration {
+                    done: false,
+                    announced: false,
+                    abort: Some(ConnectionAbort::none()),
+                    live_pane_output: true,
+                },
+                command_number: 0,
+                stream: None,
+                #[cfg(unix)]
+                poll_input: None,
+                #[cfg(not(windows))]
+                stream_ended_at: None,
+                #[cfg(not(windows))]
+                stream_checked_at: std::time::Instant::now(),
+                hook_only: false,
+                output_epoch: Arc::clone(&epoch),
+                peer: None,
+            };
+            (connection, rx)
+        };
+        let (mut command, command_rx) = connect(1);
+        let (mut subscriber, subscriber_rx) = connect(2);
+        command.on_line("refresh-client --no-pane-output".into());
+        assert!(!reply_is_error(&command_rx.try_recv().unwrap()));
+        subscriber.on_line("version".into());
+        subscriber_rx.try_recv().unwrap();
+        subscriber.on_line("refresh-client --no-pane-output".into());
+        subscriber_rx.try_recv().unwrap();
+
+        let output = pane_output_sink(&clients, PaneId(3), &epoch);
+        output(b"a", 1, 2, &[(0, 0)]);
+        output(b"b", 1, 3, &[]);
+        let pair = subscriber_rx.try_recv().unwrap();
+        assert!(pair.starts_with("%output %3 "));
+        assert!(pair.contains("\n%pane-damage %3 "));
+        let raw = subscriber_rx.try_recv().unwrap();
+        assert!(raw.starts_with("%output %3 "));
+        assert!(!raw.contains("%pane-damage"));
+        assert!(command_rx.is_empty());
+        assert_eq!(command.queued.load(Ordering::Relaxed), 0);
+        assert!(!command.evicted.load(Ordering::Relaxed));
+
+        push_to_clients(&clients, "%pane-exited %3 0\n".into());
+        assert_eq!(command_rx.try_recv().unwrap(), "%pane-exited %3 0\n");
+        assert_eq!(subscriber_rx.try_recv().unwrap(), "%pane-exited %3 0\n");
+        command.on_line("version".into());
+        assert!(!reply_is_error(&command_rx.try_recv().unwrap()));
+    }
+}
+
 /// The seed/replay export race check's retry contract, pinned against the
 /// scripted epoch: a stable epoch keeps the first export without calling
 /// the re-export at all; a race that lands during the first export
@@ -1226,7 +1648,7 @@ mod seed_export_tests {
         let counter = Arc::clone(&calls);
         let (value, _guard) = stabilize_seed_export(
             "v0".to_string(),
-            epoch.load(Ordering::Acquire),
+            epoch.get(),
             move || {
                 counter.fetch_add(1, Ordering::Relaxed);
                 "v1".to_string()
@@ -1244,10 +1666,10 @@ mod seed_export_tests {
         let clients: Clients = Arc::default();
         let calls = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&calls);
-        let before = epoch.load(Ordering::Acquire);
+        let before = epoch.get();
         // The racing output lands during the caller's first export.
         let first = {
-            epoch.fetch_add(1, Ordering::Release);
+            epoch.note_output();
             "v0".to_string()
         };
         let (value, _guard) = stabilize_seed_export(
@@ -1271,9 +1693,9 @@ mod seed_export_tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&calls);
         let racing = Arc::clone(&epoch);
-        let before = epoch.load(Ordering::Acquire);
+        let before = epoch.get();
         let first = {
-            epoch.fetch_add(1, Ordering::Release);
+            epoch.note_output();
             "v0".to_string()
         };
         let (value, _guard) = stabilize_seed_export(
@@ -1282,7 +1704,7 @@ mod seed_export_tests {
             move || {
                 let n = counter.fetch_add(1, Ordering::Relaxed) + 1;
                 // Every re-export races fresh output, the sustained-flood shape.
-                racing.fetch_add(1, Ordering::Release);
+                racing.note_output();
                 format!("v{n}")
             },
             &epoch,

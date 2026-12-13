@@ -1,13 +1,14 @@
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
 from trilogy.constants import logger
 from trilogy.core.enums import Derivation, Granularity
 from trilogy.core.graph_models import (
     ReferenceGraph,
     datasource_has_filter_sensitive_aggregate,
+    is_concept_node,
+    node_address,
 )
 from trilogy.core.models.build import (
     BoolExpr,
@@ -46,12 +47,10 @@ from trilogy.core.processing.nodes import (
     StrategyNode,
 )
 from trilogy.core.processing.nodes.select_node_v2 import scan_stamps
+from trilogy.core.processing.nodes.union_node import UnionNode
 from trilogy.core.processing.scan_partials import scan_partial_addresses
 from trilogy.core.processing.utility import padding
 from trilogy.utility import UniqueList, unique
-
-if TYPE_CHECKING:
-    from trilogy.core.processing.nodes.union_node import UnionNode
 
 LOGGER_PREFIX = "[GEN_ROOT_MERGE_NODE]"
 
@@ -64,70 +63,12 @@ class SourceNodeCandidate:
     conditions_deferred: bool
 
 
-def extract_address(node: str) -> str:
-    return node.split("~")[1].split("@")[0]
-
-
 def finalize_select_node(
     candidate: SourceNodeCandidate,
     environment: BuildEnvironment,
     depth: int,
     defer_group: bool = False,
-    requested_concepts: list[BuildConcept] | None = None,
 ) -> StrategyNode:
-
-    node = candidate.node
-    # When the concept set was widened with filter-only columns so a pushed
-    # WHERE could be sourced, the source can be finer than the requested grain.
-    # The condition is applied on `node`, so collapse back to the requested
-    # grain here, after the condition, instead of letting the request fan out.
-    if requested_concepts is not None and not defer_group:
-        req_addrs = {c.canonical_address for c in requested_concepts}
-        output_addrs = {c.canonical_address for c in node.usable_outputs}
-        condition_applied = (
-            node.conditions is not None or node.preexisting_conditions is not None
-        )
-        node_grain = (
-            BuildGrain.from_concepts(node.grain.components, environment=environment)
-            if node.grain
-            else None
-        )
-        requested_grain = BuildGrain.from_concepts(
-            requested_concepts, environment=environment
-        )
-        if (
-            req_addrs
-            and req_addrs.issubset(output_addrs)
-            and condition_applied
-            and node_grain is not None
-            and not node_grain.issubset(requested_grain)
-        ):
-            grouped_output = [
-                c for c in node.output_concepts if c.canonical_address in req_addrs
-            ]
-            logger.info(
-                f"{padding(depth)}{LOGGER_PREFIX} regrouping widened source to "
-                f"requested grain {[c.address for c in grouped_output]} after "
-                "condition application"
-            )
-            return GroupNode(
-                output_concepts=grouped_output,
-                input_concepts=node.output_concepts,
-                environment=environment,
-                parents=[node],
-                depth=depth + 1,
-                partial_concepts=[
-                    c for c in node.partial_concepts if c.canonical_address in req_addrs
-                ],
-                nullable_concepts=[
-                    c
-                    for c in node.nullable_concepts
-                    if c.canonical_address in req_addrs
-                ],
-                preexisting_conditions=node.preexisting_conditions,
-                force_group=True,
-            )
-
     if candidate.force_group is True and not defer_group:
         logger.info(
             f"{padding(depth)}{LOGGER_PREFIX} source requires group before consumption."
@@ -196,8 +137,8 @@ def subgraph_concepts(
     for c in unique(list(requested), "address"):
         by_canonical[c.canonical_address].append(c)
     out: list[BuildConcept] = []
-    for node in (n for n in subgraph if n.startswith("c~")):
-        winner = environment.canonical_concepts[extract_address(node)]
+    for node in (n for n in subgraph if is_concept_node(n)):
+        winner = environment.canonical_concepts[node_address(node)]
         out.extend(by_canonical.get(winner.canonical_address) or [winner])
     return unique(out, "address")
 
@@ -551,9 +492,7 @@ def create_union_datasource_candidate(
     datasources: Sequence[BuildDatasource],
     depth: int,
     conditions: BuildWhereClause | None = None,
-) -> tuple["UnionNode", bool, int]:
-    from trilogy.core.processing.nodes.union_node import UnionNode
-
+) -> tuple[UnionNode, bool, int]:
     logger.info(
         f"{padding(depth)}{LOGGER_PREFIX} generating union node parents with condition {conditions}"
     )

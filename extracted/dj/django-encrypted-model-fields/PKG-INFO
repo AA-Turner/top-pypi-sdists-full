@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: django-encrypted-model-fields
-Version: 1.0.0
+Version: 1.2.0
 Summary: A set of fields that wrap standard Django fields with encryption provided by the python cryptography library.
 Keywords: encryption,django,fields
 Author: Scott Sharkey
@@ -17,18 +17,19 @@ Classifier: Topic :: System :: Systems Administration :: Authentication/Director
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Framework :: Django
 Classifier: Framework :: Django :: 5.2
 Classifier: Framework :: Django :: 6.0
 Classifier: Framework :: Django :: 6.1
+Classifier: Typing :: Typed
 Requires-Dist: django>=5.2,<7
 Requires-Dist: cryptography>=42
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Project-URL: Homepage, https://github.com/lanshark/django-encrypted-model-fields
 Project-URL: Repository, https://github.com/lanshark/django-encrypted-model-fields
 Project-URL: Changelog, https://github.com/lanshark/django-encrypted-model-fields/blob/main/CHANGELOG.md
@@ -55,6 +56,32 @@ you either check your key file into your git repository for deployment,
 or implement manual post-deployment processing to write the key stored
 in an environment variable into a file that keyczar can read.
 
+## Features
+
+- Transparent encryption and decryption: models, querysets, and forms see
+  ordinary Python values; the database stores a Fernet token in the
+  field's own column.
+- 19 field types: Char, Text, Email, URL, UUID, Boolean, Integer,
+  SmallInteger, BigInteger, PositiveInteger, PositiveSmallInteger,
+  PositiveBigInteger, Decimal, Float, Date, DateTime, Time, JSON, and
+  Binary.
+- Exact-match search through an optional `EncryptedSearchIndex` field
+  that stores a keyed hash (HMAC-SHA256) in its own column: `exact` and
+  `in` lookups, database indexes, and `unique=True`. Not available for
+  Boolean, Float, or JSON fields.
+- Key rotation: `FIELD_ENCRYPTION_KEY` accepts a list of keys
+  (MultiFernet), and `manage.py rotate_encryption_keys` re-encrypts
+  stored values with the first one.
+- Opt-in masking of chosen fields in the Django admin, such as
+  `****6789`.
+- Type hints (`py.typed`), checked with mypy and django-stubs.
+
+## Requirements
+
+- Python 3.11 or later
+- Django 5.2 or later (up to 6.x)
+- cryptography 42 or later
+
 ## Generating an Encryption Key
 
 There is a Django management command `generate_encryption_key` provided
@@ -70,9 +97,12 @@ The command works in any project, including one whose models already use
 encrypted fields: the key is read from settings the first time a value is
 encrypted or decrypted, not when `encrypted_model_fields` is imported.
 
-## Getting Started
+With `--search`, it prints a key for `FIELD_ENCRYPTION_SEARCH_KEY` instead
+(see "Searching for an exact value" below):
 
-Requires Python 3.10+ and Django 5.2 or later.
+    ./manage.py generate_encryption_key --search
+
+## Getting Started
 
     pip install django-encrypted-model-fields
 
@@ -112,7 +142,8 @@ Available fields: `EncryptedCharField`, `EncryptedTextField`,
 `EncryptedPositiveIntegerField`, `EncryptedSmallIntegerField`,
 `EncryptedPositiveSmallIntegerField`, `EncryptedBigIntegerField`,
 `EncryptedPositiveBigIntegerField`, `EncryptedDecimalField`,
-`EncryptedFloatField`, and `EncryptedJSONField`.
+`EncryptedFloatField`, `EncryptedJSONField`, and `EncryptedBinaryField`
+(from 1.1.0).
 
 `EncryptedDecimalField` stores values rounded to its `decimal_places`, so
 they load exactly as a plain `DecimalField` returns them: with
@@ -126,6 +157,19 @@ first.
 `encoder=DjangoJSONEncoder` to store dates and `Decimal` values. `None`
 is stored as SQL NULL. Key lookups such as `data__key` are not
 available, and the database does not need JSON support.
+
+`EncryptedBinaryField` stores `bytes`: save `bytes`, `bytearray`, or
+`memoryview`, and it loads as `bytes` on every database (a plain
+`BinaryField` returns `memoryview` on PostgreSQL). As with `BinaryField`,
+it isn't editable in forms unless you pass `editable=True`, and
+`max_length` limits the number of bytes. The whole value is encrypted in
+memory, so it suits small binary values, not large files. To convert an
+existing `BinaryField`, don't change its class: add an
+`EncryptedBinaryField` next to it, copy the values in a data migration,
+then remove the old field. `FIELD_ENCRYPTION_ALLOW_PLAINTEXT` doesn't
+apply to binary fields (converting a binary column to text gives the
+database's text form of the bytes, not the bytes), so an unencrypted
+stored value always raises `DecryptionError`.
 
 ### Rotating keys
 
@@ -167,7 +211,9 @@ run finishes without errors.
 ## Querying Encrypted Fields
 
 Encrypting the same value twice gives different results, so the database
-can't compare encrypted values. Only the `isnull` lookup is supported:
+can't compare encrypted values. Unless the field has a search index (see
+"Searching for an exact value" below), only the `isnull` lookup is
+supported:
 
     EncryptedFieldModel.objects.filter(encrypted_char_field__isnull=True)
 
@@ -183,7 +229,116 @@ an error, but the order is meaningless.
 `manage.py check` warns when an encrypted field sets `unique=True`
 (`encrypted_model_fields.W001`), `db_index=True` (`W002`), or
 `primary_key=True` (`W003`), since none of these can work on encrypted
-values.
+values. For unique values, use a search index with `unique=True`.
+
+### Searching for an exact value
+
+To find rows by an exact value, such as an email address or an account
+number, add an `EncryptedSearchIndex` next to the encrypted field. The
+index stores a keyed hash (HMAC-SHA256) of the value; equal values give
+equal hashes, so the database can compare and index them while the value
+itself stays encrypted.
+
+1. Generate a search key and add it to your settings. It is separate from
+   `FIELD_ENCRYPTION_KEY`; keep it as secret, and store it apart from the
+   database:
+
+       ./manage.py generate_encryption_key --search
+
+       FIELD_ENCRYPTION_SEARCH_KEY = "..."
+
+2. Add an index for each field you want to search, then run
+   `makemigrations` and `migrate`:
+
+       from encrypted_model_fields.fields import EncryptedEmailField, EncryptedSearchIndex
+
+       class Customer(models.Model):
+           email = EncryptedEmailField()
+           email_index = EncryptedSearchIndex(source="email", unique=True)
+
+3. If the table already has rows, fill in their index values:
+
+       ./manage.py rebuild_search_indexes
+
+Then `exact` and `in` lookups on the encrypted field use the index:
+
+    Customer.objects.filter(email="alice@example.com")
+    Customer.objects.get(email="alice@example.com")
+    Customer.objects.filter(email__in=["alice@example.com", "bob@example.com"])
+    Customer.objects.exclude(email="alice@example.com")
+    Customer.objects.get_or_create(email="alice@example.com")
+
+Search values are prepared as saved values are, so `filter(age="30")`
+finds `30`, a Decimal is rounded to the field's `decimal_places`, and a
+datetime matches the same moment in any time zone. `filter(email=None)`
+finds rows where the field is NULL. Matching is case-sensitive, and every
+other lookup (`iexact`, `contains`, `gt`, and so on) still raises
+`FieldError`.
+
+In the admin, use `search_fields = ["email__exact"]`; the `"=email"`
+prefix means `iexact` and isn't supported. This works for text-based
+fields (Char, Text, Email, URL) on every supported Django version. For
+other types (integer, Decimal, date, datetime, time, UUID) it needs
+Django 6.1 or later: earlier versions compare the field converted to
+text, which is the encrypted value, so the search silently finds
+nothing. On those versions, override `ModelAdmin.get_search_results()`
+to filter with `field=value` instead.
+
+`EncryptedSearchIndex` takes the usual field options. Its defaults are
+`db_index=True`, `editable=False`, `blank=True`, and `null` copied from
+the source field. With `unique=True`, the database enforces uniqueness
+and model validation reports duplicates. The index can't be used on
+`EncryptedBooleanField`, `EncryptedFloatField`, or `EncryptedJSONField`
+(`encrypted_model_fields.E002`).
+
+The index value is computed from the encrypted field whenever the record
+is saved through `save()`, `create()`, `bulk_create()`,
+`get_or_create()`, `update_or_create()`, or `loaddata`. These leave the
+index out of date:
+
+- `QuerySet.update()` of the encrypted field;
+- `bulk_update()` or `save(update_fields=[...])` that list the encrypted
+  field but not its index (list both);
+- raw SQL.
+
+`./manage.py rebuild_search_indexes --dry-run` reports out-of-date index
+values without changing anything, and running it without `--dry-run`
+repairs them. The command takes `app_label`, `app_label.Model`, or
+`app_label.Model.field` labels, and `--batch-size` and `--database`, like
+`rotate_encryption_keys`.
+
+To change the search key, put the new key first in a list:
+
+    FIELD_ENCRYPTION_SEARCH_KEY = ["new key", "old key"]
+
+New index values use the first key, and searches match values made with
+any key, so searching keeps working. Run `rebuild_search_indexes`, then
+remove the old key. While both keys are in use, a `unique=True` index
+doesn't detect a duplicate whose index value was made with the other key.
+
+Each index uses its own derived key, chosen by its `context`, which
+defaults to `"<app_label>.<model_name>.<source field>"`. Renaming the
+model or the field changes it, so run `rebuild_search_indexes` after a
+rename, or set `context` to a fixed string first to keep the index values
+valid:
+
+    email_index = EncryptedSearchIndex(source="email", context="customers.customer.email")
+
+What an index reveals:
+
+- Anyone who can read the database can see which rows share a value. Use
+  an index only for values that are rarely shared, such as email addresses
+  or account numbers, not for values with a few common choices, such as a
+  status or a country.
+- Someone who has both the database and the search key can find a value
+  with few possibilities, such as a date of birth or a national ID number,
+  by hashing every candidate. Keep the search key secret, and separate
+  from the database.
+
+`manage.py check` reports an error when an index's source isn't an
+encrypted field on the same model (`E001`), when the source type is
+unsupported (`E002`), or when `FIELD_ENCRYPTION_SEARCH_KEY` is missing or
+invalid (`E003`).
 
 ### Saving expressions
 
@@ -197,6 +352,75 @@ whose values are already encrypted, or can be encrypted in Python:
 
 Other expressions, such as `F()` to an unencrypted field, `Lower()`,
 `Concat()`, or a subquery, raise `FieldError`.
+
+## Masking Values in the Admin
+
+From 1.1.0, the admin can show chosen fields masked, such as `****6789`
+for a social security number, so staff can recognize a record without
+seeing the full value. Add `MaskedFieldsAdminMixin` before `ModelAdmin`,
+and list the fields with how many trailing characters stay visible:
+
+```python
+from django.contrib import admin
+from encrypted_model_fields.admin import MaskedFieldsAdminMixin
+
+
+@admin.register(Customer)
+class CustomerAdmin(MaskedFieldsAdminMixin, admin.ModelAdmin):
+    list_display = ["name", "ssn", "card_number"]
+    masked_fields = {"ssn": 4, "card_number": 4}
+
+    # Optional: who may see and edit the full values.
+    def can_view_unmasked(self, request, field_name):
+        return request.user.has_perm("customers.view_full_ssn")
+```
+
+- In the change list, a masked field shows `****` followed by its last
+  characters. The mask is always four characters, so it doesn't reveal
+  the value's length; a value no longer than the visible count, or a
+  count of 0, shows `****` alone.
+- In the change form, a masked field is read-only and masked, so the
+  full value is never sent to the page. The add form isn't masked, so
+  staff can enter the value.
+- Users for whom `can_view_unmasked()` returns True (nobody, unless you
+  override it) see and edit the field as usual.
+- It works with any field, encrypted or not. A masked field can't be in
+  `list_editable` or `list_filter`, which would show its values; system
+  check error `encrypted_model_fields.E004` reports these and invalid
+  `masked_fields` entries.
+- `mask(value, visible=4)` from the same module masks a value for your
+  own `list_display` methods or templates.
+
+Masking only changes what the admin displays. Admin search can still
+find a record by the full value, and other places your project shows
+the value (exports, APIs, your own display methods unless they call
+`mask()`) aren't masked. The package doesn't import
+`encrypted_model_fields.admin` unless you do.
+
+## Type Checking
+
+From 1.1.0, the package ships type hints (`py.typed`), checked with mypy
+and [django-stubs](https://github.com/typeddjango/django-stubs) in strict
+mode. With the django-stubs mypy plugin, model attributes get their
+Python types, `null=True` included:
+
+```python
+class Customer(models.Model):
+    name = EncryptedCharField(max_length=100)
+    born = EncryptedDateField(null=True)
+    photo = EncryptedBinaryField(null=True)
+
+
+reveal_type(customer.name)  # str
+reveal_type(customer.born)  # datetime.date | None
+reveal_type(customer.photo)  # bytes | None (always bytes, unlike BinaryField)
+```
+
+A search index is `str | None`, since its value is None whenever the
+source's is. The field classes take two type parameters, as Django's do
+in django-stubs, and can be subscripted at runtime
+(`EncryptedCharField[str, str]`). Annotations may become more precise in
+a minor release; see "Public API and Stability".
 
 ## Decryption Errors
 
@@ -220,7 +444,8 @@ encrypt them all at once, run `python manage.py rotate_encryption_keys`
 while the setting is on (it reports them as "plaintext encrypted"), then
 remove the setting. Values that *are* encrypted
 but can't be decrypted still raise `DecryptionError`, so a wrong key
-can't cause data to be encrypted twice.
+can't cause data to be encrypted twice. This doesn't apply to
+`EncryptedBinaryField`; see its notes above.
 
 ## Public API and Stability
 
@@ -234,17 +459,26 @@ version:
 - `encrypted_model_fields.fields.DecryptionError`, and `encrypt_str()`
   and `decrypt_str()` for encrypting and decrypting a string with the
   configured keys;
+- `encrypted_model_fields.admin.MaskedFieldsAdminMixin` (its
+  `masked_fields` and `can_view_unmasked()`) and `mask()`, with the
+  mask format (from 1.1.0);
 - `encrypted_model_fields.__version__`;
-- the settings `FIELD_ENCRYPTION_KEY` and
-  `FIELD_ENCRYPTION_ALLOW_PLAINTEXT`;
-- the system check IDs `encrypted_model_fields.W001`, `W002`, and `W003`;
-- the `generate_encryption_key` and `rotate_encryption_keys` commands:
-  their arguments, options, and exit status, but not the wording of
-  their output;
-- the rules for querying encrypted fields and saving expressions to them
+- the type hints of these names (from 1.1.0), which a minor release may
+  make more precise but not incompatible with how the names work;
+- the settings `FIELD_ENCRYPTION_KEY`, `FIELD_ENCRYPTION_ALLOW_PLAINTEXT`,
+  and `FIELD_ENCRYPTION_SEARCH_KEY` (from 1.1.0);
+- the system check IDs `encrypted_model_fields.W001`, `W002`, and `W003`,
+  and `E001`, `E002`, `E003`, and `E004` (from 1.1.0);
+- the `generate_encryption_key`, `rotate_encryption_keys`, and
+  `rebuild_search_indexes` (from 1.1.0) commands: their arguments,
+  options, and exit status, but not the wording of their output;
+- the rules for querying encrypted fields, searching them through an
+  `EncryptedSearchIndex` (from 1.1.0), and saving expressions to them
   (see above);
 - the stored format: values written by any 1.x release can be read by
-  every later 1.x release.
+  every later 1.x release, and search index values written by any 1.x
+  release keep matching in every later 1.x release with the same key and
+  context.
 
 `get_crypter()`, `parse_key()`, and `CRYPTER` in
 `encrypted_model_fields.fields` keep working throughout 1.x, but are
@@ -331,11 +565,16 @@ The project uses [uv](https://docs.astral.sh/uv/) and
     uv sync                               # create .venv with the dev tools
     uv run pre-commit install             # run the checks on every commit
     uv run pytest                         # run the tests with coverage (SQLite)
-    uv run pre-commit run --all-files     # lint, format, and other checks
+    uv run pre-commit run --all-files     # lint, format, type check, and other checks
+    uv run mypy                           # strict type check on its own
     uv build                              # build the wheel and sdist
 
 Add new files with `git add` before running pre-commit: it only checks
 files that git tracks.
+
+mypy checks the code against Python 3.11, the oldest supported version.
+`testapp/typing_checks.py` pins the types users see, with
+`assert_type()`.
 
 To run the tests against PostgreSQL or MySQL, set `DB_BACKEND` and the
 connection variables (`DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`,

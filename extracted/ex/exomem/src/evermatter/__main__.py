@@ -1384,6 +1384,11 @@ def _send_upload_session(
                 print("attach: the Source outcome is unknown. Run the same command again to check its receipt",
                       file=sys.stderr)
                 return 1
+            if payload.get("code") == "EVIDENCE_OUTCOME_UNKNOWN":
+                # The session record stays, so the same command picks up this session and reads its receipt.
+                print("attach: the bytes are held and the Evidence outcome is unknown. Run the same command again "
+                      "to check its receipt", file=sys.stderr)
+                return 1
             # The service holds every byte; the session record stays so the next run retries the commit.
             print(f"attach: the upload is held but not preserved yet ({payload.get('code')}); "
                   "run the same command again to retry", file=sys.stderr)
@@ -1795,7 +1800,8 @@ def _prominence_main(argv: list[str]) -> int:
     try:
         path = prom_mod.write_prominence(args.level)
     except ValueError as e:
-        print(f"prominence: {e}", file=sys.stderr)
+        found = getattr(e, "path", None)  # an unreadable config names its file to the owner at the terminal
+        print(f"prominence: {e}" + (f" ({found})" if found else ""), file=sys.stderr)
         return 2
     canonical = prom_mod.normalize(args.level)
     print(f"Prominence set to '{canonical}'  ({path})")
@@ -1877,6 +1883,9 @@ def _mode_main(argv: list[str]) -> int:
 
     try:
         path = mode_mod.write_mode(args.mode)
+    except mode_mod.UnreadableConfig as e:
+        print(f"mode: {e} ({e.path})", file=sys.stderr)
+        return 2
     except ValueError as e:
         print(f"mode: {e}", file=sys.stderr)
         return 2
@@ -1949,6 +1958,10 @@ def _dreamer_main(argv: list[str]) -> int:
     value = {"on": "on", "off": "off", "pause": "paused", "resume": "on"}[args.action]
     try:
         path = dreamer.write_setting(value)
+    except ValueError as error:
+        found = getattr(error, "path", None)  # an unreadable config names its file to the owner at the terminal
+        print(f"dreamer: {error}" + (f" ({found})" if found else ""), file=sys.stderr)
+        return 2
     except OSError:
         from . import mode as mode_mod
 
@@ -2100,12 +2113,6 @@ def _doctor_main(argv: list[str]) -> int:
         "Default is fully offline.",
     )
     parser.add_argument(
-        "--replica-url",
-        action="append",
-        default=None,
-        help="with --profile ha --probe: replica origin to inspect; repeat once per replica",
-    )
-    parser.add_argument(
         "--canary-observes-another-service",
         action="store_true",
         help="this run checks a service other than the default one; the host's recall canary "
@@ -2123,7 +2130,6 @@ def _doctor_main(argv: list[str]) -> int:
         vault=args.vault,
         profile=args.profile,
         probe=args.probe,
-        replica_urls=args.replica_url,
         canary_observes_another_service=args.canary_observes_another_service,
     )
     if args.json:
@@ -2954,6 +2960,7 @@ def _collections_main(argv: list[str]) -> int:
         print("collections: set --vault or EVERMATTER_VAULT_PATH", file=sys.stderr)
         return 2
 
+    from . import writer_lease
     from .cli_ops import OpError
     from .collection_store import admission, owner
     from .collection_store.connection import CollectionStoreError
@@ -3027,7 +3034,7 @@ def _collections_main(argv: list[str]) -> int:
                 result = admission.adopt_local_route(Path(args.vault), why=args.why, preview_id=args.preview_id,
                                                      acknowledge_skipped=args.acknowledge_skipped)
             print(json.dumps(result, sort_keys=True))
-    except (CollectionError, CollectionStoreError, OpError, OSError) as error:
+    except (CollectionError, CollectionStoreError, OpError, OSError, writer_lease.LeaseSettingsRefused) as error:
         code, message = getattr(error, "code", type(error).__name__), str(error)
         print(message if message.startswith(f"{code}:") else f"{code}: {message}", file=sys.stderr)
         return 1
@@ -3299,7 +3306,12 @@ def _lease_main(argv: list[str]) -> int:
 
     from . import writer_lease
 
-    config = writer_lease.LeaseConfig.from_env()
+    try:
+        config = writer_lease.LeaseConfig.from_env()
+    except ValueError as exc:
+        # from_env refuses settings only through ValueError, and its message starts with the code.
+        _lease_print_error(str(exc), as_json=args.json)
+        return 1
     if not config.enabled:
         _lease_print_error(
             "writer-lease coordination is not configured (EVERMATTER_WRITER_LEASE_URL unset).",

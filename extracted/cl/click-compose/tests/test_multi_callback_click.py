@@ -1,31 +1,33 @@
 """Tests for Click and Cloup integration of multi_callback."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
+from textwrap import dedent
 from typing import assert_type
 
 import click
 import cloup
 from click.testing import CliRunner
 
-from click_compose import deduplicate, multi_callback, sequence_validator
+from click_compose import (
+    ClickCallback,
+    deduplicate,
+    multi_callback,
+    sequence_validator,
+)
 
 
 def test_multi_callback_click_option() -> None:
     """Both callbacks are applied in sequence."""
 
     def double(
-        ctx: click.Context | None,
-        param: click.Parameter | None,
-        value: int,
+        ctx: click.Context | None, param: click.Parameter | None, value: int, /
     ) -> int:
         """Double the value."""
         del ctx, param
         return value * 2
 
     def add_ten(
-        ctx: click.Context | None,
-        param: click.Parameter | None,
-        value: int,
+        ctx: click.Context | None, param: click.Parameter | None, value: int, /
     ) -> int:
         """Add ten to the value."""
         del ctx, param
@@ -37,7 +39,10 @@ def test_multi_callback_click_option() -> None:
         type=int,
         callback=multi_callback(callbacks=(double, add_ten)),
     )
-    def cmd(num: int) -> None:
+    def cmd(
+        *,
+        num: int,
+    ) -> None:
         """Test command."""
         click.echo(message=num)
 
@@ -53,9 +58,7 @@ def test_multi_callback_with_validation() -> None:
     max_value = 100
 
     def validate_positive(
-        ctx: click.Context | None,
-        param: click.Parameter | None,
-        value: int,
+        ctx: click.Context | None, param: click.Parameter | None, value: int, /
     ) -> int:
         """Validate that value is positive."""
         del ctx, param
@@ -65,9 +68,7 @@ def test_multi_callback_with_validation() -> None:
         return value
 
     def validate_max_100(
-        ctx: click.Context | None,
-        param: click.Parameter | None,
-        value: int,
+        ctx: click.Context | None, param: click.Parameter | None, value: int, /
     ) -> int:
         """Validate that value is at most 100."""
         del ctx, param
@@ -84,7 +85,10 @@ def test_multi_callback_with_validation() -> None:
             callbacks=(validate_positive, validate_max_100),
         ),
     )
-    def cmd(num: int) -> None:
+    def cmd(
+        *,
+        num: int,
+    ) -> None:
         """Test command."""
         click.echo(message=num)
 
@@ -98,43 +102,47 @@ def test_multi_callback_with_validation() -> None:
     # Fails first validator
     result = runner.invoke(cli=cmd, args=["--num", "-5"])
     assert result.exit_code != 0
-    assert "Must be positive" in result.output
+    assert result.output == dedent(
+        text="""\
+        Usage: cmd [OPTIONS]
+        Try 'cmd --help' for help.
+
+        Error: Invalid value for '--num': Must be positive
+        """
+    )
 
     # Fails second validator
     result = runner.invoke(cli=cmd, args=["--num", "150"])
     assert result.exit_code != 0
-    assert "Must be <= 100" in result.output
+    assert result.output == dedent(
+        text="""\
+        Usage: cmd [OPTIONS]
+        Try 'cmd --help' for help.
+
+        Error: Invalid value for '--num': Must be <= 100
+        """
+    )
 
 
 def test_multi_callback_with_type_conversion() -> None:
     """Callbacks can change the type of the value."""
 
     def to_string(
-        ctx: click.Context | None,
-        param: click.Parameter | None,
-        value: int,
+        ctx: click.Context | None, param: click.Parameter | None, value: int, /
     ) -> str:
         """Convert value to string."""
         del ctx, param
         return str(object=value)
 
     def add_suffix(
-        ctx: click.Context | None,
-        param: click.Parameter | None,
-        value: str,
+        ctx: click.Context | None, param: click.Parameter | None, value: str, /
     ) -> str:
         """Add suffix to string."""
         del ctx, param
         return f"{value} items"
 
     callback = multi_callback(callbacks=(to_string, add_suffix))
-    assert_type(
-        callback,
-        Callable[
-            [click.Context | None, click.Parameter | None, int],
-            str,
-        ],
-    )
+    assert_type(callback, ClickCallback[int, str])
 
     @click.command()
     @click.option(
@@ -142,7 +150,10 @@ def test_multi_callback_with_type_conversion() -> None:
         type=int,
         callback=callback,
     )
-    def cmd(num: str) -> None:
+    def cmd(
+        *,
+        num: str,
+    ) -> None:
         """Test command."""
         click.echo(message=num)
 
@@ -156,9 +167,7 @@ def test_multi_callback_with_cloup_option() -> None:
     """A generic callback pipeline is inferred within a Cloup option."""
 
     def validate_nonempty(
-        ctx: click.Context | None,
-        param: click.Parameter | None,
-        value: str,
+        ctx: click.Context | None, param: click.Parameter | None, value: str, /
     ) -> str:
         """Reject an empty value."""
         if value == "":
@@ -178,7 +187,10 @@ def test_multi_callback_with_cloup_option() -> None:
             ),
         ),
     )
-    def command(values: Sequence[str]) -> None:
+    def command(
+        *,
+        values: Sequence[str],
+    ) -> None:
         """Print the validated values."""
         click.echo(message=",".join(values))
 
@@ -189,4 +201,11 @@ def test_multi_callback_with_cloup_option() -> None:
 
     invalid_result = runner.invoke(cli=command, args=["--value", ""])
     assert invalid_result.exit_code != 0
-    assert "Value cannot be empty" in invalid_result.output
+    assert invalid_result.output == dedent(
+        text="""\
+        Usage: command [OPTIONS]
+        Try 'command --help' for help.
+
+        Error: Invalid value for '--value': Value cannot be empty
+        """
+    )

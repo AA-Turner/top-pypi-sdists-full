@@ -25,7 +25,7 @@ import textwrap
 import types
 import typing
 import urllib.parse
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -730,7 +730,7 @@ def _refuse_a_bare_mcp_tool(name: str, tool: typing.Any) -> None:
 
 
 class _McpServers:
-    """The `cmpnd.mcp_tools(url)` calls a generated `program.py` makes, one per server.
+    """The `cmpnd.mcp_tools(url)` calls a generated `program.py` makes, one per server and mode.
 
     Each call binds a module-level dict from tool name to tool, and a tool reads as that
     dict indexed by the tool's name. The call names no credential value: the registry
@@ -738,8 +738,7 @@ class _McpServers:
     """
 
     def __init__(self) -> None:
-        self._names: dict[str, str] = {}
-        self._credentials: dict[str, str | None] = {}
+        self._names: dict[tuple[str, str, str | None], str] = {}
 
     def expression(self, reference: typing.Any, live_name: str) -> str:
         """The expression that selects the tool `reference` names, as the program calls it."""
@@ -749,22 +748,23 @@ class _McpServers:
                 "program deployed from Python can only use an MCP tool under its own name. Write a file that "
                 "builds the program and deploy it with `cmpnd deploy FILE PROGRAM_NAME`."
             )
-        name = self._names.get(reference.server_url)
+        key = (reference.server_url, reference.result_mode, reference.credential_name)
+        name = self._names.get(key)
         if name is None:
             host = re.sub(r"\W", "_", urllib.parse.urlsplit(reference.server_url).netloc).strip("_") or "server"
             name = f"_tools_at_{host}"
             while name in self._names.values():
                 name += "_"
-            self._names[reference.server_url] = name
-            self._credentials[reference.server_url] = reference.credential_name
+            self._names[key] = name
         return f"{name}[{reference.tool_name!r}]"
 
     def lines(self) -> list[str]:
-        """One line per server, in the order the program first names it."""
+        """Emit calls in the order the program first needs them."""
         lines: list[str] = []
-        for url, name in self._names.items():
-            credential = self._credentials[url]
+        for (url, mode, credential), name in self._names.items():
             arguments = repr(url) if credential is None else f"{url!r}, credential_name={credential!r}"
+            if mode != "text":
+                arguments += f", result_mode={mode!r}"
             lines.append(f"{name} = {{tool.name: tool for tool in cmpnd.mcp_tools({arguments})}}")
         return lines
 
@@ -796,6 +796,28 @@ def module_tools(module: dspy.Module) -> dict[str, typing.Any]:
     return dict(tools) if isinstance(tools, dict) else {}
 
 
+def _program_bindings(cls: type) -> Iterator[tuple[str, Any]]:
+    """Names the constructor, forward or their local helpers read directly."""
+    pending = [getattr(cls, name, None) for name in ("__init__", "forward")]
+    seen = set()
+    while pending:
+        method = pending.pop()
+        if not inspect.isfunction(method) or method in seen:
+            continue
+        seen.add(method)
+        closure = inspect.getclosurevars(method)
+        yield from closure.nonlocals.items()
+        for instruction in dis.get_instructions(method):
+            if instruction.opname not in ("LOAD_GLOBAL", "LOAD_GLOBAL_AND_PUSH_NULL"):
+                continue
+            name = instruction.argval
+            value = closure.globals.get(name)
+            if inspect.isfunction(value) and value.__module__ == cls.__module__:
+                pending.append(value)
+            else:
+                yield name, value
+
+
 def declared_module_tools(module: dspy.Module) -> dict[str, typing.Any]:
     """Collect tools throughout a module and refuse ambiguous worker routing names."""
     import dspy
@@ -816,10 +838,16 @@ def declared_module_tools(module: dspy.Module) -> dict[str, typing.Any]:
         if isinstance(member, (list, tuple)):
             pending.extend(member)
             continue
-        if not isinstance(member, dspy.Module):
+        if isinstance(member, dspy.Tool) and mcp_tool_reference(member) is not None:
+            tools = {str(member.name): member}
+        elif isinstance(member, dspy.Module):
+            pending.extend(vars(member).values())
+            if not type(member).__module__.startswith("dspy"):
+                pending.extend(value for _, value in _program_bindings(type(member)))
+            tools = module_tools(member)
+        else:
             continue
-        pending.extend(vars(member).values())
-        for name, tool in module_tools(member).items():
+        for name, tool in tools.items():
             if name.startswith("cmpnd_") and is_runtime_tool(tool):
                 continue
             if name.startswith("cmpnd_"):
@@ -1263,20 +1291,15 @@ def generate_program_files(module: dspy.Module) -> ProgramFiles:
                     return repr(value)
                 raise ValueError("Cannot reconstruct a binding containing MCP tools; deploy the authored source file")
 
-            for method_name in ("__init__", "forward"):
-                method = getattr(cls, method_name, None)
-                if not inspect.isfunction(method):
+            for name, value in _program_bindings(cls):
+                if not contains_mcp(value, set()):
                     continue
-                closure = inspect.getclosurevars(method)
-                for name, value in {**closure.globals, **closure.nonlocals}.items():
-                    if not contains_mcp(value, set()):
-                        continue
-                    rendered = binding_source(value, frozenset())
-                    if name in bindings and bindings[name] != rendered:
-                        raise ValueError(
-                            f"MCP tool binding {name!r} has conflicting values; deploy the authored source file"
-                        )
-                    bindings[name] = rendered
+                rendered = binding_source(value, frozenset())
+                if name in bindings and bindings[name] != rendered:
+                    raise ValueError(
+                        f"MCP tool binding {name!r} has conflicting values; deploy the authored source file"
+                    )
+                bindings[name] = rendered
             if bindings:
                 lines.extend(f"{name} = {value}" for name, value in bindings.items())
 

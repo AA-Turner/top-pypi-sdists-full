@@ -5,9 +5,9 @@ name = "par-mux"
 # CARGO_PKG_VERSION, which a daemon and its clients compare. `make
 # core-version-check` fails when it drifts from the root version or the
 # root's exact pin on it.
-version = "0.98.0"
+version = "0.99.0"
 edition = "2021"
-rust-version = "1.100"
+rust-version = "1.100.1"
 authors = ["Paul Robello <probello@gmail.com>"]
 description = "par-mux terminal multiplexer: tmux control-mode daemon, session tree, persistence, and attach client for par-term-emu-core"
 license = "MIT"
@@ -29,13 +29,16 @@ required-features = ["mux-bin"]
 
 [dependencies]
 unicode-width = { workspace = true }
+# Chrome text is laid out per extended grapheme cluster (tab names with ZWJ
+# emoji sequences and flag pairs); the same version the core member pins.
+unicode-segmentation = "1.13.3"
 # The terminal core. Exact pin + lockstep version (`make core-version-check`).
-par-term-emu-core = { path = "../par-term-emu-core", version = "=0.98.0", features = ["mux", "pty_session", "serde"] }
+par-term-emu-core = { path = "../par-term-emu-core", version = "=0.99.0", features = ["mux", "pty_session", "serde"] }
 log = { workspace = true }
 base64 = { workspace = true }
 regex = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
 parking_lot = { workspace = true }
 # Cross-platform local socket (Unix domain sockets / Windows named pipes) for
 # the control socket (par-mux.md D4).
@@ -53,6 +56,9 @@ dirs = { version = "7.0", optional = true }
 # `mux-bin` only: the installers back the binary's one-shot flags (ARC-143).
 jsonc-parser = { version = "0.34", default-features = false, features = ["serde"], optional = true }
 tempfile = { workspace = true, optional = true }
+# Plugin trust pin: the manifest digest `plugin install --trust` records and
+# the daemon loader re-checks (`mux` feature, the loader's own build).
+sha2 = { workspace = true, optional = true }
 # Daemon CLI parser (`mux-bin` only, ARC-106).
 clap = { workspace = true, optional = true }
 # Shell-completion scripts generated from that CLI (`mux-bin` only).
@@ -89,12 +95,14 @@ libc = { workspace = true }
 nix = { version = "0.32", features = ["process", "term", "signal", "poll"], optional = true }
 
 # Windows-only: UTF-16 SDDL input for the named-pipe security descriptor
-# (par-mux.md D4), and the Win32 process/token/SID calls behind the client's
-# named-pipe server-identity check (SEC-112), and the `LockFileEx` state-file
-# claim (SEC-005).
+# (par-mux.md D4), the Win32 process/token/SID calls behind the client's
+# named-pipe server-identity check (SEC-112), the `LockFileEx` state-file
+# claim (SEC-005), and the kernel's per-thread context switch counts that
+# the idle-accept test reads.
 [target.'cfg(windows)'.dependencies]
 widestring = { version = "1.2", optional = true }
-windows-sys = { version = "0.61", optional = true, features = [
+windows-sys = { version = "0.101", optional = true, features = [
+    "Wdk_System_SystemInformation",
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",
@@ -118,7 +126,7 @@ default = []
 # The multiplexer library: PTYs, session tree, control-mode socket, on-disk
 # persistence. `serde` and `dirs` are intrinsic — a mux build that cannot
 # save is not a configuration the daemon supports (par-mux.md D3).
-mux = ["dep:interprocess", "dep:crossbeam-channel", "dep:toml", "dep:dirs", "dep:nix", "dep:widestring", "dep:windows-sys", "dep:sysinfo", "serde"]
+mux = ["dep:interprocess", "dep:crossbeam-channel", "dep:toml", "dep:dirs", "dep:nix", "dep:widestring", "dep:windows-sys", "dep:sysinfo", "dep:sha2", "serde"]
 # Serde derives on the mux ids/layout/persist types (the on-disk format).
 serde = ["par-term-emu-core/serde"]
 # The `par-mux` daemon binary: `mux` plus its CLI parser and the

@@ -118,7 +118,7 @@ pub(crate) fn content_filter_successor(
     route.iter().enumerate().any(|(index, wire)| {
         untried(dispatched, depth, index)
             && wire.failover_only_on.is_none()
-            && wire.provider != refusing.provider
+            && wire.upstream != refusing.upstream
     })
 }
 
@@ -225,14 +225,13 @@ pub(crate) fn dial_admitted(
 mod tests {
     use std::collections::HashMap;
 
-    use serde_json::Value;
-
     use super::*;
 
     fn rung(tokens: Option<&[&str]>) -> DeploymentWire {
         DeploymentWire {
             native_tool_translation: Default::default(),
             provider: "openai".to_string(),
+            upstream: "openai".to_string(),
             deployment_id: "d".to_string(),
             exact_model_id: "fixture-model".into(),
             dialect: "openai_compatible".to_string(),
@@ -245,7 +244,8 @@ mod tests {
             automatic_cache: false,
             automatic_cache_written_tokens: None,
             timeout_seconds: 60.0,
-            upstream_payload: Value::Null,
+            upstream_payload: Default::default(),
+            upstream_payload_from: None,
             upstream_body: None,
             fireworks_reasoning_route_sha256: None,
             hunyuan_reasoning_route_sha256: None,

@@ -15,6 +15,11 @@ read of a repository's failures or lessons, and the cadence gate is here.
 Approve is an acknowledgement for both kinds. Nothing here writes into a
 repository: the lesson file belongs to the repository's developers.
 
+A ``lesson-gap`` card has a third answer, ``expected``: the failure is a check
+doing its job (a merge gate that blocks until someone acts outside the code,
+such as applying a migration), not a mistake. That decision holds when the
+failure happens again; every other decision is undone by new evidence.
+
 Decisions are remembered per finding with the evidence it had (the failure's
 last run, the class's recurrence count). A decided finding returns only when
 that evidence moves: the failure happens again, or the class is recorded once
@@ -50,6 +55,9 @@ log = logging.getLogger(__name__)
 KIND_GAP = "lesson-gap"
 KIND_GUARD = "guard-not-held"
 _KINDS = (KIND_GAP, KIND_GUARD)
+DECISIONS = ("acknowledged", "dismissed")
+EXPECTED = "expected"  # a lesson-gap only: the check works as meant; kept when the failure happens again
+DEFAULT_LESSONS_AT = "tasks/lessons.md"  # where a new lesson goes when the repository's layout is not known
 
 
 def _decisions_file(vault_dir: Path) -> Path:
@@ -159,8 +167,13 @@ class LessonLoopProposer:
 
     # entry point ------------------------------------------------------------
 
-    async def consider(self, repo: str, items: list[dict], classes: list[dict], *, force: bool = False) -> dict[str, Any]:
-        """Propose what this repository's failures and lessons show is missing. Never raises."""
+    async def consider(self, repo: str, items: list[dict], classes: list[dict], *, force: bool = False,
+                       lessons_at: str = "") -> dict[str, Any]:
+        """Propose what this repository's failures and lessons show is missing. Never raises.
+
+        ``lessons_at``: where this repository keeps its lessons (``tasks/lessons.md`` or ``docs/lessons``),
+        for the card's link to the place the drafted lesson goes.
+        """
         if not self.enabled:
             return {"ran": False, "reason": "disabled"}
         now = time.monotonic()
@@ -168,12 +181,12 @@ class LessonLoopProposer:
             return {"ran": False, "reason": "cadence"}
         self._last[repo] = now
         try:
-            return await asyncio.to_thread(self._consider, repo, items, classes)
+            return await asyncio.to_thread(self._consider, repo, items, classes, lessons_at or DEFAULT_LESSONS_AT)
         except Exception:  # noqa: BLE001
             log.warning("lesson-loop: proposing failed for %s", repo, exc_info=True)
             return {"ran": False, "reason": "error"}
 
-    def _consider(self, repo: str, items: list[dict], classes: list[dict]) -> dict[str, Any]:
+    def _consider(self, repo: str, items: list[dict], classes: list[dict], lessons_at: str = DEFAULT_LESSONS_AT) -> dict[str, Any]:
         decisions = load_decisions(self._vault_dir)
         today = self._today()
         day = today.isoformat()
@@ -217,12 +230,13 @@ class LessonLoopProposer:
             target = f"{repo}:{it['key']}"
             mark = str(it.get("last") or "")
             live[KIND_GAP].add(target)
-            if (decisions.get(f"{KIND_GAP}:{target}") or {}).get("mark") == mark:
+            decision = decisions.get(f"{KIND_GAP}:{target}") or {}
+            if decision.get("decision") == EXPECTED or decision.get("mark") == mark:
                 decided[KIND_GAP] += 1
                 continue
             if target not in open_now[KIND_GAP] and len(open_now[KIND_GAP]) >= self.max_gap_proposals:
                 continue
-            if self._write_gap(repo, it, target, mark, day):
+            if self._write_gap(repo, it, target, mark, day, lessons_at):
                 written[KIND_GAP] += 1
             open_now[KIND_GAP].add(target)
 
@@ -248,11 +262,12 @@ class LessonLoopProposer:
 
     # writers ----------------------------------------------------------------
 
-    def _write_gap(self, repo: str, it: dict, target: str, mark: str, day: str) -> bool:
+    def _write_gap(self, repo: str, it: dict, target: str, mark: str, day: str, lessons_at: str = DEFAULT_LESSONS_AT) -> bool:
         pid = stable_proposal_id(KIND_GAP, target)
         existing = get_proposal(self._vault_dir, KIND_GAP, pid)
         runs, days = int(it.get("runs") or 0), int(it.get("days") or 0)
-        same = existing is not None and (existing.payload or {}).get("mark") == mark and (existing.payload or {}).get("runs") == runs
+        before = (existing.payload or {}) if existing is not None else {}
+        same = existing is not None and (before.get("mark"), before.get("runs"), before.get("lessons_at")) == (mark, runs, lessons_at)
         if same and draft_path(self._vault_dir, pid).is_file():
             return False  # the same evidence is already on a card
         error = (it.get("error") or "").strip()
@@ -284,6 +299,8 @@ class LessonLoopProposer:
                 "job": it.get("job"), "step": step, "error": error, "runs": runs, "days": days,
                 "first": it.get("first"), "last": it.get("last"), "url": it.get("url"),
                 "local": bool(it.get("local")), "preview_path": draft_logical_path(pid),
+                # Where the drafted lesson goes in the repository: the card's button opens it.
+                "lessons_at": lessons_at,
             },
         )
         if proposal is None:
@@ -341,11 +358,14 @@ class LessonLoopProposer:
 def decide_lesson_loop_proposal(vault_dir: Path, kind: str, proposal_id: str, decision: str) -> tuple[bool, str, dict[str, Any]]:
     """Remember the decision with the evidence it was made on, then clear the card.
 
-    ``decision`` is ``acknowledged`` or ``dismissed``. Neither writes a lesson or repairs a guard:
-    both are work in the repository. The finding returns when its evidence moves.
+    ``decision`` is ``acknowledged`` or ``dismissed``, or for a ``lesson-gap`` ``expected``. None
+    writes a lesson or repairs a guard: both are work in the repository. An acknowledged or dismissed
+    finding returns when its evidence moves; an expected failure does not return when it happens again.
     """
     if kind not in _KINDS:
         return False, "unknown_kind", {}
+    if decision not in DECISIONS and not (kind == KIND_GAP and decision == EXPECTED):
+        return False, "unknown_decision", {}
     proposal = get_proposal(vault_dir, kind, proposal_id)
     if proposal is None:
         return False, "not_found", {}

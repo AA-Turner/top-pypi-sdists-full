@@ -302,6 +302,7 @@ class AppendMixin:
         admitted: bool = False,
         sync: str = SYNC_FULL,
         should_bound_lock: bool = False,
+        is_loss_owned: bool = False,
     ) -> str:
         # The ENVELOPE only: every op carrying a `body` got it from `append_http`, which scrubbed it
         # (or was handed one `Client.write` had just scrubbed). Scrubbing the whole op again was a
@@ -329,6 +330,7 @@ class AppendMixin:
                 admitted=admitted,
                 sync=sync,
                 should_bound_lock=should_bound_lock,
+                is_loss_owned=is_loss_owned,
             )
         except OutboxFull:
             # A deliberate refusal, not a broken layout. Re-asserting the directories would not
@@ -358,6 +360,7 @@ class AppendMixin:
                 admitted=admitted,
                 sync=sync,
                 should_bound_lock=should_bound_lock,
+                is_loss_owned=is_loss_owned,
             )
 
     def _append_locked(
@@ -371,6 +374,7 @@ class AppendMixin:
         admitted: bool = False,
         sync: str = SYNC_FULL,
         should_bound_lock: bool = False,
+        is_loss_owned: bool = False,
     ) -> str:
         """``should_bound_lock``: wait at most `PROBE_OUTBOX_LOCK_TIMEOUT_SEC` for the append lock, then raise
         `AppendLockBusy` (a `log()` write); else wait for as long as it takes.
@@ -397,16 +401,8 @@ class AppendMixin:
             # rather than silence. A best-effort op (hardware) is not the user's data: its loss
             # is neither.
             refused = OutboxFull(refusal)
-            if not op.get("best_effort"):
-                try:
-                    self.note_capture_gap(refusal)
-                except AppendLockBusy:
-                    pass  # still counted on dropped_writes; the refusal stays the reason
-                # The client's drop handler records gaps too; once is enough (a busy lock: none).
-                refused.gap_recorded = True
-                if not self._headroom_warned:
-                    self._headroom_warned = True
-                    _diagnostics.warn(f"probe: dropping queued writes — {refusal}")
+            if not op.get("best_effort") and not is_loss_owned:
+                self.note_refusal(refused)
             raise refused
         if op.get("queue_filename") and not is_plain_name(op["queue_filename"]):
             raise ValueError("an op's queue file is not one plain name")  # never written outside `ops/` (N1)
@@ -517,7 +513,8 @@ class AppendMixin:
         cap and the free-space floor and waits for the append lock without a bound (a run's terminal
         status); otherwise a busy lock raises `AppendLockBusy` past `PROBE_OUTBOX_LOCK_TIMEOUT_SEC`. ``best_effort``: not the user's data, so
         a refusal for room drops it quietly. ``blocking=False``: does not hold the run's close. A bounded write the busy
-        lock turned away waits in this process's backlog instead (B-3); ``on_late_drop(exc)`` hears if it fails there."""
+        lock turned away waits in this process's backlog instead (B-3); ``on_late_drop(exc)`` hears if it fails there.
+        A caller passing it owns the write's loss: the journal records no gap or warning for it, now or later (O6)."""
         _refuse_after_removal()
         # An experiment's child write is journaled by its EXPERIMENT, never the project it sat in
         # when queued: the drain places it (`_placed`), so a move between the two cannot
@@ -712,6 +709,18 @@ class AppendMixin:
         self._ask_worker_for(TAG_CHANGE)  # an older live worker holds the kind in its lane: it steps aside
         return self._append(op)
 
+    def note_refusal(self, refused: OutboxFull) -> None:
+        """A write the outbox had no room for: a capture gap, and once per outbox the warning. Recorded by the write's
+        last attempt only (`is_loss_owned`): the client's drop handler, or the journal for a caller with none."""
+        try:
+            self.note_capture_gap(str(refused))
+        except AppendLockBusy:
+            pass  # still counted on dropped_writes; the refusal stays the reason
+        refused.gap_recorded = True  # once is enough (a busy lock: none)
+        if not self._headroom_warned:
+            self._headroom_warned = True
+            _diagnostics.warn(f"probe: dropping queued writes — {refused}")
+
     def _append_or_park(self, op: dict, on_late_drop: Callable[[BaseException], None] | None) -> str:
         """Append within the `log()` bound, or spill the op to disk for this process's backlog when the lock stays
         busy or earlier writes already wait there (order kept): on disk before this returns, so never dropped for
@@ -720,7 +729,7 @@ class AppendMixin:
         backlog = get_backlog(self.dir)
         if backlog is None or not backlog.is_holding():
             try:
-                return self._append(op, sync=SYNC_FILE, should_bound_lock=True)
+                return self._append(op, sync=SYNC_FILE, should_bound_lock=True, is_loss_owned=on_late_drop is not None)
             except AppendLockBusy:
                 backlog = get_backlog(self.dir, should_create=True)
         else:

@@ -8,6 +8,7 @@
 
 from unittest import TestCase
 from mdutils.mdutils import MdUtils
+from mdutils.tools.TextUtils import Align
 from mdutils.fileutils import MarkDownFile
 
 from pathlib import Path
@@ -18,8 +19,7 @@ import re
 class TestMdUtils(TestCase):
     def setUp(self) -> None:
         self.expected_list = (
-            "\n\n\n"
-            "\n- Item 1\n"
+            "- Item 1\n"
             "- Item 2\n"
             "- Item 3\n"
             "- Item 4\n"
@@ -46,8 +46,7 @@ class TestMdUtils(TestCase):
             "Item 5",
         ]
         self.expected_bold_list = (
-            "\n\n\n"
-            "\n- **Item 1**\n"
+            "- **Item 1**\n"
             "- **Item 2**\n"
             "- **Item 3**\n"
             "- **Item 4**\n"
@@ -78,6 +77,49 @@ class TestMdUtils(TestCase):
         md_file = Path("Test_file.md")
         if md_file.is_file():
             os.remove("Test_file.md")
+
+    def test_get_md_text_without_title_has_no_leading_blank_lines(self):
+        md_file = MdUtils(file_name="Test_file")
+        md_file.new_header(level=1, title="Example Header")
+
+        self.assertEqual("# Example Header\n", md_file.get_md_text())
+
+    def test_get_md_text_with_title_has_no_leading_blank_lines(self):
+        md_file = MdUtils(file_name="Test_file", title="Doc")
+        md_file.new_paragraph("Hello")
+
+        self.assertEqual("Doc\n===\n\nHello\n", md_file.get_md_text())
+
+    def test_get_md_text_of_empty_document_is_empty(self):
+        self.assertEqual("", MdUtils(file_name="Test_file").get_md_text())
+
+    def test_create_md_file_matches_get_md_text(self):
+        md_file = MdUtils(file_name="Test_file")
+        md_file.new_paragraph("Hello")
+        md_file.create_md_file()
+
+        self.assertEqual(md_file.get_md_text(), MarkDownFile.read_file("Test_file.md"))
+
+    def test_new_header_level_2_without_level_1(self):
+        md_file = MdUtils(file_name="Test_file", title="Markdown File Example")
+        md_file.new_header(level=2, title="Atx Header 2")
+        md_file.new_table_of_contents()
+
+        self.assertEqual(
+            "\nTable of contents\n=================\n\n* [Atx Header 2](#atx-header-2)\n",
+            md_file.table_of_contents,
+        )
+
+    def test_new_header_skipping_levels(self):
+        md_file = MdUtils(file_name="Test_file")
+        md_file.new_header(level=1, title="A")
+        md_file.new_header(level=3, title="C")
+        md_file.new_table_of_contents(depth=3)
+
+        self.assertEqual(
+            "\nTable of contents\n=================\n\n* [A](#a)\n\t* [C](#c)\n",
+            md_file.table_of_contents,
+        )
 
     def test_create_md_file(self):
         md_file = MdUtils("Test_file")
@@ -114,7 +156,7 @@ class TestMdUtils(TestCase):
         self.assertEqual(string_headers, string_headers_expected)
         md_file.create_md_file()
         file_result = md_file.read_md_file(file_name)
-        self.assertEqual(file_result, "\n\n\n" + string_headers_expected)
+        self.assertEqual(file_result, string_headers_expected.lstrip("\n"))
 
     def test_new_table_of_contents(self):
         # Create headers level 1 and 2.
@@ -144,12 +186,12 @@ class TestMdUtils(TestCase):
             + "\n* ["
             + list_headers[0]
             + "](#"
-            + re.sub("[^a-z0-9_\-]", "", list_headers[0].lower().replace(" ", "-"))
+            + re.sub(r"[^a-z0-9_\-]", "", list_headers[0].lower().replace(" ", "-"))
             + ")"
             + "\n* ["
             + list_headers[2]
             + "](#"
-            + re.sub("[^a-z0-9_\-]", "", list_headers[2].lower().replace(" ", "-"))
+            + re.sub(r"[^a-z0-9_\-]", "", list_headers[2].lower().replace(" ", "-"))
             + ")\n"
         )
         self.assertEqual(table_of_contents_result, table_of_content_expected)
@@ -157,9 +199,11 @@ class TestMdUtils(TestCase):
         md_file.create_md_file()
         data_file_result = MdUtils("").read_md_file("Test_file")
         data_file_expected = (
-            MdUtils("").new_header(1, "Testing table of contents", "setext")
-            + md_file.table_of_contents
-            + md_file.file_data_text
+            "Testing table of contents\n=========================\n\n"
+            + md_file.table_of_contents.strip("\n")
+            + "\n\n"
+            + md_file.file_data_text.strip("\n")
+            + "\n"
         )
         self.assertEqual(data_file_result, data_file_expected)
         os.remove("Test_file.md")
@@ -193,7 +237,7 @@ class TestMdUtils(TestCase):
                     + list_headers[x]
                     + "](#"
                     + re.sub(
-                        "[^a-z0-9_\-]", "", list_headers[x].lower().replace(" ", "-")
+                        r"[^a-z0-9_\-]", "", list_headers[x].lower().replace(" ", "-")
                     )
                     + ")"
                 )
@@ -203,7 +247,7 @@ class TestMdUtils(TestCase):
                     + list_headers[x]
                     + "](#"
                     + re.sub(
-                        "[^a-z0-9_\-]", "", list_headers[x].lower().replace(" ", "-")
+                        r"[^a-z0-9_\-]", "", list_headers[x].lower().replace(" ", "-")
                     )
                     + ")"
                 )
@@ -213,9 +257,11 @@ class TestMdUtils(TestCase):
         md_file.create_md_file()
         data_file_result = MdUtils("").read_md_file("Test_file")
         data_file_expected = (
-            MdUtils("").new_header(1, "Testing table of contents", "setext")
-            + md_file.table_of_contents
-            + md_file.file_data_text
+            "Testing table of contents\n=========================\n\n"
+            + md_file.table_of_contents.strip("\n")
+            + "\n\n"
+            + md_file.file_data_text.strip("\n")
+            + "\n"
         )
         self.assertEqual(data_file_result, data_file_expected)
         os.remove("Test_file.md")
@@ -229,6 +275,36 @@ class TestMdUtils(TestCase):
             "\n\nThis is a new paragraph created using new_paragraph method."
         )
         self.assertEqual(created_value, expected_value)
+
+    def test_new_paragraph_align_table(self):
+        table = "| col1 | col2 |\n|---|---|\n| 1 | 3 |"
+        for align in ("left", "center", "right"):
+            with self.subTest(align=align):
+                md_file = MdUtils(file_name="Test_file", title="")
+                created_value = md_file.new_paragraph(table, align=align)
+                expected_value = f'\n\n<div align="{align}">\n\n{table}\n\n</div>'
+                self.assertEqual(created_value, expected_value)
+
+    def test_new_paragraph_align_with_format(self):
+        md_file = MdUtils(file_name="Test_file", title="")
+        created_value = md_file.new_paragraph(
+            "Some text", bold_italics_code="b", color="red", align="right"
+        )
+        expected_value = (
+            '\n\n<div align="right">\n\n**<font color="red">Some text</font>**\n\n</div>'
+        )
+        self.assertEqual(created_value, expected_value)
+
+    def test_new_paragraph_align_with_enum(self):
+        md_file = MdUtils(file_name="Test_file", title="")
+        created_value = md_file.new_paragraph("Some text", align=Align.LEFT)
+        self.assertEqual(created_value, '\n\n<div align="left">\n\nSome text\n\n</div>')
+
+    def test_new_paragraph_invalid_align(self):
+        md_file = MdUtils(file_name="Test_file", title="")
+        with self.assertRaises(ValueError):
+            md_file.new_paragraph("Some text", align="middle")
+        self.assertEqual(md_file.file_data_text, "")
 
     def test_new_line(self):
         md_file = MdUtils(file_name="Test_file", title="")
@@ -272,6 +348,26 @@ class TestMdUtils(TestCase):
         )
         expected_value = "[mdutils library](https://github.com/didix21/mdutils)"
         self.assertEqual(expected_value, created_value)
+
+    def test_new_inline_link_static(self):
+        created_value = MdUtils.new_inline_link(
+            link="https://github.com/didix21/mdutils", text="mdutils", bold_italics_code="b"
+        )
+        self.assertEqual("[**mdutils**](https://github.com/didix21/mdutils)", created_value)
+
+    def test_new_list_returns_markdown(self):
+        md_file = MdUtils(file_name="Test_file", title="")
+        md_file.new_paragraph("Intro")
+        created_value = md_file.new_list(["a", "b"])
+        self.assertEqual("\n- a\n- b\n", created_value)
+        self.assertTrue(md_file.file_data_text.endswith(created_value))
+
+    def test_new_checkbox_list_returns_markdown(self):
+        md_file = MdUtils(file_name="Test_file", title="")
+        md_file.new_paragraph("Intro")
+        created_value = md_file.new_checkbox_list(["a"], checked=True)
+        self.assertEqual("\n- [x] a\n", created_value)
+        self.assertTrue(md_file.file_data_text.endswith(created_value))
 
     def test_new_inline_link_text_empty(self):
         link = "https://github.com/didix21/mdutils"
@@ -439,11 +535,11 @@ class TestMdUtils(TestCase):
         link = "https://github.com/didix21/mdutils"
 
         expected_value = (
-            "\n\n\n[mdutils library0][mdutils library0]\n"
+            "[mdutils library0][mdutils library0]\n"
             "[mdutils library1][mdutils library1]\n"
             "[mdutils library2][mdutils library2]\n"
             "[mdutils library3][mdutils library3]\n"
-            "\n\n\n"
+            "\n"
             "[mdutils library0]: https://github.com/didix21/mdutils0\n"
             "[mdutils library1]: https://github.com/didix21/mdutils1\n"
             "[mdutils library2]: https://github.com/didix21/mdutils2\n"
@@ -492,10 +588,9 @@ class TestMdUtils(TestCase):
         image_2 = md_file.new_reference_image(text="image_2", path="../image_2.png")
 
         expected_created_data = (
-            "\n\n\n"
-            "\n{}".format(expected_image_1)
+            "{}".format(expected_image_1)
             + "\n{}".format(expected_image_2)
-            + "\n\n\n"
+            + "\n\n"
             "[image_2]: ../image_2.png\n"
             "[reference]: ../image.png\n"
         )
@@ -514,7 +609,7 @@ class TestMdUtils(TestCase):
         md_file.create_md_file()
 
         self.assertEqual(self.expected_list, MarkDownFile.read_file("Test_file.md"))
-    
+
     def test_new_list_bold_items(self):
         md_file = MdUtils(file_name="Test_file", title="")
         md_file.new_list(self.complex_bold_items)

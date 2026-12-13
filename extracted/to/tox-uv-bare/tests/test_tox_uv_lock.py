@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from tox.pytest import ToxProjectCreator
 
 
@@ -625,18 +627,37 @@ def test_skip_uv_sync(tox_project: ToxProjectCreator, monkeypatch: pytest.Monkey
 
 
 @pytest.mark.parametrize("package", [pytest.param("wheel", id="wheel"), pytest.param("uv", id="uv")])
-def test_uv_package_non_editable(tox_project: ToxProjectCreator, monkeypatch: pytest.MonkeyPatch, package: str) -> None:
-    monkeypatch.delenv("UV_PYTHON_PREFERENCE", raising=False)
+@pytest.mark.parametrize(
+    ("files", "reinstall"),
+    [
+        pytest.param({"pyproject.toml": '[project]\nname = "demo"'}, ["--reinstall-package", "demo"], id="project"),
+        pytest.param(
+            {"pyproject.toml": '[tool.uv.workspace]\nmembers = ["packages/*"]'},
+            [],
+            id="missing-lock",
+        ),
+        pytest.param(
+            {
+                "pyproject.toml": '[tool.uv.workspace]\nmembers = ["packages/*"]',
+                "uv.lock": '[manifest]\nmembers = ["first", "second"]',
+            },
+            ["--reinstall-package", "first", "--reinstall-package", "second"],
+            id="locked-workspace",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("clear_python_preference_env_var")
+def test_uv_package_non_editable(
+    tox_project: ToxProjectCreator, package: str, files: dict[str, str], reinstall: list[str]
+) -> None:
     project = tox_project({
         "tox.toml": f"""
             [env_run_base]
             runner = "uv-venv-lock-runner"
             package = "{package}"
+            uv_sync_flags = ["--all-packages"]
             """,
-        "pyproject.toml": """
-            [project]
-            name = "demo"
-            """,
+        **files,
     })
     execute_calls = project.patch_execute(lambda request: 0 if request.run_id != "venv" else None)
     project.run("run", "--notest").assert_success()
@@ -671,8 +692,8 @@ def test_uv_package_non_editable(tox_project: ToxProjectCreator, monkeypatch: py
                 "--python-preference",
                 "system",
                 "--no-editable",
-                "--reinstall-package",
-                "demo",
+                *reinstall,
+                "--all-packages",
                 "-p",
                 sys.executable,
             ],
@@ -682,20 +703,74 @@ def test_uv_package_non_editable(tox_project: ToxProjectCreator, monkeypatch: py
 
 
 @pytest.mark.parametrize("package", [pytest.param("wheel", id="wheel"), pytest.param("uv", id="uv")])
-def test_uv_package_non_editable_no_pyproject(
-    tox_project: ToxProjectCreator, monkeypatch: pytest.MonkeyPatch, package: str
+@pytest.mark.parametrize(
+    "files",
+    [
+        pytest.param({}, id="missing"),
+        pytest.param({"pyproject.toml": "[tool.uv]"}, id="no-workspace"),
+        pytest.param({"pyproject.toml": "[project]\n[tool.uv.workspace]"}, id="unnamed-project"),
+    ],
+)
+def test_uv_package_non_editable_missing_name(
+    tox_project: ToxProjectCreator, package: str, files: dict[str, str]
 ) -> None:
-    monkeypatch.delenv("UV_PYTHON_PREFERENCE", raising=False)
     project = tox_project({
         "tox.toml": f"""
             [env_run_base]
             runner = "uv-venv-lock-runner"
             package = "{package}"
             """,
+        **files,
     })
-    project.patch_execute(lambda request: 0 if request.run_id != "venv" else None)
+    result = project.run("run", "--notest")
+    result.assert_failed()
+    assert "Could not detect project name" in result.out
 
-    project.run("run", "--notest").assert_failed()
+
+@pytest.mark.parametrize(
+    ("config", "args", "lock", "expected"),
+    [
+        pytest.param(
+            "set_env = UV_LOCKED=1",
+            (),
+            {"uv.lock": '[manifest]\nmembers = ["demo"]'},
+            ["--reinstall-package", "demo"],
+            id="locked-env",
+        ),
+        pytest.param("", (), {}, ["--reinstall"], id="unlocked"),
+        pytest.param("uv_sync_flags = --reinstall", (), {}, ["--reinstall"], id="explicit"),
+        pytest.param("", ("--recreate",), {}, ["--reinstall"], id="recreate"),
+        pytest.param("uv_sync_flags = --force-reinstall", (), {}, ["--force-reinstall"], id="alias"),
+        pytest.param("uv_sync_flags = --no-reinstall", (), {}, ["--no-reinstall"], id="no-reinstall"),
+        pytest.param("uv_sync_flags = --locked, --no-locked", (), {}, ["--reinstall"], id="unlock"),
+        pytest.param("uv_sync_flags = --frozen, --no-frozen", (), {}, ["--reinstall"], id="unfreeze"),
+        pytest.param(
+            "uv_sync_flags = --frozen",
+            (),
+            {"uv.lock": '[manifest]\nmembers = ["demo"]'},
+            ["--reinstall-package", "demo"],
+            id="frozen",
+        ),
+    ],
+)
+def test_workspace_reinstall(
+    tox_project: ToxProjectCreator, config: str, args: tuple[str, ...], lock: dict[str, str], expected: list[str]
+) -> None:
+    project = tox_project({
+        "tox.ini": f"""
+            [testenv]
+            runner = uv-venv-lock-runner
+            package = wheel
+            uv_sync_locked = false
+            {config}
+            """,
+        "pyproject.toml": '[tool.uv.workspace]\nmembers = ["demo"]',
+        **lock,
+    })
+    execute_calls = project.patch_execute(lambda request: 0 if request.run_id != "venv" else None)
+    project.run("run", "--notest", *args).assert_success()
+    (cmd,) = [call.args[3].cmd for call in execute_calls.call_args_list if call.args[3].run_id == "uv-sync"]
+    assert [arg for arg in cmd if "reinstall" in arg or arg == "demo"] == expected
 
 
 def test_uv_package_uv_editable(tox_project: ToxProjectCreator, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -924,3 +999,58 @@ def test_uv_lock_recreate_reinstall(
     calls = [(i[0][0].conf.name, i[0][3].run_id, i[0][3].cmd) for i in execute_calls.call_args_list]
     uv_sync_call = next(c for c in calls if c[1] == "uv-sync")
     assert uv_sync_call[2].count("--reinstall") == expected_count
+
+
+@pytest.mark.parametrize(
+    ("core_skip", "env_skip", "expected_code", "expected_status"),
+    [
+        pytest.param("false", "true", 1, "SKIP", id="env-overrides-core-false"),
+        pytest.param("true", "false", 2, "FAIL", id="env-overrides-core-true"),
+    ],
+)
+def test_uv_lock_skip_missing_interpreters_per_env(
+    tox_project: ToxProjectCreator,
+    core_skip: str,
+    env_skip: str,
+    expected_code: int,
+    expected_status: str,
+) -> None:
+    project = tox_project({
+        "tox.ini": (
+            f"[tox]\nskip_missing_interpreters = {core_skip}\n"
+            f"[testenv]\nrunner = uv-venv-lock-runner\nbase_python = 1.0\nskip_missing_interpreters = {env_skip}\n"
+        )
+    })
+    result = project.run("-vv")
+    result.assert_failed(code=expected_code)
+    assert f"py: {expected_status}" in result.out
+
+
+@pytest.mark.parametrize(
+    ("env_skip", "expected_message", "expected_status"),
+    [
+        pytest.param("false", "could not find python interpreter matching any of the specs", "FAIL code 1", id="fail"),
+        pytest.param("true", "skipped because could not find python interpreter", "SKIP", id="skip"),
+    ],
+)
+def test_uv_lock_missing_absolute_base_python(
+    tox_project: ToxProjectCreator,
+    tmp_path: Path,
+    env_skip: str,
+    expected_message: str,
+    expected_status: str,
+) -> None:
+    missing = tmp_path / "missing-python"
+    project = tox_project({
+        "tox.ini": (
+            "[testenv]\n"
+            "runner = uv-venv-lock-runner\n"
+            f"base_python = {missing}\n"
+            f"skip_missing_interpreters = {env_skip}\n"
+        )
+    })
+    result = project.run("-vv")
+    result.assert_failed(code=1)
+    assert expected_message in result.out
+    assert f"py: {expected_status}" in result.out
+    assert "internal error" not in result.out

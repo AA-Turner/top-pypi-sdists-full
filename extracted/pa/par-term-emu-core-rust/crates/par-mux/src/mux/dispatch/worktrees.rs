@@ -6,6 +6,32 @@ use super::*;
 use crate::mux::tree::WorktreeLink;
 use crate::mux::worktree;
 
+// Reserve the repo across Git operations and off-lock pane startup. Refuse
+// reentrant opens instead of waiting: Git hooks can call back into the mux.
+static OPENING_REPOS: parking_lot::Mutex<Vec<PathBuf>> = parking_lot::Mutex::new(Vec::new());
+
+struct OpeningRepo(PathBuf);
+
+impl OpeningRepo {
+    fn reserve(repo: &Path) -> Result<Self, String> {
+        let mut opening = OPENING_REPOS.lock();
+        if opening.iter().any(|path| path == repo) {
+            return Err(format!(
+                "workspace operation already in progress for {}",
+                repo.display()
+            ));
+        }
+        opening.push(repo.to_path_buf());
+        Ok(Self(repo.to_path_buf()))
+    }
+}
+
+impl Drop for OpeningRepo {
+    fn drop(&mut self) {
+        OPENING_REPOS.lock().retain(|path| path != &self.0);
+    }
+}
+
 /// The worktree group's router; `route_command` sends only this group's
 /// variants here.
 pub(super) fn route_worktree_command(ctx: &Ctx<'_>, command: MuxCommand) -> Outcome {
@@ -188,32 +214,60 @@ fn cmd_worktree_create(
         let dir = existing_dir(repo_dir)?;
         let main = worktree::main_checkout(&dir)?;
         worktree::validate_branch(&main, branch)?;
+        let defaulted = path.is_none();
         let checkout = match path {
             Some(raw) => worktree::user_path(&raw)?,
             None => worktree::default_checkout_path(&main, branch),
         };
         if checkout.exists() {
+            // The default directory is the branch's slug, which drops
+            // characters (`a_b` and `a-b` both give `a-b`), so a clash there
+            // may be a different branch.
+            let hint = if defaulted {
+                " (the default directory is the branch name's slug; pass -p <path> to choose another)"
+            } else {
+                ""
+            };
             return Err(format!(
-                "checkout path already exists: {}",
+                "checkout path already exists: {}{hint}",
                 checkout.display()
             ));
         }
+        let reservation = OpeningRepo::reserve(&main)?;
         worktree::add(&main, &checkout, branch, base.unwrap_or("HEAD"))?;
-        Ok((main, worktree::canonical(&checkout)))
+        Ok((main, worktree::canonical(&checkout), reservation))
     })();
-    let (main, checkout) = match prepared {
+    let (main, checkout, _reservation) = match prepared {
         Ok(paths) => paths,
         Err(err) => return Outcome::err(ctx, &format!("worktree-create: {err}")),
     };
     match open_grouped(ctx, &main, &checkout, name) {
         Ok(opened) => opened_outcome(ctx, opened),
-        Err(err) => Outcome::err(
-            ctx,
-            &format!(
-                "worktree-create: checkout created at {} but its workspace did not open: {err}",
-                checkout.display()
-            ),
-        ),
+        Err(err) => {
+            let linked = crate::mux::tree::with_tree(ctx.tree, |tree| {
+                tree.workspace_for_checkout(&checkout).is_some()
+            });
+            let rollback = if linked {
+                Err("checkout is linked to an open workspace".into())
+            } else if worktree::current_branch(&checkout).as_deref() != Some(branch) {
+                Err("checkout branch changed".into())
+            } else {
+                worktree::rollback_add(&main, &checkout)
+            };
+            let recovery = match rollback {
+                Ok(()) => "checkout rolled back; retry worktree-create after resolving the error".into(),
+                Err(reason) => format!(
+                    "checkout could not be rolled back: {reason}. If it is still registered, use worktree-open -c with the checkout path"
+                ),
+            };
+            Outcome::err(
+                ctx,
+                &format!(
+                    "worktree-create: workspace for {} did not open: {err}; {recovery}",
+                    checkout.display()
+                ),
+            )
+        }
     }
 }
 
@@ -228,6 +282,10 @@ fn cmd_worktree_open(ctx: &Ctx<'_>, checkout: &str, name: Option<String>) -> Out
     })();
     let (main, top) = match resolved {
         Ok(paths) => paths,
+        Err(err) => return Outcome::err(ctx, &format!("worktree-open: {err}")),
+    };
+    let _reservation = match OpeningRepo::reserve(&main) {
+        Ok(reservation) => reservation,
         Err(err) => return Outcome::err(ctx, &format!("worktree-open: {err}")),
     };
     match open_grouped(ctx, &main, &top, name) {
@@ -246,6 +304,9 @@ fn cmd_worktree_remove(ctx: &Ctx<'_>, workspace: Target<WorkspaceId>, force: boo
             let id = guard
                 .resolve_workspace_target(workspace)
                 .map_err(|err| err.to_string())?;
+            if guard.workspace(id).is_none() {
+                return Err(MuxError::NoSuchWorkspace(id).to_string());
+            }
             let link = guard
                 .workspace(id)
                 .and_then(|ws| ws.worktree.clone())
@@ -269,9 +330,23 @@ fn cmd_worktree_remove(ctx: &Ctx<'_>, workspace: Target<WorkspaceId>, force: boo
     // tree would — treating an error as clean hands a removal git itself
     // would have refused (its own non-force status check is the backstop,
     // not the authority).
-    let dirty = match worktree::is_dirty(&link.checkout) {
-        Ok(dirty) => dirty,
-        Err(err) => {
+    // A checkout directory that is gone has nothing to be dirty: `-f` goes
+    // straight to the removal, which prunes git's stale record.
+    let missing = !link.checkout.exists();
+    if missing && !force {
+        return Outcome::err(
+            ctx,
+            &format!(
+                "worktree-remove: checkout is missing: {}; use -f to close the workspace and \
+                 prune it",
+                link.checkout.display()
+            ),
+        );
+    }
+    let dirty = match (missing, worktree::is_dirty(&link.checkout)) {
+        (true, _) => false,
+        (false, Ok(dirty)) => dirty,
+        (false, Err(err)) => {
             return Outcome::err(
                 ctx,
                 &format!(

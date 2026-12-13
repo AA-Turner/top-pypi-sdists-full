@@ -31,8 +31,13 @@ from trilogy.core.processing.condition_utility import (
     decompose_condition,
     gather_non_null_proofs,
     gather_or_groups,
+    holds_on_absent_group,
+    non_null_proofs,
     padding_disjuncts,
     side_padding_proofs,
+)
+from trilogy.core.processing.functional_dependency import (
+    row_keys,
 )
 from trilogy.core.processing.grain_utility import (
     JoinProofs,
@@ -44,7 +49,6 @@ from trilogy.core.processing.grain_utility import (
     is_identity_group,
     narrow_directional_join_types,
     narrow_join_types,
-    non_null_proofs,
     rows_unique_at_outputs,
 )
 from trilogy.core.processing.join_resolution import (
@@ -54,6 +58,7 @@ from trilogy.core.processing.join_resolution import (
     get_node_joins,
     held_region_spans,
     merge_partial_addresses,
+    narrow_covered_joins,
     narrow_keyless_joins,
     preserved_sources,
     prune_outer_join_pairs,
@@ -62,7 +67,6 @@ from trilogy.core.processing.join_resolution import (
 from trilogy.core.processing.nodes.base_node import (
     NodeJoin,
     StrategyNode,
-    holder_rows,
     region_reads,
     resolve_concept_map,
     resolve_existence_map,
@@ -364,6 +368,14 @@ def _visible_outputs(
     return [c for c in source.output_concepts if c.address not in hidden]
 
 
+def _keep_no_right_row(join: Join) -> None:
+    """The right side keeps no row of its own: RIGHT becomes INNER, FULL LEFT."""
+    if join.join_type == JoinType.RIGHT_OUTER:
+        join.join_type = JoinType.INNER
+    elif join.join_type == JoinType.FULL:
+        join.join_type = JoinType.LEFT_OUTER
+
+
 def _cap_lookup_joins(
     joins: list[SourceJoin | UnnestJoin], lookups: Collection[str]
 ) -> None:
@@ -377,10 +389,7 @@ def _cap_lookup_joins(
             continue
         if not any(pair.node.identifier in lookups for pair in join.pairs):
             continue
-        if join.join_type == JoinType.RIGHT_OUTER:
-            join.join_type = JoinType.INNER
-        elif join.join_type == JoinType.FULL:
-            join.join_type = JoinType.LEFT_OUTER
+        _keep_no_right_row(join)
 
 
 def _cap_gate_joins(
@@ -402,10 +411,7 @@ def _cap_gate_joins(
             for p in join.pairs or []
         ):
             continue
-        if join.join_type == JoinType.RIGHT_OUTER:
-            join.join_type = JoinType.INNER
-        elif join.join_type == JoinType.FULL:
-            join.join_type = JoinType.LEFT_OUTER
+        _keep_no_right_row(join)
 
 
 def _resolve_node(node: StrategyNode) -> BuildDatasource | QueryDatasource:
@@ -415,13 +421,12 @@ def _resolve_node(node: StrategyNode) -> BuildDatasource | QueryDatasource:
 def joined_scope(scope: SpanScope, sides: list[StrategyNode]) -> SpanScope:
     """The scope a merge of `sides` types its joins under. A holder span its
     group reads through a parent (`SpanScope.reads`) is extended only where a
-    side carries the holder's rows (`region_reads`): the holder's node, or a
-    re-scan of its table, which source search stamps as the holder's
-    (`source_planning._stamp_holder_rescans`). Anywhere else the merge holds
-    it."""
+    side reads the holder's node (`region_reads`), which source search plans
+    in place of a re-scan of the holder's table
+    (`source_planning._read_holders`). Anywhere else the merge holds it."""
     if not scope.reads:
         return scope
-    joined = scope.reads - frozenset().union(*(holder_rows(side) for side in sides))
+    joined = scope.reads - frozenset().union(*(region_reads(side) for side in sides))
     return dc_replace(scope, held=scope.held | joined) if joined else scope
 
 
@@ -613,11 +618,6 @@ class MergeNode(StrategyNode):
                 # grouping). A `~` key outside this set licenses no extension
                 # rows here (get_join_type's fact-to-dim anchoring).
                 hidden = self.hidden_concepts or set()
-                # Imported lazily: the v4 helper package imports this module.
-                from trilogy.core.processing.v4_helper.functional_dependency import (
-                    row_keys,
-                )
-
                 demanded_domains: set[str] = set()
                 for concept in self.output_concepts:
                     if concept.address in hidden:
@@ -826,10 +826,6 @@ class MergeNode(StrategyNode):
         filtered_ids: set[str] = set()
         padding_proofs: dict[str, list[list[set[str]]]] = {}
         if self.preexisting_conditions is not None:
-            from trilogy.core.processing.v4_helper.condition_placement import (
-                holds_on_absent_group,
-            )
-
             rendered = (
                 list(decompose_condition(self.conditions)) if self.conditions else []
             )
@@ -1140,7 +1136,7 @@ class MergeNode(StrategyNode):
         _cap_lookup_joins(joins, lookup_keys - row_keys)
         _cap_gate_joins(
             joins,
-            gate_keys - {k for k in row_keys if k not in gate_keys},
+            gate_keys,
             self.environment.domain_graph.coalescing_relation_members(),
         )
         if self.planned_join_types is not None:
@@ -1153,6 +1149,7 @@ class MergeNode(StrategyNode):
         prune_outer_join_pairs(joins)
         narrow_directional_join_types(joins, join_proofs, final_datasets)
         restore_unpadded_joins(joins)
+        narrow_covered_joins(joins, final_datasets)
         narrow_keyless_joins(joins, self._gate_sources(final_datasets))
         # Per-datasource NULL-ability from the final join types: orders
         # ``final_datasets`` so the preserved side wins ``resolve_concept_map``'s

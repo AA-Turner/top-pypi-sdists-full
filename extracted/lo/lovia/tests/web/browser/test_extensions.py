@@ -113,6 +113,29 @@ def test_a_message_action_shows_runs_and_goes_when_undone(page: Any) -> None:
     expect(star).to_have_count(0)
 
 
+def test_a_pressed_action_sits_at_the_edge_of_its_row(page: Any) -> None:
+    page.evaluate(
+        """() => { lovia.registerMessageAction('pin', {
+            label: 'Pinned', icon: '★', pressed: () => true, run: () => {},
+        }); lovia.registerMessageAction('note', { label: 'Note', run: () => {} }); }"""
+    )
+
+    def xs(turn: Any) -> list[str]:  # the footer's buttons, left to right
+        turn.hover()
+        return turn.evaluate(
+            """(t) => [...t.querySelectorAll('.lv-turn-footer button')]
+                .filter((b) => b.getClientRects().length)
+                .sort((a, b) => a.getBoundingClientRect().x - b.getBoundingClientRect().x)
+                .map((b) => b.getAttribute('aria-label'))"""
+        )
+
+    reply = xs(page.locator('[data-part="turn"].lv-assistant').last)
+    assert reply[0] == "Pinned"  # first in a reply's row, which starts on the left
+    mine = xs(page.locator('[data-part="turn"].lv-user').first)
+    assert mine[-1] == "Pinned"  # last in a message's, which ends on the right
+    assert "Note" in reply and "Note" in mine
+
+
 def test_state_events_follow_the_page_and_keep_one_snapshot(page: Any) -> None:
     page.evaluate(
         """() => {
@@ -292,6 +315,34 @@ def test_a_view_draws_the_built_in_chart_and_table_without_a_context(
     expect(view.locator("table")).to_contain_text("Tue")
     cell = view.locator("td").first
     assert cell.evaluate("(td) => getComputedStyle(td).paddingLeft") == "10px"
+
+
+def test_a_table_drawn_by_a_view_formats_numbers_and_opens_rows(page: Any) -> None:
+    page.evaluate(
+        """() => lovia.registerView('picks', {
+          title: 'Picks',
+          render(el) {
+            window.picked = [];
+            return lovia.getRenderer('table').render(el, {
+              columns: ['city', { name: 'pop', format: {} }],
+              rows: [['Tokyo', 37400068], ['Osaka', 19000000]],
+              onRow: (row, index) => window.picked.push([row[0], index]),
+            });
+          },
+        })"""
+    )
+    page.evaluate("() => lovia.openView('picks')")
+    view = page.locator('[data-part="view"]')
+    expect(view.locator("tbody tr").first).to_contain_text("37,400,068")
+    view.locator("th button").last.click()  # sorted by the number, not its text
+    view.locator("tbody tr").first.click()
+    view.locator("tbody tr").last.focus()
+    page.keyboard.press("Enter")
+    assert page.evaluate("() => window.picked") == [["Osaka", 1], ["Tokyo", 0]]
+    assert (
+        view.locator("tbody tr").first.evaluate("(tr) => getComputedStyle(tr).cursor")
+        == "pointer"
+    )
 
 
 def test_a_draft_set_by_a_script_waits_in_the_composer(page: Any) -> None:

@@ -374,6 +374,12 @@ class ErrorCode:
     PARAMETER_UNKNOWN: Final = "parameter_unknown"
     """Mandó un campo o un parámetro de la URL que no existe (casi siempre un nombre mal escrito, como legalName en vez de legal_name, o ?statuss= en vez de ?status=). Nunca se ignora en silencio."""
 
+    PARTNER_KEY_REQUIRED: Final = "partner_key_required"
+    """/v1/partner/* solo se consulta con una llave de socio comercial (fsp_live_…), creada en /socios/panel › API. Las llaves fk_test_… y fk_live_… de una cuenta API no la abren."""
+
+    PARTNER_SCOPE_MISSING: Final = "partner_scope_missing"
+    """La llave de socio no tiene el permiso partner:read que piden /v1/partner/*. Cree otra en /socios/panel › API."""
+
     PAYOUT_INVALID: Final = "payout_invalid"
     """El pago no se puede preparar o cambiar así (una factura ya pagada o en otro pago, un proveedor sin cuenta aprobada, una regla que no deja pagar, un límite, o ya salió). El mensaje dice por qué, renglón por renglón."""
 
@@ -460,6 +466,9 @@ class ErrorCode:
 
     RESOURCE_MISSING: Final = "resource_missing"
     """No existe un objeto con ese id (o es de otro emisor o del otro modo)."""
+
+    RETENTION_ARCHIVED: Final = "retention_archived"
+    """La constancia se archivó porque ya pasó su plazo de cancelación (art. 29-A del CFF): se consulta y se descarga igual, pero ya no se cancela ni se envía."""
 
     RETENTION_INVALID: Final = "retention_invalid"
     """La constancia de retenciones no cumple una regla del SAT. No se usó ningún timbre."""
@@ -710,6 +719,8 @@ ErrorCodeValue = Literal[
     "parameter_invalid",
     "parameter_missing",
     "parameter_unknown",
+    "partner_key_required",
+    "partner_scope_missing",
     "payout_invalid",
     "payout_not_from_api",
     "payouts_api_disabled",
@@ -739,6 +750,7 @@ ErrorCodeValue = Literal[
     "reminder_not_pending",
     "request_in_progress",
     "resource_missing",
+    "retention_archived",
     "retention_invalid",
     "retention_not_issued",
     "retention_not_stamped",

@@ -32,6 +32,7 @@ from pyicloud.services.reminders.models import (
     EarlyReminderUnit,
     ImageAttachment,
     ListRemindersResult,
+    RecurrenceFrequency,
     RecurrenceRule,
     RemindersList,
     UrgentPresentationAlarms,
@@ -425,6 +426,25 @@ def test_reminders_subgroup_text_output_paths() -> None:
     )
 
 
+def test_reminders_recurrence_create_rejects_invalid_selector() -> None:
+    """An invalid selector aborts before any recurrence write."""
+
+    fake_api = FakeAPI()
+    result = invoke(
+        fake_api,
+        "reminders",
+        "recurrence",
+        "create",
+        "Reminder/A",
+        "--days-of-week",
+        "not-a-day",
+    )
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, CLIAbort)
+    assert "Invalid day-of-week entry" in str(result.exception)
+
+
 def test_reminders_recurrence_list_rejects_invalid_frequency() -> None:
     """An unrecognised upstream frequency is not rendered as daily."""
 
@@ -446,6 +466,22 @@ def test_reminders_recurrence_list_rejects_invalid_frequency() -> None:
 
     assert result.exit_code == 1
     assert isinstance(result.exception, CLIAbort)
+
+
+def test_reminders_recurrence_list_renders_hourly() -> None:
+    """A recognised hourly frequency is rendered by name."""
+
+    fake_api = FakeAPI()
+    rule = RecurrenceRule(
+        id="RecurrenceRule/RR",
+        reminder_id="Reminder/A",
+        frequency=RecurrenceFrequency.HOURLY,
+    )
+    with patch.object(fake_api.reminders, "recurrence_rules_for", return_value=[rule]):
+        result = invoke(fake_api, "reminders", "recurrence", "list", "Reminder/A")
+
+    assert result.exit_code == 0
+    assert "hourly" in result.output
 
 
 def test_reminders_attachment_update_branches() -> None:

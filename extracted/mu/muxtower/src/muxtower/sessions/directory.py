@@ -11,21 +11,25 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Literal
 from uuid import uuid4
 
+from muxtower.agents.home import AgentHome
 from muxtower.approval.models import Answers, ApprovalResult
-from muxtower.approval.service import ApprovalService
+from muxtower.approval.service import ApprovalService, send_steps
 from muxtower.attachments.ports import Upload
 from muxtower.attachments.store import as_pasted
-from muxtower.errors import Conflict, NotFound
-from muxtower.runtimes.models import AgentState
+from muxtower.errors import Conflict, NotFound, NotSent, Unavailable
+from muxtower.runtimes.models import PANEL, AgentState
 from muxtower.runtimes.spec import ANSI, Classification, Runtime
 from muxtower.sessions.anchors import ProjectAnchors
 from muxtower.sessions.archive import SessionArchive
+from muxtower.sessions.archived_bridges import archived_owners, bridges_of, duplicate
 from muxtower.sessions.decorate import decorate
 from muxtower.sessions.folder_paths import FolderPaths, FolderSpelling
 from muxtower.sessions.images import ImageFile, read_shown
+from muxtower.sessions.linking import Linker, NoConversation
 from muxtower.sessions.marks import SessionMarks
 from muxtower.sessions.media_reading import MediaReading
 from muxtower.sessions.merged import merged
@@ -36,14 +40,17 @@ from muxtower.sessions.models import (
     HeldInputView,
     Session,
     TriggerAsk,
+    UnsentInput,
     UpdateSession,
 )
-from muxtower.sessions.names import CODEX, REMOTE_CONTROL, NameSeen, SessionNames
+from muxtower.sessions.names import AGENT, REMOTE_CONTROL, NameSeen, SessionNames
 from muxtower.sessions.naming import AgentName, as_seen, chosen
 from muxtower.sessions.owner_marks import OwnerMarks
 from muxtower.sessions.ports import (
     ClaudeProcessPort,
+    ConversationLookup,
     InlineMediaSource,
+    Interruptible,
     PaneInputSource,
     SessionSource,
     SessionSourcePort,
@@ -51,14 +58,19 @@ from muxtower.sessions.ports import (
 )
 from muxtower.sessions.queued import NO_QUEUE, send_queued
 from muxtower.sessions.service import SessionService
+from muxtower.sessions.transcript_formats import TRANSCRIPT_FORMATS
 from muxtower.sessions.transcripts import Transcripts
 from muxtower.sessions.turn_end import after_turn_end
 from muxtower.shared.directory import Sharing
+from muxtower.slash.service import parse as parse_slash
+from muxtower.sources.opencode.actions import ANSWERED_ELSEWHERE
 from muxtower.summaries.service import SummaryService
 from muxtower.teams.ports import Checkout, TeamRecord
 from muxtower.terminal.models import Resize, Screen, SendInput
 from muxtower.terminal.service import TerminalService
 from muxtower.terminal.submit import GONE
+from muxtower.tokens.models import SessionContext, SessionUsage
+from muxtower.tokens.ports import TokenUsageSource
 
 Capability = Literal["screen", "conversation", "resize", "terminate", "rename", "archive", "place"]
 WHAT = {
@@ -83,8 +95,8 @@ def _as_listed(session: Session, listed_as: dict[str, str]) -> Session:
 # The names a source gives its sessions, for the rename dialog (`names.py`).
 SOURCE_NAMES = {
     SessionSource.REMOTE_CONTROL: REMOTE_CONTROL,
-    SessionSource.CODEX: CODEX,
-    SessionSource.CODEX_SHARED: CODEX,
+    SessionSource.CODEX: AGENT,  # a Codex thread's name is its agent's own
+    SessionSource.CODEX_SHARED: AGENT,
 }
 
 
@@ -97,7 +109,13 @@ PROMPT_STATES = frozenset(
 
 
 def shown_is_dialog(shown: Classification | None) -> bool:
-    return shown is not None and shown.state in PROMPT_STATES
+    """A dialog or the agent's own panel shows: what is typed would land in it (`PANEL`, e.g. a settings search)."""
+    return shown is not None and (shown.state in PROMPT_STATES or shown.kind == PANEL)
+
+
+def at_prompt(session: Session) -> bool:
+    """What the session last said: it shows a dialog, or its agent's own panel."""
+    return session.state in PROMPT_STATES or bool(session.pending and session.pending.kind == PANEL)
 
 
 @dataclass
@@ -142,6 +160,9 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         self.team: Callable[[str], TeamRecord | None] | None = None  # set by the team service: a session's role
         self.checkout: Callable[[str], Checkout] | None = None  # set by the team service: git, per folder here
         self.writing: Callable[[str], list[AlsoWriting]] | None = None  # set by the app: `writes/`
+        # Token usage (`tokens/`), set by the app: a session's context now, for its card; its detail, read here.
+        self.token_context: Callable[[str], SessionContext | None] | None = None
+        self.token_detail: Callable[[Session, str | None], SessionUsage] | None = None
         self.trigger_asks: Callable[[str], list[TriggerAsk]] | None = None  # set by the app: `triggers/`
         # set by the app: whether a Remote Control session can be continued in a terminal, and why not now
         self.continuing: Callable[[Session], tuple[bool, str | None]] | None = None
@@ -150,9 +171,14 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         self._login_dropped: dict[str, str] = {}
         self._input_locks = [threading.Lock() for _ in range(32)]  # serialize sends and edits for a pane
         self._held_lock = threading.Lock()
+        # A linked pane's held message whose send was tried and failed: said as `Session.unsent` (its Send sends
+        # it again, as it was), under `_held_lock`.
+        self._linked_unsent: dict[str, tuple[UnsentInput, SendInput]] = {}
         self.listed: Callable[[list[Session]], object] | None = None  # set by the app: told each new list
         self._listed: tuple[float, list[Session]] = (float("-inf"), [])  # the latest `list()`, and when it began
         self._listing = threading.RLock()  # one `list()` at a time: those that wait for it take its result
+        # The Remote Control sessions the latest `list()` left out as an archived session's (`archived_bridges.py`)
+        self.bridges_of_archived: list[Session] = []
 
     # --- reading ------------------------------------------------------------------------------
 
@@ -177,6 +203,10 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
             ]
             notice = self._login_dropped.get(session.id)
         unsent = self.terminal.submits.unsent(session.id)
+        if unsent is None:
+            with self._held_lock:
+                failed = self._linked_unsent.get(session.id)
+            unsent = failed[0] if failed else None
         return (
             session.model_copy(update={"held_inputs": held, "login_input_notice_id": notice, "unsent": unsent})
             if held or notice or unsent
@@ -235,15 +265,19 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
 
     def _list(self) -> builtins.list[Session]:
         listed = [(source, v) for source in self.sources for v in source.views()]
+        remote_ids = self.local.repo.remote_ids()
+        kept_ids = self.archive_store.ids() if self.archive_store else set()
+        linked = bridges_of(remote_ids, archived_owners(kept_ids, (v for _, v in listed)))
+        self.bridges_of_archived = [v for source, v in listed if v.id in linked and self.source_of(v.id) is source]
         if self.archive_store:
-            self.archive_store.revive(v for _, v in listed)
-        ended = self.archive_store.ended() if self.archive_store else set()
+            self.archive_store.revive(v for _, v in listed if v.id not in linked)
+        ended = (self.archive_store.ended() if self.archive_store else set()) | set(linked)
         locals_ = [s for s in self._locals() if s.id not in ended]
         remotes = [(source, v) for source, v in listed if v.id not in ended]
         # Remote Control sessions a live session's agent ran before (`note_remote_ids`) are folded into it,
         # here or on a node.
         owners = {s.id for s in locals_} | {v.id for _, v in remotes if v.node is not None}
-        formers = {r: sid for r, sid in self.local.repo.remote_ids().items() if sid in owners}
+        formers = {r: sid for r, sid in remote_ids.items() if sid in owners}
         merged_into = {s.remote_id for s in locals_ if s.remote_id} | {v.remote_id for _, v in remotes if v.remote_id}
         merged_into |= set(formers)
         kept = [v for source, v in remotes if v.id not in merged_into and self.source_of(v.id) is source]
@@ -251,7 +285,7 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
             for v in kept:
                 if v.node is None and v.source in SOURCE_NAMES:
                     self.name_store.note(v.id, v.name, SOURCE_NAMES[v.source])
-        archived = self.archive_store.views() if self.archive_store else []
+        archived = self._archived_listed(linked, {v.id: v for _, v in listed if v.archived_at})
         listed_as = formers | {s.remote_id: s.id for s in locals_ if s.remote_id}
         decorated = [self._decorate(_as_listed(s, listed_as)) for s in locals_ + kept]
         archived = [_as_listed(self._continuable(s), listed_as) for s in archived]
@@ -260,6 +294,22 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         live = self.anchors.apply(self._folder_paths(s, spelling) for s in decorated)
         self._note_bridges(live)
         return live + [self._folder_paths(s, spelling) for s in archived]
+
+    def _archived_listed(self, linked: dict[str, str], node_archived: dict[str, Session]) -> builtins.list[Session]:
+        """Under Archived: all but a bridge archived on its own that duplicates its archived session's entry."""
+        if not self.archive_store:
+            return []
+        store = self.archive_store
+
+        def shown(s: Session) -> bool:
+            owner_id = linked.get(s.id)
+            record = store.record(s.id)
+            if owner_id is None or record is None:
+                return True
+            owner = store.get(owner_id) or node_archived.get(owner_id)
+            return not duplicate(s, record, owner, store.record(owner_id))
+
+        return [s for s in store.views() if shown(s)]
 
     def _continuable(self, archived: Session) -> Session:
         """An archived Remote Control session whose Continue in terminal closed it but did not start it: offered
@@ -300,7 +350,12 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
 
     def _get(self, session_id: str) -> Session:
         if self.archive_store and (archived := self.archive_store.get(session_id)):
-            return self._continuable(archived)
+            return self._continuable(archived)  # its own entry first, a bridge archived on its own too
+        if self.archive_store:
+            # The Remote Control session of a session archived here: that one (`archived_bridges.py`).
+            owner = self.local.repo.remote_ids().get(session_id)
+            if owner and owner != session_id and self.archive_store.record(owner):
+                return self._get(owner)
         source = self.source_of(session_id)
         if source is None:
             try:
@@ -350,8 +405,19 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         session = self.get(session_id)
         if self.name_store is None:
             return []
-        self.name_store.backfill(session.id, self.local.transcript_of(session.id))
+        transcript, key = self.local.transcript_of(session.id), self.local.transcript_key(session.runtime)
+        self.name_store.backfill(session.id, transcript, key)
         return self.name_store.offered(session.id, session.name)
+
+    def token_usage(self, session_id: str, zone: str | None = None) -> SessionUsage:
+        """Blocking. Its token usage in detail: read on its node for a node's session (`zone`: the days' time zone,
+        IANA; none: the owner's). NotFound when none is read for it."""
+        session = self.get(session_id)
+        if isinstance(source := self.source_of(session_id), TokenUsageSource):
+            return source.session_usage(session_id, zone).model_copy(update={"session_id": session_id})
+        if self.token_detail is None or source is not None:
+            raise NotFound("no token usage is read for this session")
+        return self.token_detail(session, zone)
 
     def conversation(self, session_id: str, after: int, limit: int, around: int | None = None) -> Conversation:
         """From the transcript of the Claude Code in the session's pane (the whole history, also for one that
@@ -361,13 +427,27 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         if session.archived_at and self.archive_store:
             record = self.archive_store.record(session_id)
             if around is not None and record and record.transcript and self.transcripts:
-                return self.transcripts.window(session_id, record.transcript, around, limit)
+                key = self.local.transcript_key(session.runtime)
+                return self.transcripts.window(session_id, record.transcript, around, limit, key)
             return self.archive_store.conversation(session_id, around - 1 if around else after, limit)
-        path = self.local.transcript_of(session_id) if self.source_of(session_id) is None else None
-        if path and self.transcripts:
+        if session.interrupted_at and self.source_of(session_id) is None:
+            # Its agent not running: read from where its conversation is kept, as an archived one's.
+            kept = self.interrupted_transcript(session_id) or self.stored_locator(session_id, session.runtime)
+            if kept is None or self.transcripts is None:
+                raise Unavailable("its conversation cannot be found here (its transcript or history is gone)")
+            key = self.local.transcript_key(session.runtime)
             if around is not None:
-                return self.transcripts.window(session_id, path, around, limit)
-            return self.transcripts.conversation(session_id, path, after, limit)
+                return self.transcripts.window(session_id, kept, around, limit, key)
+            return self.transcripts.conversation(session_id, kept, after, limit, key)
+        path = self.local.transcript_of(session_id) if self.source_of(session_id) is None else None
+        linker = self.local.linker if self.source_of(session_id) is None else None
+        if not path and linker is not None and (said := linker.conversation(session_id, after, limit)) is not None:
+            return said  # its agent's own server's (a linked pane): `around` is as `after` there
+        if path and self.transcripts:
+            key = self.local.transcript_key(session.runtime)
+            if around is not None:
+                return self.transcripts.window(session_id, path, around, limit, key)
+            return self.transcripts.conversation(session_id, path, after, limit, key)
         if around is not None:
             after = around - 1
         remote_id = session.remote_id or session_id
@@ -387,8 +467,10 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         return self.local.transcript_of(session.id) if self.source_of(session.id) is None else None
 
     def _shown_earlier(self, session_id: str, written: str) -> bool:
-        path = self._transcript_of(self.get(session_id))
-        return bool(path and self.transcripts and self.transcripts.shows(path, written))
+        session = self.get(session_id)
+        path = self._transcript_of(session)
+        key = self.local.transcript_key(session.runtime)
+        return bool(path and self.transcripts and self.transcripts.shows(path, written, key))
 
     def _inline_data(self, session_id: str, seq: int, index: int) -> str:
         """The base64 of an image inside a tool's result, read again where the conversation is: its transcript (a
@@ -396,7 +478,10 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         session = self.require(session_id, "conversation")
         path = self._transcript_of(session)
         if path and self.transcripts:
-            return self.transcripts.inline(path, seq, index)
+            return self.transcripts.inline(path, seq, index, self.local.transcript_key(session.runtime))
+        linker = self.local.linker
+        if linker is not None and (data := linker.image(session_id, seq, index)) is not None:
+            return data  # a linked pane's, from its server's conversation
         remote_id = session.remote_id or session_id
         source = self.source_of(remote_id)
         if isinstance(source, InlineMediaSource):
@@ -457,7 +542,29 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         if body.attachments and source is not None:
             raise Conflict(PICTURES_ONLY)
         remote = self.source_of(session.remote_id) if session.remote_id else None
-        if source is None and remote is not None and body.text is not None and session.capabilities.linked_thread:
+        linker = self._linker(session_id) if source is None and body.text is not None else None
+        if linker is not None and body.text is not None and self._slash_via_terminal(session.runtime, body.text):
+            # Its TUI runs its own commands (`slash_via_terminal`): typed in. Not awaited as a turn (/model,
+            # /sessions start none). Messages after it are typed too until its server shows activity: it may
+            # have switched session (/new, /sessions) without a word to the server.
+            self.terminal.send(session_id, body)
+            linker.typed_slash(session_id)
+        elif (
+            linker is not None
+            and body.text is not None
+            and (not linker.has_conversation(session_id) or linker.via_terminal(session_id))
+        ):
+            # A fresh TUI shows no session of its agent's yet: the first message is typed in, as into any pane,
+            # and the TUI starts the session it shows (its link then hears of it). Not made over the API: that
+            # session would not be the one the TUI shows, and showing it would mean driving the TUI's controls.
+            # So too after a slash command, until its server says which session works (`via_terminal`).
+            self.terminal.send(session_id, body)
+            linker.typed(session_id)
+        elif linker is not None and body.text is not None:
+            # A pane linked to its agent's own server: the message goes to the session it shows, whole.
+            files = self.terminal.attachments.paths(session_id, body.attachments)
+            linker.prompt(session_id, "".join(as_pasted(path) for path in files) + body.text, body.images)
+        elif source is None and remote is not None and body.text is not None and session.capabilities.linked_thread:
             # A pane that is also a thread of its agent's shared server (Codex's app-server): the message goes
             # to the thread, whole (its files' paths ahead of the words).
             files = self.terminal.attachments.paths(session_id, body.attachments)
@@ -472,6 +579,32 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
             source.send_text(session_id, body.text, body.images)  # a message is sent whole; `enter` is implied
         elif body.key is not None:
             source.send_key(session_id, body.key)
+
+    def _slash_via_terminal(self, runtime: str, text: str) -> bool:
+        found = self.local.runtimes.get(runtime)
+        return bool(found and found.config.slash_via_terminal) and parse_slash(text) is not None
+
+    def interrupted_transcript(self, session_id: str) -> str | None:
+        """An agent not running (its session interrupted): its transcript file, found by the conversation's own id
+        (its account's home, else the daemon's), if it is here."""
+        record = self.local.repo.get(session_id)
+        if not isinstance(self.processes, ConversationLookup) or record is None or not record.agent_id:
+            return None
+        if record.account is not None:
+            readers = self.local.account_readers
+            home = AgentHome(record.account.runtime, record.account.root)
+            return readers.transcript(home, record.agent_id) if readers else None
+        found: str | None = self.processes.transcript_for(record.agent_id)
+        return found
+
+    def stored_locator(self, session_id: str, runtime: str) -> str | None:
+        """Where an agent that keeps its conversations in its own store (OpenCode's database) keeps this one: by the
+        agent's id of it (`SessionRecord.agent_id`, which its link set). None: not such an agent, or not there."""
+        kind = TRANSCRIPT_FORMATS.get(self.local.transcript_key(runtime) or "")
+        record = self.local.repo.get(session_id)
+        if kind is None or kind.locate is None or record is None or not record.agent_id:
+            return None
+        return kind.locate(record.agent_id)
 
     def upload(self, session_id: str, name: str, media_type: str) -> Upload:
         """A file for a message to this session, saved here (`attachments/`): only for one in a pane here."""
@@ -490,11 +623,15 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
 
     def _at_prompt(self, session: Session) -> bool:
         runtime = self._dialog_runtime(session)
-        return bool(runtime and runtime.config.hold_dialog_input and session.state in PROMPT_STATES)
+        return bool(runtime and runtime.config.hold_dialog_input and at_prompt(session))
 
     def send_if_no_dialog(self, session_id: str, body: SendInput) -> bool:
         """Send a teammate's message only after checking the pane under the same lock as owner input."""
         with self._input_lock(session_id):
+            if self._linker(session_id) is not None and (
+                self.get(session_id).state != AgentState.IDLE or not self._takes_message(session_id)
+            ):
+                return False  # a linked session takes a message only between turns (`_send_or_hold_linked`)
             if self.get(session_id).needs_attention or shown_is_dialog(self._input_screen(session_id, required=True)):
                 return False
             self.send_input(session_id, body)
@@ -514,7 +651,8 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         if screen is None and required:
             raise Conflict("the terminal screen could not be checked")
         shown = runtime.classify(screen) if screen is not None else None
-        if shown and shown.state in PROMPT_STATES:
+        if shown_is_dialog(shown):
+            assert shown is not None
             if shown.login:
                 self._mark_login(session_id)
             elif not shown.deliver_after:
@@ -537,7 +675,7 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         if self.get(session_id).state not in (AgentState.IDLE, AgentState.UNKNOWN):
             raise Conflict("it is not waiting at its prompt")
         ansi = self.local.tmux.capture(record.pane, ansi=True) or ""
-        if runtime.classify(ANSI.sub("", ansi)).state in PROMPT_STATES:
+        if shown_is_dialog(runtime.classify(ANSI.sub("", ansi))):
             raise Conflict("it is showing a dialog")
         if runtime.suggestion_of(ansi) != text.strip():
             raise Conflict("that suggestion is no longer there")
@@ -567,6 +705,15 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
                 raise NotFound(GONE)
             source.resolve_unsent(session_id, unsent_id, send=send)
             return
+        with self._held_lock:
+            failed = self._linked_unsent.get(session_id)
+            if failed is not None and failed[0].id == unsent_id:
+                del self._linked_unsent[session_id]
+        if failed is not None and failed[0].id == unsent_id:  # a linked pane's: sent again (it may have gone)
+            self.terminal.monitor.sessions_changed()
+            if send:
+                self.send_or_hold(session_id, failed[1])
+            return
         with self._input_lock(session_id):
             self.terminal.submits.resolve(session_id, unsent_id, send=send)
         self.terminal.monitor.wake()
@@ -585,6 +732,8 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         The owner decides what to do with those held messages.
         """
         with self._input_lock(session_id):
+            if body.text is not None and self._linker(session_id) is not None:
+                return self._send_or_hold_linked(session_id, body)
             if body.text is not None:
                 session = self.get(session_id)
                 if session.archived_at:
@@ -625,8 +774,46 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
                 self._clear_login_notice(session_id)
             return False
 
+    def _send_or_hold_linked(self, session_id: str, body: SendInput) -> bool:
+        """A linked pane's message (under its input lock): sent while its session is idle and nothing waits
+        before it; else held, and sent by itself at its next idle (`_deliver_session_input`). OpenCode would take a
+        message while it works too; holding it here keeps what it does then out of the question."""
+        session = self.get(session_id)
+        if session.archived_at:
+            raise Conflict("this session is archived")
+        if body.dialog_rule is not None:
+            raise Conflict("that text dialog is no longer open")
+        with self._held_lock:
+            waiting = self._held.get(session_id, {})
+            if session.state != AgentState.IDLE or waiting or not self._takes_message(session_id):
+                waiting[uuid4().hex] = HeldInput(body, True)
+                self._held[session_id] = waiting
+                self.terminal.monitor.sessions_changed()
+                return True
+        self.send_input(session_id, body)
+        return False
+
+    def _deliver_linked(self, session_id: str, key: str) -> None:
+        """One held message to a linked pane. Nothing sent (the link went down, no conversation yet): it goes back
+        at the head of the queue. Its send tried and failed (it may have reached the server): not tried again by
+        itself, but said as unsent, for the owner to send again or let go."""
+        body = self._take_held(session_id, key)
+        try:
+            self.send_input(session_id, body)
+        except (NotSent, NoConversation):
+            with self._held_lock:
+                waiting = self._held.get(session_id, {})
+                self._held[session_id] = {key: HeldInput(body, True), **waiting}
+            self.terminal.monitor.sessions_changed()
+        except Exception:  # noqa: BLE001 - its text is not logged
+            logger.warning("a held message to %s could not be sent: said as unsent", session_id)
+            with self._held_lock:
+                self._linked_unsent[session_id] = (UnsentInput(id=uuid4().hex, at=datetime.now(UTC)), body)
+            self.terminal.monitor.sessions_changed()
+
     def forget_input(self, session_id: str) -> None:
         with self._held_lock:
+            self._linked_unsent.pop(session_id, None)
             self._held.pop(session_id, None)
             self._held_login.discard(session_id)
             self._login_dropped.pop(session_id, None)
@@ -706,6 +893,13 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         if session is None or session.archived_at or session.interrupted_at:
             self.forget_input(session_id)
             return
+        if self._linker(session_id) is not None:
+            if session.state == AgentState.IDLE and self._takes_message(session_id):  # one turn per message
+                with self._held_lock:
+                    first = next(iter(self._held.get(session_id, {})), None)
+                if first is not None:
+                    self._deliver_linked(session_id, first)
+            return
         if session.pending and session.pending.login:
             self._mark_login(session_id)
         elif self._at_prompt(session):
@@ -744,21 +938,78 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         with self._held_lock:
             return len(self._held.get(session_id, {}))
 
-    def approve(self, session_id: str, option: str | None, answers: Answers | None = None) -> ApprovalResult:
+    def _linker(self, session_id: str) -> Linker | None:
+        """Its pane's link to its agent's own server, when it is up (`sessions/linking.py`)."""
+        linker = self.local.linker
+        return linker if linker is not None and linker.linked(session_id) else None
+
+    def _takes_message(self, session_id: str) -> bool:
+        linker = self.local.linker
+        return linker is None or linker.takes_message(session_id)
+
+    def _expecting(self, session_id: str, expected: str | None) -> None:
+        """Conflict when the owner answered a request (`expected`, `PendingAction.request_id`) that is no longer
+        the one waiting; one with no id to compare is answered as before."""
+        if expected is None:
+            return
+        pending = self.get(session_id).pending
+        if pending is not None and pending.request_id is not None and pending.request_id != expected:
+            raise Conflict(ANSWERED_ELSEWHERE)
+
+    def approve(
+        self, session_id: str, option: str | None, answers: Answers | None = None, expected: str | None = None
+    ) -> ApprovalResult:
         source = self.source_of(session_id)
+        if source is None and (linker := self._linker(session_id)) and linker.answers_for(session_id):
+            # Its server holds the request: answered there, as it lists it now (gone, or another: Conflict).
+            picked = linker.approve(session_id, option, answers, expected)
+            return ApprovalResult(session_id=session_id, state=AgentState.BUSY, option=picked)
+        self._expecting(session_id, expected)
         if source is None:
             with self._input_lock(session_id):
                 if self.held(session_id):
                     self._observe_held_login(session_id)
                 return self.approvals.approve(session_id, option, answers=answers)
-        state, picked = source.approve(session_id, option, answers)
+        state, picked = source.approve(session_id, option, answers, expected)
         return ApprovalResult(session_id=session_id, state=state, option=picked)
 
-    def deny(self, session_id: str) -> ApprovalResult:
+    def interrupt(self, session_id: str) -> AgentState:
+        """Stops what it is doing (`Capabilities.interrupt`): its source's own way (`Interruptible`: an API call,
+        a node's daemon), else its runtime's `interrupt` steps typed into its pane. Its state when asked; only one
+        working is sent anything (idempotent): idle, or waiting on the owner (a prompt Escape would deny), not."""
+        session = self.get(session_id)
+        if session.archived_at:
+            raise Conflict("this session is archived")
+        if not session.capabilities.interrupt:
+            raise Conflict("this session cannot be interrupted from muxtower")
         source = self.source_of(session_id)
+        if source is not None:
+            if not isinstance(source, Interruptible):
+                raise Conflict("this session cannot be interrupted from muxtower")
+            return source.interrupt(session_id)
+        if (linker := self._linker(session_id)) is not None:
+            linker.interrupt(session_id)  # its server's abort, of the session (or subagent) at work, if any
+            return session.state
+        if session.state != AgentState.BUSY:  # idle, or waiting on the owner: Escape there would deny the prompt
+            return session.state
+        runtime = self.local.runtimes.get(session.runtime)
+        steps = runtime.config.interrupt if runtime else []
+        if not steps:
+            raise Conflict("this session cannot be interrupted from muxtower")
+        record = self.local.record(session_id)
+        with self._input_lock(session_id):
+            send_steps(self.local.tmux, record.pane, steps)
+        return session.state
+
+    def deny(self, session_id: str, expected: str | None = None) -> ApprovalResult:
+        source = self.source_of(session_id)
+        if source is None and (linker := self._linker(session_id)) and linker.answers_for(session_id):
+            linker.deny(session_id, expected)
+            return ApprovalResult(session_id=session_id, state=AgentState.BUSY, option=None)
+        self._expecting(session_id, expected)
         if source is None:
             with self._input_lock(session_id):
                 if self.held(session_id):
                     self._observe_held_login(session_id)
                 return self.approvals.deny(session_id)
-        return ApprovalResult(session_id=session_id, state=source.deny(session_id), option=None)
+        return ApprovalResult(session_id=session_id, state=source.deny(session_id, expected), option=None)

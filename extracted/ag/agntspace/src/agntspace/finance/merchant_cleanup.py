@@ -112,6 +112,10 @@ def build_cleanup_view(
         GROUP_KIND_SETTLED: 0,
         GROUP_KIND_RECOVERABLE: 0,
         GROUP_KIND_PRODUCT_ONLY: 0,
+        # Groups still asking for a merchant. The dialog pages through
+        # these, so "Showing 50 of N" needs N to be the work, not every
+        # group (settled and counterparty-only groups are listed last).
+        "open_groups": 0,
     }
 
     for rec in txns:
@@ -157,6 +161,8 @@ def build_cleanup_view(
         g["currencies"] = sorted(g["currencies"])
         # The group's kind describes what the OPEN rows in it need. A group
         # whose rows are all settled or all counterparty is not work.
+        if g["needs_merchant"] > 0:
+            totals["open_groups"] += 1
         if g["needs_merchant"] == 0:
             g["kind"] = (
                 GROUP_KIND_SETTLED if g["settled"] else GROUP_KIND_COUNTERPARTY

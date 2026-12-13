@@ -45,6 +45,12 @@ class TestNetworkPolicyRequest(unittest.TestCase):
                     ],
                 inbound_allow_add = [
                     ''
+                    ],
+                https_allow = [
+                    ''
+                    ],
+                https_allow_add = [
+                    ''
                     ]
             )
         else:

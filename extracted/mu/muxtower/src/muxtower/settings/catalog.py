@@ -19,7 +19,9 @@ class Field:
     kind: Kind
     applies: Literal["now", "restart"]
     help: str = ""
-    choices: tuple[str, ...] = ()  # per_runtime: each runtime's own (its permission modes), not listed here
+    # per_runtime: each runtime's own (its permission modes), not listed here; nor those the daemon gives
+    # (`SettingsService.choices`: summaries.provider, the runtimes that summarize)
+    choices: tuple[str, ...] = ()
     labels: tuple[str, ...] = ()  # what the app shows for each choice, in order; none: the choices themselves
 
     @property
@@ -77,13 +79,9 @@ FIELDS: tuple[Field, ...] = (
           "each file; kept 7 days on the machine its session runs on (a node: its own setting)"),
     Field("sessions.default_cwd", "New sessions", "Default folder", "text", "now",
           "where one starts when given no folder (~ is the home folder); empty, or no such folder: home"),
-    Field("launch.claude_code_mode", "New sessions", "Claude Code permission mode", "choice", "now",
-          "agent: its own settings (defaultMode)",
-          ("agent", "plan", "default", "acceptEdits", "auto", "bypassPermissions")),
-    Field("launch.claude_code_args", "New sessions", "Claude Code extra arguments", "args", "now"),
-    Field("launch.codex_mode", "New sessions", "Codex permission mode", "choice", "now",
-          "agent: its own config.toml", ("agent", "untrusted", "on-request", "full-auto", "full-access")),
-    Field("launch.codex_args", "New sessions", "Codex extra arguments", "args", "now"),
+    Field("launch.mode", "New sessions", "Permission mode", "per_runtime", "now",
+          "per agent; unset: the agent's own settings decide"),
+    # One `launch.args.<runtime>` per runtime of the daemon (`args`), listed here: `ARGS_FIELD`.
     Field("launch.agents_may_escalate", "New sessions", "Agents may start sessions above the default mode", "bool",
           "now", "off: an agent's start_session never asks more than the default, nor bypass or full access"),
     Field("concierge.enabled", "Concierge", "Concierge", "bool", "restart",
@@ -91,7 +89,7 @@ FIELDS: tuple[Field, ...] = (
     Field("concierge.name", "Concierge", "Name", "text", "restart"),
     Field("concierge.model", "Concierge", "Model", "text", "restart", "e.g. sonnet or opus"),
     Field("summaries.provider", "Summaries", "Summarize replies with", "choice", "restart",
-          "a long reply is shortened by this agent's CLI", ("off", "claude-code", "codex")),
+          "a long reply is shortened by this agent's CLI"),  # its choices: the runtimes that summarize
     Field("summaries.model", "Summaries", "Model", "text", "restart", "empty: the CLI's default"),
     Field("summaries.min_chars", "Summaries", "Summarize replies longer than (characters)", "number", "restart"),
     Field("summaries.eager", "Summaries", "Also when a session starts needing you", "bool", "restart"),
@@ -127,3 +125,9 @@ FIELDS: tuple[Field, ...] = (
 )  # fmt: skip
 
 BY_KEY = {f.key: f for f in FIELDS}
+ARGS_PREFIX = "launch.args."  # then a runtime's name: its extra arguments (`LaunchSettings.args`)
+
+
+def args_field(runtime: str, label: str) -> Field:
+    """`launch.args.<runtime>`: one per runtime, listed right after `launch.mode`."""
+    return Field(f"{ARGS_PREFIX}{runtime}", "New sessions", f"{label} extra arguments", "args", "now")

@@ -16,10 +16,10 @@ so :func:`nab_provider._provider.lookahead.look_ahead_ok` can skip the version.
 from __future__ import annotations
 
 __lazy_modules__ = (
+    "nab_candidates.admission",
     "nab_provider._provider.metadata_resolver",
     "nab_provider.errors",
-    "nab_provider.preference",
-    "nab_provider.store",
+    "nab_provider.index.store",
     "packaging.specifiers",
     "packaging.utils",
 )
@@ -29,9 +29,10 @@ from typing import TYPE_CHECKING
 from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
 
+from nab_candidates.admission import UnavailableMetadataError
+
 from ..errors import UnsupportedSdistError
-from ..preference import UnavailableMetadataError
-from ..store import sdist_artifact_key
+from ..index.store import sdist_artifact_key
 from .metadata_resolver import find_sdist
 
 if TYPE_CHECKING:

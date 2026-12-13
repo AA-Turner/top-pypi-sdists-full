@@ -223,6 +223,52 @@ def predict_deployed() -> Iterator[_Platform]:
 
 
 class TestTheRoundTripToTheRegistry:
+    def test_authored_helper_pins_a_direct_tool(self):
+        from cmpnd import authored
+
+        platform = _Platform()
+        with _running(platform):
+            prepared = authored.prepare_stdin(
+                f"""
+import cmpnd
+import dspy
+
+search = cmpnd.mcp_tool({_SERVER!r}, "web_search_exa", result_mode="structured")
+
+def lookup(question):
+    return search(query=question)
+
+class Research(dspy.Module):
+    def forward(self, question):
+        return dspy.Prediction(answer=lookup(question))
+
+program = Research()
+""",
+                api_key="ct_test_key",
+                endpoint=platform.endpoint,
+            )
+        assert [ref["tool"] for ref in prepared.facts.tool_references] == ["web_search_exa"]
+        assert prepared.facts.tool_declarations[0]["schema_hash"] == _SCHEMA_HASH
+
+    def test_direct_call_pins_the_tool_and_preserves_the_mode(self, monkeypatch):
+        import inspect
+
+        monkeypatch.setattr(mcp_servers, "_connect", lambda url, headers, timeout_s: (_FakeSession(), [_ServerTool()]))
+        if "result_mode" not in inspect.signature(dspy.Tool.from_mcp_tool).parameters:
+            with pytest.raises(ValueError, match="3.3.1"):
+                cmpnd.mcp_tool(_SERVER, "web_search_exa", auth=cmpnd.Bearer("notarealkey"), result_mode="structured")
+            return
+        search = cmpnd.mcp_tool(_SERVER, "web_search_exa", auth=cmpnd.Bearer("notarealkey"), result_mode="structured")
+
+        class Research(dspy.Module):
+            def forward(self, question):
+                return dspy.Prediction(answer=search(query=question))
+
+        platform = _Platform()
+        assert str(_deploy(platform, Research())) == "dep-123"
+        assert [ref["tool"] for ref in platform.create_body()["tool_references"]] == ["web_search_exa"]
+        assert "result_mode='structured'" in deployment.packaging.generate_program_files(Research()).program
+
     def test_an_rlm_with_an_mcp_tool_deploys(self, rlm_deployed):
         assert str(rlm_deployed.result) == "dep-123"
 

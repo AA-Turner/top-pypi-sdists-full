@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pymobiledevice3
-Version: 11.75.0
+Version: 11.76.0
 Summary: Pure python3 implementation for working with iDevices (iPhone, etc...)
 Author-email: doronz88 <doron88@gmail.com>, matan <matan1008@gmail.com>
 Maintainer-email: doronz88 <doron88@gmail.com>, matan <matan1008@gmail.com>
@@ -27,7 +27,7 @@ Requires-Dist: IPython
 Requires-Dist: bpylist2>=4.0.1
 Requires-Dist: pygments
 Requires-Dist: daemonize
-Requires-Dist: pykdebugparser>=1.10.0
+Requires-Dist: pykdebugparser>=1.10.1
 Requires-Dist: rich>=13.0.0
 Requires-Dist: ansilogs>=1.2.0
 Requires-Dist: requests
@@ -88,6 +88,7 @@ Dynamic: license-file
 [![License](https://img.shields.io/pypi/l/pymobiledevice3)](https://github.com/doronz88/pymobiledevice3/blob/master/LICENSE "License")
 [![Docs](https://img.shields.io/badge/docs-online-blue)](https://doronz88.github.io/pymobiledevice3/ "Documentation")
 [![Downloads](https://static.pepy.tech/personalized-badge/pymobiledevice3?period=total&units=none&left_color=grey&right_color=blue&left_text=Downloads)](https://pepy.tech/project/pymobiledevice3)
+[![Used by](https://py-code.org/badge/pymobiledevice3.svg)](https://py-code.org/search/?q=pymobiledevice3 "PyPI projects that import pymobiledevice3")
 [![Discord](https://img.shields.io/discord/1133265168051208214?logo=Discord&label=Discord)](https://discord.gg/52mZGC3JXJ)
 <!-- markdownlint-enable MD013 -->
 

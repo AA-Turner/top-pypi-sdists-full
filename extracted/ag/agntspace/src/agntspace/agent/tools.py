@@ -1849,6 +1849,27 @@ TOOL_DEFINITIONS = [
         },
     },
     {
+        "name": "request_tools",
+        "description": (
+            "Ask for more tools on this turn. Only some of your tools are offered on each "
+            "turn; the groups listed below are not. If the user asks for something none of "
+            "your current tools can do, call this with the group that fits, and its tools "
+            "are offered on your next step. NEVER tell the user you cannot do something "
+            "before checking whether a group below covers it."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "namespaces": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Group names from the list below.",
+                },
+            },
+            "required": ["namespaces"],
+        },
+    },
+    {
         "name": "list_projects",
         "description": (
             "List the user's projects with their status, goals, assigned agents, "
@@ -4433,6 +4454,7 @@ TOOL_CONTRACT_MAP = {
     # contract action so trust-domain mapping stays uniform with other
     # read-only knowledge tools (query_knowledge, search_vault, etc.).
     "load_skill": "search",
+    "request_tools": "search",
     "list_projects": "list_tasks",
     "create_project": "modify_project",
     "update_project": "modify_project",
@@ -4744,8 +4766,11 @@ def _compact_semantics(sem: dict) -> dict:
             out[side] = {"verb": btn["verb"], "effect": btn.get("effect", "")}
     remedies = sem.get("remedies")
     if isinstance(remedies, list):
+        # `href` rides along so the agent can tell the user WHERE a manual
+        # step is done ("open /llm") instead of only what to do.
         labels = [
-            {"kind": r.get("kind"), "label": r.get("label")}
+            {"kind": r.get("kind"), "label": r.get("label"),
+             **({"href": r["href"]} if r.get("href") else {})}
             for r in remedies
             if isinstance(r, dict) and r.get("label")
         ]
@@ -9178,6 +9203,37 @@ class ToolExecutor:
                 "(delegate_to_subagent); it has no direct chat thread yet."
             )
         return result
+
+    def _exec_request_tools(self, inp: dict) -> dict:
+        """Record the tool groups the model asked for; the turn's loop offers
+        their tools from its next round (``agent/cloud_tools.py``). Refuses by
+        name: an unknown group lists the real ones, and outside a narrowed turn
+        it says every tool is already offered (Rule 16)."""
+        from agntspace.agent import cloud_tools
+
+        registry = getattr(self._app_state, "registry", None) if self._app_state is not None else None
+        resolver = getattr(registry, "_namespace_resolver", None)
+        if resolver is None:
+            return {"ok": False, "reason": "no_namespaces", "error": "Tool groups are not available here."}
+        raw = inp.get("namespaces") or []
+        wanted = [str(n).strip() for n in (raw if isinstance(raw, list) else [raw]) if str(n).strip()]
+        known = sorted(resolver.all_namespaces())
+        unknown = [n for n in wanted if n not in known]
+        if not wanted or unknown:
+            return {
+                "ok": False, "reason": "unknown_namespace", "unknown": unknown,
+                "error": "Name one or more of these groups.", "namespaces": known,
+            }
+        if not cloud_tools.record_request(wanted):
+            return {
+                "ok": False, "reason": "not_narrowed",
+                "error": "Every tool is already offered on this turn; call the tool you need directly.",
+            }
+        tools = sorted(t for t, ns in resolver.tool_to_namespace.items() if ns in wanted)
+        return {
+            "ok": True, "namespaces": wanted, "tools": tools,
+            "note": "These tools are offered from your next step.",
+        }
 
     def _exec_load_skill(self, inp: dict) -> dict:
         """Fetch the full instructions of a named skill on demand.

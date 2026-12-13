@@ -45,13 +45,16 @@ pub(crate) struct RenderOptions {
     /// The unfocused border color (config `border-color`; `None` = the
     /// dim built-in).
     pub border_plain: Option<RtColor>,
+    /// The scrollbar thumb color (config `scrollbar-thumb-color`; `None`
+    /// = the accent in force, dim).
+    pub scrollbar_thumb: Option<RtColor>,
 }
 
 impl Default for RenderOptions {
     /// The chrome-free baseline a session renders with before its config
     /// applies: unicode dividers, no borders or labels, a 20-column side
     /// panel when shown, built-in colors. NOT the configured defaults:
-    /// those live once in `Chords::with_defaults` (herdr glyphs, labels
+    /// those live once in `Chords::with_defaults` (boxes glyphs, labels
     /// on) and reach the session through `render_session_inner`.
     fn default() -> Self {
         Self {
@@ -64,6 +67,7 @@ impl Default for RenderOptions {
             sidebar_width: 20,
             border_active: None,
             border_plain: None,
+            scrollbar_thumb: None,
         }
     }
 }
@@ -104,6 +108,7 @@ impl PaneRenderer {
             sidebar_scroll: crate::mux::attach::panels::SidebarScroll::default(),
             sidebar_active: crate::mux::attach::panels::SidebarActiveRow::default(),
             user_titles: HashMap::new(),
+            pane_colors: HashMap::new(),
             glyphs: options.glyphs,
             bg: options.bg,
             drag_divider: None,
@@ -122,6 +127,7 @@ impl PaneRenderer {
             frames: super::frame::FrameBuffers::new(width, height),
             border_active: options.border_active,
             border_plain: options.border_plain,
+            scrollbar_thumb: options.scrollbar_thumb,
             palette: None,
             cell_px: (10, 20),
             emit_borders: false,
@@ -143,6 +149,7 @@ impl PaneRenderer {
             sidebar_width: self.geometry.sidebar_w,
             border_active: self.border_active,
             border_plain: self.border_plain,
+            scrollbar_thumb: self.scrollbar_thumb,
         }
     }
 
@@ -153,6 +160,53 @@ impl PaneRenderer {
             self.border_active = active;
             self.border_plain = plain;
             self.frames.dirty = true;
+        }
+    }
+
+    /// Set or clear one pane's own border color (`select-pane -b`). A
+    /// change dirties the frame.
+    pub(crate) fn set_pane_color(&mut self, pane: u32, color: Option<RtColor>) {
+        let changed = match color {
+            Some(color) => self.pane_colors.insert(pane, color) != Some(color),
+            None => self.pane_colors.remove(&pane).is_some(),
+        };
+        if changed {
+            self.frames.dirty = true;
+        }
+    }
+
+    /// One pane's own border color, when it has one.
+    pub(crate) fn pane_color(&self, pane: u32) -> Option<RtColor> {
+        self.pane_colors.get(&pane).copied()
+    }
+
+    /// Set the scrollbar thumb color from the resolved config (`#rrggbb`
+    /// hex; `None` keeps the default shade). A change dirties the frame.
+    pub(crate) fn set_scrollbar_thumb_color(&mut self, color: Option<RtColor>) {
+        if self.scrollbar_thumb != color {
+            self.scrollbar_thumb = color;
+            self.frames.dirty = true;
+        }
+    }
+
+    /// The style every scrollbar thumb paints in. With no configured
+    /// color it is the accent in force at reduced intensity (DIM): a shade
+    /// apart from the border, which is the same accent bold. A configured
+    /// color paints as it always did, bold where `bold` (the panel
+    /// thumbs) and plain in the pane gutter. The default also removes
+    /// BOLD: a thumb painted over an overlay's ring inherits that cell's
+    /// bold, since `set_style` merges modifiers.
+    pub(super) fn scrollbar_thumb_style(&self, bold: bool) -> ratatui::style::Style {
+        let color = self.scrollbar_thumb.unwrap_or_else(|| self.accent());
+        match self.scrollbar_thumb {
+            Some(_) if bold => ratatui::style::Style::default()
+                .fg(color)
+                .add_modifier(ratatui::style::Modifier::BOLD),
+            Some(_) => ratatui::style::Style::default().fg(color),
+            None => ratatui::style::Style::default()
+                .fg(color)
+                .add_modifier(ratatui::style::Modifier::DIM)
+                .remove_modifier(ratatui::style::Modifier::BOLD),
         }
     }
 
@@ -291,6 +345,10 @@ impl PaneRenderer {
         // while the pane was off screen.
         self.emulators.retain(|id, _| new_ids.contains(id));
         self.user_titles.retain(|id, _| new_ids.contains(id));
+        // A pane's own border color is dropped with it for the same
+        // reason: the next client snapshot of a window that holds it
+        // again re-seeds the entry.
+        self.pane_colors.retain(|id, _| new_ids.contains(id));
         // Create / re-fit the rest to the pane's PTY grid.
         for rect in &layout {
             let (cols, rows) = self.emulator_size(rect);

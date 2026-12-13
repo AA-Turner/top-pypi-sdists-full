@@ -30,7 +30,7 @@ from typing import (
     TypeVar,
     TYPE_CHECKING,
 )
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 
 from typing_extensions import TypedDict
 from typing import Self
@@ -106,6 +106,7 @@ from .exceptions import (
     BinProviderUpdateError,
 )
 from .config import (
+    _exec_home,
     _fingerprints_match,
     apply_exec_env,
     build_exec_env,
@@ -115,6 +116,23 @@ from .config import (
 )
 
 logger = get_logger(__name__)
+
+
+def _exec_user_env(
+    identity: pwd.struct_passwd,
+    source_env: Mapping[str, str],
+) -> dict[str, str]:
+    return {
+        "HOME": _exec_home(
+            identity.pw_dir,
+            identity.pw_uid,
+            identity.pw_gid,
+            source_env,
+        ),
+        "LOGNAME": identity.pw_name,
+        "USER": identity.pw_name,
+    }
+
 
 ################## GLOBALS ##########################################
 
@@ -559,6 +577,9 @@ class BinProvider(BaseModel):
     min_release_age: float | None = Field(default=None)
     package_names: tuple[str, ...] = ()
     library_names: tuple[str, ...] = ()
+    _cached_package_identity: tuple[str, tuple[str, ...]] | None = PrivateAttr(
+        default=None,
+    )
 
     overrides: "BinProviderOverrides" = Field(  # ty: ignore[invalid-assignment] https://github.com/astral-sh/ty/issues/2403
         default_factory=lambda: {
@@ -639,12 +660,17 @@ class BinProvider(BaseModel):
             include_exec_only_env=include_exec_only_env,
         )
 
-    def mutation_lock_path(self, *, installation: bool = False) -> Path | None:
-        """Keep installation serialization separate from short cache mutations."""
+    def _mutation_lock_root(self) -> Path | None:
         if self.install_root is None:
             return None
-        resource = str(self.install_root.expanduser().resolve(strict=False))
-        lock_name = hashlib.sha256(resource.encode()).hexdigest()
+        return self.install_root.expanduser().resolve(strict=False)
+
+    def mutation_lock_path(self, *, installation: bool = False) -> Path | None:
+        """Keep installation serialization separate from short cache mutations."""
+        root = self._mutation_lock_root()
+        if root is None:
+            return None
+        lock_name = hashlib.sha256(str(root).encode()).hexdigest()
         suffix = ".install.lock" if installation else ".lock"
         return Path("/tmp/abxpkg-mutation-locks") / f"{lock_name}{suffix}"
 
@@ -745,6 +771,15 @@ class BinProvider(BaseModel):
     ) -> None:
         return None
 
+    @contextmanager
+    def _install_context(
+        self,
+        providers: Iterable["BinProvider"],
+    ) -> Generator[None, None, None]:
+        # A package prerequisite can only use the providers selected for this
+        # operation, not the wider list used to locate existing executables.
+        yield
+
     def add_host_bin_dir(self, bin_dir: Path) -> None:
         return None
 
@@ -763,9 +798,23 @@ class BinProvider(BaseModel):
         return True
 
     @staticmethod
-    def _provider_cache_fields(provider: "BinProvider | None") -> dict[str, str | None]:
+    def _provider_cache_fields(
+        provider: "BinProvider | None",
+        *,
+        bin_name: BinName,
+        package_names: tuple[str, ...] = (),
+    ) -> dict[str, object]:
         if provider is None:
             return {}
+        if not package_names:
+            package_names = provider.package_names
+            identity = provider._cached_package_identity
+            if (
+                not package_names
+                and identity is not None
+                and identity[0] == str(bin_name)
+            ):
+                package_names = identity[1]
         # None means ambient/global discovery, not the provider's default
         # managed root. Omitting it changes ownership and PATH on cache reads.
         return {
@@ -776,6 +825,11 @@ class BinProvider(BaseModel):
             "resolved_provider_bin_dir": str(provider.bin_dir)
             if provider.bin_dir is not None
             else None,
+            **(
+                {"resolved_provider_package_names": list(package_names)}
+                if package_names
+                else {}
+            ),
         }
 
     def _resolved_provider_from_cache_record(
@@ -811,14 +865,37 @@ class BinProvider(BaseModel):
             provider_config["bin_dir"] = Path(resolved_bin_dir)
         elif "resolved_provider_bin_dir" in cached_record and resolved_bin_dir is None:
             provider_config["bin_dir"] = None
-        if not provider_config:
-            return base_provider
-        return provider_class.model_validate(
-            {
-                **base_provider.model_dump(mode="python", round_trip=True),
-                **provider_config,
-            },
+        package_names = cached_record.get("resolved_provider_package_names")
+        package_bin = cached_record.get("bin_name")
+        has_package_identity = (
+            isinstance(package_bin, str)
+            and isinstance(package_names, list)
+            and bool(package_names)
+            and all(isinstance(name, str) and name for name in package_names)
         )
+        if provider_config:
+            provider = provider_class.model_validate(
+                {
+                    **base_provider.model_dump(mode="python", round_trip=True),
+                    **provider_config,
+                },
+            )
+        elif has_package_identity:
+            provider = base_provider.model_copy()
+        else:
+            return base_provider
+        if (
+            has_package_identity
+            and isinstance(package_bin, str)
+            and isinstance(package_names, list)
+        ):
+            # A projection names one binary's package, not the provider's
+            # packages for other binaries (including its runtime dependencies).
+            provider._cached_package_identity = (
+                package_bin,
+                cast(tuple[str, ...], tuple(package_names)),
+            )
+        return provider
 
     def get_cache_info(
         self,
@@ -1188,6 +1265,7 @@ class BinProvider(BaseModel):
                 "resolved_provider_name": resolved_provider_name,
                 **self._provider_cache_fields(
                     self._resolved_provider_from_cache_record(cached_record),
+                    bin_name=bin_name,
                 ),
                 "bin_name": str(bin_name),
                 "abspath": original_abspath,
@@ -1299,6 +1377,16 @@ class BinProvider(BaseModel):
         primary_fingerprint = fingerprints[0]
         cache_context = self._cache_context(bin_name)
         cache_context_hash = self._cache_context_hash(bin_name, cache_context)
+        # An env launcher can be named differently from its owner's package.
+        # Retain the installed package identity for the next metadata check,
+        # not the full set of installer options.
+        package_names = (
+            resolved_provider.get_package_names(bin_name)
+            if cache_kind == "projection"
+            and resolved_provider is not None
+            and resolved_provider.name != self.name
+            else ()
+        )
         record: dict[str, object] = {
             "fingerprint": fingerprints,
             "cache_context": cache_context,
@@ -1309,7 +1397,11 @@ class BinProvider(BaseModel):
             "cache_kind": cache_kind,
             "provider_name": self.name,
             "resolved_provider_name": resolved_provider_name or self.name,
-            **self._provider_cache_fields(resolved_provider),
+            **self._provider_cache_fields(
+                resolved_provider,
+                bin_name=bin_name,
+                package_names=package_names,
+            ),
             "bin_name": str(bin_name),
             "abspath": original_abspath,
             "install_args": list(
@@ -1341,6 +1433,7 @@ class BinProvider(BaseModel):
                 "loaded_euid",
                 "provider_name",
                 "resolved_provider_name",
+                "resolved_provider_package_names",
                 "bin_name",
                 "abspath",
                 "install_args",
@@ -1579,15 +1672,13 @@ class BinProvider(BaseModel):
         # It exports configuration in the caller's environment, without a UID
         # transition or changing HOME to an executable owner's account.
         managed_env_keys = {"PATH"}
-        if exec_provider is not None:
-            target_pw_record = exec_provider.get_pw_record(exec_provider.EUID)
-            final_env.update(
-                {
-                    "HOME": target_pw_record.pw_dir,
-                    "LOGNAME": target_pw_record.pw_name,
-                    "USER": target_pw_record.pw_name,
-                },
-            )
+        target_pw_record = (
+            exec_provider.get_pw_record(exec_provider.EUID) if exec_provider else None
+        )
+        if target_pw_record is not None:
+            # Store the account home, not the caller's temporary HOME. Warm
+            # hook plans can be reused by subsequent callers with a different HOME.
+            final_env.update(_exec_user_env(target_pw_record, {}))
             managed_env_keys.update({"HOME", "LOGNAME", "USER"})
         for provider in resolved_runtime_providers:
             managed_env_keys.update(provider.ENV)
@@ -1701,7 +1792,12 @@ class BinProvider(BaseModel):
                     fingerprint["mtime_ns"] // 1_000_000_000 * 1_000_000_000
                 )
         return {
-            "version": 7,
+            "version": 8 if target_pw_record is not None else 7,
+            **(
+                {"egid": target_pw_record.pw_gid}
+                if target_pw_record is not None
+                else {}
+            ),
             "script": plan_key is not None,
             "run_context": run_context,
             "abspath": str(exec_abspath) if exec_abspath is not None else None,
@@ -2453,6 +2549,12 @@ class BinProvider(BaseModel):
         """Return package/distribution names, separate from logical artifact names."""
         if self.package_names:
             return self.package_names
+        if (
+            install_args is None
+            and self._cached_package_identity is not None
+            and self._cached_package_identity[0] == str(bin_name)
+        ):
+            return self._cached_package_identity[1]
         names: list[str] = []
         for install_arg in install_args or self.get_install_args(bin_name, quiet=True):
             name = self._package_name_from_install_arg(install_arg)
@@ -3009,19 +3111,14 @@ class BinProvider(BaseModel):
         run_as_uid = target_pw_record.pw_uid
         run_as_gid = target_pw_record.pw_gid
 
-        def _env_for_identity(
-            identity: Any,
-            *,
-            source_env: dict[str, str],
-        ) -> dict[str, str]:
-            env = source_env.copy()
-            env["HOME"] = identity.pw_dir
-            env["LOGNAME"] = identity.pw_name
-            env["USER"] = identity.pw_name
-            return env
-
-        sudo_env = _env_for_identity(target_pw_record, source_env=base_env)
-        fallback_env = _env_for_identity(current_pw_record, source_env=base_env)
+        sudo_env = {**base_env, **_exec_user_env(target_pw_record, base_env)}
+        fallback_env = {
+            **base_env,
+            **_exec_user_env(
+                current_pw_record,
+                base_env if run_as_uid == current_euid else {},
+            ),
+        }
 
         def drop_privileges():
             try:

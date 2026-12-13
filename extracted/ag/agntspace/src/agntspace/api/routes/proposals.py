@@ -974,9 +974,11 @@ def _load_memory_pending(
 # The verb + effect text lives in `kinds.yaml` beside approve/reject; only the
 # wiring is here. Both halves are required — the coverage guard fails a kind
 # that declares one without the other.
-_ALTERNATE_PATHS: dict[str, str] = {
+_ALTERNATE_PATHS: dict[str, str] = {  # arch:deterministic — route wiring, not strategy: one fixed route per kind
     "entity-identity": "/api/graph/identity-proposals/{id}/approve-swapped",
     "shared-slug": "/api/shared-slugs/proposals/{id}/keep-separate",
+    # The detector guesses that a repeated failure is a mistake; a merge gate fails by design.
+    "lesson-gap": "/api/lesson-gaps/proposals/{id}/expected",
 }
 
 

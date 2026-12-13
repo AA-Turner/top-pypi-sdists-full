@@ -10,6 +10,7 @@ from attrs import field as _attrs_field
 
 if TYPE_CHECKING:
     from ..models.seo_autopilot_address import SeoAutopilotAddress
+    from ..models.seo_autopilot_business_line import SeoAutopilotBusinessLine
 
 
 T = TypeVar("T", bound="SeoAutopilotBrand")
@@ -31,6 +32,9 @@ class SeoAutopilotBrand:
         languages (list[str]):
         niches (list[str]):
         listings_email (str): The brand's own listings mailbox; empty until made.
+        business_line (None | SeoAutopilotBusinessLine): The business line rented for the brand, or null while it has
+            none. Rented when the brand is created or its plan starts, in the UK, US, Canada, the Netherlands and Australia;
+            calls to it ring `forwards_to` and the texts directories send it are read for their codes.
         updated_at (datetime.datetime | None):
     """
 
@@ -46,10 +50,13 @@ class SeoAutopilotBrand:
     languages: list[str]
     niches: list[str]
     listings_email: str
+    business_line: None | SeoAutopilotBusinessLine
     updated_at: datetime.datetime | None
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.seo_autopilot_business_line import SeoAutopilotBusinessLine  # noqa: PLC0415
+
         id = str(self.id)
 
         name = self.name
@@ -74,6 +81,12 @@ class SeoAutopilotBrand:
 
         listings_email = self.listings_email
 
+        business_line: dict[str, Any] | None
+        if isinstance(self.business_line, SeoAutopilotBusinessLine):
+            business_line = self.business_line.to_dict()
+        else:
+            business_line = self.business_line
+
         updated_at: None | str
         if isinstance(self.updated_at, datetime.datetime):
             updated_at = self.updated_at.isoformat()
@@ -96,6 +109,7 @@ class SeoAutopilotBrand:
                 "languages": languages,
                 "niches": niches,
                 "listings_email": listings_email,
+                "business_line": business_line,
                 "updated_at": updated_at,
             }
         )
@@ -105,6 +119,7 @@ class SeoAutopilotBrand:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.seo_autopilot_address import SeoAutopilotAddress  # noqa: PLC0415
+        from ..models.seo_autopilot_business_line import SeoAutopilotBusinessLine  # noqa: PLC0415
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))
@@ -130,6 +145,21 @@ class SeoAutopilotBrand:
         niches = cast(list[str], d.pop("niches"))
 
         listings_email = d.pop("listings_email")
+
+        def _parse_business_line(data: object) -> None | SeoAutopilotBusinessLine:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                business_line_type_1 = SeoAutopilotBusinessLine.from_dict(data)
+
+                return business_line_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SeoAutopilotBusinessLine, data)
+
+        business_line = _parse_business_line(d.pop("business_line"))
 
         def _parse_updated_at(data: object) -> datetime.datetime | None:
             if data is None:
@@ -159,6 +189,7 @@ class SeoAutopilotBrand:
             languages=languages,
             niches=niches,
             listings_email=listings_email,
+            business_line=business_line,
             updated_at=updated_at,
         )
 

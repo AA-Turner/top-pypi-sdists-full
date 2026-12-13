@@ -60,12 +60,16 @@ fn render_round_trips_through_the_parser() {
         state_dir: "/tmp/rt-state".into(),
         pane_endpoints: true,
         expose_control_socket: true,
+        max_active_readers: 16,
         xterm_resize_reflow: true,
+        scrollback_lines: 2_500,
+        scrollback_budget_cells: 1_234_000,
         remain_on_exit: true,
         exit_action: ExitAction::Hold,
         exit_empty: true,
         border_active_color: "#00ff00".into(),
         border_color: "#202020".into(),
+        scrollbar_thumb_color: "#ff7f00".into(),
         git_status: true,
         git_poll_secs: 30,
         split_start_dir: "previous-pane-dir".into(),
@@ -95,9 +99,16 @@ fn default_render_spells_every_setting() {
         "exit-action",
         "exit-empty",
         "agent-append",
+        "border-active-color",
+        "border-color",
+        "scrollbar-thumb-color",
     ] {
         assert!(text.contains(key), "default render names {key}: {text}");
     }
+    assert!(
+        text.contains("scrollbar-thumb-color = \"\""),
+        "the default is the built-in (empty override): {text}"
+    );
 }
 
 #[cfg(unix)]
@@ -251,6 +262,7 @@ fn gen_config_round_trips_through_load_and_resolve() {
     let mutated = EffectiveConfig {
         prefix: "C-a".into(),
         mode: "render".into(),
+        max_active_readers: 2,
         ..EffectiveConfig::default()
     };
     let path2 = dir.path().join("mutated.toml");

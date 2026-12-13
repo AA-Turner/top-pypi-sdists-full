@@ -147,6 +147,17 @@ fn several_observers_each_get_only_their_panes_output() {
         );
     }
 
+    // Keys written before a fresh pane's shell reads can be lost: type
+    // once each pane has printed its prompt.
+    for pane in [&a, &b] {
+        common::wait_daemon(
+            fixture.socket(),
+            &format!("capture-pane -t {pane}"),
+            |screen: &str| !screen.trim().is_empty(),
+            common::CEILING,
+            "the pane's first prompt",
+        );
+    }
     ctl.command(&format!("send-keys -t {b} -l 'echo BMARK''B'"));
     ctl.command(&format!("send-keys -t {b} Enter"));
     ctl.command(&format!("send-keys -t {a} -l 'echo AMARK''A'"));
@@ -158,9 +169,14 @@ fn several_observers_each_get_only_their_panes_output() {
             !lines.iter().any(|l| l.contains("BMARKB")),
             "pane B's output leaked into an observer of A: {lines:?}"
         );
+        // An observer's stream carries its pane's `%output` lines and the
+        // `%pane-damage` report that follows each of them (docs/MUX.md).
         assert!(
-            lines.iter().all(|l| l.starts_with("%output ")),
-            "an observer only carries its pane's output: {lines:?}"
+            lines.iter().all(|l| {
+                l.starts_with(&format!("%output {a} "))
+                    || l.starts_with(&format!("%pane-damage {a} "))
+            }),
+            "an observer only carries its own pane's output and damage: {lines:?}"
         );
         assert!(output_of(&lines, &a).contains("AMARKA"));
     }
@@ -198,6 +214,59 @@ fn an_observer_is_read_only_and_its_stream_ends_with_the_pane() {
             .any(|l| l.starts_with("%layout-change") || l.starts_with("%window-")),
         "other broadcasts never reach a stream: {lines:?}"
     );
+}
+
+/// PM-050: a JSON hook frame is a command like any other, so a read-only
+/// stream refuses it with a reply the stream filter delivers, and the
+/// roster is untouched.
+#[test]
+fn an_observer_refuses_hook_frames_with_a_visible_reply() {
+    let (fixture, _daemon, mut ctl, a, _b) = two_panes("obs-hook");
+    let mut observer = Conn::connect(fixture.socket());
+    observer.command(&format!("observe-pane -t {a}"));
+
+    let refused = observer.command(&format!(
+        r#"{{"id":1,"method":"pane.report_agent","params":{{"pane_id":"{a}","agent":"claude","seq":1,"state":"blocked"}}}}"#
+    ));
+    assert!(
+        refused.last().is_some_and(|l| l.starts_with("%error")),
+        "a hook frame on an observer is refused: {refused:?}"
+    );
+    assert!(
+        refused.iter().any(|l| l.contains("read-only pane stream")),
+        "with the read-only reason: {refused:?}"
+    );
+    let roster = ctl.command("list-agents");
+    assert!(
+        !roster.iter().any(|l| l.contains("claude")),
+        "the refused report wrote no agent state: {roster:?}"
+    );
+}
+
+/// PM-061: an undecodable chunk aborts the upload like any other rejected
+/// chunk, so the id is dead afterwards.
+#[test]
+fn an_undecodable_upload_chunk_aborts_the_upload() {
+    let (fixture, _daemon, mut ctl, a, _b) = two_panes("upload-bad-b64");
+    let begin = ctl.command("upload-begin note.txt 5");
+    let id = begin
+        .iter()
+        .find(|l| l.chars().next().is_some_and(|c| c.is_ascii_digit()))
+        .expect("upload-begin answers the id")
+        .trim()
+        .to_string();
+    let bad = ctl.command(&format!("upload-chunk {id} !!!not-base64!!!"));
+    assert!(
+        bad.iter().any(|l| l.contains("not valid base64")),
+        "the bad chunk is rejected: {bad:?}"
+    );
+    let again = ctl.command(&format!("upload-chunk {id} aGVsbG8="));
+    assert!(
+        again.last().is_some_and(|l| l.starts_with("%error"))
+            && again.iter().any(|l| l.contains("no such upload")),
+        "the id died with the bad chunk: {again:?}"
+    );
+    let _ = (fixture, a);
 }
 
 #[test]
@@ -301,6 +370,88 @@ fn the_observe_and_control_subcommands_stream_raw_bytes() {
         std::thread::sleep(Duration::from_millis(50));
     };
     assert_eq!(status.code(), Some(0), "{status:?}");
+}
+
+/// Every stdin byte reaches the pane before `par-mux control` exits 0 at
+/// EOF. The client used to return the moment stdin ended, dropping the
+/// connection while `send-keys` lines were still queued, so the tail of a
+/// large input was lost with exit 0.
+#[ignore = "load-sensitive: moves 1 MiB through a PTY; run via make test-rust-sensitive or checkall-ci"]
+#[test]
+fn a_large_piped_input_reaches_the_pane_whole_before_control_exits() {
+    use std::io::Read as _;
+    use std::process::{Command, Stdio};
+    let fixture = MuxFixture::new("cli-tail");
+    let _daemon = spawn_daemon(&fixture);
+    wait_listening(fixture.socket());
+    let mut ctl = Conn::connect(fixture.socket());
+    let received = fixture.dir().join("received.bin");
+    ctl.command(&format!(
+        "new-session -s sink -x 80 -y 24 -- sh -c 'stty raw -echo; cat > {}'",
+        received.display()
+    ));
+    let pane = pane_ids(&ctl.command("list-panes").join(""))
+        .first()
+        .expect("the sink session has a pane")
+        .clone();
+    // The pane must be in raw mode before the first byte lands.
+    std::thread::sleep(Duration::from_millis(500));
+
+    // 1 MiB of printable bytes, no newline among them, from a file.
+    let total = 1024 * 1024;
+    let mut input = Vec::with_capacity(total);
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    for _ in 0..total {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        input.push(b'!' + (state % 94) as u8);
+    }
+    let source = fixture.dir().join("input.bin");
+    std::fs::write(&source, &input).expect("write the input file");
+
+    let mut controller = Command::new(env!("CARGO_BIN_EXE_par-mux"))
+        .args([
+            "control",
+            "-t",
+            &pane,
+            "--no-seed",
+            "--socket",
+            fixture.socket().to_str().expect("utf-8 socket path"),
+        ])
+        .env_remove("PAR_MUX_SOCKET")
+        .stdin(Stdio::from(
+            std::fs::File::open(&source).expect("open the input"),
+        ))
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("control spawns");
+    let deadline = Instant::now() + common::CEILING + Duration::from_secs(30);
+    let status = loop {
+        if let Some(status) = controller.try_wait().expect("control status") {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "control outlived its input");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let stderr = controller.stderr.take().expect("piped stderr");
+    let mut report = String::new();
+    let _ = BufReader::new(stderr).read_to_string(&mut report);
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "control exits 0 at EOF; stderr: {report}"
+    );
+
+    // At the client's exit every byte is already in the file.
+    let got = std::fs::read(&received).unwrap_or_default();
+    assert_eq!(
+        got.len(),
+        input.len(),
+        "the pane received the whole input before control exited; stderr: {report}"
+    );
+    assert_eq!(got, input, "byte for byte");
 }
 
 #[test]

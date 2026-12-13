@@ -69,6 +69,57 @@ class TestOptimizationsList:
         assert body["status"] == "completed"
         assert body["min_score"] == 0.8
 
+    def test_uses_the_same_filters_as_the_web_index(self):
+        # Drive a real ApiClient over MockTransport so the assertion reads the
+        # JSON that goes on the wire, not the arguments a mock accepted.
+        sent: list[httpx.Request] = []
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            sent.append(request)
+            return httpx.Response(200, json={"optimization_runs": []})
+
+        args = _build_parser().parse_args(
+            [
+                "optimizations",
+                "list",
+                "--status",
+                "running",
+                "--status",
+                "completed",
+                "--model",
+                "x",
+                "--model",
+                "y",
+                "--q",
+                "news",
+                "--owner",
+                "mine",
+                "--program-id",
+                "p_000000000001",
+            ]
+        )
+        real = httpx.Client
+        with mock.patch("httpx.Client", lambda **kwargs: real(**kwargs, transport=httpx.MockTransport(handle))):
+            handle_list(ApiClient(api_key="k", endpoint="http://serve.test"), args)
+        assert [(r.method, r.url.path) for r in sent] == [("POST", "/api/v1/optimizations/search")]
+        assert json.loads(sent[0].content) == {
+            "page": 1,
+            "per_page": 50,
+            "statuses": ["running", "completed"],
+            "models": ["x", "y"],
+            "q": "news",
+            "owner": "mine",
+            "program_id": "p_000000000001",
+        }
+
+    def test_cannot_combine_queue_with_started_run_filters(self, mock_client):
+        for flags in [["--status", "running"], ["--owner", "mine"]]:
+            args = _build_parser().parse_args(["optimizations", "list", "--status", "queued", *flags])
+            with pytest.raises(CliError, match="queued"):
+                handle_list(mock_client, args)
+            mock_client.get.assert_not_called()
+            mock_client.post.assert_not_called()
+
     def test_queued_lists_the_waiting_runs(self, mock_client):
         # A queued run has no run record yet, so the run search cannot find it. The
         # queued status reads the org's waiting runs from their own route.

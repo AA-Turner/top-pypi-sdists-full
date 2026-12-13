@@ -7,7 +7,16 @@
 import { diffCounts } from '../../render/diff.js';
 import { t } from '../../core/i18n.js';
 import { isAbsolutePath } from '../../core/util.js';
-import { LAST_COMMIT, diffAgainst, pickedVersion, tooBigToShow, undoTarget, versionNote } from './originals.js';
+import {
+  LAST_COMMIT,
+  diffAgainst,
+  pickedVersion,
+  shownVersion,
+  tooBigToShow,
+  undoTarget,
+  versionById,
+  versionNote,
+} from './originals.js';
 
 /**
  * @typedef {'image' | 'pdf' | 'html' | 'md' | 'csv' | 'text'} FileKind
@@ -67,9 +76,11 @@ import { LAST_COMMIT, diffAgainst, pickedVersion, tooBigToShow, undoTarget, vers
  * @property {{ at: number | null, active: boolean } | null} history The
  *   versions button: lit while a version (or the last commit) is picked,
  *   with the version's time.
- * @property {{ text: string, download: string | null } | null} bar While a
- *   version or the last commit is picked; `download` null: nothing kept, so
- *   nothing to restore.
+ * @property {{ text: string, restore: 'version' | 'before' | null,
+ *   download: string | null } | null} bar While a version, a message's
+ *   change or the last commit is picked. `restore`: what Restore writes back
+ *   — the version, or the file from before the message; null: nothing kept.
+ *   `download`: the shown version's, when it kept content.
  */
 
 const OFF = { raw: null, wrap: null, copy: false };
@@ -101,6 +112,9 @@ export function diffBase(f, row, git) {
  */
 export function hasChange(f, row, git) {
   if (!diffBase(f, row, git)) return false;
+  // A message that made the file, or whose copy from before went: no diff
+  // to draw, only the file as it left it.
+  if (f.orig?.span) return !!pickedVersion(f.orig)?.kept;
   return !!f.orig?.vid || !(row?.base === 'version' && !row.status);
 }
 
@@ -115,12 +129,14 @@ const canToggle = (f, row, git) =>
   hasChange(f, row, git) && f.orig?.vid !== LAST_COMMIT && !onlyChange(f, row);
 
 /**
- * A file deleted has only its change — unless a version is on screen, or a
- * write-back made it again (the list's word is stale then).
+ * A file deleted has only its change — unless a version is what shows (a
+ * message's change that runs to the file now shows none: it deleted it), or
+ * a write-back made it again (the list's word is stale then).
  * @param {FileView} f
  * @param {Change | null | undefined} row
  */
-const onlyChange = (f, row) => row?.status === 'deleted' && !f.orig?.vid && !(f.orig && f.view === 'file');
+const onlyChange = (f, row) =>
+  row?.status === 'deleted' && !(f.orig && shownVersion(f.orig)) && !(f.orig && f.view === 'file');
 
 /** @param {number | null | undefined} added @param {number | null | undefined} removed */
 const nonzero = (added, removed) => (added || removed ? { added: added || 0, removed: removed || 0 } : null);
@@ -166,13 +182,25 @@ export function viewerChrome(input) {
     noCopy: from === 'git' && !o?.vid && !(o && diffAgainst(o)),
     bar: picked
       ? {
-          text: versionNote(o.items, picked),
-          download: picked.kept ? input.versionUrl(o, picked.id) : null,
+          text: versionNote(o.items, picked, !!o.span),
+          restore: picked.kept ? (o.span ? 'before' : 'version') : null,
+          download: shownDownload(o, input.versionUrl),
         }
       : o?.vid === LAST_COMMIT
-        ? { text: t('originals.lastCommit'), download: null }
+        ? { text: t('originals.lastCommit'), restore: null, download: null }
         : null,
   };
+}
+
+/**
+ * The download of the version that stands for the file, when it kept
+ * content; a message's change that runs to the file now has the file's own.
+ * @param {import('./originals.js').Orig} o
+ * @param {ChromeInput['versionUrl']} url
+ */
+function shownDownload(o, url) {
+  const ver = versionById(o, shownVersion(o));
+  return ver?.kept ? url(o, ver.id) : null;
 }
 
 /**
@@ -216,10 +244,11 @@ function textControls({ viewing: v, wrap, table }, from) {
   }
   if (f.view === 'diff') return f.diff?.diff ? { raw: null, wrap, copy: true } : OFF;
   let content = f.content;
-  if (o?.vid) {
-    const ver = pickedVersion(o);
+  const sv = o ? shownVersion(o) : null;
+  if (o && sv) {
+    const ver = versionById(o, sv);
     const shows = ver?.kept && f.kind !== 'image' && f.kind !== 'pdf' && !tooBigToShow(ver);
-    content = shows && o.text?.vid === o.vid && !o.text.error ? o.text.value : null;
+    content = shows && o.text?.vid === sv && !o.text.error ? o.text.value : null;
   }
   if (typeof content !== 'string') return OFF;
   const page = f.kind === 'md' || f.kind === 'html';

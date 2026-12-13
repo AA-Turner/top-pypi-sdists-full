@@ -88,7 +88,8 @@ def sync_detailed(
 ) -> Response[Error | SocialCalendarItem]:
     """Edit one channel's copy, or move it to a new time (calendar drag-and-drop).
 
-     Only a draft, scheduled or failed variant can change. A new `scheduled_at` queues it.
+     Only a draft, scheduled or failed variant can change. A new `scheduled_at` (re)queues a scheduled or
+    failed variant; a draft stays a draft (planned on the calendar, never posted until it is scheduled).
 
     Args:
         variant_id (UUID):
@@ -122,7 +123,8 @@ def sync(
 ) -> Error | SocialCalendarItem | None:
     """Edit one channel's copy, or move it to a new time (calendar drag-and-drop).
 
-     Only a draft, scheduled or failed variant can change. A new `scheduled_at` queues it.
+     Only a draft, scheduled or failed variant can change. A new `scheduled_at` (re)queues a scheduled or
+    failed variant; a draft stays a draft (planned on the calendar, never posted until it is scheduled).
 
     Args:
         variant_id (UUID):
@@ -151,7 +153,8 @@ async def asyncio_detailed(
 ) -> Response[Error | SocialCalendarItem]:
     """Edit one channel's copy, or move it to a new time (calendar drag-and-drop).
 
-     Only a draft, scheduled or failed variant can change. A new `scheduled_at` queues it.
+     Only a draft, scheduled or failed variant can change. A new `scheduled_at` (re)queues a scheduled or
+    failed variant; a draft stays a draft (planned on the calendar, never posted until it is scheduled).
 
     Args:
         variant_id (UUID):
@@ -183,7 +186,8 @@ async def asyncio(
 ) -> Error | SocialCalendarItem | None:
     """Edit one channel's copy, or move it to a new time (calendar drag-and-drop).
 
-     Only a draft, scheduled or failed variant can change. A new `scheduled_at` queues it.
+     Only a draft, scheduled or failed variant can change. A new `scheduled_at` (re)queues a scheduled or
+    failed variant; a draft stays a draft (planned on the calendar, never posted until it is scheduled).
 
     Args:
         variant_id (UUID):

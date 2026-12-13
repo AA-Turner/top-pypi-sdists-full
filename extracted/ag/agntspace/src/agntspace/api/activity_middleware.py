@@ -1618,6 +1618,10 @@ def _classify(method: str, path: str) -> tuple[str, str, str, str] | None:
                     return ("user_override", f"{kind}_proposal_rejected",
                             f"User rejected a {kind.replace('_', ' ')} proposal",
                             "low")
+                if kind == "lesson_gap" and path.endswith("/expected"):
+                    return ("user", "lesson_gap_proposal_marked_expected",
+                            "User marked a repeated failure as expected, not a mistake",
+                            "medium")
                 # /refresh is a manual re-run of the detector — clears
                 # stale entries + re-detects. User-initiated routine
                 # action; the detector itself emits its own activity

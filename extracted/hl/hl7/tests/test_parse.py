@@ -264,6 +264,22 @@ class ParseTest(TestCase):
             msg[1][5], [[["EVERYWOMAN"], ["EVE"], ["E"], [""], [""], ["L"]]]
         )
 
+    def test_header_ends_after_encoding_characters(self):
+        # no field separator follows MSH-2
+        msg = hl7.parse("MSH|^~\\&\rPID|1~2^3&4\r")
+        self.assertEqual(len(msg.segment("MSH")), 3)
+        self.assertEqual(msg["MSH.F2"], "^~\\&")
+        self.assertEqual(msg["PID.F1.R2.C2.S2"], "4")
+        # str() writes the field separator after MSH-2
+        self.assertEqual(str(msg), "MSH|^~\\&|\rPID|1~2^3&4\r")
+
+        batch = hl7.parse_batch("BHS|^~\\&\r" + sample_hl7 + "\rBTS\r")
+        self.assertEqual(str(batch.header), "BHS|^~\\&|")
+        self.assertEqual(len(batch), 1)
+        file = hl7.parse_file("FHS|^~\\&\r" + sample_hl7 + "\rFTS\r")
+        self.assertEqual(str(file.header), "FHS|^~\\&|")
+        self.assertEqual(len(file[0]), 1)
+
     def test_repetition(self):
         msg = hl7.parse(rep_sample_hl7)
         self.assertEqual(msg[1][4], [["Repeat1"], ["Repeat2"]])
@@ -399,6 +415,21 @@ class ParseTest(TestCase):
         self.assertEqual(msg.unescape("\\X20202020\\"), "    ")
         self.assertEqual(msg.unescape("\\Xe1\\\\Xe9\\\\Xed\\\\Xf3\\\\Xfa\\"), "áéíóú")
 
+    def test_unescape_unterminated_sequence(self):
+        # an escape character with no closing one is kept, not dropped
+        msg = hl7.parse(rep_sample_hl7)
+        cases = {
+            "\\E\\R\\": "\\R\\",
+            "abc\\": "abc\\",
+            "abc\\F": "abc\\F",
+            "\\F\\x\\Xzz": "|x\\Xzz",
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                with self.assertLogs("hl7.util", "WARNING") as logs:
+                    self.assertEqual(msg.unescape(text), expected)
+                self.assertNotIn(text, logs.output[0])
+
     def test_escape(self):
         msg = hl7.parse(rep_sample_hl7)
 
@@ -505,6 +536,24 @@ class ParseTest(TestCase):
         self.assertIsInstance(msg, hl7.Message)
         self.assertEqual(msg, hl7.parse(sample_hl7))
 
+    def test_parse_segment_without_fields(self):
+        # a segment that is only its ID has no field separator
+        text = sample_hl7.replace("\rPID", "\rZXX\rPID")
+        msg = hl7.parse(text)
+        self.assertEqual(str(msg), text)
+        self.assertEqual(len(msg.segments("ZXX")), 1)
+        self.assertEqual(msg.segment("ZXX")[0][0], "ZXX")
+        self.assertEqual(msg["ZXX.F1"], "")
+
+    def test_str_multi_message_batch_and_file(self):
+        # no empty segment between the messages
+        self.assertEqual(str(hl7.parse_batch(sample_batch1)), sample_batch1)
+        self.assertEqual(str(hl7.parse_file(sample_file1)), sample_file1)
+        two = sample_hl7 + sample_hl7
+        self.assertEqual(str(hl7.parse_batch(two)), two)
+        two_batches = sample_batch1 + sample_batch1
+        self.assertEqual(str(hl7.parse_file(two_batches)), two_batches)
+
     def test_parse_batch_empty_segment_line(self):
         clean = hl7.parse_batch(sample_batch1)
         variants = [
@@ -588,3 +637,17 @@ class ParsePlanTest(TestCase):
         with self.assertRaises(ParseException) as cm:
             hl7.parser.create_parse_plan("PID|^~\\&|GHH LAB")
         self.assertIn("must be one of MSH, FHS or BHS", cm.exception.args[0])
+
+    def test_create_parse_plan_header_ends_after_encoding_characters(self):
+        # the encoding characters end with the MSH segment, not at the next
+        # field separator in a later segment; defaults fill in the rest
+        for text in ["MSH|^~\rPID|1\\2&3|X", "MSH|^~", "MSH|"]:
+            with self.subTest(text=text):
+                plan = hl7.parser.create_parse_plan(text)
+                self.assertEqual(plan.separators, "\r|~^&")
+                self.assertEqual(plan.esc, "\\")
+
+    def test_create_parse_plan_without_field_separator(self):
+        with self.assertRaises(ParseException) as cm:
+            hl7.parser.create_parse_plan("MSH\rPID|1")
+        self.assertIn("no field separator", cm.exception.args[0])

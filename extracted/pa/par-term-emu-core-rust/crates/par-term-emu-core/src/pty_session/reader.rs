@@ -10,6 +10,7 @@ use parking_lot::{Condvar, Mutex};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+#[cfg(test)]
 use std::thread;
 
 /// Whether a PTY read error means the pty is dead and the reader must
@@ -75,16 +76,33 @@ fn filter_xtwinops_replies(responses: &[u8]) -> Vec<u8> {
 /// notify is what a generation-poll observer (a frontend sleep-polling
 /// `update_generation()`) sees on its next poll: without it, a child that
 /// dies without producing output never advances the counter and such a
-/// poller never notices the death.
+/// poller never notices the death. Last, the exit callback: an embedder
+/// that reaps on a schedule wakes for it.
 fn reader_dead(
     running: &AtomicBool,
     update_signal: &(Mutex<()>, Condvar),
     update_generation: &AtomicU64,
+    exit_callback: &Mutex<Option<super::ExitCallback>>,
+    exit_seen_at: &AtomicU64,
 ) {
+    // Before the flag: a reaper that sees the flag down must also see the
+    // stamp, or it reads the moment as "the output ended long ago".
+    exit_seen_at.store(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64,
+        Ordering::SeqCst,
+    );
     running.store(false, Ordering::SeqCst);
     update_signal.1.notify_all();
     let old_gen = update_generation.fetch_add(1, Ordering::SeqCst);
     debug::log_generation_change(old_gen, old_gen + 1, "reader EOF");
+    // The lock is released before the callback runs: it is embedder code.
+    let callback = exit_callback.lock().clone();
+    if let Some(callback) = callback {
+        callback();
+    }
 }
 
 impl PtySession {
@@ -94,7 +112,7 @@ impl PtySession {
         mut reader: Box<dyn Read + Send>,
         writer: Arc<Mutex<Box<dyn Write + Send>>>,
         child_pid: Option<u32>,
-    ) {
+    ) -> std::io::Result<()> {
         let terminal = Arc::clone(&self.terminal);
         let running = Arc::clone(&self.running);
         let update_generation = Arc::clone(&self.update_generation);
@@ -104,6 +122,8 @@ impl PtySession {
         let geometry = Arc::clone(&self.geometry);
         let output_callback = Arc::clone(&self.output_callback);
         let output_damage_callback = Arc::clone(&self.output_damage_callback);
+        let exit_callback = Arc::clone(&self.exit_callback);
+        let exit_seen_at = Arc::clone(&self.exit_seen_at);
         let coprocess_manager = Arc::clone(&self.coprocess_manager);
         let reaped = Arc::clone(&self.reaped);
         // Only the unix SIGWINCH pulse on alt-screen entry signals the child.
@@ -114,7 +134,7 @@ impl PtySession {
         #[cfg(test)]
         let first_read_delay = self.first_read_delay;
 
-        let handle = thread::spawn(move || {
+        let handle = super::spawn_worker("pty-reader", move || {
             let mut buffer = [0u8; 16384];
             // The damage chain anchor (card 01a19ca4): every chunk's ranges
             // are computed since the previous chunk's generation, so a
@@ -132,7 +152,13 @@ impl PtySession {
                 match reader.read(&mut buffer) {
                     Ok(0) => {
                         // EOF - process has exited
-                        reader_dead(&running, &update_signal, &update_generation);
+                        reader_dead(
+                            &running,
+                            &update_signal,
+                            &update_generation,
+                            &exit_callback,
+                            &exit_seen_at,
+                        );
                         break;
                     }
                     Ok(n) => {
@@ -372,15 +398,22 @@ impl PtySession {
                         // `read_error_is_terminal`), mean the pty is dead:
                         // exit like EOF rather than spinning on retries.
                         if read_error_is_terminal(&e) {
-                            reader_dead(&running, &update_signal, &update_generation);
+                            reader_dead(
+                                &running,
+                                &update_signal,
+                                &update_generation,
+                                &exit_callback,
+                                &exit_seen_at,
+                            );
                             break;
                         }
                     }
                 }
             }
-        });
+        })?;
 
         self.reader_thread = Some(handle);
+        Ok(())
     }
 }
 
@@ -477,11 +510,13 @@ mod tests {
         // The reader stops after its early generation bump but before it
         // requests the terminal write lock. A seed can still take a read lock.
         let block_apply = manager.lock();
-        session.start_reader_thread(
-            Box::new(GatedRead(Some(gate))),
-            Arc::new(Mutex::new(Box::new(std::io::sink()))),
-            None,
-        );
+        session
+            .start_reader_thread(
+                Box::new(GatedRead(Some(gate))),
+                Arc::new(Mutex::new(Box::new(std::io::sink()))),
+                None,
+            )
+            .expect("the reader starts");
         let before = session.update_generation();
         start.send(()).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -559,7 +594,9 @@ mod tests {
             Arc::new(Mutex::new(Box::new(std::io::sink())));
         let gen_before = session.update_generation();
 
-        session.start_reader_thread(Box::new(reader), writer, None);
+        session
+            .start_reader_thread(Box::new(reader), writer, None)
+            .expect("the reader starts");
 
         // The reader must exit promptly: running flips and the read count
         // stops growing (a spinning loop would keep incrementing `reads`).

@@ -30,9 +30,9 @@ from .parsing.property import ParsedProperty, ParsedPropertyParameter
 from .parsing.component import ParsedComponent
 from .types.extra import ExtraProperty
 from .types.data_types import DATA_TYPE, get_field_type_info
+from .types.period import Period
 from .types.text import TextEncoder
 from .exceptions import CalendarParseError, ParameterValueError
-from .compat import dtstart_until_compat
 
 if TYPE_CHECKING:
     from typing import TypeVar
@@ -57,23 +57,31 @@ def _adjust_recurrence_date(
     """Apply fixes to the recurrence rule date."""
     if isinstance(dtstart, datetime.datetime):
         if not isinstance(date_value, datetime.datetime):
-            if dtstart_until_compat.is_dtstart_until_compat_enabled():
-                # Convert UNTIL DATE to DATE-TIME matching the DTSTART type.
-                # Some providers (e.g. Google Calendar) incorrectly generate
-                # RRULE UNTIL as a DATE when DTSTART is a DATE-TIME, violating
-                # RFC 5545 section 3.3.10.
-                # Preserve the tzinfo from DTSTART: UTC for timezone-aware,
-                # None for floating DTSTART.
-                return datetime.datetime.fromordinal(date_value.toordinal()).replace(
-                    tzinfo=datetime.timezone.utc if dtstart.tzinfo is not None else None
-                )
-            raise ValueError(
-                "DTSTART was DATE-TIME but UNTIL was DATE: must be the same value type"
+            # rfc5545 section 3.3.10 requires UNTIL to share DTSTART's value
+            # type, but producers (Google Calendar among them) write a DATE
+            # UNTIL under a DATE-TIME DTSTART. Read it as the end of that day
+            # in DTSTART's zone, so an occurrence on the UNTIL day is kept, and
+            # as UTC when DTSTART is timezone-aware, as the rfc requires.
+            until = datetime.datetime.combine(
+                date_value, datetime.time(23, 59, 59), tzinfo=dtstart.tzinfo
             )
+            if dtstart.tzinfo is not None:
+                until = until.astimezone(datetime.timezone.utc)
+            return until
         if dtstart.tzinfo is None:
             if date_value.tzinfo is not None:
                 raise ValueError("DTSTART is date local but UNTIL was not")
             return date_value
+
+        if date_value.tzinfo is None:
+            # rfc5545 section 3.3.10: a timezone-aware DTSTART requires UNTIL
+            # in UTC, but producers write it floating, in the same wall-clock
+            # time as DTSTART -- including X-WR-TIMEZONE calendars, where
+            # DTSTART only becomes aware after parsing. Read it in DTSTART's
+            # zone and convert, which is also exact for a DTSTART in UTC.
+            return date_value.replace(tzinfo=dtstart.tzinfo).astimezone(
+                datetime.timezone.utc
+            )
 
         if date_value.utcoffset():
             raise ValueError("DTSTART had UTC or local and UNTIL must be UTC")
@@ -91,7 +99,11 @@ def validate_until_dtstart(self: ModelT) -> ModelT:
     """Verify the until time and dtstart are the same."""
     if not (rule := self.rrule) or not rule.until or not (dtstart := self.dtstart):
         return self
-    rule.until = _adjust_recurrence_date(rule.until, dtstart)
+    adjusted_until = _adjust_recurrence_date(rule.until, dtstart)
+    if adjusted_until != rule.until or type(adjusted_until) is not type(rule.until):
+        rule = copy.copy(rule)
+        rule.until = adjusted_until
+        self.__dict__["rrule"] = rule
     return self
 
 
@@ -115,6 +127,16 @@ def _as_datetime(
     if not isinstance(date_value, datetime.datetime):
         new_dt = datetime.datetime.combine(date_value, dtstart.time())
         return new_dt.replace(tzinfo=dtstart.tzinfo)
+    if date_value.tzinfo is None and dtstart.tzinfo is not None:
+        # A DATE gets dtstart's tzinfo a few lines up, but a naive DATE-TIME
+        # was passed through untouched -- and the recurrence iterator cannot
+        # compare it against an aware dtstart, so the whole expansion raises
+        # rather than the date being applied. Align it the same way: read the
+        # naive value as dtstart's zone, the wall time the producer wrote it
+        # as. The mirror case (aware value, floating dtstart) already
+        # expanded correctly and is left alone, because dropping the offset
+        # here would silently rewrite it on the way back out.
+        return date_value.replace(tzinfo=dtstart.tzinfo)
     return date_value
 
 
@@ -127,9 +149,23 @@ def _as_date(
     return date_value
 
 
+def _validate_rdate_period(
+    period: Period,
+    dtstart: datetime.datetime,
+) -> Period:
+    if period.start.tzinfo is None and dtstart.tzinfo is not None:
+        updates: dict[str, Any] = {
+            "start": period.start.replace(tzinfo=dtstart.tzinfo),
+        }
+        if period.end is not None:
+            updates["end"] = period.end.replace(tzinfo=dtstart.tzinfo)
+        return period.model_copy(update=updates)
+    return period
+
+
 def validate_recurrence_dates(self: ModelT) -> ModelT:
     """Verify the recurrence dates have the correct types."""
-    if not self.rrule or not (dtstart := self.dtstart):
+    if not (dtstart := self.dtstart):
         return self
     for field in ("exdate", "rdate"):
         if not (date_values := self.__dict__.get(field)):
@@ -137,9 +173,17 @@ def validate_recurrence_dates(self: ModelT) -> ModelT:
 
         if isinstance(dtstart, datetime.datetime):
             self.__dict__[field] = [
-                _as_datetime(date_value, dtstart) for date_value in date_values
+                _validate_rdate_period(date_value, dtstart)
+                if isinstance(date_value, Period)
+                else _as_datetime(date_value, dtstart)
+                for date_value in date_values
             ]
         else:
+            for date_value in date_values:
+                if isinstance(date_value, Period):
+                    raise ValueError(
+                        "RDATE PERIOD values are not supported when DTSTART is a DATE"
+                    )
             self.__dict__[field] = [
                 _as_date(date_value, dtstart) for date_value in date_values
             ]
@@ -251,7 +295,11 @@ class ComponentModel(BaseModel):
                         break
                 else:
                     if prop := DATA_TYPE.encode_property(key, annotation, value):
-                        if key == "rdate" and isinstance(value, dict):
+                        if (
+                            key == "rdate"
+                            and isinstance(value, dict)
+                            and "start" in value
+                        ):
                             if not prop.params:
                                 prop.params = []
                             if not any(param.name == "VALUE" for param in prop.params):

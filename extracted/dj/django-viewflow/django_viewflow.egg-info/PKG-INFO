@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: django-viewflow
-Version: 2.5.0
+Version: 2.5.2
 Summary: Reusable library to build business applications fast
 Author: Mikhail Podgurskiy
 Author-email: kmmbvnr@gmail.com

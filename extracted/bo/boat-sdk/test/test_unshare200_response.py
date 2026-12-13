@@ -81,6 +81,9 @@ class TestUnshare200Response(unittest.TestCase):
                         inbound_allow = [
                             ''
                             ], 
+                        https_allow = [
+                            ''
+                            ], 
                         pending_reason = 'host', 
                         api_bound = True, 
                         source = 'environment', 

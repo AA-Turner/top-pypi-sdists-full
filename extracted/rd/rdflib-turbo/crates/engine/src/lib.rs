@@ -21,7 +21,6 @@ mod graph_views;
 #[cfg(test)]
 mod graph_views_tests;
 mod graph_write;
-mod inference;
 #[cfg(feature = "shacl12-inference")]
 mod inference_rules;
 #[cfg(feature = "shacl12-inference")]
@@ -57,7 +56,6 @@ pub use graph::{
 };
 pub use graph_read::GraphRead;
 pub use graph_views::{OverlayGraph, ScopedGraph, UnionGraph};
-pub use inference::{expand as infer, expand_into as infer_into};
 pub use ontology::{inoculate, inoculate_into};
 pub use oxigraph;
 pub use query_graph::QueryGraph;
@@ -96,6 +94,8 @@ pub enum Error {
     Invalid(String),
     #[error("{0}")]
     Runtime(String),
+    #[error("{0}")]
+    RuleCardinality(String),
     #[error("SPARQL evaluation failed: {0}")]
     Query(#[from] oxigraph::sparql::QueryEvaluationError),
 }

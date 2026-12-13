@@ -80,7 +80,8 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: UploadSocialMediaBody,
 ) -> Response[Error | SocialMediaAsset]:
-    """Upload an image (JPEG, PNG, WebP, GIF up to 10 MB) or a video (MP4, MOV up to 200 MB).
+    """Upload an image (JPEG, PNG, WebP, GIF up to 10 MB), a video (MP4, MOV up to 200 MB) or a PDF (up to
+    100 MB, posted as a LinkedIn document).
 
     Args:
         body (UploadSocialMediaBody):
@@ -109,7 +110,8 @@ def sync(
     client: AuthenticatedClient | Client,
     body: UploadSocialMediaBody,
 ) -> Error | SocialMediaAsset | None:
-    """Upload an image (JPEG, PNG, WebP, GIF up to 10 MB) or a video (MP4, MOV up to 200 MB).
+    """Upload an image (JPEG, PNG, WebP, GIF up to 10 MB), a video (MP4, MOV up to 200 MB) or a PDF (up to
+    100 MB, posted as a LinkedIn document).
 
     Args:
         body (UploadSocialMediaBody):
@@ -133,7 +135,8 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: UploadSocialMediaBody,
 ) -> Response[Error | SocialMediaAsset]:
-    """Upload an image (JPEG, PNG, WebP, GIF up to 10 MB) or a video (MP4, MOV up to 200 MB).
+    """Upload an image (JPEG, PNG, WebP, GIF up to 10 MB), a video (MP4, MOV up to 200 MB) or a PDF (up to
+    100 MB, posted as a LinkedIn document).
 
     Args:
         body (UploadSocialMediaBody):
@@ -160,7 +163,8 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: UploadSocialMediaBody,
 ) -> Error | SocialMediaAsset | None:
-    """Upload an image (JPEG, PNG, WebP, GIF up to 10 MB) or a video (MP4, MOV up to 200 MB).
+    """Upload an image (JPEG, PNG, WebP, GIF up to 10 MB), a video (MP4, MOV up to 200 MB) or a PDF (up to
+    100 MB, posted as a LinkedIn document).
 
     Args:
         body (UploadSocialMediaBody):

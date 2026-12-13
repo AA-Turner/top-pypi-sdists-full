@@ -37,7 +37,9 @@ D-93; retro.py's parse_relay): past its first line, an optional `Answered in the
 answer line (an option as listed, or `own: <text>`, the person's own words), an optional
 `Basis: item|round|standing` (recorded, deciding nothing), and a `Note:` line after which nothing
 is read; a relay with any other line before `Note:`, or a number followed by words naming no
-option as listed, is not counted, `  needs-decision: relay not counted: format`. It lifts the
+option as listed, is not counted, `  needs-decision: relay not counted: format`. A relay whose
+hidden `<!-- shipmill:answers <id> -->` line names another comment than the question answers it
+not and replaces no earlier answer (#2625); one without the line reads as above. It lifts the
 asks, and CI decides, when it covers the judged head: one given on an issue
 before the PR opened covers every head; any other covers the head its question names in full
 on its line `<!-- shipmill:head <sha> -->` (under its visible `CI on <sha7>` line), that exact
@@ -355,10 +357,23 @@ exit code and its ranking stay as above. A base check is pending only while it r
 (#1310), a PR with no checks has none pending, and every other verdict, UNREVIEWED and QUEUED
 too, stops the wait. A PR whose head ran no checks at all reads PENDING with a `no checks: none
 ran on <sha7>` line (#1776): a repository that runs no CI on pull requests stays PENDING, so
---wait polls it until its timeout.
+--wait polls it until its timeout. Between its judgments it polls cheaply (#2790): a conditional
+read (If-None-Match) of each PR, its head's check runs and commit statuses, and each base branch
+head's, which GitHub answers 304 Not Modified while nothing changed, spending no rate limit. The
+next judgment, every read above, runs only once one of them moved, or at the timeout, so the
+verdict it prints is always a full judgment's.
 """
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+if str(Path(__file__).resolve().parents[2]) not in sys.path:  # the skills folder, holding the guard
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import _shipmill_guard
+
+_shipmill_guard.check(__file__, ("script", "pr-gate"), __name__ == "__main__")  # spec 148
 
 import argparse
 import contextvars
@@ -2411,7 +2426,7 @@ def specs_script() -> ModuleType:
 # comments, and a pull request's force-pushes; the github-pr-triage eval cases record this read
 THREAD = (
     "createdAt comments(last: 100) { pageInfo { hasPreviousPage } "
-    "nodes { author { __typename login } authorAssociation body createdAt lastEditedAt } }"
+    "nodes { author { __typename login } authorAssociation body createdAt lastEditedAt url } }"
 )
 FORCE_PUSHES = (
     "timelineItems(last: 100, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) { pageInfo { hasPreviousPage } "
@@ -3000,12 +3015,15 @@ def open_questions(
         if label not in label_names(node, f"#{n}"):
             continue
         comments, whole = comments_of(node, f"#{n}")
+        comments = rt.live(comments, bots)
         asked = newest_question(comments, bots)
         if asked is None:
             if not whole:
                 found.append(WAITS_ON_QUESTION.format(issue=n))
             continue
-        if rt.newest_answer_at(comments[asked + 1 :], bots, maintainers) is None:
+        if rt.answered_before(comments, asked, bots, maintainers) is not None:
+            continue  # D-182: it asks again what the maintainer already answered
+        if rt.newest_answer_at(comments[asked + 1 :], bots, maintainers, rt.comment_id(comments[asked])) is None:
             found.append(WAITS_ON_QUESTION.format(issue=n))
     return tuple(found)
 
@@ -3026,6 +3044,7 @@ def issue_question(
         if not isinstance(node, dict) or node.get("__typename") != "Issue":
             continue
         comments, _ = comments_of(node, f"#{n}")
+        comments = retro().live(comments, bots)
         asked = newest_question(comments, bots)
         if asked is None:
             continue
@@ -3614,19 +3633,23 @@ def acceptance(
     request, else, for a pull request the --bot-login or an OWNER, MEMBER, or COLLABORATOR
     opened, on an issue it closes or names as Part of #N; its newest trusted answer, by
     retro.py's newest_answer_at (a relay by the --bot-login counts when it names one of
-    maintainers; D-89), so a bare number after words takes the option and words after a bare
-    number hold it again; a relay out of its grammar not counted, `relay not counted: format`
+    maintainers, D-89, and no other comment than the question on its answers line, #2625), so a
+    bare number after words takes the option and words after a bare number hold it again; a
+    relay out of its grammar not counted, `relay not counted: format`
     (retro.py's relay_refusal, D-93); its whole reply taking the (recommended) option, by
     retro.py's takes_recommended; given on an issue before the pull request opened, or at the
     head the question names in full (its `<!-- shipmill:head <sha> -->` line) or one whose own
     change is the judged head's, or carried over from that head when the change since it is only
     main's (main_change_only, S-055-20, D-108), the covered answer's line then CARRIED. Anything
-    else leaves the question open. thread is the pull
+    else leaves the question open. A withdrawn question is skipped (retro.py's live), and a
+    question with no answer that asks again what an earlier one asked (retro.py's answered_before)
+    is judged by that question's answer when it covers the head (D-182, #2737). thread is the pull
     request's, and issues the threads of the issues it names, when this pass already read them"""
     rt = retro()
     bots = frozenset({bot_login}) if bot_login else frozenset()
     thread = pr_thread(number, repo) if thread is None else thread
     comments, whole = comments_of(thread, f"#{number}")
+    comments = rt.live(comments, bots)  # D-182: a withdrawn question is skipped
     asked = newest_question(comments, bots)
     on_issue = False
     if asked is None:
@@ -3638,8 +3661,35 @@ def acceptance(
         if found is None:
             return Answer(False)
         (comments, asked), on_issue = found, True
+    # D-182, #2737: a question asking again what the maintainer already answered, with no answer of
+    # its own, is judged by that answer when it covers the head; else the open question stands
+    before = rt.answered_before(comments, asked, bots, maintainers)
+    if before is not None:
+        judged = answer_to(data, number, repo, checkout, thread, comments, before, on_issue, bot_login, maintainers)
+        if judged.covered:
+            return judged
+    return answer_to(data, number, repo, checkout, thread, comments, asked, on_issue, bot_login, maintainers)
+
+
+def answer_to(
+    data: dict,
+    number: int,
+    repo: str | None,
+    checkout: str,
+    thread: dict,
+    comments: list[dict],
+    asked: int,
+    on_issue: bool,
+    bot_login: str | None,
+    maintainers: Maintainers,
+) -> Answer:
+    """acceptance's reading of the answer to the question at asked in comments (live's, on the
+    pull request, or on the issue it names when on_issue), as acceptance says"""
+    rt = retro()
+    bots = frozenset({bot_login}) if bot_login else frozenset()
     later = comments[asked + 1 :]
-    answer = rt.newest_answer_at(later, bots, maintainers)
+    # #2625: a relay naming another comment than the question, by its answers line, answers it not
+    answer = rt.newest_answer_at(later, bots, maintainers, rt.comment_id(comments[asked]))
     if answer is None:
         return Answer(False)
     index = answer[0]
@@ -4161,6 +4211,71 @@ def render(gate: Gate) -> str:
     return "\n".join(lines)
 
 
+# --wait's cheap poll (#2790): GitHub answers a conditional read of an unchanged resource 304
+# Not Modified, which spends no rate limit
+NOT_MODIFIED = 304
+PROBE_PAGE = 100  # a list of check runs or statuses longer than its page always reads as moved
+
+
+class Probe:
+    """--wait's poll between judgments (#2790): a conditional GET of each PR, its head's check
+    runs and commit statuses, and each base branch head's, with the ETag of the last answer.
+    moved says whether any of them changed since the last call; the call before each judgment
+    takes the ETags it is compared with, so no change after it is missed. An answer that is no
+    304 to a held ETag reads as moved: a change, a failed read (which the judgment then reads and
+    reports), or a list longer than one page, whose ETag covers its first page alone"""
+
+    def __init__(self, repo: str | None) -> None:
+        self.repo = repo
+        self.etags: dict[str, str] = {}
+        self.pulls: dict[int, tuple[str, str]] = {}  # each PR's head sha and base branch, from its read
+
+    def read(self, path: str) -> tuple[bool, object]:
+        """Whether path moved since its held ETag, and its answer's body when it was read whole"""
+        etag = self.etags.pop(path, None)
+        cmd, env = api([*(["-H", f"If-None-Match: {etag}"] if etag is not None else []), path], self.repo)
+        proc = gh_run(cmd, env)
+        status = getattr(proc, "status", None)  # gh_call's Response: a single-page read runs with --include
+        if etag is not None and status == NOT_MODIFIED:
+            self.etags[path] = etag
+            return False, None
+        if status != 200:
+            return True, None
+        try:
+            body = json.loads(proc.stdout)
+        except ValueError:
+            return True, None
+        listed = body.get("check_runs", body.get("statuses")) if isinstance(body, dict) else None
+        whole = not isinstance(listed, list) or len(listed) >= int(body.get("total_count") or 0)
+        found = getattr(proc, "headers", {}).get("etag")
+        if whole and isinstance(found, str) and found:
+            self.etags[path] = found
+        return True, body
+
+    def moved(self, numbers: Iterable[int]) -> bool:
+        """Whether any PR, or a head or base branch head's checks, changed since the last call:
+        every one is read, so each holds its newest ETag for the next"""
+        changed = False
+        for number in numbers:
+            moved, body = self.read(f"repos/{{owner}}/{{repo}}/pulls/{number}")
+            changed = changed or moved
+            head = body.get("head") if isinstance(body, dict) else None
+            base = body.get("base") if isinstance(body, dict) else None
+            sha = head.get("sha") if isinstance(head, dict) else None
+            ref = base.get("ref") if isinstance(base, dict) else None
+            if isinstance(sha, str) and isinstance(ref, str):
+                self.pulls[number] = (sha, ref)
+            elif moved:
+                self.pulls.pop(number, None)
+        commits = {sha for sha, _ in self.pulls.values()} | {ref for _, ref in self.pulls.values()}
+        for commit in sorted(commits):
+            at = urllib.parse.quote(commit, safe="")
+            for listing in ("check-runs", "status"):
+                moved, _ = self.read(f"repos/{{owner}}/{{repo}}/commits/{at}/{listing}?per_page={PROBE_PAGE}")
+                changed = changed or moved
+        return changed
+
+
 def polls(gates: list[Gate]) -> bool:
     """Whether --wait polls again: while the worst verdict is PENDING, or is NEEDS_DECISION and a
     NEEDS_DECISION PR has a check still pending on its own head, so the question waits for its CI
@@ -4222,7 +4337,8 @@ def gate_main(argv: list[str] | None, cwd: str | None, out: TextIO, err: TextIO 
     parser.add_argument(
         "--wait",
         action="store_true",
-        help="poll until no check is pending, on a NEEDS_DECISION PR's head too, so its question waits for CI",
+        help="poll until no check is pending, on a NEEDS_DECISION PR's head too, so its question waits for CI;"
+        " between judgments, conditional reads that spend no rate limit while nothing moved (#2790)",
     )
     parser.add_argument("--interval", type=int, default=30, help="seconds between polls (default 30)")
     parser.add_argument("--timeout", type=int, default=1800, help="seconds before --wait gives up (default 1800)")
@@ -4265,6 +4381,9 @@ def gate_main(argv: list[str] | None, cwd: str | None, out: TextIO, err: TextIO 
         edits: dict[tuple[int, str], tuple[str, ...]] = {}  # the approved specs each head changes (#1311)
         maintainers: dict[frozenset[str], Maintainers] = {}  # who a relayed answer may name (spec 055)
         pushed: dict[tuple[int, str], tuple[PullCommit, ...]] = {}  # each head's commits, read once (S-118-15)
+        probe = Probe(args.repo)  # #2790: --wait's next judgment runs once what it reads moved
+        if args.wait:
+            probe.moved(args.prs)  # the ETags the first poll compares with, read before the first judgment
         while True:
             gates = []
             heads: dict[str, tuple[str, list[dict]]] = {}  # each base branch's head, read once a pass (D-75)
@@ -4399,7 +4518,10 @@ def gate_main(argv: list[str] | None, cwd: str | None, out: TextIO, err: TextIO 
                     ]
                 print("\n".join(render(g) for g in gates), file=out)
                 return worst
-            time.sleep(args.interval)
+            while True:  # #2790: the next judgment waits until something it reads moved, or the timeout
+                time.sleep(args.interval)
+                if time.monotonic() >= deadline or probe.moved(args.prs):
+                    break
     except GateError as exc:
         print(f"pr_gate: {exc}", file=err or sys.stderr)
         return 2

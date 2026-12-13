@@ -20,6 +20,18 @@ class SocialVariantCreate:
         connection_id (UUID):
         text (str | Unset): This channel's copy. Empty uses the post body.
         first_comment (str | Unset):
+        poll_options (list[str] | Unset): A poll's choices: 2 to 4, each at most 25 characters, on a channel whose
+            catalogue entry lists `syndication:poll`. The post text is the question (Telegram and Discord hold it to 300
+            characters). Refused at compose with `poll_unsupported`, `poll_options` or `poll_hours`. A poll carries no
+            image.
+        poll_hours (int | Unset): How long the poll stays open
+        thread (list[str] | Unset): A thread's follow-on parts, in order, on a channel whose catalogue entry lists
+            `syndication:thread` (Mastodon, Bluesky, X, Threads). Each part replies to the one before it once the post is
+            live. Blank parts are dropped; at most 24 remain, each within the channel's limit. Refused at compose with
+            `thread_unsupported`, `thread_parts` or `too_long`.
+        as_story (bool | Unset): Post the first library image or video as a 24-hour Story instead of a feed post, on a
+            channel whose catalogue entry lists `syndication:story` (Instagram, Facebook Pages). A Story shows no caption,
+            link or extra images. Refused at compose with `story_unsupported` or `story_needs_media`. Default: False.
         scheduled_at (datetime.datetime | None | Unset):
         media_ids (list[UUID] | Unset):
     """
@@ -27,6 +39,10 @@ class SocialVariantCreate:
     connection_id: UUID
     text: str | Unset = UNSET
     first_comment: str | Unset = UNSET
+    poll_options: list[str] | Unset = UNSET
+    poll_hours: int | Unset = UNSET
+    thread: list[str] | Unset = UNSET
+    as_story: bool | Unset = False
     scheduled_at: datetime.datetime | None | Unset = UNSET
     media_ids: list[UUID] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -37,6 +53,18 @@ class SocialVariantCreate:
         text = self.text
 
         first_comment = self.first_comment
+
+        poll_options: list[str] | Unset = UNSET
+        if not isinstance(self.poll_options, Unset):
+            poll_options = self.poll_options
+
+        poll_hours = self.poll_hours
+
+        thread: list[str] | Unset = UNSET
+        if not isinstance(self.thread, Unset):
+            thread = self.thread
+
+        as_story = self.as_story
 
         scheduled_at: None | str | Unset
         if isinstance(self.scheduled_at, Unset):
@@ -64,6 +92,14 @@ class SocialVariantCreate:
             field_dict["text"] = text
         if first_comment is not UNSET:
             field_dict["first_comment"] = first_comment
+        if poll_options is not UNSET:
+            field_dict["poll_options"] = poll_options
+        if poll_hours is not UNSET:
+            field_dict["poll_hours"] = poll_hours
+        if thread is not UNSET:
+            field_dict["thread"] = thread
+        if as_story is not UNSET:
+            field_dict["as_story"] = as_story
         if scheduled_at is not UNSET:
             field_dict["scheduled_at"] = scheduled_at
         if media_ids is not UNSET:
@@ -79,6 +115,14 @@ class SocialVariantCreate:
         text = d.pop("text", UNSET)
 
         first_comment = d.pop("first_comment", UNSET)
+
+        poll_options = cast(list[str], d.pop("poll_options", UNSET))
+
+        poll_hours = d.pop("poll_hours", UNSET)
+
+        thread = cast(list[str], d.pop("thread", UNSET))
+
+        as_story = d.pop("as_story", UNSET)
 
         def _parse_scheduled_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
@@ -110,6 +154,10 @@ class SocialVariantCreate:
             connection_id=connection_id,
             text=text,
             first_comment=first_comment,
+            poll_options=poll_options,
+            poll_hours=poll_hours,
+            thread=thread,
+            as_story=as_story,
             scheduled_at=scheduled_at,
             media_ids=media_ids,
         )

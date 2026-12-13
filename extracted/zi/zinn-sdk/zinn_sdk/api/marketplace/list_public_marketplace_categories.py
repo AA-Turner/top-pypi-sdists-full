@@ -72,10 +72,12 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceCategoryTree]:
     """A storefront's category tree, with live listing counts.
 
-     Anonymous and single-variant (s1014 J08). Every category of this vertical that holds at least one
-    live listing — its own or a descendant's — with its translated name, its `path` (pass it to
-    `searchPublicMarketplace` as `category`), its depth and parent, and the live count. Read from the
-    taxonomy and the storefront projection only; two queries whatever the tree's size.
+     Members-only sections (adult) are absent for an anonymous caller and listed for a signed-in one
+    (bearer token); such a response is Cache-Control private. Anonymous and single-variant (s1014 J08).
+    Every category of this vertical that holds at least one live listing — its own or a descendant's —
+    with its translated name, its `path` (pass it to `searchPublicMarketplace` as `category`), its depth
+    and parent, and the live count. Read from the taxonomy and the storefront projection only; two
+    queries whatever the tree's size.
 
     Args:
         vertical (str):
@@ -109,10 +111,12 @@ def sync(
 ) -> Error | MarketplaceCategoryTree | None:
     """A storefront's category tree, with live listing counts.
 
-     Anonymous and single-variant (s1014 J08). Every category of this vertical that holds at least one
-    live listing — its own or a descendant's — with its translated name, its `path` (pass it to
-    `searchPublicMarketplace` as `category`), its depth and parent, and the live count. Read from the
-    taxonomy and the storefront projection only; two queries whatever the tree's size.
+     Members-only sections (adult) are absent for an anonymous caller and listed for a signed-in one
+    (bearer token); such a response is Cache-Control private. Anonymous and single-variant (s1014 J08).
+    Every category of this vertical that holds at least one live listing — its own or a descendant's —
+    with its translated name, its `path` (pass it to `searchPublicMarketplace` as `category`), its depth
+    and parent, and the live count. Read from the taxonomy and the storefront projection only; two
+    queries whatever the tree's size.
 
     Args:
         vertical (str):
@@ -141,10 +145,12 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceCategoryTree]:
     """A storefront's category tree, with live listing counts.
 
-     Anonymous and single-variant (s1014 J08). Every category of this vertical that holds at least one
-    live listing — its own or a descendant's — with its translated name, its `path` (pass it to
-    `searchPublicMarketplace` as `category`), its depth and parent, and the live count. Read from the
-    taxonomy and the storefront projection only; two queries whatever the tree's size.
+     Members-only sections (adult) are absent for an anonymous caller and listed for a signed-in one
+    (bearer token); such a response is Cache-Control private. Anonymous and single-variant (s1014 J08).
+    Every category of this vertical that holds at least one live listing — its own or a descendant's —
+    with its translated name, its `path` (pass it to `searchPublicMarketplace` as `category`), its depth
+    and parent, and the live count. Read from the taxonomy and the storefront projection only; two
+    queries whatever the tree's size.
 
     Args:
         vertical (str):
@@ -176,10 +182,12 @@ async def asyncio(
 ) -> Error | MarketplaceCategoryTree | None:
     """A storefront's category tree, with live listing counts.
 
-     Anonymous and single-variant (s1014 J08). Every category of this vertical that holds at least one
-    live listing — its own or a descendant's — with its translated name, its `path` (pass it to
-    `searchPublicMarketplace` as `category`), its depth and parent, and the live count. Read from the
-    taxonomy and the storefront projection only; two queries whatever the tree's size.
+     Members-only sections (adult) are absent for an anonymous caller and listed for a signed-in one
+    (bearer token); such a response is Cache-Control private. Anonymous and single-variant (s1014 J08).
+    Every category of this vertical that holds at least one live listing — its own or a descendant's —
+    with its translated name, its `path` (pass it to `searchPublicMarketplace` as `category`), its depth
+    and parent, and the live count. Read from the taxonomy and the storefront projection only; two
+    queries whatever the tree's size.
 
     Args:
         vertical (str):

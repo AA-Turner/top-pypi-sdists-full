@@ -19,18 +19,18 @@ import tomli
 from packaging.version import Version
 
 from nab import _resolve
-from nab._lock import _join_command, _join_for_cmd, _quote_for_cmd
+from nab._commands.lock import _join_command, _join_for_cmd, _quote_for_cmd
 from nab.cli import run
-from nab_index.client import WheelFile
-from nab_markersets._compat import get_int_max_str_digits
-from nab_project.lockfile import (
+from nab_project.lockfile.model import (
     IndexPin,
     SdistArtifact,
     TargetLock,
     WheelArtifact,
 )
 from nab_project.resolve import ResolveResult, TargetResult
-from nab_provider.target import ResolveTarget
+from nab_provider.index.files import WheelFile
+from nab_provider.targets.model import ResolveTarget
+from nab_test_support import get_int_max_str_digits
 from nab_test_support.coordinator import make_coordinator
 
 from .lock_registry import Registry
@@ -347,6 +347,33 @@ def test_a_build_requirements_lock_ignores_the_project_group_names(
 
     assert f"Lockfile {out} is up to date." in capsys.readouterr().err
     mock.assert_called_once()
+
+
+def test_saved_build_lock_rechecks_only_the_build_requirements(
+    tmp_path: Path,
+) -> None:
+    member = tmp_path / "member"
+    member.mkdir()
+    member_project = member / "pyproject.toml"
+    member_project.write_text(
+        '[project]\nname = "member"\nversion = "0.1"\ndependencies = ["runtime"]\n',
+        encoding="utf-8",
+    )
+    body = (
+        '[project]\nname = "root"\nversion = "0.1"\n'
+        '[build-system]\nrequires = ["foo"]\n'
+        '[tool.nab.workspace]\nmembers = ["member"]\n'
+    )
+    pyproject = _write_pyproject(tmp_path, body)
+    out = tmp_path / "pylock.build.toml"
+    selection = ("--build-requirements", "--no-emit-workspace")
+    _write_lock(pyproject, out, _result({"foo": "1.0"}), *selection)
+
+    pyproject.write_text(body.replace('["foo"]', '["foo>=1"]'), encoding="utf-8")
+    _lock_cli(str(pyproject), "--output", str(out), "--locked", *selection)
+
+    pyproject.write_text(body.replace('["foo"]', '["foo>=2"]'), encoding="utf-8")
+    _lock_cli(str(pyproject), "--output", str(out), "--locked", *selection, status=1)
 
 
 def test_tightened_constraint_fires_without_resolving(
@@ -1424,7 +1451,7 @@ def test_remedy_puts_an_option_shaped_project_path_after_the_separator(
         "./-weird.toml", "--offline", "True", "--no-cache", "--reproduce", status=1
     )
 
-    refresh = ["--offline", "True", "--no-cache", "--", "-weird.toml"]
+    refresh = ["--offline", "--no-cache", "--", "-weird.toml"]
     remedy = _remedy(*refresh)
 
     assert (
@@ -1452,7 +1479,7 @@ def test_remedy_attaches_an_option_shaped_output_path(
         f"--output={out}", "--offline", "True", "--no-cache", "--reproduce", status=1
     )
 
-    refresh = [f"--output={out}", "--offline", "True", "--no-cache"]
+    refresh = [f"--output={out}", "--offline", "--no-cache"]
     remedy = _remedy(*refresh)
 
     assert (
@@ -1483,7 +1510,7 @@ def test_remedy_attaches_an_option_shaped_group_and_override(
 
     refresh = [
         "--project-default-group=-dev",
-        *["--offline", "True"],
+        "--offline",
         *["--groups=-dev", "test"],
     ]
 
@@ -1522,7 +1549,7 @@ def test_remedy_names_all_groups_and_all_extras_not_what_they_selected(
         'test = []\n"-dev" = []\n',
     )
 
-    refresh = ["--offline", "True", "--all-groups", "--all-extras"]
+    refresh = ["--offline", "--all-groups", "--all-extras"]
 
     _lock_cli(*refresh, "--reproduce", status=1)
 
@@ -1553,7 +1580,7 @@ def test_remedy_for_an_option_shaped_extra_fails_on_the_name_not_the_parse(
         '"-gpu" = []\n',
     )
 
-    refresh = ["--offline", "True", "--extras=-gpu"]
+    refresh = ["--offline", "--extras=-gpu"]
 
     _lock_cli(*refresh, "--reproduce", status=1)
 
@@ -1597,7 +1624,7 @@ def test_remedy_carries_every_run_shaping_flag(
         *["--project-constraint", "bar<3"],
         *["--project-requires-python", ">=3.9"],
         *["--python", "3.12"],
-        *["--offline", "True"],
+        "--offline",
         *["--groups", "dev", "test"],
         *["--extras", "cpu", "gpu"],
         "--no-workspace-discovery",

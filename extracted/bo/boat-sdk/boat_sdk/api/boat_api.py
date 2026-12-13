@@ -25,6 +25,10 @@ from boat_sdk.models.active_org_response import ActiveOrgResponse
 from boat_sdk.models.active_org_update_request import ActiveOrgUpdateRequest
 from boat_sdk.models.add_environment_repo_request import AddEnvironmentRepoRequest
 from boat_sdk.models.ai_proxy_settings import AiProxySettings
+from boat_sdk.models.antigravity_sign_in_complete200_response import AntigravitySignInComplete200Response
+from boat_sdk.models.antigravity_sign_in_complete_request import AntigravitySignInCompleteRequest
+from boat_sdk.models.antigravity_sign_in_start200_response import AntigravitySignInStart200Response
+from boat_sdk.models.antigravity_sign_in_status200_response import AntigravitySignInStatus200Response
 from boat_sdk.models.api_key_revoke_response import ApiKeyRevokeResponse
 from boat_sdk.models.api_key_secret_response import ApiKeySecretResponse
 from boat_sdk.models.api_key_usage_response import ApiKeyUsageResponse
@@ -800,6 +804,844 @@ class BoatApi:
         return self.api_client.param_serialize(
             method='POST',
             resource_path='/environments/{environmentId}/repos',
+            path_params=_path_params,
+            query_params=_query_params,
+            header_params=_header_params,
+            body=_body_params,
+            post_params=_form_params,
+            files=_files,
+            auth_settings=_auth_settings,
+            collection_formats=_collection_formats,
+            _host=_host,
+            _request_auth=_request_auth
+        )
+
+
+
+
+    @validate_call
+    def antigravity_sign_in_complete(
+        self,
+        sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
+        antigravity_sign_in_complete_request: AntigravitySignInCompleteRequest,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> AntigravitySignInComplete200Response:
+        """Finish a Google sign-in on a sandbox
+
+        Gives the Antigravity CLI on the sandbox the code that Google showed after the sign-in. A sign-in that is not finished in 10 minutes is dropped.
+
+        :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
+        :type sandbox_id: str
+        :param antigravity_sign_in_complete_request: (required)
+        :type antigravity_sign_in_complete_request: AntigravitySignInCompleteRequest
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._antigravity_sign_in_complete_serialize(
+            sandbox_id=sandbox_id,
+            antigravity_sign_in_complete_request=antigravity_sign_in_complete_request,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "AntigravitySignInComplete200Response",
+            '400': "ErrorEnvelope",
+            '401': "ErrorEnvelope",
+            '403': "ErrorEnvelope",
+            '409': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        ).data
+
+
+    @validate_call
+    def antigravity_sign_in_complete_with_http_info(
+        self,
+        sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
+        antigravity_sign_in_complete_request: AntigravitySignInCompleteRequest,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> ApiResponse[AntigravitySignInComplete200Response]:
+        """Finish a Google sign-in on a sandbox
+
+        Gives the Antigravity CLI on the sandbox the code that Google showed after the sign-in. A sign-in that is not finished in 10 minutes is dropped.
+
+        :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
+        :type sandbox_id: str
+        :param antigravity_sign_in_complete_request: (required)
+        :type antigravity_sign_in_complete_request: AntigravitySignInCompleteRequest
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._antigravity_sign_in_complete_serialize(
+            sandbox_id=sandbox_id,
+            antigravity_sign_in_complete_request=antigravity_sign_in_complete_request,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "AntigravitySignInComplete200Response",
+            '400': "ErrorEnvelope",
+            '401': "ErrorEnvelope",
+            '403': "ErrorEnvelope",
+            '409': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        )
+
+
+    @validate_call
+    def antigravity_sign_in_complete_without_preload_content(
+        self,
+        sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
+        antigravity_sign_in_complete_request: AntigravitySignInCompleteRequest,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> RESTResponseType:
+        """Finish a Google sign-in on a sandbox
+
+        Gives the Antigravity CLI on the sandbox the code that Google showed after the sign-in. A sign-in that is not finished in 10 minutes is dropped.
+
+        :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
+        :type sandbox_id: str
+        :param antigravity_sign_in_complete_request: (required)
+        :type antigravity_sign_in_complete_request: AntigravitySignInCompleteRequest
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._antigravity_sign_in_complete_serialize(
+            sandbox_id=sandbox_id,
+            antigravity_sign_in_complete_request=antigravity_sign_in_complete_request,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "AntigravitySignInComplete200Response",
+            '400': "ErrorEnvelope",
+            '401': "ErrorEnvelope",
+            '403': "ErrorEnvelope",
+            '409': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        return response_data.response
+
+
+    def _antigravity_sign_in_complete_serialize(
+        self,
+        sandbox_id,
+        antigravity_sign_in_complete_request,
+        _request_auth,
+        _content_type,
+        _headers,
+        _host_index,
+    ) -> RequestSerialized:
+
+        _host = None
+
+        _collection_formats: Dict[str, str] = {
+        }
+
+        _path_params: Dict[str, str] = {}
+        _query_params: List[Tuple[str, str]] = []
+        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _form_params: List[Tuple[str, str]] = []
+        _files: Dict[
+            str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
+        ] = {}
+        _body_params: Optional[bytes] = None
+
+        # process the path parameters
+        if sandbox_id is not None:
+            _path_params['sandboxId'] = sandbox_id
+        # process the query parameters
+        # process the header parameters
+        # process the form parameters
+        # process the body parameter
+        if antigravity_sign_in_complete_request is not None:
+            _body_params = antigravity_sign_in_complete_request
+
+
+        # set the HTTP header `Accept`
+        if 'Accept' not in _header_params:
+            _header_params['Accept'] = self.api_client.select_header_accept(
+                [
+                    'application/json'
+                ]
+            )
+
+        # set the HTTP header `Content-Type`
+        if _content_type:
+            _header_params['Content-Type'] = _content_type
+        else:
+            _default_content_type = (
+                self.api_client.select_header_content_type(
+                    [
+                        'application/json'
+                    ]
+                )
+            )
+            if _default_content_type is not None:
+                _header_params['Content-Type'] = _default_content_type
+
+        # authentication setting
+        _auth_settings: List[str] = [
+            'BoatBearerAuth'
+        ]
+
+        return self.api_client.param_serialize(
+            method='POST',
+            resource_path='/sandboxes/{sandboxId}/ai-sign-in/antigravity/complete',
+            path_params=_path_params,
+            query_params=_query_params,
+            header_params=_header_params,
+            body=_body_params,
+            post_params=_form_params,
+            files=_files,
+            auth_settings=_auth_settings,
+            collection_formats=_collection_formats,
+            _host=_host,
+            _request_auth=_request_auth
+        )
+
+
+
+
+    @validate_call
+    def antigravity_sign_in_start(
+        self,
+        sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> AntigravitySignInStart200Response:
+        """Start a Google sign-in on a sandbox
+
+        Starts the Google sign-in of the Antigravity harness on this sandbox and returns the link of Google. Open the link, sign in with your own Google account, then send the code that Google shows to the `complete` call. The official Antigravity CLI on the sandbox makes the link and keeps the sign-in on the sandbox: boat never reads the Google token. Only the creator of the sandbox can sign in, and not on a sandbox that the organization can use. The sign-in is for your own work only: Google forbids sharing one person's plan with other users.
+
+        :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
+        :type sandbox_id: str
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._antigravity_sign_in_start_serialize(
+            sandbox_id=sandbox_id,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "AntigravitySignInStart200Response",
+            '401': "ErrorEnvelope",
+            '403': "ErrorEnvelope",
+            '409': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        ).data
+
+
+    @validate_call
+    def antigravity_sign_in_start_with_http_info(
+        self,
+        sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> ApiResponse[AntigravitySignInStart200Response]:
+        """Start a Google sign-in on a sandbox
+
+        Starts the Google sign-in of the Antigravity harness on this sandbox and returns the link of Google. Open the link, sign in with your own Google account, then send the code that Google shows to the `complete` call. The official Antigravity CLI on the sandbox makes the link and keeps the sign-in on the sandbox: boat never reads the Google token. Only the creator of the sandbox can sign in, and not on a sandbox that the organization can use. The sign-in is for your own work only: Google forbids sharing one person's plan with other users.
+
+        :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
+        :type sandbox_id: str
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._antigravity_sign_in_start_serialize(
+            sandbox_id=sandbox_id,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "AntigravitySignInStart200Response",
+            '401': "ErrorEnvelope",
+            '403': "ErrorEnvelope",
+            '409': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        )
+
+
+    @validate_call
+    def antigravity_sign_in_start_without_preload_content(
+        self,
+        sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> RESTResponseType:
+        """Start a Google sign-in on a sandbox
+
+        Starts the Google sign-in of the Antigravity harness on this sandbox and returns the link of Google. Open the link, sign in with your own Google account, then send the code that Google shows to the `complete` call. The official Antigravity CLI on the sandbox makes the link and keeps the sign-in on the sandbox: boat never reads the Google token. Only the creator of the sandbox can sign in, and not on a sandbox that the organization can use. The sign-in is for your own work only: Google forbids sharing one person's plan with other users.
+
+        :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
+        :type sandbox_id: str
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._antigravity_sign_in_start_serialize(
+            sandbox_id=sandbox_id,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "AntigravitySignInStart200Response",
+            '401': "ErrorEnvelope",
+            '403': "ErrorEnvelope",
+            '409': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        return response_data.response
+
+
+    def _antigravity_sign_in_start_serialize(
+        self,
+        sandbox_id,
+        _request_auth,
+        _content_type,
+        _headers,
+        _host_index,
+    ) -> RequestSerialized:
+
+        _host = None
+
+        _collection_formats: Dict[str, str] = {
+        }
+
+        _path_params: Dict[str, str] = {}
+        _query_params: List[Tuple[str, str]] = []
+        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _form_params: List[Tuple[str, str]] = []
+        _files: Dict[
+            str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
+        ] = {}
+        _body_params: Optional[bytes] = None
+
+        # process the path parameters
+        if sandbox_id is not None:
+            _path_params['sandboxId'] = sandbox_id
+        # process the query parameters
+        # process the header parameters
+        # process the form parameters
+        # process the body parameter
+
+
+        # set the HTTP header `Accept`
+        if 'Accept' not in _header_params:
+            _header_params['Accept'] = self.api_client.select_header_accept(
+                [
+                    'application/json'
+                ]
+            )
+
+
+        # authentication setting
+        _auth_settings: List[str] = [
+            'BoatBearerAuth'
+        ]
+
+        return self.api_client.param_serialize(
+            method='POST',
+            resource_path='/sandboxes/{sandboxId}/ai-sign-in/antigravity',
+            path_params=_path_params,
+            query_params=_query_params,
+            header_params=_header_params,
+            body=_body_params,
+            post_params=_form_params,
+            files=_files,
+            auth_settings=_auth_settings,
+            collection_formats=_collection_formats,
+            _host=_host,
+            _request_auth=_request_auth
+        )
+
+
+
+
+    @validate_call
+    def antigravity_sign_in_status(
+        self,
+        sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> AntigravitySignInStatus200Response:
+        """Read the Google sign-in state of a sandbox
+
+        Whether the Antigravity CLI on this sandbox is installed and signed in with Google. The sandbox must be running.
+
+        :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
+        :type sandbox_id: str
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._antigravity_sign_in_status_serialize(
+            sandbox_id=sandbox_id,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "AntigravitySignInStatus200Response",
+            '401': "ErrorEnvelope",
+            '409': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        ).data
+
+
+    @validate_call
+    def antigravity_sign_in_status_with_http_info(
+        self,
+        sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> ApiResponse[AntigravitySignInStatus200Response]:
+        """Read the Google sign-in state of a sandbox
+
+        Whether the Antigravity CLI on this sandbox is installed and signed in with Google. The sandbox must be running.
+
+        :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
+        :type sandbox_id: str
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._antigravity_sign_in_status_serialize(
+            sandbox_id=sandbox_id,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "AntigravitySignInStatus200Response",
+            '401': "ErrorEnvelope",
+            '409': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        )
+
+
+    @validate_call
+    def antigravity_sign_in_status_without_preload_content(
+        self,
+        sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> RESTResponseType:
+        """Read the Google sign-in state of a sandbox
+
+        Whether the Antigravity CLI on this sandbox is installed and signed in with Google. The sandbox must be running.
+
+        :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
+        :type sandbox_id: str
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._antigravity_sign_in_status_serialize(
+            sandbox_id=sandbox_id,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "AntigravitySignInStatus200Response",
+            '401': "ErrorEnvelope",
+            '409': "ErrorEnvelope",
+        }
+        response_data = self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        return response_data.response
+
+
+    def _antigravity_sign_in_status_serialize(
+        self,
+        sandbox_id,
+        _request_auth,
+        _content_type,
+        _headers,
+        _host_index,
+    ) -> RequestSerialized:
+
+        _host = None
+
+        _collection_formats: Dict[str, str] = {
+        }
+
+        _path_params: Dict[str, str] = {}
+        _query_params: List[Tuple[str, str]] = []
+        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _form_params: List[Tuple[str, str]] = []
+        _files: Dict[
+            str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
+        ] = {}
+        _body_params: Optional[bytes] = None
+
+        # process the path parameters
+        if sandbox_id is not None:
+            _path_params['sandboxId'] = sandbox_id
+        # process the query parameters
+        # process the header parameters
+        # process the form parameters
+        # process the body parameter
+
+
+        # set the HTTP header `Accept`
+        if 'Accept' not in _header_params:
+            _header_params['Accept'] = self.api_client.select_header_accept(
+                [
+                    'application/json'
+                ]
+            )
+
+
+        # authentication setting
+        _auth_settings: List[str] = [
+            'BoatBearerAuth'
+        ]
+
+        return self.api_client.param_serialize(
+            method='GET',
+            resource_path='/sandboxes/{sandboxId}/ai-sign-in/antigravity',
             path_params=_path_params,
             query_params=_query_params,
             header_params=_header_params,
@@ -1955,7 +2797,7 @@ class BoatApi:
     ) -> Command200Response:
         """Execute a command in a sandbox
 
-        Runs the command synchronously by default (timeout configurable via `timeoutSeconds`, 600s cap). With `detached: true` the command starts in the background and a process id is returned immediately; poll `/sandboxes/{sandboxId}/commands/{processId}` for status and logs. With `stream: true` the output arrives as the command writes it, as newline-delimited JSON (`application/x-ndjson`): `{\"type\":\"started\"}`, then `{\"type\":\"stdout\"|\"stderr\",\"data\":\"...\"}` per chunk, and last `{\"type\":\"exit\",...}` (the synchronous result without stdout/stderr) or `{\"type\":\"error\",\"error\":\"...\",\"message\":\"...\"}`. Returns 400 invalid_timeout when `timeoutSeconds` is not an integer in 1-600. A command sent while the sandbox is still starting (right after a resume) waits up to 60s for it to be ready instead of failing; 409 boat_starting (retryable) is returned only if it is still not ready by then. A sandbox that is not starting (`error`, `stopped`) returns 409 sandbox_not_ready with `retryable: false` and its `state` at once: resume or recover it first. Command execution is never retried automatically: a 502 boat_direct_failed means the command may already be running on the sandbox. Every command and its output are kept 7 days in the command history (`/sandboxes/{sandboxId}/command-history`), readable while the sandbox is stopped.
+        Runs the command synchronously by default (timeout configurable via `timeoutSeconds`, 600s cap). With `detached: true` the command starts in the background and a process id is returned immediately; poll `/sandboxes/{sandboxId}/commands/{processId}` for status and logs. With `stream: true` the output arrives as the command writes it, as newline-delimited JSON (`application/x-ndjson`): `{\"type\":\"started\"}`, then `{\"type\":\"stdout\"|\"stderr\",\"data\":\"...\"}` per chunk, and last `{\"type\":\"exit\",...}` (the synchronous result without stdout/stderr) or `{\"type\":\"error\",\"error\":\"...\",\"message\":\"...\"}`. Returns 400 invalid_timeout when `timeoutSeconds` is not an integer in 1-600. A command sent while the sandbox is still starting (right after a resume) waits up to 60s for it to be ready instead of failing; 409 boat_starting (retryable) is returned only if it is still not ready by then. A sandbox that is not starting (`error`, `stopped`) returns 409 sandbox_not_ready with `retryable: false` and its `state` at once: resume or recover it first. Command execution is never retried automatically: a 502 boat_direct_failed means the command may already be running on the sandbox. Every command and its output are kept 24 hours in the command history (`/sandboxes/{sandboxId}/command-history`), readable while the sandbox is stopped.
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
@@ -2030,7 +2872,7 @@ class BoatApi:
     ) -> ApiResponse[Command200Response]:
         """Execute a command in a sandbox
 
-        Runs the command synchronously by default (timeout configurable via `timeoutSeconds`, 600s cap). With `detached: true` the command starts in the background and a process id is returned immediately; poll `/sandboxes/{sandboxId}/commands/{processId}` for status and logs. With `stream: true` the output arrives as the command writes it, as newline-delimited JSON (`application/x-ndjson`): `{\"type\":\"started\"}`, then `{\"type\":\"stdout\"|\"stderr\",\"data\":\"...\"}` per chunk, and last `{\"type\":\"exit\",...}` (the synchronous result without stdout/stderr) or `{\"type\":\"error\",\"error\":\"...\",\"message\":\"...\"}`. Returns 400 invalid_timeout when `timeoutSeconds` is not an integer in 1-600. A command sent while the sandbox is still starting (right after a resume) waits up to 60s for it to be ready instead of failing; 409 boat_starting (retryable) is returned only if it is still not ready by then. A sandbox that is not starting (`error`, `stopped`) returns 409 sandbox_not_ready with `retryable: false` and its `state` at once: resume or recover it first. Command execution is never retried automatically: a 502 boat_direct_failed means the command may already be running on the sandbox. Every command and its output are kept 7 days in the command history (`/sandboxes/{sandboxId}/command-history`), readable while the sandbox is stopped.
+        Runs the command synchronously by default (timeout configurable via `timeoutSeconds`, 600s cap). With `detached: true` the command starts in the background and a process id is returned immediately; poll `/sandboxes/{sandboxId}/commands/{processId}` for status and logs. With `stream: true` the output arrives as the command writes it, as newline-delimited JSON (`application/x-ndjson`): `{\"type\":\"started\"}`, then `{\"type\":\"stdout\"|\"stderr\",\"data\":\"...\"}` per chunk, and last `{\"type\":\"exit\",...}` (the synchronous result without stdout/stderr) or `{\"type\":\"error\",\"error\":\"...\",\"message\":\"...\"}`. Returns 400 invalid_timeout when `timeoutSeconds` is not an integer in 1-600. A command sent while the sandbox is still starting (right after a resume) waits up to 60s for it to be ready instead of failing; 409 boat_starting (retryable) is returned only if it is still not ready by then. A sandbox that is not starting (`error`, `stopped`) returns 409 sandbox_not_ready with `retryable: false` and its `state` at once: resume or recover it first. Command execution is never retried automatically: a 502 boat_direct_failed means the command may already be running on the sandbox. Every command and its output are kept 24 hours in the command history (`/sandboxes/{sandboxId}/command-history`), readable while the sandbox is stopped.
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
@@ -2105,7 +2947,7 @@ class BoatApi:
     ) -> RESTResponseType:
         """Execute a command in a sandbox
 
-        Runs the command synchronously by default (timeout configurable via `timeoutSeconds`, 600s cap). With `detached: true` the command starts in the background and a process id is returned immediately; poll `/sandboxes/{sandboxId}/commands/{processId}` for status and logs. With `stream: true` the output arrives as the command writes it, as newline-delimited JSON (`application/x-ndjson`): `{\"type\":\"started\"}`, then `{\"type\":\"stdout\"|\"stderr\",\"data\":\"...\"}` per chunk, and last `{\"type\":\"exit\",...}` (the synchronous result without stdout/stderr) or `{\"type\":\"error\",\"error\":\"...\",\"message\":\"...\"}`. Returns 400 invalid_timeout when `timeoutSeconds` is not an integer in 1-600. A command sent while the sandbox is still starting (right after a resume) waits up to 60s for it to be ready instead of failing; 409 boat_starting (retryable) is returned only if it is still not ready by then. A sandbox that is not starting (`error`, `stopped`) returns 409 sandbox_not_ready with `retryable: false` and its `state` at once: resume or recover it first. Command execution is never retried automatically: a 502 boat_direct_failed means the command may already be running on the sandbox. Every command and its output are kept 7 days in the command history (`/sandboxes/{sandboxId}/command-history`), readable while the sandbox is stopped.
+        Runs the command synchronously by default (timeout configurable via `timeoutSeconds`, 600s cap). With `detached: true` the command starts in the background and a process id is returned immediately; poll `/sandboxes/{sandboxId}/commands/{processId}` for status and logs. With `stream: true` the output arrives as the command writes it, as newline-delimited JSON (`application/x-ndjson`): `{\"type\":\"started\"}`, then `{\"type\":\"stdout\"|\"stderr\",\"data\":\"...\"}` per chunk, and last `{\"type\":\"exit\",...}` (the synchronous result without stdout/stderr) or `{\"type\":\"error\",\"error\":\"...\",\"message\":\"...\"}`. Returns 400 invalid_timeout when `timeoutSeconds` is not an integer in 1-600. A command sent while the sandbox is still starting (right after a resume) waits up to 60s for it to be ready instead of failing; 409 boat_starting (retryable) is returned only if it is still not ready by then. A sandbox that is not starting (`error`, `stopped`) returns 409 sandbox_not_ready with `retryable: false` and its `state` at once: resume or recover it first. Command execution is never retried automatically: a 502 boat_direct_failed means the command may already be running on the sandbox. Every command and its output are kept 24 hours in the command history (`/sandboxes/{sandboxId}/command-history`), readable while the sandbox is stopped.
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
@@ -2262,7 +3104,7 @@ class BoatApi:
     ) -> CommandListResponse:
         """List the command and process history
 
-        Every command run through `POST /sandboxes/{sandboxId}/commands` in the last 7 days, and every other process that wrote to its stdout/stderr in the last 72 hours (mode `process`). Newest first, by `startedAt`. Works while the sandbox is stopped.
+        Every command run through `POST /sandboxes/{sandboxId}/commands` in the last 24 hours, and every other process that wrote to its stdout/stderr in the last 24 hours (mode `process`). Newest first, by `startedAt`. Works while the sandbox is stopped.
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
@@ -2356,7 +3198,7 @@ class BoatApi:
     ) -> ApiResponse[CommandListResponse]:
         """List the command and process history
 
-        Every command run through `POST /sandboxes/{sandboxId}/commands` in the last 7 days, and every other process that wrote to its stdout/stderr in the last 72 hours (mode `process`). Newest first, by `startedAt`. Works while the sandbox is stopped.
+        Every command run through `POST /sandboxes/{sandboxId}/commands` in the last 24 hours, and every other process that wrote to its stdout/stderr in the last 24 hours (mode `process`). Newest first, by `startedAt`. Works while the sandbox is stopped.
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
@@ -2450,7 +3292,7 @@ class BoatApi:
     ) -> RESTResponseType:
         """List the command and process history
 
-        Every command run through `POST /sandboxes/{sandboxId}/commands` in the last 7 days, and every other process that wrote to its stdout/stderr in the last 72 hours (mode `process`). Newest first, by `startedAt`. Works while the sandbox is stopped.
+        Every command run through `POST /sandboxes/{sandboxId}/commands` in the last 24 hours, and every other process that wrote to its stdout/stderr in the last 24 hours (mode `process`). Newest first, by `startedAt`. Works while the sandbox is stopped.
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
@@ -12262,7 +13104,7 @@ class BoatApi:
     def environments(
         self,
         org: Annotated[Optional[StrictStr], Field(description="Billing wallet for this request: an organization you belong to, by id (`team_…`) or by name as `GET /orgs` lists it (case-insensitive), or `personal`. Omitted, the account's active wallet applies (`PATCH /orgs/active`; personal until set). Two organizations sharing the name answer `409 ambiguous_org` and need the id. Sandboxes and snapshots stay creator-private. On `/environments` routes, only this query parameter selects the organization's shared environments; the `X-Boat-Org` header and the active wallet do not apply there. Members read them, owners and admins change them.")] = None,
-        include: Annotated[Optional[List[StrictStr]], Field(description="Optional fields of the answer. `inboundAllow`: the answer holds `network.inboundAllow`, always an array, and empty when there is no list. Without it, the answer has the fields that it had before the inbound list existed.")] = None,
+        include: Annotated[Optional[List[StrictStr]], Field(description="Request source lists with `?include=inboundAllow,httpsAllow`. Each requested list appears as an array on the environment policy. An empty array means that the list has no entries.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -12282,7 +13124,7 @@ class BoatApi:
 
         :param org: Billing wallet for this request: an organization you belong to, by id (`team_…`) or by name as `GET /orgs` lists it (case-insensitive), or `personal`. Omitted, the account's active wallet applies (`PATCH /orgs/active`; personal until set). Two organizations sharing the name answer `409 ambiguous_org` and need the id. Sandboxes and snapshots stay creator-private. On `/environments` routes, only this query parameter selects the organization's shared environments; the `X-Boat-Org` header and the active wallet do not apply there. Members read them, owners and admins change them.
         :type org: str
-        :param include: Optional fields of the answer. `inboundAllow`: the answer holds `network.inboundAllow`, always an array, and empty when there is no list. Without it, the answer has the fields that it had before the inbound list existed.
+        :param include: Request source lists with `?include=inboundAllow,httpsAllow`. Each requested list appears as an array on the environment policy. An empty array means that the list has no entries.
         :type include: List[str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -12334,7 +13176,7 @@ class BoatApi:
     def environments_with_http_info(
         self,
         org: Annotated[Optional[StrictStr], Field(description="Billing wallet for this request: an organization you belong to, by id (`team_…`) or by name as `GET /orgs` lists it (case-insensitive), or `personal`. Omitted, the account's active wallet applies (`PATCH /orgs/active`; personal until set). Two organizations sharing the name answer `409 ambiguous_org` and need the id. Sandboxes and snapshots stay creator-private. On `/environments` routes, only this query parameter selects the organization's shared environments; the `X-Boat-Org` header and the active wallet do not apply there. Members read them, owners and admins change them.")] = None,
-        include: Annotated[Optional[List[StrictStr]], Field(description="Optional fields of the answer. `inboundAllow`: the answer holds `network.inboundAllow`, always an array, and empty when there is no list. Without it, the answer has the fields that it had before the inbound list existed.")] = None,
+        include: Annotated[Optional[List[StrictStr]], Field(description="Request source lists with `?include=inboundAllow,httpsAllow`. Each requested list appears as an array on the environment policy. An empty array means that the list has no entries.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -12354,7 +13196,7 @@ class BoatApi:
 
         :param org: Billing wallet for this request: an organization you belong to, by id (`team_…`) or by name as `GET /orgs` lists it (case-insensitive), or `personal`. Omitted, the account's active wallet applies (`PATCH /orgs/active`; personal until set). Two organizations sharing the name answer `409 ambiguous_org` and need the id. Sandboxes and snapshots stay creator-private. On `/environments` routes, only this query parameter selects the organization's shared environments; the `X-Boat-Org` header and the active wallet do not apply there. Members read them, owners and admins change them.
         :type org: str
-        :param include: Optional fields of the answer. `inboundAllow`: the answer holds `network.inboundAllow`, always an array, and empty when there is no list. Without it, the answer has the fields that it had before the inbound list existed.
+        :param include: Request source lists with `?include=inboundAllow,httpsAllow`. Each requested list appears as an array on the environment policy. An empty array means that the list has no entries.
         :type include: List[str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -12406,7 +13248,7 @@ class BoatApi:
     def environments_without_preload_content(
         self,
         org: Annotated[Optional[StrictStr], Field(description="Billing wallet for this request: an organization you belong to, by id (`team_…`) or by name as `GET /orgs` lists it (case-insensitive), or `personal`. Omitted, the account's active wallet applies (`PATCH /orgs/active`; personal until set). Two organizations sharing the name answer `409 ambiguous_org` and need the id. Sandboxes and snapshots stay creator-private. On `/environments` routes, only this query parameter selects the organization's shared environments; the `X-Boat-Org` header and the active wallet do not apply there. Members read them, owners and admins change them.")] = None,
-        include: Annotated[Optional[List[StrictStr]], Field(description="Optional fields of the answer. `inboundAllow`: the answer holds `network.inboundAllow`, always an array, and empty when there is no list. Without it, the answer has the fields that it had before the inbound list existed.")] = None,
+        include: Annotated[Optional[List[StrictStr]], Field(description="Request source lists with `?include=inboundAllow,httpsAllow`. Each requested list appears as an array on the environment policy. An empty array means that the list has no entries.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -12426,7 +13268,7 @@ class BoatApi:
 
         :param org: Billing wallet for this request: an organization you belong to, by id (`team_…`) or by name as `GET /orgs` lists it (case-insensitive), or `personal`. Omitted, the account's active wallet applies (`PATCH /orgs/active`; personal until set). Two organizations sharing the name answer `409 ambiguous_org` and need the id. Sandboxes and snapshots stay creator-private. On `/environments` routes, only this query parameter selects the organization's shared environments; the `X-Boat-Org` header and the active wallet do not apply there. Members read them, owners and admins change them.
         :type org: str
-        :param include: Optional fields of the answer. `inboundAllow`: the answer holds `network.inboundAllow`, always an array, and empty when there is no list. Without it, the answer has the fields that it had before the inbound list existed.
+        :param include: Request source lists with `?include=inboundAllow,httpsAllow`. Each requested list appears as an array on the environment policy. An empty array means that the list has no entries.
         :type include: List[str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -17812,7 +18654,7 @@ class BoatApi:
     def get_network_policy(
         self,
         sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
-        include: Annotated[Optional[List[StrictStr]], Field(description="Optional fields of the answer, separated by commas: `?include=inboundAllow,access`. `inboundAllow`: the answer holds `network.inboundAllow`, always an array, and empty when there is no list. `access`: the answer holds `access`. Without a name, the answer does not hold that field.")] = None,
+        include: Annotated[Optional[List[StrictStr]], Field(description="Request optional fields with `?include=inboundAllow,httpsAllow,access`. `inboundAllow` lists direct sources. `httpsAllow` lists sources for managed HTTPS port URLs. Each requested list is an array. `access` reports who can edit the policy.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -17828,11 +18670,11 @@ class BoatApi:
     ) -> NetworkPolicyResponse:
         """Get a sandbox's network policy
 
-        The network policy (outbound and inbound), and whether the sandbox's host enforces it. To read the inbound list, add `?include=inboundAllow`. Needs `sandbox.read`.
+        Read outbound, direct access and managed HTTPS settings and their enforcement status. Request source lists with `?include=inboundAllow,httpsAllow`. Needs `sandbox.read`.
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
-        :param include: Optional fields of the answer, separated by commas: `?include=inboundAllow,access`. `inboundAllow`: the answer holds `network.inboundAllow`, always an array, and empty when there is no list. `access`: the answer holds `access`. Without a name, the answer does not hold that field.
+        :param include: Request optional fields with `?include=inboundAllow,httpsAllow,access`. `inboundAllow` lists direct sources. `httpsAllow` lists sources for managed HTTPS port URLs. Each requested list is an array. `access` reports who can edit the policy.
         :type include: List[str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -17886,7 +18728,7 @@ class BoatApi:
     def get_network_policy_with_http_info(
         self,
         sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
-        include: Annotated[Optional[List[StrictStr]], Field(description="Optional fields of the answer, separated by commas: `?include=inboundAllow,access`. `inboundAllow`: the answer holds `network.inboundAllow`, always an array, and empty when there is no list. `access`: the answer holds `access`. Without a name, the answer does not hold that field.")] = None,
+        include: Annotated[Optional[List[StrictStr]], Field(description="Request optional fields with `?include=inboundAllow,httpsAllow,access`. `inboundAllow` lists direct sources. `httpsAllow` lists sources for managed HTTPS port URLs. Each requested list is an array. `access` reports who can edit the policy.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -17902,11 +18744,11 @@ class BoatApi:
     ) -> ApiResponse[NetworkPolicyResponse]:
         """Get a sandbox's network policy
 
-        The network policy (outbound and inbound), and whether the sandbox's host enforces it. To read the inbound list, add `?include=inboundAllow`. Needs `sandbox.read`.
+        Read outbound, direct access and managed HTTPS settings and their enforcement status. Request source lists with `?include=inboundAllow,httpsAllow`. Needs `sandbox.read`.
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
-        :param include: Optional fields of the answer, separated by commas: `?include=inboundAllow,access`. `inboundAllow`: the answer holds `network.inboundAllow`, always an array, and empty when there is no list. `access`: the answer holds `access`. Without a name, the answer does not hold that field.
+        :param include: Request optional fields with `?include=inboundAllow,httpsAllow,access`. `inboundAllow` lists direct sources. `httpsAllow` lists sources for managed HTTPS port URLs. Each requested list is an array. `access` reports who can edit the policy.
         :type include: List[str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -17960,7 +18802,7 @@ class BoatApi:
     def get_network_policy_without_preload_content(
         self,
         sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
-        include: Annotated[Optional[List[StrictStr]], Field(description="Optional fields of the answer, separated by commas: `?include=inboundAllow,access`. `inboundAllow`: the answer holds `network.inboundAllow`, always an array, and empty when there is no list. `access`: the answer holds `access`. Without a name, the answer does not hold that field.")] = None,
+        include: Annotated[Optional[List[StrictStr]], Field(description="Request optional fields with `?include=inboundAllow,httpsAllow,access`. `inboundAllow` lists direct sources. `httpsAllow` lists sources for managed HTTPS port URLs. Each requested list is an array. `access` reports who can edit the policy.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -17976,11 +18818,11 @@ class BoatApi:
     ) -> RESTResponseType:
         """Get a sandbox's network policy
 
-        The network policy (outbound and inbound), and whether the sandbox's host enforces it. To read the inbound list, add `?include=inboundAllow`. Needs `sandbox.read`.
+        Read outbound, direct access and managed HTTPS settings and their enforcement status. Request source lists with `?include=inboundAllow,httpsAllow`. Needs `sandbox.read`.
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
-        :param include: Optional fields of the answer, separated by commas: `?include=inboundAllow,access`. `inboundAllow`: the answer holds `network.inboundAllow`, always an array, and empty when there is no list. `access`: the answer holds `access`. Without a name, the answer does not hold that field.
+        :param include: Request optional fields with `?include=inboundAllow,httpsAllow,access`. `inboundAllow` lists direct sources. `httpsAllow` lists sources for managed HTTPS port URLs. Each requested list is an array. `access` reports who can edit the policy.
         :type include: List[str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -20285,7 +21127,7 @@ class BoatApi:
     ) -> HostPortResponse:
         """Expose a sandbox port on a public HTTPS URL
 
-        Registers a stable `https://<sandbox-subdomain>-<port>.on.boat.dev` route for a port inside the sandbox and opens the sandbox firewall for it. Idempotent: calling it again for the same sandbox and port returns the same URL and token. On a sandbox with `network.inbound` `boat-only`, only a caller outside the sandbox can publish: a session, or an API key that does not live in a sandbox. The key that lives in the sandbox, and any request that a sandbox with a network policy sends, get 403 `inbound_closed`. With `public: true` the URL carries no token; the raw port stays closed.
+        Register `https://<sandbox-subdomain>-<port>.on.boat.dev` for a port inside the sandbox. Repeat the same request for an active port to keep the URL and token. With `inbound: boat-only`, publish from outside the sandbox. Use a session or an API key that does not live in a sandbox. Requests from inside a locked sandbox return `403 inbound_closed`. With `public: true`, the URL needs no token or cookie. The managed HTTPS source list (`network.httpsAllow`) applies to both public and private URLs. Use `inbound: boat-only` to close direct access to the port.
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
@@ -20361,7 +21203,7 @@ class BoatApi:
     ) -> ApiResponse[HostPortResponse]:
         """Expose a sandbox port on a public HTTPS URL
 
-        Registers a stable `https://<sandbox-subdomain>-<port>.on.boat.dev` route for a port inside the sandbox and opens the sandbox firewall for it. Idempotent: calling it again for the same sandbox and port returns the same URL and token. On a sandbox with `network.inbound` `boat-only`, only a caller outside the sandbox can publish: a session, or an API key that does not live in a sandbox. The key that lives in the sandbox, and any request that a sandbox with a network policy sends, get 403 `inbound_closed`. With `public: true` the URL carries no token; the raw port stays closed.
+        Register `https://<sandbox-subdomain>-<port>.on.boat.dev` for a port inside the sandbox. Repeat the same request for an active port to keep the URL and token. With `inbound: boat-only`, publish from outside the sandbox. Use a session or an API key that does not live in a sandbox. Requests from inside a locked sandbox return `403 inbound_closed`. With `public: true`, the URL needs no token or cookie. The managed HTTPS source list (`network.httpsAllow`) applies to both public and private URLs. Use `inbound: boat-only` to close direct access to the port.
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
@@ -20437,7 +21279,7 @@ class BoatApi:
     ) -> RESTResponseType:
         """Expose a sandbox port on a public HTTPS URL
 
-        Registers a stable `https://<sandbox-subdomain>-<port>.on.boat.dev` route for a port inside the sandbox and opens the sandbox firewall for it. Idempotent: calling it again for the same sandbox and port returns the same URL and token. On a sandbox with `network.inbound` `boat-only`, only a caller outside the sandbox can publish: a session, or an API key that does not live in a sandbox. The key that lives in the sandbox, and any request that a sandbox with a network policy sends, get 403 `inbound_closed`. With `public: true` the URL carries no token; the raw port stays closed.
+        Register `https://<sandbox-subdomain>-<port>.on.boat.dev` for a port inside the sandbox. Repeat the same request for an active port to keep the URL and token. With `inbound: boat-only`, publish from outside the sandbox. Use a session or an API key that does not live in a sandbox. Requests from inside a locked sandbox return `403 inbound_closed`. With `public: true`, the URL needs no token or cookie. The managed HTTPS source list (`network.httpsAllow`) applies to both public and private URLs. Use `inbound: boat-only` to close direct access to the port.
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
@@ -32550,7 +33392,7 @@ class BoatApi:
         self,
         sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
         network_policy_request: NetworkPolicyRequest,
-        include: Annotated[Optional[List[StrictStr]], Field(description="Optional fields of the answer, separated by commas: `?include=inboundAllow,access`. `inboundAllow`: the answer holds `network.inboundAllow`, always an array, and empty when there is no list. `access`: the answer holds `access`. Without a name, the answer does not hold that field.")] = None,
+        include: Annotated[Optional[List[StrictStr]], Field(description="Request optional fields with `?include=inboundAllow,httpsAllow,access`. `inboundAllow` lists direct sources. `httpsAllow` lists sources for managed HTTPS port URLs. Each requested list is an array. `access` reports who can edit the policy.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -32564,15 +33406,15 @@ class BoatApi:
         _headers: Optional[Dict[StrictStr, Any]] = None,
         _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
     ) -> NetworkPolicyResponse:
-        """Replace a sandbox's network policy
+        """Update a sandbox's network policy
 
-        Sets the policy, on a running or a stopped sandbox. The side that the request does not name (`mode` and `allow`, or `inbound` and `inboundAllow`) stays as it is. To add one address to the inbound list, send `inboundAllowAdd`. A change also ends open connections that the new policy does not allow. Commands and files keep working. SSH keeps working unless `inbound` is `boat-only` and `inboundAllow` does not cover the caller's address. Hosted ports and the desktop work in every outbound mode. Needs `network.write`, which only the `admin` preset holds. The key inside a sandbox is always refused.
+        Set one or more network controls on a running or stopped sandbox. Omitted settings stay unchanged. Use `inboundAllowAdd` for direct connections or `httpsAllowAdd` for managed HTTPS URLs to add sources without replacing a list. Wait for `enforced` before relying on a new limit. An HTTPS change applies to new requests. Needs `network.write`. A stricter policy requires the network controls plan feature. Accounts without it receive `403 plan_required`.
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
         :param network_policy_request: (required)
         :type network_policy_request: NetworkPolicyRequest
-        :param include: Optional fields of the answer, separated by commas: `?include=inboundAllow,access`. `inboundAllow`: the answer holds `network.inboundAllow`, always an array, and empty when there is no list. `access`: the answer holds `access`. Without a name, the answer does not hold that field.
+        :param include: Request optional fields with `?include=inboundAllow,httpsAllow,access`. `inboundAllow` lists direct sources. `httpsAllow` lists sources for managed HTTPS port URLs. Each requested list is an array. `access` reports who can edit the policy.
         :type include: List[str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -32631,7 +33473,7 @@ class BoatApi:
         self,
         sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
         network_policy_request: NetworkPolicyRequest,
-        include: Annotated[Optional[List[StrictStr]], Field(description="Optional fields of the answer, separated by commas: `?include=inboundAllow,access`. `inboundAllow`: the answer holds `network.inboundAllow`, always an array, and empty when there is no list. `access`: the answer holds `access`. Without a name, the answer does not hold that field.")] = None,
+        include: Annotated[Optional[List[StrictStr]], Field(description="Request optional fields with `?include=inboundAllow,httpsAllow,access`. `inboundAllow` lists direct sources. `httpsAllow` lists sources for managed HTTPS port URLs. Each requested list is an array. `access` reports who can edit the policy.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -32645,15 +33487,15 @@ class BoatApi:
         _headers: Optional[Dict[StrictStr, Any]] = None,
         _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
     ) -> ApiResponse[NetworkPolicyResponse]:
-        """Replace a sandbox's network policy
+        """Update a sandbox's network policy
 
-        Sets the policy, on a running or a stopped sandbox. The side that the request does not name (`mode` and `allow`, or `inbound` and `inboundAllow`) stays as it is. To add one address to the inbound list, send `inboundAllowAdd`. A change also ends open connections that the new policy does not allow. Commands and files keep working. SSH keeps working unless `inbound` is `boat-only` and `inboundAllow` does not cover the caller's address. Hosted ports and the desktop work in every outbound mode. Needs `network.write`, which only the `admin` preset holds. The key inside a sandbox is always refused.
+        Set one or more network controls on a running or stopped sandbox. Omitted settings stay unchanged. Use `inboundAllowAdd` for direct connections or `httpsAllowAdd` for managed HTTPS URLs to add sources without replacing a list. Wait for `enforced` before relying on a new limit. An HTTPS change applies to new requests. Needs `network.write`. A stricter policy requires the network controls plan feature. Accounts without it receive `403 plan_required`.
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
         :param network_policy_request: (required)
         :type network_policy_request: NetworkPolicyRequest
-        :param include: Optional fields of the answer, separated by commas: `?include=inboundAllow,access`. `inboundAllow`: the answer holds `network.inboundAllow`, always an array, and empty when there is no list. `access`: the answer holds `access`. Without a name, the answer does not hold that field.
+        :param include: Request optional fields with `?include=inboundAllow,httpsAllow,access`. `inboundAllow` lists direct sources. `httpsAllow` lists sources for managed HTTPS port URLs. Each requested list is an array. `access` reports who can edit the policy.
         :type include: List[str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -32712,7 +33554,7 @@ class BoatApi:
         self,
         sandbox_id: Annotated[str, Field(strict=True, description="Public Sandbox id returned by create/list/get sandbox calls.")],
         network_policy_request: NetworkPolicyRequest,
-        include: Annotated[Optional[List[StrictStr]], Field(description="Optional fields of the answer, separated by commas: `?include=inboundAllow,access`. `inboundAllow`: the answer holds `network.inboundAllow`, always an array, and empty when there is no list. `access`: the answer holds `access`. Without a name, the answer does not hold that field.")] = None,
+        include: Annotated[Optional[List[StrictStr]], Field(description="Request optional fields with `?include=inboundAllow,httpsAllow,access`. `inboundAllow` lists direct sources. `httpsAllow` lists sources for managed HTTPS port URLs. Each requested list is an array. `access` reports who can edit the policy.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -32726,15 +33568,15 @@ class BoatApi:
         _headers: Optional[Dict[StrictStr, Any]] = None,
         _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
     ) -> RESTResponseType:
-        """Replace a sandbox's network policy
+        """Update a sandbox's network policy
 
-        Sets the policy, on a running or a stopped sandbox. The side that the request does not name (`mode` and `allow`, or `inbound` and `inboundAllow`) stays as it is. To add one address to the inbound list, send `inboundAllowAdd`. A change also ends open connections that the new policy does not allow. Commands and files keep working. SSH keeps working unless `inbound` is `boat-only` and `inboundAllow` does not cover the caller's address. Hosted ports and the desktop work in every outbound mode. Needs `network.write`, which only the `admin` preset holds. The key inside a sandbox is always refused.
+        Set one or more network controls on a running or stopped sandbox. Omitted settings stay unchanged. Use `inboundAllowAdd` for direct connections or `httpsAllowAdd` for managed HTTPS URLs to add sources without replacing a list. Wait for `enforced` before relying on a new limit. An HTTPS change applies to new requests. Needs `network.write`. A stricter policy requires the network controls plan feature. Accounts without it receive `403 plan_required`.
 
         :param sandbox_id: Public Sandbox id returned by create/list/get sandbox calls. (required)
         :type sandbox_id: str
         :param network_policy_request: (required)
         :type network_policy_request: NetworkPolicyRequest
-        :param include: Optional fields of the answer, separated by commas: `?include=inboundAllow,access`. `inboundAllow`: the answer holds `network.inboundAllow`, always an array, and empty when there is no list. `access`: the answer holds `access`. Without a name, the answer does not hold that field.
+        :param include: Request optional fields with `?include=inboundAllow,httpsAllow,access`. `inboundAllow` lists direct sources. `httpsAllow` lists sources for managed HTTPS port URLs. Each requested list is an array. `access` reports who can edit the policy.
         :type include: List[str]
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
@@ -37294,7 +38136,7 @@ class BoatApi:
         self,
         environment_id: Annotated[UUID, Field(description="Environment id returned by `GET /environments`.")],
         update_sandbox_environment_request: UpdateSandboxEnvironmentRequest,
-        include: Annotated[Optional[List[StrictStr]], Field(description="Optional fields of the answer. `inboundAllow`: the answer holds `network.inboundAllow`, always an array, and empty when there is no list. Without it, the answer has the fields that it had before the inbound list existed.")] = None,
+        include: Annotated[Optional[List[StrictStr]], Field(description="Request source lists with `?include=inboundAllow,httpsAllow`. Each requested list appears as an array on the environment policy. An empty array means that the list has no entries.")] = None,
         org: Annotated[Optional[StrictStr], Field(description="Billing wallet for this request: an organization you belong to, by id (`team_…`) or by name as `GET /orgs` lists it (case-insensitive), or `personal`. Omitted, the account's active wallet applies (`PATCH /orgs/active`; personal until set). Two organizations sharing the name answer `409 ambiguous_org` and need the id. Sandboxes and snapshots stay creator-private. On `/environments` routes, only this query parameter selects the organization's shared environments; the `X-Boat-Org` header and the active wallet do not apply there. Members read them, owners and admins change them.")] = None,
         _request_timeout: Union[
             None,
@@ -37317,7 +38159,7 @@ class BoatApi:
         :type environment_id: UUID
         :param update_sandbox_environment_request: (required)
         :type update_sandbox_environment_request: UpdateSandboxEnvironmentRequest
-        :param include: Optional fields of the answer. `inboundAllow`: the answer holds `network.inboundAllow`, always an array, and empty when there is no list. Without it, the answer has the fields that it had before the inbound list existed.
+        :param include: Request source lists with `?include=inboundAllow,httpsAllow`. Each requested list appears as an array on the environment policy. An empty array means that the list has no entries.
         :type include: List[str]
         :param org: Billing wallet for this request: an organization you belong to, by id (`team_…`) or by name as `GET /orgs` lists it (case-insensitive), or `personal`. Omitted, the account's active wallet applies (`PATCH /orgs/active`; personal until set). Two organizations sharing the name answer `409 ambiguous_org` and need the id. Sandboxes and snapshots stay creator-private. On `/environments` routes, only this query parameter selects the organization's shared environments; the `X-Boat-Org` header and the active wallet do not apply there. Members read them, owners and admins change them.
         :type org: str
@@ -37376,7 +38218,7 @@ class BoatApi:
         self,
         environment_id: Annotated[UUID, Field(description="Environment id returned by `GET /environments`.")],
         update_sandbox_environment_request: UpdateSandboxEnvironmentRequest,
-        include: Annotated[Optional[List[StrictStr]], Field(description="Optional fields of the answer. `inboundAllow`: the answer holds `network.inboundAllow`, always an array, and empty when there is no list. Without it, the answer has the fields that it had before the inbound list existed.")] = None,
+        include: Annotated[Optional[List[StrictStr]], Field(description="Request source lists with `?include=inboundAllow,httpsAllow`. Each requested list appears as an array on the environment policy. An empty array means that the list has no entries.")] = None,
         org: Annotated[Optional[StrictStr], Field(description="Billing wallet for this request: an organization you belong to, by id (`team_…`) or by name as `GET /orgs` lists it (case-insensitive), or `personal`. Omitted, the account's active wallet applies (`PATCH /orgs/active`; personal until set). Two organizations sharing the name answer `409 ambiguous_org` and need the id. Sandboxes and snapshots stay creator-private. On `/environments` routes, only this query parameter selects the organization's shared environments; the `X-Boat-Org` header and the active wallet do not apply there. Members read them, owners and admins change them.")] = None,
         _request_timeout: Union[
             None,
@@ -37399,7 +38241,7 @@ class BoatApi:
         :type environment_id: UUID
         :param update_sandbox_environment_request: (required)
         :type update_sandbox_environment_request: UpdateSandboxEnvironmentRequest
-        :param include: Optional fields of the answer. `inboundAllow`: the answer holds `network.inboundAllow`, always an array, and empty when there is no list. Without it, the answer has the fields that it had before the inbound list existed.
+        :param include: Request source lists with `?include=inboundAllow,httpsAllow`. Each requested list appears as an array on the environment policy. An empty array means that the list has no entries.
         :type include: List[str]
         :param org: Billing wallet for this request: an organization you belong to, by id (`team_…`) or by name as `GET /orgs` lists it (case-insensitive), or `personal`. Omitted, the account's active wallet applies (`PATCH /orgs/active`; personal until set). Two organizations sharing the name answer `409 ambiguous_org` and need the id. Sandboxes and snapshots stay creator-private. On `/environments` routes, only this query parameter selects the organization's shared environments; the `X-Boat-Org` header and the active wallet do not apply there. Members read them, owners and admins change them.
         :type org: str
@@ -37458,7 +38300,7 @@ class BoatApi:
         self,
         environment_id: Annotated[UUID, Field(description="Environment id returned by `GET /environments`.")],
         update_sandbox_environment_request: UpdateSandboxEnvironmentRequest,
-        include: Annotated[Optional[List[StrictStr]], Field(description="Optional fields of the answer. `inboundAllow`: the answer holds `network.inboundAllow`, always an array, and empty when there is no list. Without it, the answer has the fields that it had before the inbound list existed.")] = None,
+        include: Annotated[Optional[List[StrictStr]], Field(description="Request source lists with `?include=inboundAllow,httpsAllow`. Each requested list appears as an array on the environment policy. An empty array means that the list has no entries.")] = None,
         org: Annotated[Optional[StrictStr], Field(description="Billing wallet for this request: an organization you belong to, by id (`team_…`) or by name as `GET /orgs` lists it (case-insensitive), or `personal`. Omitted, the account's active wallet applies (`PATCH /orgs/active`; personal until set). Two organizations sharing the name answer `409 ambiguous_org` and need the id. Sandboxes and snapshots stay creator-private. On `/environments` routes, only this query parameter selects the organization's shared environments; the `X-Boat-Org` header and the active wallet do not apply there. Members read them, owners and admins change them.")] = None,
         _request_timeout: Union[
             None,
@@ -37481,7 +38323,7 @@ class BoatApi:
         :type environment_id: UUID
         :param update_sandbox_environment_request: (required)
         :type update_sandbox_environment_request: UpdateSandboxEnvironmentRequest
-        :param include: Optional fields of the answer. `inboundAllow`: the answer holds `network.inboundAllow`, always an array, and empty when there is no list. Without it, the answer has the fields that it had before the inbound list existed.
+        :param include: Request source lists with `?include=inboundAllow,httpsAllow`. Each requested list appears as an array on the environment policy. An empty array means that the list has no entries.
         :type include: List[str]
         :param org: Billing wallet for this request: an organization you belong to, by id (`team_…`) or by name as `GET /orgs` lists it (case-insensitive), or `personal`. Omitted, the account's active wallet applies (`PATCH /orgs/active`; personal until set). Two organizations sharing the name answer `409 ambiguous_org` and need the id. Sandboxes and snapshots stay creator-private. On `/environments` routes, only this query parameter selects the organization's shared environments; the `X-Boat-Org` header and the active wallet do not apply there. Members read them, owners and admins change them.
         :type org: str

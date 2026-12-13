@@ -168,10 +168,6 @@ const PROBE_SETTLE: Duration = Duration::from_millis(500);
 /// How often a waiting sweep re-checks the shutdown flag.
 const PROBE_POLL: Duration = Duration::from_millis(100);
 
-/// How long a finished child's output may take to arrive from its reader
-/// thread (a grandchild still holding the pipe open is not waited for).
-const OUTPUT_GRACE: Duration = Duration::from_millis(250);
-
 /// The branch string cap — the hub's `_bounded_string(branch, 128)`.
 /// cap: Bytes of git branch name the host probe serves for one pane cwd.
 const MAX_GIT_BRANCH_LEN: usize = 128;
@@ -442,8 +438,6 @@ fn run_bounded(
     deadline: Instant,
     bounds: &ProbeBounds,
 ) -> Option<Output> {
-    use std::io::Read as _;
-
     if bounds.shutdown.load(Ordering::Relaxed) || Instant::now() >= deadline {
         return None;
     }
@@ -453,42 +447,33 @@ fn run_bounded(
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    let Some(pipe) = child.stdout.take() else {
-        kill_detached(child, &bounds.outstanding);
-        return None;
-    };
-    let (tx, rx) = channel();
-    let reader = std::thread::Builder::new()
-        .name("par-mux-probe-stdout".to_string())
-        .spawn(move || {
-            let mut out = Vec::new();
-            // `take` owns the pipe, so the read end closes at the end of
-            // this statement, however much was read.
-            let _ = pipe.take(stdout_cap as u64).read_to_end(&mut out);
-            let _ = tx.send(out);
-        });
-    if reader.is_err() {
-        kill_detached(child, &bounds.outstanding);
-        return None;
-    }
-    let status = loop {
+    // The read ends when the child exits, not when the pipe closes: a
+    // process forked elsewhere may have inherited the pipe's write end.
+    let mut gave_up = false;
+    let collected = crate::mux::subprocess::collect_while(&mut child, stdout_cap, |child| loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status,
+            Ok(Some(status)) => return Ok(Some(status)),
             Ok(None) if Instant::now() < deadline && !bounds.shutdown.load(Ordering::Relaxed) => {
                 std::thread::sleep(Duration::from_millis(10));
             }
             Ok(None) | Err(_) => {
-                kill_detached(child, &bounds.outstanding);
-                return None;
+                gave_up = true;
+                let _ = child.kill();
+                return Ok(None);
             }
         }
-    };
-    let stdout = rx.recv_timeout(OUTPUT_GRACE).ok()?;
-    Some(Output {
-        status,
-        stdout,
-        stderr: Vec::new(),
-    })
+    });
+    match collected {
+        Ok((Some(status), stdout, _)) if !gave_up => Some(Output {
+            status,
+            stdout,
+            stderr: Vec::new(),
+        }),
+        _ => {
+            kill_detached(child, &bounds.outstanding);
+            None
+        }
+    }
 }
 
 /// Kill `child` and reap it on a detached thread, never on the caller's.
@@ -505,14 +490,71 @@ fn kill_detached(mut child: Child, outstanding: &Arc<AtomicUsize>) {
         });
 }
 
+/// How long a timed-out memo suppresses re-probing the same cwd. The
+/// memo exists so a wedged cwd cannot cost its budget every sweep; the
+/// window keeps one bad sweep from becoming a permanent gap (pane %50's
+/// project went missing for hours after one loaded sweep, 2026-12-12).
+const MEMO_RETRY: Duration = Duration::from_secs(600);
+
 /// Cross-sweep probe state (SEC-133), owned by the probe worker.
 #[derive(Default)]
 pub(crate) struct ProbeState {
     /// Panes whose last probe outran its budget, keyed to the cwd that
-    /// wedged; skipped until the pane's cwd changes.
-    timed_out: HashMap<PaneId, PathBuf>,
+    /// wedged; skipped while the memo is fresh, retried after
+    /// [`MEMO_RETRY`].
+    timed_out: HashMap<PaneId, TimedOutMemo>,
+    /// Sweep rotation offset: every sweep rotates the target list one
+    /// position further, so the panes a sweep deadline would cut change
+    /// each sweep instead of starving the same trailing panes forever.
+    rotate: usize,
     /// Probe threads that have not returned (see [`MAX_ABANDONED_PROBES`]).
     outstanding: Arc<AtomicUsize>,
+}
+
+/// One pane's timed-out memo: the cwd that wedged and when the memo was
+/// written, so it ages out instead of sticking for the pane's lifetime.
+#[derive(Debug)]
+struct TimedOutMemo {
+    cwd: PathBuf,
+    since: Instant,
+}
+
+impl TimedOutMemo {
+    fn new(cwd: PathBuf) -> Self {
+        Self {
+            cwd,
+            since: Instant::now(),
+        }
+    }
+
+    /// The memo still suppresses re-probing while inside its retry window.
+    fn blocks(&self) -> bool {
+        self.since.elapsed() < MEMO_RETRY
+    }
+}
+
+impl ProbeState {
+    /// Whether the sweep must skip (pane, cwd): a timed-out memo for the
+    /// same cwd that is still inside its retry window.
+    fn memo_blocks(&self, pane_id: &PaneId, cwd: &Path) -> bool {
+        self.timed_out
+            .get(pane_id)
+            .is_some_and(|memo| memo.cwd == cwd && memo.blocks())
+    }
+
+    /// The position this sweep's target list rotates to; advances by one
+    /// per sweep and wraps at the target count.
+    fn rotation_offset(&self, len: usize) -> usize {
+        if len == 0 {
+            0
+        } else {
+            self.rotate % len
+        }
+    }
+
+    fn advance_rotation(&mut self) {
+        self.rotate = self.rotate.wrapping_add(1);
+    }
 }
 
 /// Why a bounded pane probe produced no result.
@@ -583,7 +625,7 @@ pub(crate) fn host_probe_sweep(
     state: &mut ProbeState,
     clients: &Clients,
 ) {
-    let targets: Vec<(PaneId, crate::mux::pane::PaneSnapshotParts)> = {
+    let mut targets: Vec<(PaneId, crate::mux::pane::PaneSnapshotParts)> = {
         let guard = tree.lock();
         guard
             .sessions()
@@ -601,6 +643,16 @@ pub(crate) fn host_probe_sweep(
             })
             .collect()
     };
+
+    // The sweep rotates its start position every pass (ProbeState::rotate):
+    // with the deadline break below, the panes that lose their probe slot
+    // change from sweep to sweep instead of starving the same trailing
+    // panes forever.
+    if !targets.is_empty() {
+        let offset = state.rotation_offset(targets.len());
+        targets.rotate_left(offset);
+    }
+    state.advance_rotation();
 
     // A pane that left the roster (or died) forgets its wedged cwd.
     let live: HashSet<PaneId> = targets.iter().map(|(pane_id, _)| *pane_id).collect();
@@ -628,7 +680,7 @@ pub(crate) fn host_probe_sweep(
         let Some(cwd) = parts.probe_cwd() else {
             continue;
         };
-        if state.timed_out.get(pane_id) == Some(&cwd) {
+        if state.memo_blocks(pane_id, &cwd) {
             continue;
         }
         let wait_until = sweep_deadline.min(Instant::now() + PANE_PROBE_BUDGET);
@@ -652,9 +704,9 @@ pub(crate) fn host_probe_sweep(
             Err(ProbeMiss::TimedOut) => {
                 par_term_emu_core::debug_error!(
                     "MUX",
-                    "host probe of pane {pane_id} timed out; skipped until its cwd changes"
+                    "host probe of pane {pane_id} timed out; memoized against re-probing for 10 min"
                 );
-                state.timed_out.insert(*pane_id, cwd);
+                state.timed_out.insert(*pane_id, TimedOutMemo::new(cwd));
             }
             Err(ProbeMiss::Shutdown) => break,
             Err(ProbeMiss::Failed) => {}
@@ -725,29 +777,39 @@ fn unix_now_ms() -> u64 {
 }
 
 /// The cadence thread (see module docs): one sweep per
-/// [`HOST_PROBE_INTERVAL`], the first after one full interval. Once the
-/// shutdown flag is raised it exits within one 500 ms idle poll, or, mid
-/// sweep, within one [`PROBE_POLL`] wait: in-flight git children are
-/// killed and pane workers are left detached, never awaited.
+/// [`HOST_PROBE_INTERVAL`], the first after one full interval. Between
+/// sweeps it sleeps until the next one on the daemon's background clock
+/// (IMP-004: it used to wake every 500 ms to look at the shutdown flag); a
+/// shutdown request wakes it, and it exits then, or, mid sweep, within one
+/// [`PROBE_POLL`] wait: in-flight git children are killed and pane workers
+/// are left detached, never awaited.
 pub(crate) fn spawn_host_probe_worker(
     tree: Arc<Mutex<MuxTree>>,
     shutdown: Arc<AtomicBool>,
     clients: Clients,
 ) -> std::thread::JoinHandle<()> {
-    std::thread::spawn(move || {
-        let mut state = ProbeState::default();
-        let mut last_probe = Instant::now();
-        loop {
-            std::thread::sleep(Duration::from_millis(500));
-            if shutdown.load(Ordering::Relaxed) {
-                break;
+    std::thread::Builder::new()
+        .name("par-mux-host-probe".into())
+        .spawn(move || {
+            let mut state = ProbeState::default();
+            let mut last_probe = Instant::now();
+            loop {
+                // Before the flag is read: a wake that lands during the
+                // sweep below still ends the sleep after it.
+                let stamp = crate::mux::background::stamp();
+                if shutdown.load(Ordering::Relaxed) {
+                    break;
+                }
+                if last_probe.elapsed() >= HOST_PROBE_INTERVAL {
+                    host_probe_sweep(&tree, &shutdown, &mut state, &clients);
+                    last_probe = Instant::now();
+                }
+                let next_sweep =
+                    Instant::now() + HOST_PROBE_INTERVAL.saturating_sub(last_probe.elapsed());
+                crate::mux::background::park_until(stamp, next_sweep);
             }
-            if last_probe.elapsed() >= HOST_PROBE_INTERVAL {
-                host_probe_sweep(&tree, &shutdown, &mut state, &clients);
-                last_probe = Instant::now();
-            }
-        }
-    })
+        })
+        .expect("spawning the host probe thread")
 }
 
 #[cfg(test)]
@@ -1031,8 +1093,8 @@ mod tests {
     }
 
     /// SEC-133: the sweep's skip rule. A (pane, cwd) pair recorded as
-    /// timed out is skipped; the same pane under a new cwd is probed, which
-    /// clears the record.
+    /// timed out is skipped while the memo is fresh; the same pane under a
+    /// new cwd is probed, which clears the record.
     #[cfg(unix)]
     #[test]
     fn sweep_skips_a_wedged_cwd_and_resumes_on_a_new_one() {
@@ -1049,17 +1111,23 @@ mod tests {
         let shutdown = Arc::new(AtomicBool::new(false));
 
         let mut state = ProbeState::default();
-        state.timed_out.insert(pane_id, cwd.clone());
+        state
+            .timed_out
+            .insert(pane_id, TimedOutMemo::new(cwd.clone()));
         host_probe_sweep(&tree, &shutdown, &mut state, &test_clients());
         assert!(
             tree.lock().pane(pane_id).unwrap().host_telemetry.is_none(),
             "the wedged (pane, cwd) pair is not probed"
         );
-        assert_eq!(state.timed_out.get(&pane_id), Some(&cwd));
+        assert_eq!(
+            state.timed_out.get(&pane_id).map(|memo| &memo.cwd),
+            Some(&cwd)
+        );
 
-        state
-            .timed_out
-            .insert(pane_id, PathBuf::from("/a-cwd-the-pane-left"));
+        state.timed_out.insert(
+            pane_id,
+            TimedOutMemo::new(PathBuf::from("/a-cwd-the-pane-left")),
+        );
         host_probe_sweep(&tree, &shutdown, &mut state, &test_clients());
         assert!(
             tree.lock().pane(pane_id).unwrap().host_telemetry.is_some(),
@@ -1067,12 +1135,66 @@ mod tests {
         );
         assert!(state.timed_out.is_empty(), "success clears the record");
 
-        state.timed_out.insert(crate::mux::ids::PaneId(9_999), cwd);
+        state
+            .timed_out
+            .insert(crate::mux::ids::PaneId(9_999), TimedOutMemo::new(cwd));
         host_probe_sweep(&tree, &shutdown, &mut state, &test_clients());
         assert!(
             state.timed_out.is_empty(),
             "a pane gone from the roster is forgotten"
         );
+    }
+
+    /// The retry rule (pane %50, 2026-12-12): a memo whose retry window
+    /// has elapsed no longer blocks the sweep — the pane is probed again,
+    /// and success clears the record. One bad sweep must not become a
+    /// permanent project-less roster row.
+    #[cfg(unix)]
+    #[test]
+    fn a_stale_memo_probes_again_after_the_retry_window() {
+        let (tree, pane_id) = tree_with_pane();
+        let cwd = {
+            let mut guard = tree.lock();
+            let pane = guard.pane_mut(pane_id).unwrap();
+            pane.set_metadata("agent", "kimi");
+            pane.set_metadata("agent_state", "working");
+            pane.snapshot_capture_parts()
+                .probe_cwd()
+                .expect("the pane has a live child")
+        };
+        let shutdown = Arc::new(AtomicBool::new(false));
+
+        let mut state = ProbeState::default();
+        state.timed_out.insert(
+            pane_id,
+            TimedOutMemo {
+                cwd: cwd.clone(),
+                since: Instant::now() - MEMO_RETRY - Duration::from_secs(1),
+            },
+        );
+        host_probe_sweep(&tree, &shutdown, &mut state, &test_clients());
+        assert!(
+            tree.lock().pane(pane_id).unwrap().host_telemetry.is_some(),
+            "the stale memo no longer blocks the sweep"
+        );
+        assert!(state.timed_out.is_empty(), "success clears the record");
+    }
+
+    /// The fairness rule: each sweep advances the rotation, so the panes a
+    /// sweep deadline would cut change from sweep to sweep and a trailing
+    /// pane cannot be starved forever.
+    #[test]
+    fn rotation_offset_walks_every_pane_and_wraps() {
+        let mut state = ProbeState::default();
+        assert_eq!(state.rotation_offset(3), 0);
+        state.advance_rotation();
+        assert_eq!(state.rotation_offset(3), 1);
+        state.advance_rotation();
+        assert_eq!(state.rotation_offset(3), 2);
+        state.advance_rotation();
+        assert_eq!(state.rotation_offset(3), 0, "wraps at the target count");
+        // A one-pane roster always rotates by 0, whatever the offset.
+        assert_eq!(state.rotation_offset(1), 0);
     }
 
     /// SEC-133: a sweep started under shutdown probes nothing.
@@ -1420,13 +1542,14 @@ mod tests {
             pane.set_metadata("agent", "kimi");
             pane.set_metadata("agent_state", "working");
         }
-        let (tx, rx) = std::sync::mpsc::sync_channel::<String>(16);
+        let (tx, rx) = crate::mux::server::client_channel();
         let clients: Clients = Arc::new(Mutex::new(vec![(
             1,
             tx,
             Arc::new(AtomicUsize::new(0)),
             Arc::new(AtomicBool::new(false)),
             crate::mux::ipc::ConnectionAbort::none(),
+            true,
         )]));
 
         // First sweep: project None→Some is a change, so exactly one

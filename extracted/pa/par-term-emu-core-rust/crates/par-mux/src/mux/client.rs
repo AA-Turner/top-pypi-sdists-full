@@ -19,7 +19,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How long `send` waits for a reply block before giving up.
-const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
+///
+/// A command that outlives it was still written to the daemon: the daemon
+/// may be running it, or may have finished, when the client gives up.
+pub const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How often the client reader wakes to notice a dropped handle. Mirrors the
 /// daemon-side eviction poll: after [`MuxClient::drop`], the connection
@@ -58,17 +61,21 @@ const MIN_NOTIFICATION_BYTES: usize = 16;
 /// smallest accounted item. The two bounds coincide by construction, so
 /// this binds only if the byte ledger ever undercounts. Safe to derive
 /// because the queue channel is crossbeam's unbounded list flavor, which
-/// allocates lazily in 32-slot chunks — the same allocation model as the
-/// daemon's std `SyncSender`; the same derivation over crossbeam's
-/// `bounded` Array flavor would preallocate tens of MiB in every client,
-/// which is what forced a small literal there. Overflow closes the
-/// connection like the byte budget.
+/// allocates lazily in 32-slot chunks — the daemon's per-client queue uses
+/// the same flavor; a bounded Array flavor of this size would preallocate
+/// tens of MiB per connection. Overflow closes the connection like the
+/// byte budget.
 /// cap: Parsed notification items queued per client before the reader closes the connection (backstop to the CLIENT_NOTIFICATION_QUEUE_BYTES budget).
 const CLIENT_NOTIFICATION_QUEUE_MAX_ITEMS: usize =
     CLIENT_NOTIFICATION_QUEUE_BYTES / MIN_NOTIFICATION_BYTES;
 
 /// How long `connect_or_spawn_at` keeps retrying after spawning a daemon.
 const SPAWN_CONNECT_DEADLINE: Duration = Duration::from_secs(10);
+
+/// First command on a one-shot control connection. Older daemons ignore the
+/// option and acknowledge a targetless, sizeless refresh as a no-op.
+#[doc(hidden)]
+pub const COMMAND_ONLY_PRELUDE: &str = "refresh-client --no-pane-output";
 
 /// A control-mode client connected (or connectable) to a par-mux daemon.
 pub struct MuxClient {
@@ -376,7 +383,16 @@ impl MuxClient {
         }
     }
 
+    /// One call is one command. The wire is line-based, so a newline inside
+    /// `command` would end it and start another: text forwarded through a
+    /// payload could run `kill-server` as its second line.
     fn write_line(&mut self, command: &str) -> io::Result<()> {
+        if command.contains(['\n', '\r']) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "command contains a newline; one call carries one command",
+            ));
+        }
         writeln!(self.writer, "{command}")?;
         self.writer.flush()
     }
@@ -650,6 +666,7 @@ fn notification_bytes(notification: &TmuxNotification) -> usize {
                 cap(pane_id) + cap(agent)
             }
             N::PaneTitleChanged { pane_id, title } => cap(pane_id) + cap(title),
+            N::PaneBorderColor { pane_id, color } => cap(pane_id) + cap(color),
             N::SubscriptionChanged { name, value } => cap(name) + cap(value),
             N::PasteBufferChanged { name } | N::PasteBufferDeleted { name } => cap(name),
             N::Notification { title, body } => cap(title) + cap(body),

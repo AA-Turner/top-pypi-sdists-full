@@ -723,11 +723,12 @@ fn stale_report_over_the_wire_writes_and_broadcasts_nothing() {
         "the in-order broadcast",
     );
 
-    // Older, then equal sequence: ok replies, but nothing must broadcast.
+    // Older, then equal sequence: stale replies (not errors), but nothing
+    // must broadcast.
     for stale in [1_999_u64, 2_000] {
         let reply = hook_round_trip(&stage.path, &report(&stage.pane, "blocked", stale));
         assert!(
-            reply.contains(r#""result":"ok""#),
+            reply.contains(r#""result":"stale""#),
             "dropped is not an error: {reply}"
         );
     }
@@ -824,6 +825,154 @@ fn a_hook_connection_receives_no_broadcast_pushes() {
         "the reply is JSON, not a push: {reply}"
     );
     drop((writer, reader));
+
+    drop(stage.control.0.shutdown(Shutdown::Both));
+    sigterm_clean(&mut stage.daemon);
+}
+
+/// PM-019: a hook connection that never reads is closed once its queued
+/// replies pass a small budget, instead of pinning every reply until the
+/// 524k-item backstop. Bounded: one connection, 30k tiny frames (~1 MB of
+/// replies), a read ceiling instead of a hang.
+#[test]
+fn a_hook_connection_that_never_reads_is_evicted() {
+    let mut stage = stage("hook-flood");
+    let mut flooder = UnixStream::connect(&stage.path).expect("daemon accepts hook connection");
+    flooder
+        .set_write_timeout(Some(Duration::from_secs(5)))
+        .expect("timeout installs");
+    flooder
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .expect("timeout installs");
+    let frame = "{\"id\":1,\"method\":\"x\"}\n";
+    let frames = 30_000_usize;
+    let chunk = frame.repeat(500);
+    for _ in 0..frames / 500 {
+        // The daemon closing mid-flood is the fixed behavior; stop writing.
+        if flooder.write_all(chunk.as_bytes()).is_err() {
+            break;
+        }
+    }
+
+    let mut replies = 0_usize;
+    let mut buf = [0u8; 65536];
+    let closed = loop {
+        match flooder.read(&mut buf) {
+            Ok(0) => break true,
+            Ok(n) => replies += buf[..n].iter().filter(|b| **b == b'\n').count(),
+            Err(err) if timed_out(&err) => break false,
+            // A reset after the close still means the daemon ended it.
+            Err(_) => break true,
+        }
+    };
+    assert!(
+        closed && replies < frames,
+        "the daemon must close a hook connection that stopped reading (closed={closed}, \
+         {replies} of {frames} replies delivered)"
+    );
+    drop(stage.control.0.shutdown(Shutdown::Both));
+    sigterm_clean(&mut stage.daemon);
+}
+
+/// A hook report is one line. The documented example answers exactly one
+/// `ok` line; a frame split over several lines — the shape that example
+/// once had in the skill — or one followed by a control-looking line used
+/// to have those lines parsed as control commands on a connection that
+/// then joined the broadcast. After its first hook frame a connection
+/// carries JSON only: the later lines are refused, nothing runs, and the
+/// connection closes.
+#[test]
+fn a_hook_connection_carries_json_only_and_a_split_frame_runs_nothing() {
+    let mut stage = stage("split-hook");
+    let whole_report = |state: &str, seq: u32| {
+        format!(
+            r#"{{"id":1,"method":"pane.report_agent","params":{{"pane_id":"{}","agent":"claude","seq":{seq},"state":"{state}"}}}}"#,
+            stage.pane
+        )
+    };
+
+    // The documented shape, on one physical line.
+    let documented = format!(
+        r#"{{"id":1,"method":"pane.report_agent","params":{{"pane_id":"{}","agent":"claude","seq":1,"state":"blocked","message":"waiting for review"}}}}"#,
+        stage.pane
+    );
+    assert_eq!(
+        hook_round_trip(&stage.path, &documented),
+        concat!(r#"{"id":1,"result":"ok"}"#, "\n"),
+    );
+    let roster = stage.control.command("list-agents").join("");
+    assert!(
+        roster.contains("claude blocked"),
+        "the roster shows the report: {roster}"
+    );
+
+    // The same report cut after `"params":{`, its remaining text sent as
+    // two more lines.
+    let hook = UnixStream::connect(&stage.path).expect("daemon accepts hook connection");
+    hook.set_read_timeout(Some(common::CEILING))
+        .expect("timeout installs");
+    let mut writer = hook.try_clone().expect("clone");
+    let split = concat!(
+        r#"{"id":1,"method":"pane.report_agent","params":{"#,
+        "\n",
+        "new-window -d -n INJECTED\n",
+        r#""}}"#,
+        "\n"
+    );
+    writer
+        .write_all(split.as_bytes())
+        .expect("send the split frame");
+    writer.flush().expect("flush");
+    let mut reader = BufReader::new(hook);
+    let mut reply = String::new();
+    assert!(
+        reader.read_line(&mut reply).expect("read reply") > 0,
+        "server closed before replying"
+    );
+    assert!(
+        reply.contains(r#""error":"invalid JSON"#),
+        "the broken frame is answered as invalid JSON: {reply}"
+    );
+    let mut rest = String::new();
+    reader
+        .read_to_string(&mut rest)
+        .expect("the connection ends");
+    assert!(rest.is_empty(), "no reply and no push follows: {rest}");
+    drop((writer, reader));
+
+    // A whole frame, then a control-looking line on the same connection.
+    let hook = UnixStream::connect(&stage.path).expect("daemon accepts hook connection");
+    hook.set_read_timeout(Some(common::CEILING))
+        .expect("timeout installs");
+    let mut writer = hook.try_clone().expect("clone");
+    writeln!(writer, "{}", whole_report("idle", 2)).expect("send a whole report");
+    writeln!(writer, "new-window -d -n INJECTED2").expect("send a control line after it");
+    writer.flush().expect("flush");
+    let mut reader = BufReader::new(hook);
+    let mut first = String::new();
+    assert!(reader.read_line(&mut first).expect("read reply") > 0);
+    assert!(
+        first.contains(r#""result":"ok""#),
+        "the whole report is accepted: {first}"
+    );
+    let mut second = String::new();
+    reader.read_line(&mut second).expect("read the refusal");
+    assert!(
+        second.contains(r#""error""#) && !second.starts_with('%'),
+        "the control line is refused in JSON, never answered as a command: {second}"
+    );
+    let mut rest = String::new();
+    reader
+        .read_to_string(&mut rest)
+        .expect("the connection ends");
+    assert!(rest.is_empty(), "the connection ends there: {rest}");
+    drop((writer, reader));
+
+    let windows = stage.control.command("list-windows -a").join("");
+    assert!(
+        !windows.contains("INJECTED"),
+        "no window came out of either frame: {windows}"
+    );
 
     drop(stage.control.0.shutdown(Shutdown::Both));
     sigterm_clean(&mut stage.daemon);

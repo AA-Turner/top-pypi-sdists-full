@@ -24,6 +24,7 @@ from .commands import (
     kernel_lines,
     labels,
     login,
+    models,
     notices,
     optimizations,
     org,
@@ -243,6 +244,7 @@ def build_parser() -> argparse.ArgumentParser:
     datasets.register(subparsers)
     deployments.register(subparsers)
     notices.register(subparsers)
+    models.register(subparsers)
     kernel_lines.register(subparsers)
     assessments.register(subparsers)
     valsets.register(subparsers)

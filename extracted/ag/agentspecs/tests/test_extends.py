@@ -318,7 +318,7 @@ def test_a_public_demo_resets_its_parents_memory() -> None:
         "shopper-demo",
         "terra-demo",
         "traveller-demo",
-        "web-research-demo",
+        "web-investigator-demo",
     ):
         written = get_agent(identity)
         assert written is not None and "memory" in written.resets, identity
@@ -518,12 +518,24 @@ def test_an_unknown_id_is_refused() -> None:
 def test_the_web_investigator_demo_needs_no_github_token() -> None:
     """The demo account holds no GitHub token: the Web Investigator Demo drops the github skill its
     agent inherits from the crawler, and keeps its agent's one server, Tavily."""
-    written = get_agent("web-research-demo")
+    written = get_agent("web-investigator-demo")
     assert written is not None and written.name == "Web Investigator Demo"
     parent = parent_of(written)
-    assert parent is not None and parent["id"] == "web-research"
+    assert parent is not None and parent["id"] == "web-investigator"
     flat = resolve_agent(written)
     assert not [s for s in flat.skills if str(s).startswith("github")]
     assert "events:0.0.1" in flat.skills
     assert [m.server for m in flat.mcp_servers] == ["tavily:0.0.1"]
     assert flat.memory == ""
+
+
+def test_a_model_id_is_one_identity_and_a_version_is_not() -> None:
+    """Two models of one provider are two entries: only digits and dots after the
+    colon are a version, which the dots of a model's id are not."""
+    from agentspecs.compose import merge_lists
+
+    sonnet = "bedrock:us.anthropic.claude-sonnet-4-6"
+    haiku = "bedrock:us.anthropic.claude-haiku-5-5"
+    assert merge_lists([sonnet, "alibaba:qwen-max"], [haiku]) == [sonnet, "alibaba:qwen-max", haiku]
+    assert merge_lists(["events:0.0.1"], ["events:0.0.2"]) == ["events:0.0.2"]
+    assert merge_lists([sonnet, haiku], [f"!remove {sonnet}"]) == [haiku]

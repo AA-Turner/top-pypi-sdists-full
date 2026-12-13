@@ -5,6 +5,7 @@ from typing import Any
 
 from .... import errors
 from ...anchors import Anchor
+from ...kept_coordinates import get_journal_dir, note_kept_coordinates
 
 
 def _anchor_of(upload: dict) -> str:
@@ -183,7 +184,10 @@ def _create(client: Any, upload: dict) -> dict:
     body = {k: v for k, v in body.items() if v is not None}
     try:
         # Idempotent: the same (anchor, name, bytes) gets its active upload back.
-        return _open(client, upload, body) or {}
+        created = _open(client, upload, body) or {}
+        if _anchor_of(upload) == Anchor.RUN.value:
+            note_kept_coordinates(get_journal_dir(client), body, created, run=str(upload.get("anchor_id")))
+        return created
     except errors.ConflictError as exc:
         detail = exc.detail if isinstance(exc.detail, dict) else {}
         if detail.get("state") in ("uploading", "verifying"):

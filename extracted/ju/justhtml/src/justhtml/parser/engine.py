@@ -197,11 +197,16 @@ _COMPILED_SIMPLE_END_EXCLUSIONS = (
 _HTML_VOID_ELEMENTS = VOID_ELEMENTS | {"basefont", "bgsound", "frame", "keygen"}
 _DEFINITION_SCOPE_BOUNDARIES = frozenset(DEFINITION_SCOPE_TERMINATORS)
 _LIST_ITEM_SCOPE_BOUNDARIES = frozenset(LIST_ITEM_SCOPE_TERMINATORS)
+_LIST_ITEM_START_BOUNDARIES = frozenset(SPECIAL_ELEMENTS) - {"address", "div", "p"}
 _PRE_LINEFEED_IGNORING_TAGS = {"listing", "pre"}
 _TABLE_CONTEXT_BOUNDARIES = frozenset({"table"})
 _GENERAL_END_TAG_BOUNDARIES = frozenset(SPECIAL_ELEMENTS) | _BUTTON_SCOPE_BOUNDARIES | _TABLE_CONTEXT_BOUNDARIES
+_MENUITEM_END_SCOPE_TAGS = frozenset({"menuitem", "p"})
 _TABLE_SECTION_TAGS = {"tbody", "thead", "tfoot"}
 _TABLE_CELL_TAGS = {"td", "th"}
+_TABLE_CELL_OR_TABLE_TAGS = _TABLE_CELL_TAGS | _TABLE_CONTEXT_BOUNDARIES
+_TABLE_SECTION_RECOVERY_TAGS = _TABLE_SECTION_TAGS | _TABLE_CELL_OR_TABLE_TAGS | {"tr"}
+_TABLE_END_SCOPE_BOUNDARIES = _TABLE_CONTEXT_BOUNDARIES | {"template"}
 _TABLE_SCOPED_END_TAGS = {"caption", "table", "tbody", "td", "tfoot", "th", "thead", "tr"}
 _TABLE_FOSTER_TARGETS = {"table", "tbody", "tfoot", "thead", "tr"}
 _SLOW_TEXT_PARENT_TAGS = _TABLE_FOSTER_TARGETS | {"head", "html", "template"}
@@ -762,6 +767,7 @@ class _CountingStack(list[Node]):
 
     __slots__ = (
         "_foreign_boundaries",
+        "_html_element_positions",
         "_html_positions",
         "_indexed",
         "_node_positions",
@@ -789,17 +795,21 @@ class _CountingStack(list[Node]):
         html: dict[str, list[int]] = {}
         other: dict[str, list[int]] = {}
         node_positions: dict[Node, int] = {}
+        html_element_positions: list[int] = []
         foreign_boundaries: list[int] = []
         rendered_positions: list[int] = []
         for index, item in enumerate(self):
             positions = html if item.namespace in {None, "html"} else other
             positions.setdefault(item.name, []).append(index)
             node_positions[item] = index
+            if positions is html:
+                html_element_positions.append(index)
             if item.namespace != _PARSER_ONLY_NAMESPACE:
                 rendered_positions.append(index)
             if item.namespace not in {None, "html", _PARSER_ONLY_NAMESPACE} and (self._is_foreign_boundary(item)):
                 foreign_boundaries.append(index)
         self._html_positions = html
+        self._html_element_positions = html_element_positions
         self._other_positions = other
         self._foreign_boundaries = foreign_boundaries
         self._rendered_positions = rendered_positions
@@ -882,7 +892,7 @@ class _CountingStack(list[Node]):
             return -1
         # The document root sits at index 0 and is never a match, matching the
         # reverse scan above, which stops before it.
-        index = max((positions[-1] for positions in self._html_positions.values()), default=-1)
+        index = self._html_element_positions[-1] if self._html_element_positions else -1
         return index if index > 0 else -1
 
     def last_index_of_any(self, names: Collection[str]) -> int | None:
@@ -966,6 +976,8 @@ class _CountingStack(list[Node]):
         positions = self._html_positions if item.namespace in {None, "html"} else self._other_positions
         positions.setdefault(item.name, []).append(index)
         self._node_positions[item] = index
+        if positions is self._html_positions:
+            self._html_element_positions.append(index)
         if item.namespace != _PARSER_ONLY_NAMESPACE:
             self._rendered_positions.append(index)
         if item.namespace not in {None, "html", _PARSER_ONLY_NAMESPACE} and self._is_foreign_boundary(item):
@@ -978,6 +990,8 @@ class _CountingStack(list[Node]):
         if not bucket:
             del positions[item.name]
         self._node_positions.pop(item, None)
+        if positions is self._html_positions:
+            self._html_element_positions.pop()
         if item.namespace != _PARSER_ONLY_NAMESPACE:
             self._rendered_positions.pop()
         if self._foreign_boundaries and self._foreign_boundaries[-1] == index:
@@ -993,6 +1007,8 @@ class _CountingStack(list[Node]):
         positions = self._html_positions if item.namespace in {None, "html"} else self._other_positions
         insort(positions.setdefault(item.name, []), index)
         self._node_positions[item] = index
+        if positions is self._html_positions:
+            insort(self._html_element_positions, index)
         if item.namespace != _PARSER_ONLY_NAMESPACE:
             insort(self._rendered_positions, index)
         if item.namespace not in {None, "html", _PARSER_ONLY_NAMESPACE} and self._is_foreign_boundary(item):
@@ -1005,6 +1021,8 @@ class _CountingStack(list[Node]):
         if not bucket:
             del positions[item.name]
         self._node_positions.pop(item, None)
+        if positions is self._html_positions:
+            del self._html_element_positions[bisect_left(self._html_element_positions, index)]
         if item.namespace != _PARSER_ONLY_NAMESPACE:
             del self._rendered_positions[bisect_left(self._rendered_positions, index)]
         if item.namespace not in {None, "html", _PARSER_ONLY_NAMESPACE} and self._is_foreign_boundary(item):
@@ -1037,6 +1055,9 @@ class _CountingStack(list[Node]):
             bucket = positions[item.name]
             bucket[bisect_left(bucket, old_position)] = position
             self._node_positions[item] = position
+            if positions is self._html_positions:
+                html_index = bisect_left(self._html_element_positions, old_position)
+                self._html_element_positions[html_index] = position
             if item.namespace != _PARSER_ONLY_NAMESPACE:
                 rendered_index = bisect_left(self._rendered_positions, old_position)
                 self._rendered_positions[rendered_index] = position
@@ -1813,10 +1834,10 @@ class ParseEngine:
             marker = "</html" if self._after_document_mode == _AFTER_HTML else "</body"
             close_start = self._last_close_tag_start(marker, source_pos)
             close_end = self._html_input.find(">", close_start, source_pos) if close_start != -1 else -1
-            trailing = self._html_input[close_end + 1 : source_pos] if close_end != -1 else ""
-            if trailing and "<" not in trailing and trailing.strip(_SPACE):
-                self._set_after_document_mode(0)
-                self._body_mode_seen = True
+            if close_end != -1 and self._html_input.find("<", close_end + 1, source_pos) == -1:
+                if self._html_input[close_end + 1 : source_pos].strip(_SPACE):
+                    self._set_after_document_mode(0)
+                    self._body_mode_seen = True
         self._set_origin(node, source_pos)
         if self._current_parent() is self._head or (
             not self._fragment
@@ -2725,14 +2746,7 @@ class ParseEngine:
         elif name in {"dd", "dt"}:
             idx = self._find_open_index_before_boundary(name, _DEFINITION_SCOPE_BOUNDARIES)
         elif name in {"audio", "noscript", "slot", "title"}:
-            idx = None
-            for candidate_idx in range(len(stack) - 1, 0, -1):  # pragma: no branch
-                candidate = stack[candidate_idx]
-                if self._node_matches_end_name(candidate, name):
-                    idx = candidate_idx
-                    break
-                if self._is_special_node(candidate):
-                    break
+            idx = self._find_open_end_before_special(name)
         elif name == "summary":
             idx = self._find_open_index_before_boundary(name, _DEFAULT_SCOPE_BOUNDARIES)
         elif self._parser_only_template_depth:
@@ -2957,12 +2971,9 @@ class ParseEngine:
                 else:
                     return pos
         if name == "menuitem":
-            for node in reversed(self._stack):
-                node_name = getattr(node, "name", None)
-                if node_name == "p":
-                    return pos
-                if node_name == "menuitem":
-                    break
+            idx = self._stack.last_index_of_any(_MENUITEM_END_SCOPE_TAGS)
+            if idx is not None and self._stack[idx].name == "p":
+                return pos
         if (
             not self._fragment
             and self._head is not None
@@ -3056,14 +3067,7 @@ class ParseEngine:
         elif name in _TABLE_SCOPED_END_TAGS:
             idx = self._find_open_table_scoped_end_index(name)
         elif name in {"audio", "noscript", "slot", "title"}:
-            idx = None
-            for candidate_idx in range(len(stack) - 1, 0, -1):
-                candidate = stack[candidate_idx]
-                if self._node_matches_end_name(candidate, name):
-                    idx = candidate_idx
-                    break
-                if self._is_special_node(candidate):
-                    break
+            idx = self._find_open_end_before_special(name)
         elif name == "summary":
             idx = self._find_open_index_before_boundary(name, _DEFAULT_SCOPE_BOUNDARIES)
         elif self._template_modes:
@@ -4492,15 +4496,20 @@ class ParseEngine:
         return target if target >= stack.last_scope_boundary_index(boundaries) else None
 
     def _find_open_table_scoped_end_index(self, name: str) -> int | None:
-        for idx in range(len(self._stack) - 1, 0, -1):
-            node = self._stack[idx]
-            if node.namespace in {None, "html"} and node.name == name:
-                return idx
-            if node.namespace in {None, "html"} and node.name == "table":
-                return None
-            if type(node) is Template and node.namespace in {None, "html"}:
-                return None
-        return None
+        stack = self._stack
+        target = stack.last_html_index_of(name)
+        # A synthetic HTML template fragment context sits below any table
+        # target. Actual HTML template elements are scope boundaries.
+        if target is None or target < stack.last_html_index_of_any(_TABLE_END_SCOPE_BOUNDARIES):
+            return None
+        return target
+
+    def _find_open_end_before_special(self, name: str) -> int | None:
+        stack = self._stack
+        target = stack.last_index_of(name)
+        if target is None or target < stack.last_html_index_of_any(SPECIAL_ELEMENTS):
+            return None
+        return target
 
     def _find_open_index_in_current_scope(self, name: str) -> int | None:
         stack = self._stack
@@ -5002,34 +5011,28 @@ class ParseEngine:
 
     def _close_open_template_table_section(self) -> bool:
         stack = self._stack
-        for idx in range(len(stack) - 1, 0, -1):
-            node_name = stack[idx].name
-            if node_name in _TABLE_SECTION_TAGS:
-                self._mark_active_formatting_dirty()
-                del stack[idx:]
-                return True
-            if node_name == "template":  # pragma: no branch - template scope terminates the scan
-                return False
-        return False  # pragma: no cover - template scope always terminates the scan
+        idx = stack.last_index_of_any(_TABLE_SECTION_TAGS)
+        boundary = stack.last_index_of("template")
+        if idx is None or (boundary is not None and idx < boundary):
+            return False
+        self._mark_active_formatting_dirty()
+        del stack[idx:]
+        return True
 
     def _close_template_cell(self, name: str | None = None) -> bool:
         stack = self._stack
-        for idx in range(len(stack) - 1, 0, -1):
-            node_name = stack[idx].name
-            if node_name in _TABLE_CELL_TAGS:
-                # A </td>/</th> end tag only closes the matching cell type; a
-                # mismatched end tag (e.g. </th> for an open <td>) is left for
-                # the generic handling, which ignores it.
-                if name is not None and node_name != name:
-                    return False
-                self._mark_active_formatting_dirty()
-                self._clear_active_formatting_to_marker()
-                del stack[idx:]
-                self._set_current_template_mode(_TEMPLATE_MODE_ROW)
-                return True
-            if node_name == "template":
-                return False
-        return False
+        idx = stack.last_index_of_any(_TABLE_CELL_TAGS)
+        boundary = stack.last_index_of("template")
+        if idx is None or (boundary is not None and idx < boundary):
+            return False
+        # An explicit cell end tag closes only the innermost matching cell.
+        if name is not None and stack[idx].name != name:
+            return False
+        self._mark_active_formatting_dirty()
+        self._clear_active_formatting_to_marker()
+        del stack[idx:]
+        self._set_current_template_mode(_TEMPLATE_MODE_ROW)
+        return True
 
     def _close_until(self, name: str) -> None:
         idx = self._find_open_index(name)
@@ -5045,24 +5048,18 @@ class ParseEngine:
 
     def _close_until_before_boundary(self, name: str, boundaries: frozenset[str]) -> bool:
         stack = self._stack
-        for idx in range(len(stack) - 1, 0, -1):
-            node = stack[idx]
-            node_name = getattr(node, "name", None)
-            if node_name == name:
-                if (
-                    self._fragment_context_node is not None and stack[idx] is self._fragment_context_node
-                ):  # pragma: no branch - opposite edge requires invalid parser state
-                    return False  # pragma: no cover - unreachable after parser-state guards
-                self._mark_active_formatting_dirty()
-                del stack[idx:]
-                return True
-            # Scope boundaries are HTML elements. A foreign element that merely
-            # shares a name with a boundary (e.g. an SVG or MathML "td") must not
-            # stop the scan; callers guard this walk with an in-scope check that
-            # already accounts for foreign integration points.
-            if getattr(node, "namespace", None) in {None, "html", _PARSER_ONLY_NAMESPACE} and node_name in boundaries:
+        idx = stack.last_index_of(name)
+        if idx is None or idx < stack.last_html_index_of_any(boundaries):
+            return False
+        if self._parser_only_template_depth and "template" in boundaries:
+            template = self._open_parser_only_template_index()
+            if template is not None and idx < template:
                 return False
-        return False
+        if stack[idx] is self._fragment_context_node:  # pragma: no branch - callers exclude the fragment context
+            return False  # pragma: no cover - unreachable after parser-state guards
+        self._mark_active_formatting_dirty()
+        del stack[idx:]
+        return True
 
     def _generate_implied_end_tags(self, exclude: str | None = None) -> None:
         stack = self._stack
@@ -5075,19 +5072,13 @@ class ParseEngine:
             break
 
     def _close_open_item_for_start(self, names: tuple[str, ...]) -> None:
-        if all(self._find_open_index(name) is None for name in names):
-            return
         stack = self._stack
-        for idx in range(len(stack) - 1, 0, -1):  # pragma: no branch - an open item or special boundary ends the scan
-            node = stack[idx]
-            node_name = getattr(node, "name", None)
-            if node_name in names:
-                self._generate_implied_end_tags(node_name)
-                self._mark_active_formatting_dirty()
-                del stack[idx:]
-                return
-            if self._is_special_node(node) and node_name not in {"address", "div", "p"}:
-                return
+        idx = stack.last_index_of_any(names)
+        if idx is None or idx < stack.last_html_index_of_any(_LIST_ITEM_START_BOUNDARIES):
+            return
+        self._generate_implied_end_tags(stack[idx].name)
+        self._mark_active_formatting_dirty()
+        del stack[idx:]
 
     def _repair_stack_for_start(self, name: str) -> None:
         if (
@@ -5215,27 +5206,18 @@ class ParseEngine:
 
     def _close_stray_table_content_to_section(self) -> None:
         stack = self._stack
-        for idx in range(len(stack) - 1, 0, -1):
-            name = getattr(stack[idx], "name", None)
-            if name in _TABLE_SECTION_TAGS:
-                if len(stack) > idx + 1:
-                    self._mark_active_formatting_dirty()
-                    del stack[idx + 1 :]
-                return
-            if name == "table" or name in _TABLE_CELL_TAGS or name == "tr":
-                return
+        idx = stack.last_index_of_any(_TABLE_SECTION_RECOVERY_TAGS)
+        if idx is not None and stack[idx].name in _TABLE_SECTION_TAGS and len(stack) > idx + 1:
+            self._mark_active_formatting_dirty()
+            del stack[idx + 1 :]
 
     def _close_table_cell(self) -> None:
         stack = self._stack
-        for idx in range(len(stack) - 1, 0, -1):
-            name = getattr(stack[idx], "name", None)
-            if name == "table":
-                return
-            if name in _TABLE_CELL_TAGS:
-                self._mark_active_formatting_dirty()
-                self._clear_active_formatting_to_marker()
-                del stack[idx:]
-                return
+        idx = stack.last_index_of_any(_TABLE_CELL_OR_TABLE_TAGS)
+        if idx is not None and stack[idx].name in _TABLE_CELL_TAGS:
+            self._mark_active_formatting_dirty()
+            self._clear_active_formatting_to_marker()
+            del stack[idx:]
 
     def _push_active_formatting_marker(self) -> None:
         self._active_formatting.append(_ACTIVE_FORMATTING_MARKER)

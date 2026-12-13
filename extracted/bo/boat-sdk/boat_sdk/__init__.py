@@ -14,7 +14,7 @@
 """  # noqa: E501
 
 
-__version__ = "1.16.2"
+__version__ = "1.17.0"
 
 # Define package exports
 __all__ = [
@@ -37,6 +37,10 @@ __all__ = [
     "AiProxySettingsAllOfPricing",
     "AiUsageRow",
     "AiUsageTotals",
+    "AntigravitySignInComplete200Response",
+    "AntigravitySignInCompleteRequest",
+    "AntigravitySignInStart200Response",
+    "AntigravitySignInStatus200Response",
     "ApiKey",
     "ApiKeyCatalog",
     "ApiKeyCatalogScopeResources",
@@ -330,6 +334,10 @@ from boat_sdk.models.ai_proxy_settings import AiProxySettings as AiProxySettings
 from boat_sdk.models.ai_proxy_settings_all_of_pricing import AiProxySettingsAllOfPricing as AiProxySettingsAllOfPricing
 from boat_sdk.models.ai_usage_row import AiUsageRow as AiUsageRow
 from boat_sdk.models.ai_usage_totals import AiUsageTotals as AiUsageTotals
+from boat_sdk.models.antigravity_sign_in_complete200_response import AntigravitySignInComplete200Response as AntigravitySignInComplete200Response
+from boat_sdk.models.antigravity_sign_in_complete_request import AntigravitySignInCompleteRequest as AntigravitySignInCompleteRequest
+from boat_sdk.models.antigravity_sign_in_start200_response import AntigravitySignInStart200Response as AntigravitySignInStart200Response
+from boat_sdk.models.antigravity_sign_in_status200_response import AntigravitySignInStatus200Response as AntigravitySignInStatus200Response
 from boat_sdk.models.api_key import ApiKey as ApiKey
 from boat_sdk.models.api_key_catalog import ApiKeyCatalog as ApiKeyCatalog
 from boat_sdk.models.api_key_catalog_scope_resources import ApiKeyCatalogScopeResources as ApiKeyCatalogScopeResources

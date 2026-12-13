@@ -33,32 +33,34 @@ pub(super) struct InputWriterQueue {
 impl InputWriterQueue {
     /// Create the queue and start its drain thread over the PTY writer.
     /// Called from `spawn`; `writer` is the same handle the reader thread
-    /// and `get_writer()` consumers share.
+    /// and `get_writer()` consumers share. A drain-thread spawn failure is
+    /// returned: a queue without a drain thread would accept `spawn` and
+    /// then fail every write.
     pub(super) fn start(
         writer: Arc<Mutex<Box<dyn Write + Send>>>,
         terminal: Arc<RwLock<Terminal>>,
         recording: Arc<AtomicBool>,
-    ) -> Self {
+    ) -> std::io::Result<Self> {
         let (sender, receiver) = std::sync::mpsc::sync_channel(INPUT_QUEUE_CHUNKS);
         let error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         let thread_error = Arc::clone(&error);
-        let spawned = std::thread::Builder::new()
-            .name("pty-input-writer".into())
-            .spawn(move || input_writer_thread(receiver, writer, thread_error));
-        if let Err(e) = spawned.as_ref() {
+        let handle = super::spawn_worker("pty-input-writer", move || {
+            input_writer_thread(receiver, writer, thread_error)
+        })
+        .inspect_err(|e| {
             debug::log(
                 debug::DebugLevel::Error,
                 "PTY_INPUT",
                 &format!("input writer thread spawn failed: {e}"),
             );
-        }
-        Self {
+        })?;
+        Ok(Self {
             sender: Mutex::new(Some(sender)),
             error,
-            thread: Mutex::new(spawned.ok()),
+            thread: Mutex::new(Some(handle)),
             terminal,
             recording,
-        }
+        })
     }
 
     /// Close the queue's own sender clone and join the drain thread with a
@@ -271,6 +273,33 @@ impl PtySession {
     /// them.
     pub fn set_output_callback_with_damage(&mut self, callback: OutputDamageCallback) {
         *self.output_damage_callback.lock() = Some(callback);
+    }
+
+    /// Set the callback for the child's exit ([`ExitCallback`]). It runs
+    /// when the PTY reader reaches EOF or a terminal read error, and when
+    /// `try_wait`, `wait` or `kill` observes the exit; never on a session
+    /// whose child is still running.
+    ///
+    /// # Example
+    /// ```no_run
+    /// use par_term_emu_core::pty_session::PtySession;
+    /// use std::sync::Arc;
+    ///
+    /// let mut pty = PtySession::new(80, 24, 1000);
+    /// pty.set_exit_callback(Arc::new(|| {
+    ///     println!("The pane's process is gone");
+    /// }));
+    /// ```
+    pub fn set_exit_callback(&mut self, callback: ExitCallback) {
+        *self.exit_callback.lock() = Some(callback);
+    }
+
+    /// Run the exit callback, if one is set, without holding its lock.
+    pub(super) fn notify_exit(&self) {
+        let callback = self.exit_callback.lock().clone();
+        if let Some(callback) = callback {
+            callback();
+        }
     }
 
     /// Remove the output callback
@@ -618,7 +647,8 @@ mod tests {
         let writer: Arc<Mutex<Box<dyn Write + Send>>> =
             Arc::new(Mutex::new(Box::new(std::io::Cursor::new(Vec::new()))));
         let terminal = Arc::new(RwLock::new(Terminal::with_scrollback(80, 24, 100)));
-        let queue = InputWriterQueue::start(writer, terminal, Arc::new(AtomicBool::new(false)));
+        let queue = InputWriterQueue::start(writer, terminal, Arc::new(AtomicBool::new(false)))
+            .expect("the drain thread starts");
         queue.write(b"echo hi").expect("the enqueue succeeds");
         let buffer = capture.lock();
         let hit = buffer

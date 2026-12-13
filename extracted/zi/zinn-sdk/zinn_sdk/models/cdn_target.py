@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
 
 from ..models.cdn_target_kind import CdnTargetKind
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.cdn_settings_carry_plan import CdnSettingsCarryPlan
+
 
 T = TypeVar("T", bound="CdnTarget")
 
@@ -53,6 +57,9 @@ class CdnTarget:
             vendor_label (str | Unset): P6e-057. The network's customer-facing name from the platform's one name map (the
                 same names the create wizard and the CDN tab print; DNS networks by their real name). Empty when the row names
                 no vendor. A brand name, so not translated.
+            settings_carry (CdnSettingsCarryPlan | None | Unset): P6e-033. Which of the current network's settings move to
+                this target and which cannot, shown before the move is confirmed. `null` when either network is not known
+                (passthrough, a pool row that leaves the network to the balancer, the row that serves the site now).
     """
 
     kind: CdnTargetKind
@@ -67,8 +74,11 @@ class CdnTarget:
     credential_status: str
     pins_vendor: bool | Unset = UNSET
     vendor_label: str | Unset = UNSET
+    settings_carry: CdnSettingsCarryPlan | None | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.cdn_settings_carry_plan import CdnSettingsCarryPlan  # noqa: PLC0415
+
         kind = self.kind.value
 
         account_id: None | str
@@ -97,6 +107,14 @@ class CdnTarget:
 
         vendor_label = self.vendor_label
 
+        settings_carry: dict[str, Any] | None | Unset
+        if isinstance(self.settings_carry, Unset):
+            settings_carry = UNSET
+        elif isinstance(self.settings_carry, CdnSettingsCarryPlan):
+            settings_carry = self.settings_carry.to_dict()
+        else:
+            settings_carry = self.settings_carry
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -117,11 +135,15 @@ class CdnTarget:
             field_dict["pins_vendor"] = pins_vendor
         if vendor_label is not UNSET:
             field_dict["vendor_label"] = vendor_label
+        if settings_carry is not UNSET:
+            field_dict["settings_carry"] = settings_carry
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.cdn_settings_carry_plan import CdnSettingsCarryPlan  # noqa: PLC0415
+
         d = dict(src_dict)
         kind = CdnTargetKind(d.pop("kind"))
 
@@ -160,6 +182,23 @@ class CdnTarget:
 
         vendor_label = d.pop("vendor_label", UNSET)
 
+        def _parse_settings_carry(data: object) -> CdnSettingsCarryPlan | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                settings_carry_type_0 = CdnSettingsCarryPlan.from_dict(data)
+
+                return settings_carry_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(CdnSettingsCarryPlan | None | Unset, data)
+
+        settings_carry = _parse_settings_carry(d.pop("settings_carry", UNSET))
+
         cdn_target = cls(
             kind=kind,
             account_id=account_id,
@@ -173,6 +212,7 @@ class CdnTarget:
             credential_status=credential_status,
             pins_vendor=pins_vendor,
             vendor_label=vendor_label,
+            settings_carry=settings_carry,
         )
 
         return cdn_target

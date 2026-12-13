@@ -575,6 +575,18 @@ def _model_of(call: Any) -> str | None:
     )
 
 
+_TOKEN_USAGE_KEYS = (
+    "inputTokens",
+    "outputTokens",
+    "cachedInputTokens",
+    "reasoningTokens",
+)
+
+
+def _first_present(*values: Any) -> Any:
+    return next((value for value in values if value is not None), None)
+
+
 def _extract_context_from_collector(collector: Any) -> dict[str, Any] | None:
     try:
         last_log = collector.last
@@ -597,21 +609,27 @@ def _extract_context_from_collector(collector: Any) -> dict[str, Any] | None:
                 context["model"] = model
 
         call_usage = getattr(selected_call, "usage", None) if selected_call else None
-        input_tokens = getattr(usage, "input_tokens", None) or getattr(
-            call_usage, "input_tokens", None
+        baml_tokens = {
+            "inputTokens": getattr(usage, "input_tokens", None)
+            or getattr(call_usage, "input_tokens", None),
+            "outputTokens": getattr(usage, "output_tokens", None)
+            or getattr(call_usage, "output_tokens", None),
+            "cachedInputTokens": _first_present(
+                getattr(usage, "cached_input_tokens", None),
+                getattr(call_usage, "cached_input_tokens", None),
+            ),
+        }
+        http_response = getattr(selected_call, "http_response", None)
+        gemini_tokens = (
+            provider_calls.gemini_token_usage(
+                _body_or_none(getattr(http_response, "body", None))
+            )
+            or {}
         )
-        output_tokens = getattr(usage, "output_tokens", None) or getattr(
-            call_usage, "output_tokens", None
-        )
-        if input_tokens is not None:
-            context["inputTokens"] = input_tokens
-        if output_tokens is not None:
-            context["outputTokens"] = output_tokens
-        cached_input_tokens = getattr(usage, "cached_input_tokens", None)
-        if cached_input_tokens is None:
-            cached_input_tokens = getattr(call_usage, "cached_input_tokens", None)
-        if cached_input_tokens is not None:
-            context["cachedInputTokens"] = cached_input_tokens
+        for key in _TOKEN_USAGE_KEYS:
+            value = _first_present(gemini_tokens.get(key), baml_tokens.get(key))
+            if value is not None:
+                context[key] = value
         cost_usd = _reported_cost_of(selected_call)
         if cost_usd is not None:
             context["costUsd"] = cost_usd

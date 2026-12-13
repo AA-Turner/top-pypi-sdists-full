@@ -650,6 +650,53 @@ fn daemon_exit_ends_the_client_cleanly() {
     );
 }
 
+#[cfg(unix)]
+#[ignore = "load-sensitive: PTY/timing suite; run via make test-rust-sensitive or checkall-ci"]
+#[test]
+fn passthrough_reports_last_session_exit_while_daemon_stays_up() {
+    let fixture = MuxFixture::new("passthrough-last-session");
+    let _daemon =
+        common::spawn_daemon_with_daemon_keys(&fixture, &["exit-empty = false".to_string()]);
+    wait_listening(fixture.socket());
+    let mut client = par_mux::mux::MuxClient::connect(fixture.socket()).expect("connect");
+    common::send(&mut client, "new-session -s att").expect("new-session");
+
+    let stderr_path = fixture.client_config_path().with_extension("stderr");
+    let (mut host, _) = spawn_attach_host(
+        &fixture,
+        &["-t", "att"],
+        "passthrough",
+        DEFAULT_CLIENT_CONFIG,
+        &[],
+        false,
+        Some(&stderr_path),
+    );
+    expect_output(
+        &host,
+        b"\x1b[1;23r",
+        common::CEILING,
+        "passthrough status row reserves its scroll region",
+    );
+    let killed = client
+        .send_checked_timeout("kill-session -t att", common::CEILING)
+        .expect("kill the last session");
+    assert!(killed.ok, "{killed:?}");
+    let code = child_exit(&mut host, common::CEILING);
+    if code.is_none() {
+        let _ = host.killer.kill();
+    }
+    let stderr = std::fs::read_to_string(stderr_path).expect("read attach stderr");
+    assert_eq!(code, Some(0), "last session ended: {stderr}");
+    assert!(
+        stderr.lines().any(|line| line == "par-mux: [exited]"),
+        "{stderr}"
+    );
+    let sessions = client
+        .send_checked_timeout("list-sessions", common::CEILING)
+        .expect("daemon still serves");
+    assert!(sessions.ok && sessions.body.is_empty(), "{sessions:?}");
+}
+
 /// Held-dead pane: typing into a dead pane must not flood the screen — the
 /// client drops the bytes (the daemon answers every send-keys to a dead
 /// pane with the NotStartedError `%error`, and the bytes would echo into
@@ -1632,6 +1679,14 @@ fn resize_storm_post_reply_output_matches_daemon_ground_truth() {
         .next()
         .expect("a pane")
         .to_string();
+    // A title in the ring above the pane, as a shell's own title sequence
+    // leaves one on most hosts: the comparison at the end must hold on
+    // the pane's rows wherever the shell sets a title or not.
+    common::send(
+        &mut client,
+        &format!("select-pane -t {pane} -T 'user@host: ~'"),
+    )
+    .expect("pane title");
 
     // The emitter: 300 lines of exactly 90 visible chars (4-char marker
     // + 85 padded digits), one every ~5ms, then the end anchor. At 100
@@ -1802,8 +1857,13 @@ fn resize_storm_post_reply_output_matches_daemon_ground_truth() {
     }
     let (grid, _ever) = reconstructed_screen(&all_host, 30, 100);
     // The reconstructor mangles multibyte glyphs (one byte per cell), so
-    // compare ASCII-graphic text only; chrome rows and prompt glyphs
-    // normalize to empty and drop. Row ORDER is preserved on both sides.
+    // compare ASCII-graphic text only; prompt glyphs normalize to empty
+    // and drop. Row ORDER is preserved on both sides.
+    //
+    // The pane's own rows only (2..=27). The border ring above it carries
+    // the pane's title when one is set, which a shell's title sequence
+    // leaves on most hosts (Debian's and Ubuntu's bash do), and that text
+    // is not on the daemon's grid.
     let norm = |rows: Vec<String>| -> Vec<String> {
         rows.into_iter()
             .map(|row| {
@@ -1817,7 +1877,7 @@ fn resize_storm_post_reply_output_matches_daemon_ground_truth() {
             .collect()
     };
     let painted = norm(
-        grid[1..grid.len() - 1]
+        grid[2..grid.len() - 2]
             .iter()
             .map(|row| row.trim_end().to_string())
             .collect::<Vec<_>>(),

@@ -253,8 +253,8 @@ def _resolve_queued_run_ref(
     """``(petname, uuid)`` for a run ref a 422 just rejected, or None to re-raise it (no ref, or one already an
     id). Enqueue never reads the run (async queues with no network), and every replayed route but one wants a
     uuid. Only after a 422, so the happy path pays nothing; cached per drain, never longer. A lookup Probe did
-    not answer raises its error, so the op is retried rather than dead-lettered; one it answered with no row
-    raises `RefNotFound`.
+    not answer raises its error, so the op is retried rather than dead-lettered; a locked run's 402 (past the
+    retention window) names its id; one it answered with no row raises `RefNotFound`.
 
     ``kind="project"``: a project's or experiment's slug instead (one namespace, `GET /v1/scopes?slug=`),
     which a queued `edge add` end carries when its lookup went unanswered (outbox T9.12, D4)."""
@@ -267,13 +267,19 @@ def _resolve_queued_run_ref(
             row = client.get_run(ref) if kind == "run" else client.get_scope_by_slug(ref)
             cache[key] = str(row["id"])
         except Exception as exc:  # noqa: BLE001 -- the original 422 is the better error
+            from ...errors import get_locked_run_id
             from ..sender.resend_rule import is_queueable
 
-            if is_queueable(exc):
+            locked_run_id = get_locked_run_id(exc)
+            if locked_run_id is not None:
+                # A run past the retention window: its read is locked, never its writes; the 402 names its id.
+                cache[key] = locked_run_id
+            elif is_queueable(exc):
                 # The lookup itself went unanswered (a 5xx, no connection): the op stays queued and is
                 # looked up again next drain, never dead-lettered on a 422 a lookup would have answered.
                 raise
-            raise RefNotFound(ref) from None
+            else:
+                raise RefNotFound(ref) from None
     return (ref, cache[key]) if cache[key] != ref else None
 
 

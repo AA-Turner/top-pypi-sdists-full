@@ -17,9 +17,10 @@ from datetime import UTC, datetime
 
 from muxtower.agents.account_launch import ACCOUNT_MARK
 from muxtower.agents.account_models import AccountBinding
-from muxtower.hooks.ports import MCP_TOKEN_ENV
+from muxtower.hooks.ports import HOOK_TOKEN_ENV, MCP_TOKEN_ENV
 from muxtower.runtimes.spec import Runtime
 from muxtower.sessions.interrupted import gone
+from muxtower.sessions.launch_files import unwrapped
 from muxtower.sessions.ports import SessionRecord, SessionSource
 from muxtower.sessions.service import SessionService
 from muxtower.terminal.ports import LaunchMarks, PaneInfo, PaneRef
@@ -28,7 +29,7 @@ logger = logging.getLogger("muxtower.monitor")
 
 ASK_AGAIN_SECONDS = 600.0  # an mxt- pane found not to carry a session of ours is asked again after this
 LAUNCHED_PREFIX = "mxt-"  # muxtower's tmux sessions: mxt-<the session id's first 8> (`SessionService.launch`)
-SESSION_ENV, TOKEN_ENV = "MUXTOWER_SESSION_ID", "MUXTOWER_HOOK_TOKEN"  # noqa: S105 - names
+SESSION_ENV = "MUXTOWER_SESSION_ID"
 
 
 def ours(marks: LaunchMarks) -> str | None:
@@ -45,7 +46,8 @@ def runtime_started(command: str, runtimes: dict[str, Runtime]) -> Runtime | Non
     except ValueError:
         words = command.split()
     by_binary = {rt.config.binary: rt for rt in runtimes.values()}
-    return next((by_binary[w] for w in (os.path.basename(w) for w in words) if w in by_binary), None)
+    found = (os.path.basename(w) for w in unwrapped(words))  # never the wrapper's Python (a `python3` runtime)
+    return next((by_binary[w] for w in found if w in by_binary), None)
 
 
 def display_name(pane: PaneInfo) -> str:
@@ -125,7 +127,7 @@ class Reconciler:
             if keep and gone(record, server, self._seen_servers.get(record.pane.socket)) == "interrupted":
                 logger.info("session %s (%s) was interrupted (its tmux server restarted)", record.id, record.name)
                 svc.interrupt(record)
-            else:
+            elif not svc.ended_early(record):  # a start that failed is put back where it was
                 logger.info("session %s (%s) is gone", record.id, record.name)
                 svc.forget(record.id)
 
@@ -209,5 +211,8 @@ class Reconciler:
             "session %s (%s): its pane %s still runs, but its session was missing or interrupted: restored",
             session_id, record.name, pane.pane_id,
         )  # fmt: skip
-        svc.restore(record, runtime, marks.env.get(TOKEN_ENV), MCP_TOKEN_ENV in marks.env)
+        # The token its process holds; a pane an older muxtower started also has it in tmux's environment.
+        held = svc.tmux.agent_env(PaneRef(pane.socket, pane.pane_id), (HOOK_TOKEN_ENV, MCP_TOKEN_ENV))
+        token = held.get(HOOK_TOKEN_ENV) or marks.env.get(HOOK_TOKEN_ENV)
+        svc.restore(record, runtime, token, MCP_TOKEN_ENV in held or MCP_TOKEN_ENV in marks.env)
         return True

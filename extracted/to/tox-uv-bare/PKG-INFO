@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: tox-uv-bare
-Version: 1.38.1
+Version: 1.39.0
 Import-Name: tox_uv
 Summary: Integration of uv with tox (bare package, bring your own uv).
 Project-URL: Changelog, https://github.com/tox-dev/tox-uv/blob/main/CHANGELOG.md
@@ -264,8 +264,23 @@ skips packaging when neither location contains a build file.
 With `uv-venv-runner`, prefer `uv`/`uv-editable` when you need non-standard features of `uv`, such as `tool.uv.sources`.
 With `uv-venv-lock-runner`, `uv sync` already handles installation natively so all modes work through it.
 
+Running `tox --force-dep "tomli==1.2.3"` overrides a requirement such as `tomli>=2` in the project metadata when
+`uv-venv-runner` installs dependencies separately for `wheel`, `sdist`, `editable` or `editable-legacy`. The override
+does not apply to dependencies that `uv` resolves itself, including those installed via `uv`, `uv-editable` or
+`uv sync`.
+
 With `uv-venv-runner`, `uv` and `uv-editable` install from `package_root` (also named `setupdir`). Set
-`package_root = sub` in `[tox]` when the project's build configuration is in a `sub` directory beside `tox.ini`.
+`package_root = sub` in `[tox]` when the project's build configuration is in a `sub` directory beside `tox.ini`. For
+`wheel`, `sdist`, and `editable`, tox-uv checks for workspace dependencies in `pyproject.toml` under `package_root` and
+beside the tox configuration. The build environment can override `package_root`, including a separate `wheel_build_env`.
+If both directories contain project metadata, use [tox 4.67.5 or later](https://github.com/tox-dev/tox/pull/4321) so tox
+reads dependencies from the build environment's package root.
+
+At the root of a [uv workspace](https://docs.astral.sh/uv/concepts/projects/workspaces/) without a `[project]` table,
+use `uv-venv-lock-runner` with `package = wheel` or `package = uv` to install members as wheels. Set
+`uv_sync_flags = --all-packages` in `tox.ini` to include every member. The runner asks `uv` to rebuild the selected
+members listed in `uv.lock` so the next run picks up source edits. If you let `uv sync` update the lockfile with
+`uv_sync_locked = false`, the member list can change, so the runner reinstalls all dependencies.
 
 ### `extras`
 
@@ -366,8 +381,12 @@ default. Changing the setting recreates the environment. See
 
 ## Package installation
 
-We use `uv pip` to install packages into the virtual environment. The behavior of this can be configured via the
-following options:
+tox-uv installs packages with `uv pip`.
+
+In a custom `install_command`, `{opts}` marks where to insert options for `pip_pre` and `uv_resolution`. If you omit
+`{opts}`, tox-uv appends the options. With [placeholder support in tox](https://github.com/tox-dev/tox/pull/4713),
+`--cache-dir {env:CACHE} {opts}` keeps the cache directory even when `CACHE` is `{opts}`. Older versions of tox treat
+the first `{opts}` argument as the placeholder.
 
 ### `uv_resolution`
 

@@ -104,9 +104,9 @@ def sync_detailed(
     """Read edge traffic for a site's CDN zone.
 
      Daily requests, bytes, cache hits, threats and unique visitors as counted **at the CDN edge**, for a
-    site on Cloudflare or Bunny. A figure the site's CDN does not count is `null`, never `0`. Answers
-    are cached for a minute per site and window. A preview site on the shared preview address is refused
-    with `422` (its zone's traffic is every preview site's).
+    site on Cloudflare, Bunny or CDN77. A figure the site's CDN does not count is `null`, never `0`.
+    Answers are cached for a minute per site and window. A preview site on the shared preview address is
+    refused with `422` (its zone's traffic is every preview site's).
 
     This is not the same measurement as `/v1/sites/{siteId}/cdn/statistics`, and the two will not agree.
     That endpoint reports the hosting platform's own edge cache for a site on a managed hosting plan;
@@ -148,9 +148,9 @@ def sync(
     """Read edge traffic for a site's CDN zone.
 
      Daily requests, bytes, cache hits, threats and unique visitors as counted **at the CDN edge**, for a
-    site on Cloudflare or Bunny. A figure the site's CDN does not count is `null`, never `0`. Answers
-    are cached for a minute per site and window. A preview site on the shared preview address is refused
-    with `422` (its zone's traffic is every preview site's).
+    site on Cloudflare, Bunny or CDN77. A figure the site's CDN does not count is `null`, never `0`.
+    Answers are cached for a minute per site and window. A preview site on the shared preview address is
+    refused with `422` (its zone's traffic is every preview site's).
 
     This is not the same measurement as `/v1/sites/{siteId}/cdn/statistics`, and the two will not agree.
     That endpoint reports the hosting platform's own edge cache for a site on a managed hosting plan;
@@ -187,9 +187,9 @@ async def asyncio_detailed(
     """Read edge traffic for a site's CDN zone.
 
      Daily requests, bytes, cache hits, threats and unique visitors as counted **at the CDN edge**, for a
-    site on Cloudflare or Bunny. A figure the site's CDN does not count is `null`, never `0`. Answers
-    are cached for a minute per site and window. A preview site on the shared preview address is refused
-    with `422` (its zone's traffic is every preview site's).
+    site on Cloudflare, Bunny or CDN77. A figure the site's CDN does not count is `null`, never `0`.
+    Answers are cached for a minute per site and window. A preview site on the shared preview address is
+    refused with `422` (its zone's traffic is every preview site's).
 
     This is not the same measurement as `/v1/sites/{siteId}/cdn/statistics`, and the two will not agree.
     That endpoint reports the hosting platform's own edge cache for a site on a managed hosting plan;
@@ -229,9 +229,9 @@ async def asyncio(
     """Read edge traffic for a site's CDN zone.
 
      Daily requests, bytes, cache hits, threats and unique visitors as counted **at the CDN edge**, for a
-    site on Cloudflare or Bunny. A figure the site's CDN does not count is `null`, never `0`. Answers
-    are cached for a minute per site and window. A preview site on the shared preview address is refused
-    with `422` (its zone's traffic is every preview site's).
+    site on Cloudflare, Bunny or CDN77. A figure the site's CDN does not count is `null`, never `0`.
+    Answers are cached for a minute per site and window. A preview site on the shared preview address is
+    refused with `422` (its zone's traffic is every preview site's).
 
     This is not the same measurement as `/v1/sites/{siteId}/cdn/statistics`, and the two will not agree.
     That endpoint reports the hosting platform's own edge cache for a site on a managed hosting plan;

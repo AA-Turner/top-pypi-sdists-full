@@ -11,7 +11,7 @@ This SDK runs no VAD and no turn detection of its own: either the service's VAD 
 or the application's does (Pipecat, LiveKit, ...) by calling `finalize()`.
 """
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 from speechmatics.rt import AudioEncoding
 from speechmatics.rt import AudioError

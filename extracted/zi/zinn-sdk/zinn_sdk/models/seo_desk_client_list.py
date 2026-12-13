@@ -22,7 +22,9 @@ class SeoDeskClientList:
         org_id (UUID):
         results (list[SeoClientSummary]):
         price (SeoDeskPrice): What rank checks cost you, in micros of USD Zinn® credit, from the `rank_check` price row.
-            `null` when no price is set (no report is started then).
+            `null` when no price is set (no report is started then). `included_with_plan` is true when your active hosting
+            plan (hosting, agency or reseller/white-label, in good standing) includes the desk: a report's rank checks then
+            cost 0 (`report_rank_checks_micros` is 0) and `rank_check_micros` shows the list price.
     """
 
     org_id: UUID

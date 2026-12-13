@@ -33,6 +33,8 @@ class RunView:
     ahead: int = 0
     #: Queue dir -> the record's worker pid, and whether that worker said it exited.
     workers: dict = field(default_factory=dict)
+    #: Queue dir -> when that queue's record was last written (epoch seconds).
+    worker_updated_at: dict[str, float] = field(default_factory=dict)
     #: When the newest record was written (epoch seconds), None with no record.
     updated_at: float | None = None
     #: I15d: the server holds the run's close until its queued data is stored: the points it
@@ -58,6 +60,7 @@ def read_records(queues: list, run_ref: str) -> RunView:
         if record is None:
             continue
         view.workers[str(queue.dir)] = (record.pid, record.exited)
+        view.worker_updated_at[str(queue.dir)] = record.updated_at
         view.updated_at = _latest(view.updated_at, record.updated_at)
         run = record.run(run_ref)
         if run is None:

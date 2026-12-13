@@ -5691,6 +5691,8 @@ async def lifespan(app: FastAPI):
 
     # Wire agent into automation services (replaces direct LLM calls)
     agent._model_router = model_router  # noqa: SLF001
+    # [agent] narrow_cloud_tools (agent/cloud_tools.py); off unless config.toml says so.
+    agent._narrow_cloud_tools = bool(getattr(settings, "narrow_cloud_tools", False))  # noqa: SLF001
     from agntspace.api.routes.llm_status import model_catalog_snapshot
 
     agent._model_selection = model_selection  # noqa: SLF001

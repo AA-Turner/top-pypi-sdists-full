@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: pyemvue
-Version: 0.19.0
+Version: 0.19.2
 Summary: Unofficial library for interacting with the Emporia Vue energy monitor.
 Project-URL: Homepage, https://github.com/magico13/PyEmVue
 Project-URL: Issues, https://github.com/magico13/PyEmVue/issues
@@ -320,6 +320,30 @@ Gets the usage in the scale and unit provided over the given time range. Returns
 - **scale**: The time scale to check the usage over.
 - **unit**: The unit of measurement.
 
+### Get usage timeseries (V1 API)
+
+```python
+import datetime
+from pyemvue import PyEmVue
+
+vue = PyEmVue()
+vue.login(username='you@email.com', password='password')
+
+end = datetime.datetime.now(datetime.timezone.utc)
+start = end - datetime.timedelta(minutes=15)
+series = vue.get_usage_timeseries(
+    device_ids=[device.device_id for device in vue.get_devices_v1()],
+    start=start,
+    end=end,
+    scale='MINUTE',
+    energy_unit='KILOWATT_HOURS',
+)
+
+for device in series.device_usage_series:
+    for channel in device.channel_usage_series:
+        print(channel.channel_id, [point.value for point in channel.usages])
+```
+
 ### Toggle outlets
 
 ```python
@@ -339,6 +363,16 @@ for outlet in outlets:
 ```
 
 The `get_outlets` call returns a list of outlets directly but it is also possible to get a full `VueDevice` for the outlet first through the `get_devices` call and access an `OutletDevice` through the `outlet` attribute off of the `VueDevice` (ie `device.outlet`).
+
+The legacy `update_outlet` accepts commands for offline plugs (they are silently ignored by the plug). The V1 endpoint the Emporia web app uses rejects them instead:
+
+```python
+# Keyed by the plug serial (device_id), not the gid
+acknowledged, outlets = vue.set_outlet_state('PLUG_SERIAL', enabled=True)
+
+# Richer per-plug detail than the status endpoint
+outlets = vue.get_outlets_v1(['PLUG_SERIAL'])
+```
 
 ### Control EV Charger (EVSE)
 
@@ -462,6 +496,51 @@ for vehicle in vehicles:
     vehicleStatus = vue.get_vehicle_status(vehicle)
     print(f'\t{vehicleStatus.vehicle_gid} {vehicleStatus.vehicle_state} - Charging: {vehicleStatus.charging_state} Battery level: {vehicleStatus.battery_level}')
 ```
+
+## Login performance (0.19.1)
+
+`PyEmVue.login()` creates a boto3 Cognito client. Cognito sign-in is unauthenticated,
+but an ordinary `boto3.client(...)` still walks the AWS credential chain (including a
+probe of the EC2 metadata service) and uses botocore's 60 s connect timeout.
+
+This release:
+
+- Creates that client `UNSIGNED`, with 6 s connect / 10 s read timeouts and at most one retry.
+- Shares one Cognito client between the legacy and v1 `Auth` objects.
+- Downloads the user pool JWKS once per process, and no longer downloads it to read a token's expiry.
+- Skips the redundant refresh-token calls that used to follow a password login and the
+  creation of the v1 `Auth` object.
+- Adds `tools/measure_login.py`, which times a login against a made-up user (no credentials).
+
+See magico13/ha-emporia-vue#490.
+
+### Async monitoring
+
+```python
+import asyncio
+from getpass import getpass
+
+from pyemvue import AsyncPyEmVue
+
+
+async def main():
+    async with AsyncPyEmVue() as vue:
+        await vue.login(
+            username=input("Emporia email: "),
+            password=getpass("Emporia password: "),
+        )
+        for device in await vue.get_devices_v1():
+            print(device.device_name, device.device_gid)
+
+        outlets, _ = await vue.get_devices_status()
+        for outlet in outlets:
+            await vue.update_outlet(outlet, on=not outlet.outlet_on)
+
+
+asyncio.run(main())
+```
+
+The async client uses non-blocking HTTP for Cognito login, token refresh, device discovery, status, outlet control, and usage reads. It returns the same device and usage models as the synchronous client, which remains available.
 
 ## Migration Guide (`v0.18.x` / `v0.19.x`)
 

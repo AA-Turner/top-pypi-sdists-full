@@ -114,6 +114,7 @@ class UploadQueueMixin:
         lane: str | None = None,
         coords: dict | None = None,
         labels: dict | None = None,
+        is_loss_owned: bool = False,
     ) -> dict:
         """Queue a byte upload; returns ``{op_id, blob, size_bytes, staged, unstaged_reason}``.
 
@@ -124,7 +125,8 @@ class UploadQueueMixin:
         does not hold the run's close. ``lane`` (optional on disk; an older drainer uses the run's)
         keeps an upload nothing is ordered after out of the run's lane, so its failures never hold
         the run's other writes. ``coords``/``labels``: a run file's coordinate, sent with its presign (only when
-        set, so an older drainer reads the op as before). DESIGN.md says why each exists."""
+        set, so an older drainer reads the op as before). ``is_loss_owned``: the caller settles a refusal itself
+        (`Journal._append`). DESIGN.md says why each exists."""
         _refuse_after_removal()
         refuse_unsendable_name({"upload": {"name": name}})  # every resend of it would be refused (T2)
         # scanning disabled: meta = default_scrub(meta)
@@ -227,6 +229,7 @@ class UploadQueueMixin:
             # unstaged reference if there was no room. Re-checking the floor here would refuse the
             # very op that degrade produced.
             headroom_checked=True,
+            is_loss_owned=is_loss_owned,
         )
         return {
             "op_id": op["op_id"],

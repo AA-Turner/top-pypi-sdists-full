@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: django-auditlog
-Version: 3.4.2
+Version: 3.4.3
 Summary: Audit log app for Django
 Home-page: https://github.com/django-commons/django-auditlog
 Author: Jan-Jelle Kester

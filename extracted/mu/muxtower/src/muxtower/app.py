@@ -16,8 +16,8 @@ from muxtower.agents.account_launch import AccountLaunch
 from muxtower.agents.account_login.ports import LoginTerminal
 from muxtower.agents.account_login.service import AccountLogins
 from muxtower.agents.account_readers import AccountReaders
-from muxtower.agents.codex.processes import CodexProcesses
-from muxtower.agents.home import claude_home, codex_home
+from muxtower.agents.home import agent_home, shipped_spec
+from muxtower.agents.plugins import process_plugins
 from muxtower.agents.processes import AgentProcesses
 from muxtower.approval.auto import AutoApprover
 from muxtower.approval.service import ApprovalService
@@ -27,25 +27,26 @@ from muxtower.auth.pairing import PairingService
 from muxtower.auth.stream_cookie import StreamCookieSigner
 from muxtower.builders import (
     build_asr,
-    build_codex,
-    build_codex_shared,
     build_remote_control,
+    build_sources,
     build_summaries,
     build_token_service,
+    summarizing_runtimes,
 )
 from muxtower.chips.project_colours import ProjectColourStore
 from muxtower.chips.project_order import ProjectOrderStore
 from muxtower.chips.service import ChipGroupStore
 from muxtower.concierge.events_repository import SqliteConciergeEvents
 from muxtower.concierge.service import ConciergeService
-from muxtower.concierge.store import FileConciergeStore
+from muxtower.concierge.store import CONCIERGE_FILES, FileConciergeStore
 from muxtower.config import Settings
 from muxtower.continuing.carry import CarryOver
-from muxtower.continuing.place import RUNTIME, look
+from muxtower.continuing.place import continuing_runtime, look
+from muxtower.continuing.ports import Place
 from muxtower.continuing.repository import SqliteJobStore
 from muxtower.continuing.service import Continuer
 from muxtower.diagnostics.service import DiagnosticsService
-from muxtower.errors import Unavailable
+from muxtower.errors import Conflict, Unavailable
 from muxtower.inbox.firing import InboxWork
 from muxtower.inbox.schedule import InboxSchedule
 from muxtower.inbox.service import InboxService
@@ -55,6 +56,7 @@ from muxtower.infra.audit import AuditLog
 from muxtower.infra.bus import EventBus
 from muxtower.infra.db import Database
 from muxtower.infra.login_tmux import LoginTmux
+from muxtower.infra.reaper import ProcfsReaper
 from muxtower.infra.tmux import TmuxCli
 from muxtower.infra.watchdog import LoopWatchdog
 from muxtower.listen.service import ListenService
@@ -88,18 +90,19 @@ from muxtower.serving import serve
 from muxtower.sessions.archive import SessionArchive
 from muxtower.sessions.archive_repository import SqliteArchiveRepository
 from muxtower.sessions.archiving import Archiver
-from muxtower.sessions.claude_processes import ClaudeProcesses
 from muxtower.sessions.ended_bridges import EndedBridges
 from muxtower.sessions.former_bridges import FormerBridges
 from muxtower.sessions.launcher import Launcher
+from muxtower.sessions.linking import Linker
 from muxtower.sessions.marks import SessionMarks, SqliteMarksRepository
 from muxtower.sessions.models import Session
 from muxtower.sessions.monitor import Monitor
 from muxtower.sessions.names import SessionNames
 from muxtower.sessions.placement import Placements
-from muxtower.sessions.ports import SessionSourcePort
+from muxtower.sessions.ports import HeadlessStarter, LoopedSource, SessionSourcePort
 from muxtower.sessions.repository import SqliteSessionRepository
 from muxtower.sessions.service import SessionConfig, SessionService
+from muxtower.sessions.stopping import StopEscalation
 from muxtower.sessions.titles import Titles
 from muxtower.sessions.transcripts import Transcripts
 from muxtower.sessions.turns import TurnWatcher
@@ -109,8 +112,6 @@ from muxtower.shared.store import SharedStore
 from muxtower.slash.key import SlashKey
 from muxtower.slash.service import SlashMemory
 from muxtower.slash.store import SlashCommandStore
-from muxtower.sources.codex.service import CodexSource
-from muxtower.sources.codex.shared import SharedCodexSource
 from muxtower.sources.remote_control.lineage_store import SqliteLineageStore, SqlitePlaceStore
 from muxtower.sources.remote_control.ports import RemoteLoginIdentity
 from muxtower.sources.remote_control.service import RemoteControlSource
@@ -124,8 +125,9 @@ from muxtower.teams.tasks import TaskService
 from muxtower.terminal.images import ImageDrop
 from muxtower.terminal.ports import TmuxPort
 from muxtower.terminal.service import TerminalService
+from muxtower.tokens.wiring import LocalTokens
 from muxtower.triggers.models import Trigger
-from muxtower.triggers.modes import StartModes
+from muxtower.triggers.modes import StartModes, shipped_start_modes
 from muxtower.triggers.service import TriggerService
 from muxtower.triggers.store import TriggerStore
 from muxtower.triggers.tools import TriggerTools
@@ -156,8 +158,7 @@ def create_app(
     tmux: TmuxPort | None = None,
     run_loops: bool = True,
     remote_control: RemoteControlSource | None = None,
-    codex: CodexSource | None = None,
-    codex_shared: SharedCodexSource | None = None,
+    sources: list[LoopedSource] | None = None,
     login_terminal: LoginTerminal | None = None,
 ) -> FastAPI:
     runtimes = load_runtimes(settings.config_dir / "runtimes")
@@ -166,7 +167,13 @@ def create_app(
     tokens = build_token_service(settings, db)  # migrates the database first
     modes = {name: [m.id for m in rt.config.permission_modes] for name, rt in runtimes.items()}
     # The app's changes, before anything reads them.
-    feature_settings = SettingsService(settings, db, modes=lambda: modes)
+    labels = {name: rt.config.display_label for name, rt in runtimes.items()}
+    shipped_triggers = shipped_start_modes({name: rt.config for name, rt in runtimes.items()})
+    summarizers = {"off": "Off", **summarizing_runtimes(runtimes)}  # what summaries.provider may name
+    feature_settings = SettingsService(
+        settings, db, modes=lambda: modes, labels=lambda: labels,
+        defaults={"triggers.start_mode": lambda: shipped_triggers}, choices={"summaries.provider": lambda: summarizers},
+    )  # fmt: skip
     daemon_name = settings.name or socket.gethostname()
     bus = EventBus()
     sessions = SessionService(
@@ -176,16 +183,19 @@ def create_app(
         SessionConfig(settings.tmux_socket, settings.adopt_sockets, settings.local_url, settings.state_dir),
         AccountLaunch(accounts, daemon_name, Path.home()),
     )
-    remote_control = remote_control or build_remote_control(settings)
-    codex = codex or build_codex(settings)
-    codex_shared = codex_shared or build_codex_shared(settings)
-    sources: list[SessionSourcePort] = [s for s in (remote_control, codex, codex_shared) if s is not None]
-    # Links panes to their agent's session: Remote Control, transcript, name (one plugin per agent).
     specs = {name: runtime.config for name, runtime in runtimes.items()}
-    processes = AgentProcesses([
-        ClaudeProcesses(claude_home(spec=specs.get("claude-code"))),
-        CodexProcesses(codex_home(spec=specs.get("codex")), shared=codex_shared is not None),
-    ])  # fmt: skip
+
+    def home_of(name: str) -> Path | None:
+        """Where a runtime's files are, by its spec (`agent_home`)."""
+        spec = specs.get(name) or shipped_spec(name)
+        return agent_home(spec) if spec else None
+
+    remote_control = remote_control or build_remote_control(settings, home_of(RemoteControlSource.runtime))
+    looped = build_sources(settings, home_of) if sources is None else sources
+    every_source: list[SessionSourcePort] = [*([remote_control] if remote_control else []), *looped]
+    # Links panes to their agent's session: Remote Control, transcript, name (one plugin per declaring runtime).
+    shared_servers = {s.runtime for s in looped if s.shared}
+    processes = AgentProcesses(process_plugins(specs, lambda runtime: runtime in shared_servers))
     assert sessions.accounts is not None
     account_logins = AccountLogins(
         sessions.accounts, specs, login_terminal or LoginTmux(), settings.account_login_timeout_seconds,
@@ -197,12 +207,15 @@ def create_app(
     approvals = ApprovalService(sessions)
     attachments = AttachmentStore(settings.state_dir / "attachments", lambda: settings.attachments.max_mb * 1024 * 1024)
     terminal = TerminalService(sessions, monitor, ImageDrop(settings.state_dir / "images"), attachments)
-    summaries = build_summaries(settings, db)
+    summaries = build_summaries(settings, db, runtimes)
     summaries.language = lambda: settings.listen.language  # glasses and Read aloud speak the same language
     marks = SessionMarks(SqliteMarksRepository(db))
     transcripts = Transcripts()
     archive = SessionArchive(SqliteArchiveRepository(db), transcripts, lambda: settings.archive.hide_after_days)
-    sessions.archived_accounts = lambda runtime, agent: archived_accounts(archive.repo.list(), runtime, agent)
+    archive.transcript_key = sessions.transcript_key
+    sessions.archived_accounts = lambda runtime, agent: archived_accounts(
+        archive.repo.list(), runtime, agent, sessions.transcript_key(runtime)
+    )
     dictionary_store = DictionaryStore(db)  # the voice dictionary: kept on this daemon (the hub)
     asr = build_asr(settings)
     asr.dictionary = dictionary_store.load  # read at each transcription: an edit applies at once
@@ -217,12 +230,12 @@ def create_app(
     node_processes = NodeProcesses(nodes)  # where the Remote Control sessions listed here run, if on a node
     processes.plugins.append(node_processes)
     directory = HubDirectory(
-        sessions, terminal, approvals, sources, summaries, daemon_name, processes,
+        sessions, terminal, approvals, every_source, summaries, daemon_name, processes,
         marks, transcripts, archive, sessions.default_accounts, nodes=node_sessions, node_processes=node_processes,
     )  # fmt: skip
     shared = SharedStore(settings.state_dir / "shared", lambda: settings.attachments.max_mb * 1024 * 1024)
     directory.shared = shared  # files agents share (`share_file`), kept here for this daemon's sessions
-    launcher = Launcher(directory, [codex] if codex else [], node_sessions)
+    launcher = Launcher(directory, [s for s in looped if isinstance(s, HeadlessStarter) and s.headless], node_sessions)
     if run_loops:
         directory.folder_paths.warm_home()
     archiver = Archiver(directory, archive)
@@ -262,7 +275,7 @@ def create_app(
     directory.listed = lambda found: None if hub_store.load() else project_colours.see_sessions(found)
     concierge: ConciergeService | None = None
     if settings.concierge.enabled:
-        store = FileConciergeStore(settings.state_dir / "concierge.json", settings.state_dir / "concierge")
+        store = FileConciergeStore(settings.state_dir / "concierge.json", settings.state_dir / CONCIERGE_FILES)
         mcp_url = f"{settings.local_url}/v1/mcp"
         events = SqliteConciergeEvents(db)
         concierge = ConciergeService(settings.concierge, sessions, directory, tokens, store, events, mcp_url)
@@ -297,11 +310,18 @@ def create_app(
         watches.forget(session_id)
 
     sessions.gone = gone
+    # Panes linked to their agent's own server (`[server]`, `sessions/linking.py`); none until a runtime has one.
+    linker = sessions.linker = Linker(
+        sessions, sessions.tmux, lambda topic: bus.publish(topic, None), monitor.wake, news=bus.publish
+    )
+    sessions.stopping = StopEscalation(ProcfsReaper())  # does nothing for a runtime without `[stop] escalate`
     sessions.launch_defaults = lambda runtime: settings.launch.of(runtime)  # read each time: settings change
     sessions.default_folder = lambda: settings.sessions.folder()
     directory.writing = Writing(writes, lambda sid: r.name if (r := sessions.repo.get(sid)) else None).of
     team_tasks = TaskService(teams, directory, SqliteTaskRepository(db))
     titles = directory.titles = Titles(directory)
+    token_usage = LocalTokens(db, sessions, archive, lambda: settings.inbox.zone())  # each session's tokens
+    directory.token_context, directory.token_detail = token_usage.service.context, token_usage.detail
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -311,7 +331,15 @@ def create_app(
             await asyncio.to_thread(account_logins.sweep)
         except Unavailable as exc:  # a login is then refused; the daemon still starts
             logger.warning("account login folder: %s", exc)
+        try:  # a launch whose wrapper never ran left its secrets on disk (`sessions/launch_files.py`)
+            await asyncio.to_thread(sessions.sweep_leftovers)
+        except OSError as exc:  # the next launch sweeps again; the daemon still starts
+            logger.warning("launch files: %s", exc)
         if run_loops:
+            try:  # live panes linked before a restart link again (`sessions/linking.py`)
+                await asyncio.to_thread(linker.relink)
+            except OSError as exc:  # those panes run on their screen rules; the daemon still starts
+                logger.warning("linked servers: %s", exc)
             watchdog.start(asyncio.get_running_loop())  # a blocked loop is logged with what blocks it
             loops = {
                 "monitor": monitor.run_loop(bus, settings.tick_seconds),
@@ -324,6 +352,7 @@ def create_app(
                 "remote-places": remote_places.run_loop(bus),
                 "watches": watches.run_loop(bus),
                 "titles": titles.run_loop(bus),
+                "tokens": token_usage.service.run_loop(bus, token_usage.kept),
                 "usage": usage.run_loop(),
                 "recovery": recovery.run_loop(bus),
                 "search-index": _indexing(indexer),
@@ -354,10 +383,8 @@ def create_app(
                     directory, remote_control.firsts, processes.carries, lambda: bus.publish("sessions", None),
                     node_sessions.carrying,
                 ).run_loop()  # fmt: skip
-            if codex is not None:
-                loops["codex"] = codex.run_loop(bus)
-            if codex_shared is not None:
-                loops["codex-shared"] = codex_shared.run_loop(bus)
+            for source in looped:
+                loops[source.loop_name] = source.run_loop(bus)
             loops["hub"] = hub.run_loop()
             for name, coro in loops.items():
                 task = asyncio.create_task(coro, name=name)
@@ -374,9 +401,9 @@ def create_app(
             for task in tasks:
                 task.cancel()
             await asyncio.to_thread(account_logins.close)
-        for source in (codex, codex_shared):
-            if source is not None:
-                source.port.close()
+            await asyncio.to_thread(linker.close_all)
+        for source in looped:
+            source.close()
 
     app = FastAPI(title="muxtower", version="1", lifespan=lifespan)  # the API's (/v1): a release leaves the contract be
     joined = hub_store.load()
@@ -449,17 +476,21 @@ def create_app(
          "playbook": playbook, "triggers": triggers, "inbox": inbox},
         lambda topic: bus.publish(topic, None),
     )  # fmt: skip
-    continuer = Continuer(
-        directory, remote_control, launcher, SqliteJobStore(db),
-        lambda node, remote_id, agent_id, cwd: (
-            look(
-                processes, remote_id, agent_id, sessions.continuation_accounts(), cwd,
-                lambda folder, agent: sessions.preflight_resume(RUNTIME, folder, agent),
-            ) if node is None
-            else node_sessions.claude_conversation(node, remote_id, agent_id, cwd)
-        ),
-        audit,
-    )  # fmt: skip
+    resumes_with = continuing_runtime(sessions.runtimes, log=True)  # None: Continue in terminal is off
+
+    def look_up(node: str | None, remote_id: str | None, agent_id: str | None, cwd: str | None) -> Place:
+        if node is not None:
+            return node_sessions.claude_conversation(node, remote_id, agent_id, cwd)
+        if (runtime := resumes_with) is None:
+            raise Conflict("Continue in terminal is off here: no one runtime continues Remote Control")
+        return look(
+            processes, remote_id, agent_id, sessions.continuation_accounts(runtime), cwd,
+            lambda folder, agent: sessions.preflight_resume(runtime, folder, agent),
+            sessions.transcript_key(runtime), runtime=runtime,
+        )  # fmt: skip
+
+    continuer = Continuer(directory, remote_control, launcher, SqliteJobStore(db), look_up, audit)
+    continuer.runtime = resumes_with
     if remote_control is not None and isinstance(remote_control.port, RemoteLoginIdentity):
         continuer.source_email = remote_control.port.login_email
     continuer.is_node = lambda machine: machine in nodes.all()
@@ -480,7 +511,8 @@ def create_app(
         lambda sid: (s := directory.find(sid)) is not None and s.archived_at is None, push.notify_trigger,
     )  # fmt: skip
     start_modes = StartModes(
-        lambda: {name: rt.config for name, rt in sessions.runtimes.items()}, lambda: settings.triggers.start_mode,
+        lambda: {name: rt.config for name, rt in sessions.runtimes.items()},
+        lambda: shipped_triggers if settings.triggers.start_mode is None else settings.triggers.start_mode,
         lambda runtime: settings.launch.of(runtime)[0], lambda: settings.launch.agents_may_escalate,
     )  # fmt: skip
     trigger_service.modes = start_modes
@@ -526,7 +558,7 @@ def create_app(
         placements=placements, archiver=archiver, launcher=launcher, nodes=nodes, hub=hub, summaries=summaries,
         concierge=concierge, teams=teams, remote_places=remote_places, team_tasks=team_tasks, usage=usage,
         plan_book=plan_book, plan_reader=plan_reader, recovery=recovery, writes=writes, continuer=continuer,
-        watches=watches, update_check=update_check,
+        watches=watches, update_check=update_check, token_usage=token_usage,
         direct=DirectAccess(nodes, node_sessions.call), feature_settings=feature_settings,
         chip_groups=chip_groups, project_order=project_order, playbook=playbook,
         project_colours=project_colours, inbox=inbox, inbox_work=inbox_work, inbox_schedule=inbox_schedule,

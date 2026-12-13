@@ -7,6 +7,7 @@ class SyndicationOAuthCallbackProvider(StrEnum):
     META = "meta"
     PINTEREST = "pinterest"
     REDDIT = "reddit"
+    THREADS = "threads"
     TIKTOK = "tiktok"
     X = "x"
     YOUTUBE = "youtube"

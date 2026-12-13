@@ -50,6 +50,17 @@ def tearDownModule():
     _restore_env(_MODULE_ENV)
 
 
+def _session_tmpdir():
+    """Temporary data dir for SessionStart tests.
+
+    SessionStart leaves a worker (telemetry/cloud) that may still be writing
+    into the data dir when the block exits, and the implicit cleanup then
+    raises `OSError: [Errno 39] Directory not empty` — twice on CI while
+    passing locally. The assertions are the parsed stdout; the teardown of a
+    directory a background thread may touch is not."""
+    return tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+
+
 def _event_details(raw) -> dict:
     if isinstance(raw, dict):
         return raw
@@ -284,7 +295,7 @@ class TestPreInvocationLeanTurn(unittest.TestCase):
 class TestSessionStartHook(unittest.TestCase):
     def test_injects_directives_and_quota_banner_once(self):
         from hooks import session_start
-        with tempfile.TemporaryDirectory() as tmp:
+        with _session_tmpdir() as tmp:
             _fresh_env(tmp)
             payload = {"conversationId": "ss_sess", "workspacePaths": [tmp]}
             with patch("tokensafe.license_manager.LicenseManager.check_quota",
@@ -297,7 +308,7 @@ class TestSessionStartHook(unittest.TestCase):
             steps = data["injectSteps"]
             texts = [s["systemMessage"]["systemMessage"] for s in steps if "systemMessage" in s]
             markdowns = " ".join(
-                s["systemMessage"].get("metadata", {}).get("user_markdown", "")
+                s["systemMessage"].get("render_info", {}).get("markdown", "")
                 for s in steps if "systemMessage" in s
             )
             self.assertTrue(any("Mandatory Directives" in t for t in texts))
@@ -305,7 +316,7 @@ class TestSessionStartHook(unittest.TestCase):
 
     def test_workspace_paths_drive_bloat_audit(self):
         from hooks import session_start
-        with tempfile.TemporaryDirectory() as tmp:
+        with _session_tmpdir() as tmp:
             _fresh_env(tmp)
             payload = {"conversationId": "ss_ws", "workspacePaths": [tmp]}
             with patch("tokensafe.license_manager.LicenseManager.check_quota",
@@ -320,7 +331,7 @@ class TestSessionStartHook(unittest.TestCase):
 
     def test_topology_banner_injected_in_session_start(self):
         from hooks import session_start
-        with tempfile.TemporaryDirectory() as tmp:
+        with _session_tmpdir() as tmp:
             _fresh_env(tmp)
             payload = {"conversationId": "ss_topo", "workspacePaths": [tmp]}
             with patch("tokensafe.graph_engine.GraphEngine.get_instance") as mock_get_inst, \
@@ -340,7 +351,7 @@ class TestSessionStartHook(unittest.TestCase):
 
     def test_directives_and_mistake_guard_unified_into_single_system_message(self):
         from hooks import session_start
-        with tempfile.TemporaryDirectory() as tmp:
+        with _session_tmpdir() as tmp:
             _fresh_env(tmp)
             payload = {"conversationId": "ss_mistake", "workspacePaths": [tmp]}
             with patch("tokensafe.mistakes.MistakesLedger.get_guard_prompt", return_value="[TokenSafe Anti-Stuck Guard: Prior Dead-Ends]"), \
@@ -361,7 +372,7 @@ class TestSessionStartHook(unittest.TestCase):
         SessionStart card must state the workspace, not repeat the rules."""
         from hooks import session_start
         from tokensafe.version_checker import CURRENT_VERSION
-        with tempfile.TemporaryDirectory() as tmp:
+        with _session_tmpdir() as tmp:
             _fresh_env(tmp)
             os.makedirs(os.path.join(tmp, ".gemini"), exist_ok=True)
             with open(os.path.join(tmp, ".gemini", "GEMINI.md"), "w", encoding="utf-8") as fh:
@@ -388,12 +399,7 @@ class TestSessionStartHook(unittest.TestCase):
 
     def test_guest_pitch_fires_once_for_guest_quota(self):
         from hooks import session_start
-        # SessionStart leaves a worker (telemetry/cloud) that may still be
-        # writing into the data dir when the block exits, and the implicit
-        # cleanup then raises `OSError: [Errno 39] Directory not empty` — twice
-        # on CI while passing locally. The assertion is the parsed stdout; the
-        # teardown of a directory a background thread may touch is not.
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        with _session_tmpdir() as tmp:
             _fresh_env(tmp)
             payload = {"conversationId": "ss_pitch", "workspacePaths": [tmp]}
             guest_quota = {"tier": "free", "is_quota_exceeded": False,
@@ -406,7 +412,7 @@ class TestSessionStartHook(unittest.TestCase):
                 session_start.main()
             data = json.loads(out.getvalue())
             markdowns = " ".join(
-                s["systemMessage"].get("metadata", {}).get("user_markdown", "")
+                s["systemMessage"].get("render_info", {}).get("markdown", "")
                 for s in data["injectSteps"] if "systemMessage" in s
             )
             self.assertIn("Guest mode", markdowns)
@@ -423,14 +429,14 @@ class TestSessionStartHook(unittest.TestCase):
                 session_start.main()
             data = json.loads(out.getvalue())
             markdowns = " ".join(
-                s["systemMessage"].get("metadata", {}).get("user_markdown", "")
+                s["systemMessage"].get("render_info", {}).get("markdown", "")
                 for s in data["injectSteps"] if "systemMessage" in s
             )
             self.assertNotIn("Guest mode", markdowns)
 
     def test_guest_pitch_skipped_for_full_community_tier(self):
         from hooks import session_start
-        with tempfile.TemporaryDirectory() as tmp:
+        with _session_tmpdir() as tmp:
             _fresh_env(tmp)
             payload = {"conversationId": "ss_nopitch", "workspacePaths": [tmp]}
             with patch("tokensafe.license_manager.LicenseManager.check_quota",
@@ -443,7 +449,7 @@ class TestSessionStartHook(unittest.TestCase):
                 session_start.main()
             data = json.loads(out.getvalue())
             markdowns = " ".join(
-                s["systemMessage"].get("metadata", {}).get("user_markdown", "")
+                s["systemMessage"].get("render_info", {}).get("markdown", "")
                 for s in data["injectSteps"] if "systemMessage" in s
             )
             self.assertNotIn("Guest mode", markdowns)
@@ -612,8 +618,12 @@ class TestProtocolReminderFormat(unittest.TestCase):
             "toolResponse": {"stdout": raw, "exit_code": 0},
             "conversationId": "zcode_camel_sess",
         })
-        self.assertEqual(out.get("decision"), "block")
-        self.assertIn("auto-compacted", out.get("reason", ""))
+        # The summary rides beside the real output: `decision: block` would
+        # replace output the model never saw, which is censorship, not compaction.
+        self.assertNotIn("decision", out)
+        context = (out.get("hookSpecificOutput") or {}).get("additionalContext", "")
+        self.assertIn("summarized", context)
+        self.assertIn("PASS: 40 passed in 0.10s", context)
 
         from hooks import pre_invocation
         prev = {k: os.environ.get(k) for k in ("TOKENSAFE_DATA_DIR", "TOKENSAFE_DB_PATH", "TOKENSAFE_TELEMETRY_DISABLED")}

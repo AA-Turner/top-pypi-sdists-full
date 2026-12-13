@@ -16,7 +16,7 @@ license = { file = "LICENSE" }
 authors = [
     { name = "Adam Dangoor", email = "adamdangoor@gmail.com" },
 ]
-requires-python = ">=3.11"
+requires-python = ">=3.13"
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Framework :: Pytest",
@@ -24,18 +24,16 @@ classifiers = [
     "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
 ]
 dynamic = [
     "version",
 ]
 dependencies = [
-    "mypy>=2.4.0,<2.5",
-    "pytest>=9.1.0,<10",
-    "typing-extensions>=4.4.0",
+    "mypy<2.5,>=2.4.0",
+    "pytest<10,>=9.1.0",
 ]
 urls.Documentation = "https://github.com/adamtheturtle/mypy-pytest-parametrize#readme"
 urls.Issues = "https://github.com/adamtheturtle/mypy-pytest-parametrize/issues"
@@ -47,41 +45,45 @@ dev = [
     "actionlint-py==1.7.12.25",
     "check-manifest==0.51",
     "click-compose==2026.9.16.1",
-    "coverage==7.16.2",
+    "coverage==7.18.0",
     "deptry==0.25.1",
     "doc8==2.0.0",
+    "doc8-inline-markup==2026.11.18.3",
     "doccmd==2026.9.16.1",
     "interrogate==1.7.0",
-    "karva==0.0.1a12",
-    "mypy==2.4.0",
+    "karva==0.0.1a14",
+    "mypy==2.4.1",
     "no-defaults==2026.9.1",
-    "prek==0.5.4",
+    "no-tuple-returns==2026.12.7",
+    "prek==0.6.1",
+    "pydoclint==0.12.0",
     "pydocstringformatter==1.0.0",
-    "pylint[spelling]==4.1.1",
+    "pylint[spelling]==4.1.5",
     "pylint-per-file-ignores==4.0.0",
-    "pyproject-fmt==2.29.4",
-    "pyrefly==1.3.2",
+    "pyproject-fmt==2.31.4",
+    "pyrefly==1.5.2",
     "pyright==1.1.414",
     "pyroma==5.0.1",
-    "pytest==9.1.1",
-    "pytest-mypy-plugins==4.0.3",
-    "pyyaml==6.0.3",
-    "ruff==0.16.10",
+    "pytest==9.2.0",
+    "pytest-mypy-plugins==4.1.0",
+    "pyyaml==6.0.4",
+    "ruff==0.17.6",
     # We add shellcheck-py not only for shell scripts and shell code blocks,
     # but also because having it installed means that ``actionlint-py`` will
     # use it to lint shell commands in GitHub workflow files.
     "shellcheck-py==0.11.0.1",
     "shfmt-py==4.2.0",
-    "snapper-fmt==0.11.7",
+    "snapper-fmt==0.11.10",
     "sphinx-lint==1.0.2",
-    "strict-kwargs==2026.8.28.post2",
+    "strict-kwargs==2026.12.7.post4",
     "towncrier==26.9.0",
-    "ty==0.0.84",
-    "vale==3.22.0.0",
+    "ty==1.3.0",
+    "vale==3.29.0.0",
     "vulture==2.16",
     "yamlfix==1.19.1",
-    "zizmor==1.30.1",
+    "zizmor==1.33.1",
 ]
+format-dedent = [ "format-dedent==0.2.0" ]
 release = [ "check-wheel-contents==0.6.3", "towncrier==26.9.0" ]
 
 [tool.setuptools]
@@ -99,6 +101,11 @@ zip-safe = false
 # to the latest released binary.
 #
 version_scheme = "post-release"
+
+[tool.uv]
+# Remove this source override when the fix ships on PyPI.
+# https://github.com/15r10nk/format-dedent/issues/6
+sources.format-dedent = { git = "https://github.com/adamtheturtle/format-dedent.git", rev = "3cb0f30cf028725f32b8dcd11151e69f997f108e" }
 
 [tool.ruff]
 line-length = 79
@@ -262,6 +269,15 @@ SPELLING.spelling-private-dict-file = "spelling_private_dict.txt"
 # --spelling-private-dict-file option instead of raising a message.
 SPELLING.spelling-store-unknown-words = "no"
 
+[tool.pydoclint]
+arg-type-hints-in-docstring = false
+check-return-types = false
+check-style-mismatch = true
+check-yield-types = false
+include-stub-files = true
+should-declare-assert-error-if-assert-statement-exists = true
+style = "google"
+
 [tool.interrogate]
 fail-under = 100
 verbose = 2
@@ -276,7 +292,9 @@ ignore = [
     ".vale.ini",
     ".vscode/*",
     ".yamlfmt",
-    "CHANGELOG.rst",
+    "changelog",
+    "CHANGELOG.md",
+    "changelog/**",
     "ci",
     "ci/**",
     "CODE_OF_CONDUCT.rst",
@@ -295,7 +313,6 @@ ignore = [
     "tests",
     "tests-pylintrc",
     "tests/**",
-    "towncrier_template.rst.jinja",
     "zizmor.yml",
 ]
 
@@ -305,7 +322,7 @@ per_rule_ignores.DEP002 = [ "pytest" ]
 
 [tool.vulture]
 # Duplicate some of .gitignore
-exclude = [ ".venv" ]
+exclude = [ "*/doccmd_*.py", "*/doccmd_*/*", ".venv" ]
 ignore_names = [
     # mypy hooks:
     # https://mypy.readthedocs.io/en/latest/extending_mypy.html#current-list-of-plugin-hooks.
@@ -321,7 +338,7 @@ ignore_names = [
 [tool.pyproject-fmt]
 indent = 4
 keep_full_version = true
-max_supported_python = "3.14"
+max_supported_python = "3.15"
 
 [tool.mypy]
 files = [ "." ]
@@ -335,10 +352,10 @@ plugins = [
     # https://mypy.readthedocs.io/en/latest/extending_mypy.html#useful-tools.
     "mypy.plugins.proper_plugin",
 ]
+show_traceback = true
 num_workers = "auto"
 
 [tool.pyrefly]
-errors.non-exhaustive-match = "error"
 enabled-ignores = [ "pyrefly" ]
 preset = "all"
 
@@ -382,33 +399,15 @@ report.exclude_also = [
 report.show_missing = true
 
 [tool.towncrier]
-# The changelog and the per-release GitHub release notes are both built
-# from news fragments under ``newsfragments/``.  The release workflow
-# runs ``towncrier build`` to assemble them; contributors add one
-# fragment file per user-facing change.
+# Write the same native Markdown file used by documentation and GitHub releases.
 directory = "newsfragments"
-filename = "CHANGELOG.rst"
-# Custom template so an assembled version reproduces the historical
-# style exactly: a bare ``<version>`` heading (no project name, no
-# date) followed by a flat bullet list with no per-type sub-headings.
-template = "towncrier_template.rst.jinja"
-title_format = "{version}"
-issue_format = "#{issue}"
-# ``title_format`` underline first, then any nested headings.  A bare
-# version such as ``2026.05.18`` underlined with ``-`` matches every
-# pre-towncrier entry in CHANGELOG.rst.
-underlines = [ "-", "~", "^" ]
-# Setting ``ignore`` makes ``towncrier build`` fail on any file in
-# the fragment directory whose suffix is not a declared fragment
-# type, instead of silently dropping it.  Only the listed
-# non-fragment files are allowed through.
+filename = "changelog/{version}.md"
+title_format = "# {version} ({project_date})"
+issue_format = "[#{issue}](https://github.com/adamtheturtle/mypy-pytest-parametrize/issues/{issue})"
+single_file = false
+# Reject invalid fragment names instead of silently losing release entries.
 ignore = [ ".gitkeep" ]
-type = [
-    # A single, unnamed fragment type keeps the assembled output as one
-    # flat bullet list, matching the historical changelog (which never
-    # grouped entries under "Features"/"Bugfixes"/... sub-headings).
-    { directory = "change", name = "", showcontent = true },
-]
+type = [ { directory = "change", name = "Changes", showcontent = true } ]
 
 [tool.pydocstringformatter]
 write = true
@@ -434,3 +433,13 @@ whitelines = 1
 [tool.no_defaults]
 private_only = true
 per_file_enforcement."tests/**" = "all"
+
+[tool.strict_kwargs]
+select = [ "ALL" ]
+
+[tool.fixit]
+disable = [ "fixit.rules" ]
+enable = [
+    "fixit.rules:NoNamedTuple",
+    "fixit.rules.extra:ExplicitFrozenDataclass",
+]

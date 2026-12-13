@@ -53,7 +53,9 @@ class Attachment(BaseModel):
         ):
             value_type = values.get("VALUE")
             encoding = values.get("ENCODING")
-            if value_type == "BINARY" or encoding == "BASE64":
+            if (isinstance(value_type, str) and value_type.upper() == "BINARY") or (
+                isinstance(encoding, str) and encoding.upper() == "BASE64"
+            ):
                 try:
                     # Strip whitespaces/newlines from the base64 content
                     clean_value = "".join(value.split())
@@ -69,7 +71,7 @@ class Attachment(BaseModel):
                 values["uri"] = Uri(value)
         return values
 
-    @field_serializer("content")
+    @field_serializer("content", when_used="json")
     def serialize_content(self, content: Optional[bytes]) -> Optional[str]:
         """Serialize content to base64 string."""
         if content is None:

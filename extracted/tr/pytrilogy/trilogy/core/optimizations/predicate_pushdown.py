@@ -47,7 +47,9 @@ from trilogy.core.processing.condition_utility import (
     conditions_mutually_exclusive,
     gather_windows,
     is_scalar_condition,
+    membership_set_addresses,
 )
+from trilogy.core.processing.utility import equivalent_addresses
 from trilogy.utility import assume_unique, unique
 
 
@@ -346,10 +348,7 @@ def _predicate_safe_past_grouping(candidate, cte: CTE | UnionCTE) -> bool:
         return True
     if not isinstance(candidate, BuildConceptArgs):
         return False
-    group_addrs: set[str] = set()
-    for key in cte.group_concepts:
-        group_addrs.add(key.address)
-        group_addrs.update(key.pseudonyms)
+    group_addrs = equivalent_addresses(cte.group_concepts)
     having = any(arg.is_aggregate for arg in candidate.row_arguments)
     for arg in candidate.row_arguments:
         if arg.address in group_addrs or set(arg.pseudonyms) & group_addrs:
@@ -1053,7 +1052,7 @@ def _pushdown_removal(cte: CTE, condition) -> _Removal | None:
     parents = cte.dependency_nodes()
     if not parents or condition is None:
         return None
-    flattened_existence = [x.address for y in condition.existence_arguments for x in y]
+    flattened_existence = membership_set_addresses(condition)
     existence_only = [
         parent.name
         for parent in parents
@@ -1104,18 +1103,12 @@ def _pushdown_removal(cte: CTE, condition) -> _Removal | None:
     )
 
 
-def _existence_addresses(condition) -> set[str]:
-    if condition is None:
-        return set()
-    return {x.address for y in condition.existence_arguments for x in y}
-
-
 def _unread_feeders(
     cte: CTE, condition, feeders: set[str], surviving: list
 ) -> list[str]:
     """The set feeders only the dropped atoms read: their atom was pushed
     below, so they feed nothing here. A set the select also reads stays."""
-    dropped = _existence_addresses(condition) - _existence_addresses(
+    dropped = membership_set_addresses(condition) - membership_set_addresses(
         combine_condition_atoms(surviving)
     )
     reads: dict[str, set[str]] = {}

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: sphinx-substitution-extensions
-Version: 2026.10.9
+Version: 2026.12.12
 Summary: Extensions for Sphinx which allow for substitutions.
 Author-email: Adam Dangoor <adamdangoor@gmail.com>
 License-Expression: MIT
@@ -12,18 +12,16 @@ Classifier: Framework :: Pytest
 Classifier: Operating System :: Microsoft :: Windows
 Classifier: Operating System :: POSIX
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.11
-Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
-Requires-Python: >=3.11
+Classifier: Programming Language :: Python :: 3.15
+Requires-Python: >=3.13
 Description-Content-Type: text/x-rst
 License-File: LICENSE
-Requires-Dist: beartype>=0.23.0rc2
+Requires-Dist: beartype>=0.23.0
 Requires-Dist: docutils>=0.19
 Requires-Dist: myst-parser>=4.0.0
 Requires-Dist: sphinx>=8.1.0
-Requires-Dist: typing-extensions>=4.6.0
 Dynamic: license-file
 
 |Build Status| |PyPI|
@@ -478,4 +476,4 @@ See `CONTRIBUTING.rst <./CONTRIBUTING.rst>`_.
 .. _image: http://www.sphinx-doc.org/en/master/usage/restructuredtext/directives.html#directive-image
 .. |PyPI| image:: https://badge.fury.io/py/Sphinx-Substitution-Extensions.svg
    :target: https://badge.fury.io/py/Sphinx-Substitution-Extensions
-.. |minimum-python-version| replace:: 3.11
+.. |minimum-python-version| replace:: 3.13

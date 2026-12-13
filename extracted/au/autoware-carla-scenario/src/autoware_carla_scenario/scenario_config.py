@@ -87,7 +87,7 @@ class ServerConfig:
     #: framework installs it, docs/mini_carla.md).  mini-carla runs the map's
     #: OpenDRIVE (the one ``map.pack`` carries, the ``map.directory`` /
     #: ``map.source`` one, ``map.xodr_path``, or the one read for a CARLA town
-    #: and cached), and refuses cameras, LiDARs and the recorder.
+    #: and cached), and refuses cameras and LiDARs.
     backend: str = "carla"
 
     #: With ``backend: mini_carla``, a directory of ``<Name>.xodr`` files the
@@ -164,8 +164,10 @@ class MapConfig:
     #:
     #: The repository is cloned into ``~/autoware_data/maps`` -- the same place
     #: Autoware's own setup downloads map datasets to, so a map it already
-    #: fetched is used as it sits -- and its ``lanelet2_map.osm`` becomes this
-    #: scenario's Lanelet2 map.  See :mod:`autoware_carla_scenario.maps`.
+    #: fetched is used as it sits, unless the source pins a commit (an
+    #: unpacked copy records no revision, so a pinned source is always cloned)
+    #: -- and its ``lanelet2_map.osm`` becomes this scenario's Lanelet2 map.
+    #: See :mod:`autoware_carla_scenario.maps`.
     #:
     #: ``xodr_path`` and ``lanelet2_path`` still win where they are set, so a
     #: single file can be overridden without abandoning the source.
@@ -473,6 +475,24 @@ class DriverLidarSpec:
 
 
 @dataclass
+class DriverActorSensorSpec:
+    """One sensor on the ego whose view limits the road users a policy is told of.
+
+    Mirrors :class:`~autoware_carla_scenario.driver.actor_visibility.ActorSensorConfig`;
+    see that class for the meaning of each field.  It renders nothing.  The mount
+    uses CARLA's convention relative to the vehicle (x forward, y right; yaw in
+    degrees, positive turning right), as for a camera.
+    """
+
+    logical_id: str = "actor_sensor"
+    position_x: float = 0.0
+    position_y: float = 0.0
+    yaw: float = 0.0
+    horizontal_fov_deg: float = 360.0
+    range_m: float = 100.0
+
+
+@dataclass
 class DriverLateralSpec:
     """The lateral control chain that steers the policy's plan (``driver.lateral``).
 
@@ -673,6 +693,15 @@ class DriverConfig:
     #: Radius within which other vehicles, pedestrians and props are reported
     #: to the policy.
     actor_horizon_m: float = 150.0
+
+    #: Sensors on the ego whose view limits the road users reported to the
+    #: policy: one within the horizon is reported only when one of them sees
+    #: it.  Empty reports every one within the horizon.
+    actor_sensors: list[DriverActorSensorSpec] = field(default_factory=list)
+
+    #: Whether a road user hidden behind another from every sensor of
+    #: ``actor_sensors`` goes unreported (planar; buildings hide nothing).
+    actor_occlusion: bool = False
 
     #: Seed handed to the policy in ``start_session``; ``null`` hands it the
     #: run's seed (the config's ``seed``).

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -11,6 +11,11 @@ from attrs import field as _attrs_field
 from ..models.social_calendar_item_first_comment_status import SocialCalendarItemFirstCommentStatus
 from ..models.social_calendar_item_source import SocialCalendarItemSource
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.social_calendar_item_cover_type_0 import SocialCalendarItemCoverType0
+    from ..models.social_calendar_item_thread_posted_item import SocialCalendarItemThreadPostedItem
+
 
 T = TypeVar("T", bound="SocialCalendarItem")
 
@@ -36,6 +41,15 @@ class SocialCalendarItem:
             comment never un-publishes the post.
         first_comment_url (str | Unset):
         first_comment_error (str | Unset): A machine code; the UI renders it in the reader's language.
+        poll_options (list[str] | Unset): The poll's choices; empty when the post carries no poll.
+        poll_hours (int | Unset): How long the poll stays open
+        thread (list[str] | Unset): A thread's follow-on parts, in order (row 9); the post text is part one.
+        thread_posted (list[SocialCalendarItemThreadPostedItem] | Unset): Every part that went out, in order. Part one
+            is the variant itself.
+        thread_error (str | Unset): Why the thread stopped short (a machine code); empty when every part went out.
+        as_story (bool | Unset): Posted as a 24-hour Story (Instagram
+        cover (None | SocialCalendarItemCoverType0 | Unset): The first image or video the channel shows, for the feed
+            preview (row 10); null with no media.
     """
 
     id: UUID
@@ -54,9 +68,18 @@ class SocialCalendarItem:
     first_comment_status: SocialCalendarItemFirstCommentStatus | Unset = UNSET
     first_comment_url: str | Unset = UNSET
     first_comment_error: str | Unset = UNSET
+    poll_options: list[str] | Unset = UNSET
+    poll_hours: int | Unset = UNSET
+    thread: list[str] | Unset = UNSET
+    thread_posted: list[SocialCalendarItemThreadPostedItem] | Unset = UNSET
+    thread_error: str | Unset = UNSET
+    as_story: bool | Unset = UNSET
+    cover: None | SocialCalendarItemCoverType0 | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.social_calendar_item_cover_type_0 import SocialCalendarItemCoverType0  # noqa: PLC0415
+
         id = str(self.id)
 
         post_id = str(self.post_id)
@@ -103,6 +126,35 @@ class SocialCalendarItem:
 
         first_comment_error = self.first_comment_error
 
+        poll_options: list[str] | Unset = UNSET
+        if not isinstance(self.poll_options, Unset):
+            poll_options = self.poll_options
+
+        poll_hours = self.poll_hours
+
+        thread: list[str] | Unset = UNSET
+        if not isinstance(self.thread, Unset):
+            thread = self.thread
+
+        thread_posted: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.thread_posted, Unset):
+            thread_posted = []
+            for thread_posted_item_data in self.thread_posted:
+                thread_posted_item = thread_posted_item_data.to_dict()
+                thread_posted.append(thread_posted_item)
+
+        thread_error = self.thread_error
+
+        as_story = self.as_story
+
+        cover: dict[str, Any] | None | Unset
+        if isinstance(self.cover, Unset):
+            cover = UNSET
+        elif isinstance(self.cover, SocialCalendarItemCoverType0):
+            cover = self.cover.to_dict()
+        else:
+            cover = self.cover
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -134,11 +186,28 @@ class SocialCalendarItem:
             field_dict["first_comment_url"] = first_comment_url
         if first_comment_error is not UNSET:
             field_dict["first_comment_error"] = first_comment_error
+        if poll_options is not UNSET:
+            field_dict["poll_options"] = poll_options
+        if poll_hours is not UNSET:
+            field_dict["poll_hours"] = poll_hours
+        if thread is not UNSET:
+            field_dict["thread"] = thread
+        if thread_posted is not UNSET:
+            field_dict["thread_posted"] = thread_posted
+        if thread_error is not UNSET:
+            field_dict["thread_error"] = thread_error
+        if as_story is not UNSET:
+            field_dict["as_story"] = as_story
+        if cover is not UNSET:
+            field_dict["cover"] = cover
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.social_calendar_item_cover_type_0 import SocialCalendarItemCoverType0  # noqa: PLC0415
+        from ..models.social_calendar_item_thread_posted_item import SocialCalendarItemThreadPostedItem  # noqa: PLC0415
+
         d = dict(src_dict)
         id = UUID(d.pop("id"))
 
@@ -207,6 +276,42 @@ class SocialCalendarItem:
 
         first_comment_error = d.pop("first_comment_error", UNSET)
 
+        poll_options = cast(list[str], d.pop("poll_options", UNSET))
+
+        poll_hours = d.pop("poll_hours", UNSET)
+
+        thread = cast(list[str], d.pop("thread", UNSET))
+
+        _thread_posted = d.pop("thread_posted", UNSET)
+        thread_posted: list[SocialCalendarItemThreadPostedItem] | Unset = UNSET
+        if _thread_posted is not UNSET:
+            thread_posted = []
+            for thread_posted_item_data in _thread_posted:
+                thread_posted_item = SocialCalendarItemThreadPostedItem.from_dict(thread_posted_item_data)
+
+                thread_posted.append(thread_posted_item)
+
+        thread_error = d.pop("thread_error", UNSET)
+
+        as_story = d.pop("as_story", UNSET)
+
+        def _parse_cover(data: object) -> None | SocialCalendarItemCoverType0 | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                cover_type_0 = SocialCalendarItemCoverType0.from_dict(data)
+
+                return cover_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SocialCalendarItemCoverType0 | Unset, data)
+
+        cover = _parse_cover(d.pop("cover", UNSET))
+
         social_calendar_item = cls(
             id=id,
             post_id=post_id,
@@ -224,6 +329,13 @@ class SocialCalendarItem:
             first_comment_status=first_comment_status,
             first_comment_url=first_comment_url,
             first_comment_error=first_comment_error,
+            poll_options=poll_options,
+            poll_hours=poll_hours,
+            thread=thread,
+            thread_posted=thread_posted,
+            thread_error=thread_error,
+            as_story=as_story,
+            cover=cover,
         )
 
         social_calendar_item.additional_properties = d

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: lightkube
-Version: 1.0.2
+Version: 1.0.3
 Summary: Lightweight kubernetes client library
 Author: Giuseppe Tribulato
 Author-email: Giuseppe Tribulato <gtsystem@gmail.com>

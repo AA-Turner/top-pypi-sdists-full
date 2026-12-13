@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, ClassVar, Optional
 
+from ..enum_settings import bool_setting
 from ..action_state import ActionState
 from ..conditions.base import BaseCondition, refuse_post_run
 from ..conditions.always_true import AlwaysTrueCondition
@@ -131,6 +132,7 @@ class BaseAction(ABC):
     _overrides: bool
     _claims_control: bool
     _missing_reported: bool
+    _unfit_reported: bool
 
     def __init__(
         self,
@@ -160,16 +162,18 @@ class BaseAction(ABC):
         else:
             self._condition = AlwaysTrueCondition()
         self._timing = timing
-        self._once = once
+        # "false" would read as true (#3468).
+        self._once = bool_setting("once", once)
         self._until = until
-        self._reissue = reissue
+        self._reissue = None if reissue is None else bool_setting("reissue", reissue)
         self._done = False
         self._lifecycle = ActionState.STANDBY
-        self._overrides = overrides
+        self._overrides = bool_setting("overrides", overrides)
         # False for an action another drives as a part of its own run (an
         # adversity's path), whose domains that one holds.
         self._claims_control = True
         self._missing_reported = False
+        self._unfit_reported = False
 
     @property
     def timing(self) -> TickTiming:
@@ -363,6 +367,23 @@ class BaseAction(ABC):
         self._missing_reported = True
         return True
 
+    def _report_unfit(self) -> bool:
+        """Whether to log that the entity the action names is in the world but
+        is not one it can act on (a walker for an action on a vehicle's lights,
+        an ego not driven through the HILS bridge): ``True`` the first time it
+        is asked in a run, ``False`` after.
+
+        What an entity is does not change while a run lasts, so an action that
+        repeats or reissues would say the same thing on every tick (#3470).
+        Kept apart from :meth:`_report_missing`, so an entity that is first
+        missing and then spawns as the wrong kind is still said to be that.
+        :meth:`reset` lets the next run say it again.
+        """
+        if self._unfit_reported:
+            return False
+        self._unfit_reported = True
+        return True
+
     def _retime_path(
         self, target_speed: float, rate: float, at: float, delay: float = 0.0
     ) -> str:
@@ -434,6 +455,20 @@ class BaseAction(ABC):
         action that took no domain."""
         _SLOTS.hold_for_the_tick(self)
 
+    def _resume_control(self) -> bool:
+        """Hold again, for the rest of the run, what the run took and
+        :meth:`held for the trigger's tick alone <_hold_for_the_trigger_tick>`,
+        now that it turns out to run on after all -- if it still holds it:
+        no other action has taken it since, and its entity has not left.
+
+        Returns:
+            Whether the run holds what it commands (trivially, for an action
+            that took no domain); ``False`` leaves the holds as they were.
+        """
+        if not self._claims_control:
+            return True
+        return _SLOTS.resume(self, self._control_claims())
+
     def close(self) -> None:
         """Close the action's trigger and its *until* condition, at the run's
         end (:meth:`BaseCondition.close`), and give back what it controls."""
@@ -457,6 +492,7 @@ class BaseAction(ABC):
         self._done = False
         self._lifecycle = ActionState.STANDBY
         self._missing_reported = False
+        self._unfit_reported = False
         self._condition.reset()
         if self._until is not None:
             until: BaseCondition = self._until
@@ -697,6 +733,26 @@ class _ControlSlots:
         for key in [k for k, hold in self._holds.items() if hold.owner is owner]:
             held = self._holds[key]
             self._holds[key] = _Hold(owner, held.at, False)
+
+    def resume(
+        self, owner: BaseAction, claims: list[tuple[str, ControlDomain]]
+    ) -> bool:
+        """Hold each ``(entity, domain)`` of *claims* that *owner* holds for
+        the tick it took it at (:meth:`hold_for_the_tick`) until it is
+        released again -- all of them, or none if another action has taken
+        one since or its entity left (:meth:`release_entity`).
+
+        Returns:
+            Whether *owner* holds all of *claims* for its run now.
+        """
+        keys = [(canonical_role_name(named), domain.value) for named, domain in claims]
+        for key in keys:
+            if key not in self._holds or self._holds[key].owner is not owner:
+                return False
+        for key in keys:
+            held = self._holds[key]
+            self._holds[key] = _Hold(owner, held.at, True)
+        return True
 
     def holder(
         self, entity: str, domain: ControlDomain, at: float

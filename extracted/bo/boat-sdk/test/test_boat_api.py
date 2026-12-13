@@ -40,6 +40,27 @@ class TestBoatApi(unittest.TestCase):
         """
         pass
 
+    def test_antigravity_sign_in_complete(self) -> None:
+        """Test case for antigravity_sign_in_complete
+
+        Finish a Google sign-in on a sandbox
+        """
+        pass
+
+    def test_antigravity_sign_in_start(self) -> None:
+        """Test case for antigravity_sign_in_start
+
+        Start a Google sign-in on a sandbox
+        """
+        pass
+
+    def test_antigravity_sign_in_status(self) -> None:
+        """Test case for antigravity_sign_in_status
+
+        Read the Google sign-in state of a sandbox
+        """
+        pass
+
     def test_api_key_usage(self) -> None:
         """Test case for api_key_usage
 
@@ -806,7 +827,7 @@ class TestBoatApi(unittest.TestCase):
     def test_set_network_policy(self) -> None:
         """Test case for set_network_policy
 
-        Replace a sandbox's network policy
+        Update a sandbox's network policy
         """
         pass
 

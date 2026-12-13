@@ -32,6 +32,13 @@ pub struct EffectiveConfig {
     /// Off by default; pane-info advertises the mode (`reflow=1`) so
     /// streaming mirrors can stay in lockstep.
     pub xterm_resize_reflow: bool,
+    /// Scrollback lines each new pane keeps (`[daemon] scrollback-lines`).
+    pub scrollback_lines: usize,
+    /// Daemon-wide scrollback budget in cells (`[daemon]
+    /// scrollback-budget-cells`); 0 = unlimited.
+    pub scrollback_budget_cells: usize,
+    /// Daemon-wide active socket reader limit; 0 = unlimited.
+    pub max_active_readers: usize,
     /// Hold a pane whose child exited instead of removing it. The one
     /// live daemon setting: `reload-config` applies a changed value at
     /// once (it takes effect at the next observed death), everything
@@ -58,6 +65,11 @@ pub struct EffectiveConfig {
     /// `#rrggbb` hex); empty = the built-in dim look. File-only: no
     /// attach flag sets it.
     pub border_color: String,
+    /// The scrollbar thumb color (`[client] scrollbar-thumb-color`,
+    /// `#rrggbb` hex); empty = the accent at reduced intensity (dim), a
+    /// shade apart from the border. File-only: no attach
+    /// flag sets it.
+    pub scrollbar_thumb_color: String,
     /// The sidebar git badge (`[client] git-status`); file-only, no
     /// attach flag sets it. The daemon-side gate for the snapshot's
     /// `git` row.
@@ -92,6 +104,10 @@ pub struct EffectiveConfig {
     pub agent_resume_prompt: String,
 }
 
+/// Ceiling on `[daemon] scrollback-lines`: a file value above it is clamped.
+/// cap: Scrollback lines one pane may be configured to keep.
+pub const MAX_SCROLLBACK_LINES: usize = 1_000_000;
+
 /// The default continuation prompt: assess-first wording, so a resumed
 /// agent re-grounds itself instead of blindly redoing whatever was in
 /// flight when the daemon died.
@@ -110,11 +126,15 @@ impl Default for EffectiveConfig {
             pane_endpoints: false,
             expose_control_socket: false,
             xterm_resize_reflow: false,
+            scrollback_lines: crate::mux::pane::DEFAULT_SCROLLBACK,
+            scrollback_budget_cells: crate::mux::pane::DEFAULT_SCROLLBACK_BUDGET_CELLS,
+            max_active_readers: 0,
             remain_on_exit: false,
             exit_action: ExitAction::Remove,
             exit_empty: true,
             border_active_color: String::new(),
             border_color: String::new(),
+            scrollbar_thumb_color: String::new(),
             git_status: true,
             git_poll_secs: 10,
             split_start_dir: "home-dir".to_string(),
@@ -202,6 +222,15 @@ pub fn resolve(file: &ConfigFile, o: &Overrides) -> EffectiveConfig {
     if let Some(v) = o.xterm_resize_reflow.or(file.daemon.xterm_resize_reflow) {
         eff.xterm_resize_reflow = v;
     }
+    if let Some(v) = file.daemon.scrollback_lines {
+        eff.scrollback_lines = v.min(MAX_SCROLLBACK_LINES);
+    }
+    if let Some(v) = file.daemon.scrollback_budget_cells {
+        eff.scrollback_budget_cells = v;
+    }
+    if let Some(v) = file.daemon.max_active_readers {
+        eff.max_active_readers = v;
+    }
     if let Some(v) = file.daemon.remain_on_exit {
         eff.remain_on_exit = v;
     }
@@ -272,6 +301,9 @@ pub fn resolve(file: &ConfigFile, o: &Overrides) -> EffectiveConfig {
     }
     if let Some(v) = file.client.border_color.as_ref() {
         eff.border_color = v.clone();
+    }
+    if let Some(v) = file.client.scrollbar_thumb_color.as_ref() {
+        eff.scrollbar_thumb_color = v.clone();
     }
     if file.client.git_status == Some(false) {
         eff.git_status = false;

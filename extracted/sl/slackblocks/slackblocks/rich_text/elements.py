@@ -11,7 +11,9 @@ from enum import Enum
 from typing import Any
 
 from slackblocks._core import RenderableMixin, omit_none
-from slackblocks.utils import validate_string
+from slackblocks._limits import RICH_TEXT_CHANNEL_TAB_ID_MIN_LENGTH
+from slackblocks.errors import TypeMismatchError
+from slackblocks.utils import validate_string, validate_type
 
 
 class RichTextElementType(Enum):
@@ -21,6 +23,10 @@ class RichTextElementType(Enum):
 
     CHANNEL = "channel"
     EMOJI = "emoji"
+    DATE = "date"
+    COLOR = "color"
+    FILE = "file"
+    CANVAS_MESSAGE_UNFURL = "canvas_message_unfurl"
     LINK = "link"
     TEXT = "text"
     USER = "user"
@@ -116,6 +122,8 @@ class RichTextChannel(RichTextElement):
             mention-style elements. Rarely needed by app developers; pass
             ``None`` (the default) unless you have a specific reason to set
             it.
+        tab_id: optional channel view_id returned by Slack, or ``code`` for its
+            built-in Code tab. Slack checks availability and access.
         unlink: whether to remove the link to the channel from the channel when
             rendered.
     """
@@ -129,9 +137,12 @@ class RichTextChannel(RichTextElement):
         highlight: bool | None = None,
         client_highlight: bool | None = None,
         unlink: bool | None = None,
+        *,
+        tab_id: str | None = None,
     ) -> None:
         super().__init__(RichTextElementType.CHANNEL)
         self.channel_id = channel_id
+        self.tab_id = self._validate_tab_id(tab_id)
         self.bold = bold
         self.italic = italic
         self.strike = strike
@@ -139,11 +150,21 @@ class RichTextChannel(RichTextElement):
         self.client_highlight = client_highlight
         self.unlink = unlink
 
+    @staticmethod
+    def _validate_tab_id(tab_id: str | None) -> str | None:
+        return validate_string(
+            validate_type(tab_id, str, field_name="tab_id", allow_none=True),
+            field_name="tab_id",
+            min_length=RICH_TEXT_CHANNEL_TAB_ID_MIN_LENGTH,
+            allow_none=True,
+        )
+
     def _resolve(self) -> dict[str, Any]:
         return omit_none(
             {
                 **super()._resolve(),
                 "channel_id": self.channel_id,
+                "tab_id": self._validate_tab_id(self.tab_id),
                 "style": _style_dict(
                     bold=self.bold,
                     italic=self.italic,
@@ -167,18 +188,65 @@ class RichTextEmoji(RichTextElement):
     Args:
         name: the unique name of the emoji to represent e.g. "wave".
         skin_tone: optional Slack skin-tone index (1-6), omitted by default.
+        bold: optional bold styling.
+        italic: optional italic styling.
+        strike: optional strikethrough.
+        highlight: optional highlight.
+        client_highlight: optional client highlight hint.
+        underline: optional underline.
+        unlink: optional suppression of linking. Explicit False flags are preserved.
 
     Throws:
         InvalidUsageError: if the emoji `name` provided is empty.
     """
 
-    def __init__(self, name: str, skin_tone: int | None = None) -> None:
+    def __init__(
+        self,
+        name: str,
+        skin_tone: int | None = None,
+        *,
+        bold: bool | None = None,
+        italic: bool | None = None,
+        strike: bool | None = None,
+        highlight: bool | None = None,
+        client_highlight: bool | None = None,
+        underline: bool | None = None,
+        unlink: bool | None = None,
+    ) -> None:
         super().__init__(RichTextElementType.EMOJI)
         self.name = validate_string(name, field_name="name", min_length=1)
         self.skin_tone = skin_tone
+        self.bold = bold
+        self.italic = italic
+        self.strike = strike
+        self.highlight = highlight
+        self.client_highlight = client_highlight
+        self.underline = underline
+        self.unlink = unlink
+        self._style()
+
+    def _style(self) -> dict[str, bool] | None:
+        return _style_dict(
+            bold=validate_type(self.bold, bool, "bold", allow_none=True),
+            italic=validate_type(self.italic, bool, "italic", allow_none=True),
+            strike=validate_type(self.strike, bool, "strike", allow_none=True),
+            highlight=validate_type(self.highlight, bool, "highlight", allow_none=True),
+            client_highlight=validate_type(
+                self.client_highlight, bool, "client_highlight", allow_none=True
+            ),
+            underline=validate_type(self.underline, bool, "underline", allow_none=True),
+            unlink=validate_type(self.unlink, bool, "unlink", allow_none=True),
+        )
 
     def _resolve(self) -> dict[str, Any]:
-        return omit_none({**super()._resolve(), "name": self.name, "skin_tone": self.skin_tone})
+        return omit_none(
+            {
+                **super()._resolve(),
+                "name": self.name,
+                "skin_tone": self.skin_tone,
+                "style": self._style(),
+            }
+        )
 
 
 class RichTextLink(RichTextElement):
@@ -345,3 +413,299 @@ class RichTextUserGroup(RichTextElement):
                 ),
             }
         )
+
+
+class RichTextDate(RichTextElement):
+    """A Slack-rendered date with an unchanged token template.
+
+    Args:
+        timestamp: Unix timestamp in whole seconds. Zero and negative values are valid.
+        format: Nonempty Slack date-token template, preserved verbatim.
+        timezone: Optional nonempty timezone, passed to Slack without local conversion.
+        url: Optional nonempty link for the rendered date.
+        fallback: Optional nonempty fallback text.
+        bold: Optional bold styling.
+        italic: Optional italic styling.
+        strike: Optional strikethrough.
+        code: Optional inline code styling.
+        highlight: Optional highlight.
+        client_highlight: Optional Slack client highlight hint.
+        underline: Optional underline.
+        unlink: Optional suppression of linking. False flags remain present.
+    """
+
+    def __init__(
+        self,
+        timestamp: int,
+        format: str,
+        *,
+        timezone: str | None = None,
+        url: str | None = None,
+        fallback: str | None = None,
+        bold: bool | None = None,
+        italic: bool | None = None,
+        strike: bool | None = None,
+        code: bool | None = None,
+        highlight: bool | None = None,
+        client_highlight: bool | None = None,
+        underline: bool | None = None,
+        unlink: bool | None = None,
+    ) -> None:
+        super().__init__(RichTextElementType.DATE)
+        self.timestamp = timestamp
+        self.format = format
+        self.timezone = timezone
+        self.url = url
+        self.fallback = fallback
+        self.bold = bold
+        self.italic = italic
+        self.strike = strike
+        self.code = code
+        self.highlight = highlight
+        self.client_highlight = client_highlight
+        self.underline = underline
+        self.unlink = unlink
+        self._resolve()
+
+    def _resolve(self) -> dict[str, Any]:
+        timestamp = validate_type(self.timestamp, int, "timestamp")
+        if isinstance(timestamp, bool):
+            raise TypeMismatchError("timestamp must be whole Unix seconds, not a boolean")
+        values = {
+            name: validate_string(
+                validate_type(getattr(self, name), str, name, allow_none=name != "format"),
+                field_name=name,
+                min_length=1,
+                allow_none=name != "format",
+            )
+            for name in ("format", "timezone", "url", "fallback")
+        }
+        flags = {
+            name: validate_type(getattr(self, name), bool, name, allow_none=True)
+            for name in (
+                "bold",
+                "italic",
+                "strike",
+                "code",
+                "highlight",
+                "client_highlight",
+                "underline",
+                "unlink",
+            )
+        }
+        return omit_none(
+            {**super()._resolve(), "timestamp": timestamp, **values, "style": _style_dict(**flags)}
+        )
+
+
+class RichTextColor(RichTextElement):
+    """A color swatch inside a rich-text section, quote or list item. Supply a hexadecimal color string; the original spelling is preserved.
+
+    Args:
+        value: Sets the nonempty color value unchanged. Slack documents hexadecimal values without specifying a required length or prefix.
+        bold: Optional boolean style; explicit false is preserved.
+        italic: Optional boolean style; explicit false is preserved.
+        strike: Optional boolean style; explicit false is preserved.
+        highlight: Optional boolean style; explicit false is preserved.
+        client_highlight: Optional boolean style; explicit false is preserved.
+        underline: Optional boolean style; explicit false is preserved.
+        unlink: Optional boolean style; explicit false is preserved.
+    """
+
+    def __init__(
+        self,
+        value: str,
+        *,
+        bold: bool | None = None,
+        italic: bool | None = None,
+        strike: bool | None = None,
+        highlight: bool | None = None,
+        client_highlight: bool | None = None,
+        underline: bool | None = None,
+        unlink: bool | None = None,
+    ) -> None:
+        super().__init__(RichTextElementType.COLOR)
+        self.value = value
+        self.bold = bold
+        self.italic = italic
+        self.strike = strike
+        self.highlight = highlight
+        self.client_highlight = client_highlight
+        self.underline = underline
+        self.unlink = unlink
+        self._resolve()
+
+    def _resolve(self) -> dict[str, Any]:
+        values: dict[str, Any] = {}
+        values["value"] = validate_string(
+            validate_type(self.value, str, "value", allow_none=False),
+            field_name="value",
+            min_length=1,
+            allow_none=False,
+        )
+        flags = {
+            name: validate_type(getattr(self, name), bool, name, allow_none=True)
+            for name in (
+                "bold",
+                "italic",
+                "strike",
+                "highlight",
+                "client_highlight",
+                "underline",
+                "unlink",
+            )
+        }
+        return omit_none({**super()._resolve(), **values, "style": _style_dict(**flags)})
+
+
+class RichTextFile(RichTextElement):
+    """An inline Slack file reference inside a rich-text section, quote or list item. This is distinct from the existing remote file block.
+
+    Args:
+        file_id: Sets the nonempty Slack file identifier without changing its spelling.
+        text: Sets optional nonempty display text.
+        url: Sets an optional nonempty file URL.
+        is_skill_invocation: Sets the optional skill invocation flag, preserving explicit false.
+        bold: Optional boolean style; explicit false is preserved.
+        italic: Optional boolean style; explicit false is preserved.
+        strike: Optional boolean style; explicit false is preserved.
+        highlight: Optional boolean style; explicit false is preserved.
+        client_highlight: Optional boolean style; explicit false is preserved.
+        underline: Optional boolean style; explicit false is preserved.
+        unlink: Optional boolean style; explicit false is preserved.
+    """
+
+    def __init__(
+        self,
+        file_id: str,
+        *,
+        text: str | None = None,
+        url: str | None = None,
+        is_skill_invocation: bool | None = None,
+        bold: bool | None = None,
+        italic: bool | None = None,
+        strike: bool | None = None,
+        highlight: bool | None = None,
+        client_highlight: bool | None = None,
+        underline: bool | None = None,
+        unlink: bool | None = None,
+    ) -> None:
+        super().__init__(RichTextElementType.FILE)
+        self.file_id = file_id
+        self.text = text
+        self.url = url
+        self.is_skill_invocation = is_skill_invocation
+        self.bold = bold
+        self.italic = italic
+        self.strike = strike
+        self.highlight = highlight
+        self.client_highlight = client_highlight
+        self.underline = underline
+        self.unlink = unlink
+        self._resolve()
+
+    def _resolve(self) -> dict[str, Any]:
+        values: dict[str, Any] = {}
+        values["file_id"] = validate_string(
+            validate_type(self.file_id, str, "file_id", allow_none=False),
+            field_name="file_id",
+            min_length=1,
+            allow_none=False,
+        )
+        values["text"] = validate_string(
+            validate_type(self.text, str, "text", allow_none=True),
+            field_name="text",
+            min_length=1,
+            allow_none=True,
+        )
+        values["url"] = validate_string(
+            validate_type(self.url, str, "url", allow_none=True),
+            field_name="url",
+            min_length=1,
+            allow_none=True,
+        )
+        values["is_skill_invocation"] = validate_type(
+            self.is_skill_invocation, bool, "is_skill_invocation", allow_none=True
+        )
+        flags = {
+            name: validate_type(getattr(self, name), bool, name, allow_none=True)
+            for name in (
+                "bold",
+                "italic",
+                "strike",
+                "highlight",
+                "client_highlight",
+                "underline",
+                "unlink",
+            )
+        }
+        return omit_none({**super()._resolve(), **values, "style": _style_dict(**flags)})
+
+
+class RichTextCanvasMessageUnfurl(RichTextElement):
+    """A canvas message reference inside a rich-text section, quote or list item. The timestamp remains a string, preserving every fractional digit.
+
+    Args:
+        root_message_ts: Sets the nonempty root message timestamp verbatim as a string, never as a floating-point number.
+        root_message_channel: Sets the nonempty root message channel identifier.
+        bold: Optional boolean style; explicit false is preserved.
+        italic: Optional boolean style; explicit false is preserved.
+        strike: Optional boolean style; explicit false is preserved.
+        highlight: Optional boolean style; explicit false is preserved.
+        client_highlight: Optional boolean style; explicit false is preserved.
+        underline: Optional boolean style; explicit false is preserved.
+        unlink: Optional boolean style; explicit false is preserved.
+    """
+
+    def __init__(
+        self,
+        root_message_ts: str,
+        root_message_channel: str,
+        *,
+        bold: bool | None = None,
+        italic: bool | None = None,
+        strike: bool | None = None,
+        highlight: bool | None = None,
+        client_highlight: bool | None = None,
+        underline: bool | None = None,
+        unlink: bool | None = None,
+    ) -> None:
+        super().__init__(RichTextElementType.CANVAS_MESSAGE_UNFURL)
+        self.root_message_ts = root_message_ts
+        self.root_message_channel = root_message_channel
+        self.bold = bold
+        self.italic = italic
+        self.strike = strike
+        self.highlight = highlight
+        self.client_highlight = client_highlight
+        self.underline = underline
+        self.unlink = unlink
+        self._resolve()
+
+    def _resolve(self) -> dict[str, Any]:
+        values: dict[str, Any] = {}
+        values["root_message_ts"] = validate_string(
+            validate_type(self.root_message_ts, str, "root_message_ts", allow_none=False),
+            field_name="root_message_ts",
+            min_length=1,
+            allow_none=False,
+        )
+        values["root_message_channel"] = validate_string(
+            validate_type(self.root_message_channel, str, "root_message_channel", allow_none=False),
+            field_name="root_message_channel",
+            min_length=1,
+            allow_none=False,
+        )
+        flags = {
+            name: validate_type(getattr(self, name), bool, name, allow_none=True)
+            for name in (
+                "bold",
+                "italic",
+                "strike",
+                "highlight",
+                "client_highlight",
+                "underline",
+                "unlink",
+            )
+        }
+        return omit_none({**super()._resolve(), **values, "style": _style_dict(**flags)})

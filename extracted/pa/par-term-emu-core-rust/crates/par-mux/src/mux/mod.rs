@@ -14,8 +14,11 @@
 // the nextest profile filters exact names.
 #[path = "agent/agent_resume.rs"]
 pub mod agent_resume;
+pub mod allocator;
 #[cfg(feature = "attach")]
 pub mod attach;
+/// The daemon's background alarm clock: what its idle workers park on.
+pub(crate) mod background;
 pub mod client;
 pub mod command;
 pub mod config;
@@ -60,6 +63,7 @@ pub mod server;
 pub mod shutdown_inhibit;
 #[cfg(feature = "mux-bin")]
 pub mod skill_installer;
+pub mod subprocess;
 #[cfg(test)]
 pub(crate) mod test_wait;
 pub mod theme;

@@ -52,7 +52,7 @@ def is_expression_forcing_multiple_lines(
     if isinstance(expression, Token):
         return False
     if (
-        _has_standalone_comments(expression, standalone_comments)
+        has_standalone_comments(expression, standalone_comments)
         or _is_multistatement_lambda(expression)
         or _is_unistatement_lambda_with_compoud_statement(expression)
     ):
@@ -87,13 +87,12 @@ def is_any_parentheses(expression: Node) -> bool:
 def _is_multiline_string(expression: Node) -> bool:
     return (
         isinstance(expression, Tree)
-        and expression.data == "string"
-        and expression.children[0].type == "LONG_STRING"
+        and expression.data in ["string", "rstring"]
         and len(expression.children[0].value.splitlines()) > 1
     )
 
 
-def _has_standalone_comments(
+def has_standalone_comments(
     expression: Tree, standalone_comments: List[Optional[str]]
 ) -> bool:
     return any(

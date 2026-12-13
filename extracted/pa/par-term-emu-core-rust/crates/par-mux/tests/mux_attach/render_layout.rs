@@ -182,7 +182,7 @@ fn render_mode_zoom_rename_border_chords() {
         "Escape must cancel the prompt without committing: {title:?}"
     );
 
-    // prefix B cycles the border glyphs (herdr is the seed default, so
+    // prefix B cycles the border glyphs (`boxes` is the seed default, so
     // two presses land on double): the flash names the new style and
     // the same repaint carries the double-line vertical.
     host.to_child.write_all(&[0x02, b'B']).expect("prefix B");
@@ -203,23 +203,23 @@ fn render_mode_zoom_rename_border_chords() {
         "the border cycle must repaint the dividers at the new glyphs"
     );
 
-    // Three more cycles land on herdr: every pane draws its own rounded
+    // Three more cycles land on `boxes`: every pane draws its own rounded
     // box; the flash names the style and the repaint carries the corner.
     for _ in 0..3 {
         host.to_child.write_all(&[0x02, b'B']).expect("prefix B");
     }
     host.to_child.flush().ok();
-    let mut got = wait_for_output(&host, b"border style: herdr", Duration::from_secs(10));
+    let mut got = wait_for_output(&host, b"border style: boxes", Duration::from_secs(10));
     got.extend(wait_for_output(&host, b"", Duration::from_millis(700)));
     assert!(
-        plain_text(&got).contains("border style: herdr"),
-        "cycling to herdr must flash the style. stderr: {}\nbytes: {:?}",
+        plain_text(&got).contains("border style: boxes"),
+        "cycling to boxes must flash the style. stderr: {}\nbytes: {:?}",
         stderr.lock().unwrap(),
         String::from_utf8_lossy(&got)
     );
     assert!(
         got.windows("╭".len()).any(|w| w == "╭".as_bytes()),
-        "the herdr style must paint per-pane rounded boxes"
+        "the boxes style must paint per-pane rounded boxes"
     );
 
     // prefix l toggles the pane labels; the flash names the new state.
@@ -639,18 +639,8 @@ fn render_mode_host_resize_refits_window_layout_and_status_row() {
         .and_then(|l| l.split_whitespace().next())
         .expect("the split's pane")
         .to_string();
-    client
-        .send(&format!("send-keys -t {pane0} -l 'echo LEFT-MARKER'"))
-        .expect("keys left");
-    client
-        .send(&format!("send-keys -t {pane0} Enter"))
-        .expect("enter left");
-    client
-        .send(&format!("send-keys -t {pane1} -l 'echo RIGHT-MARKER'"))
-        .expect("keys right");
-    client
-        .send(&format!("send-keys -t {pane1} Enter"))
-        .expect("enter right");
+    echo_marker(&mut client, &pane0, "LEFT-MARKER");
+    echo_marker(&mut client, &pane1, "RIGHT-MARKER");
     common::wait_daemon(
         fixture.socket(),
         &format!("capture-pane -t {pane1}"),
@@ -667,18 +657,23 @@ fn render_mode_host_resize_refits_window_layout_and_status_row() {
         Duration::from_secs(10),
         "render client enabled host mouse reporting",
     );
-    expect_output(
+    // Both markers ride the first frame, so one PTY read can carry the
+    // right pane's marker together with the left one: the right marker is
+    // looked for in what the left wait collected before any new bytes.
+    let mut seeded = expect_output(
         &host,
         b"LEFT-MARKER",
         Duration::from_secs(10),
         "LEFT-MARKER on the host screen",
     );
-    expect_output(
-        &host,
-        b"RIGHT-MARKER",
-        Duration::from_secs(10),
-        "RIGHT-MARKER on the host screen",
-    );
+    if !output_contains(&seeded, b"RIGHT-MARKER") {
+        seeded.extend(expect_output(
+            &host,
+            b"RIGHT-MARKER",
+            Duration::from_secs(10),
+            "RIGHT-MARKER on the host screen",
+        ));
+    }
     while host.output_rx.try_recv().is_ok() {}
 
     // Resize the host terminal: 24x80 -> 30x100. Everything the host
@@ -993,18 +988,8 @@ fn render_mode_daemon_zoom_shows_single_pane_and_unzoom_restores_split() {
         .and_then(|l| l.split_whitespace().next())
         .expect("the split's pane")
         .to_string();
-    client
-        .send(&format!("send-keys -t {pane0} -l 'echo LEFT-MARKER'"))
-        .expect("keys left");
-    client
-        .send(&format!("send-keys -t {pane0} Enter"))
-        .expect("enter left");
-    client
-        .send(&format!("send-keys -t {pane1} -l 'echo RIGHT-MARKER'"))
-        .expect("keys right");
-    client
-        .send(&format!("send-keys -t {pane1} Enter"))
-        .expect("enter right");
+    echo_marker(&mut client, &pane0, "LEFT-MARKER");
+    echo_marker(&mut client, &pane1, "RIGHT-MARKER");
     common::wait_daemon(
         fixture.socket(),
         &format!("capture-pane -t {pane1}"),
@@ -1600,7 +1585,7 @@ fn render_mode_status_bar_toggle_hides_and_restores_the_row() {
         "the chip is gone while hidden. text: {:?}",
         plain_text(&hidden)
     );
-    // The pane claims the vacated row: with herdr's per-pane boxes the
+    // The pane claims the vacated row: with the `boxes` style's per-pane boxes the
     // pane rectangle's bottom edge (the ring's ─) moves DOWN onto host
     // row 24 — a row no flush could target while the bar owned it, since
     // the hidden state never writes the row at all.
@@ -2037,33 +2022,33 @@ fn render_mode_border_style_survives_split() {
         .expect("a pane")
         .to_string();
     let (mut host, stderr) = spawn_attach_render(&fixture, &["-t", &pane_a]);
-    // herdr is the DEFAULT: the seed's first frame (which flushes before
+    // `boxes` is the DEFAULT: the seed's first frame (which flushes before
     // the shell's prompt bytes) already paints per-pane boxes.
     let pre = expect_output(
         &host,
         b"\xe2\x95\xad",
         common::CEILING,
-        "herdr corner at seed",
+        "boxes corner at seed",
     );
     // plain_text latin-1s multi-byte glyphs, so a painted ╭ is matched
     // on the raw bytes (the glyph's UTF-8 is contiguous in one cell's
     // flush); the wait needle is the same three bytes.
     assert!(
         pre.windows(3).any(|w| w == b"\xe2\x95\xad"),
-        "herdr corner must paint at seed. stderr: {}",
+        "boxes corner must paint at seed. stderr: {}",
         stderr.lock().unwrap()
     );
 
-    // Cycle all the way around (herdr → unicode → … → herdr): five
+    // Cycle all the way around (`boxes` → unicode → … → `boxes`): five
     // presses return to the default set.
     for _ in 0..5 {
         host.to_child.write_all(&[0x02, b'B']).expect("prefix B");
     }
     host.to_child.flush().ok();
-    let got = wait_for_output(&host, b"border style: herdr", Duration::from_secs(10));
+    let got = wait_for_output(&host, b"border style: boxes", Duration::from_secs(10));
     assert!(
-        plain_text(&got).contains("border style: herdr"),
-        "the full cycle must land back on herdr"
+        plain_text(&got).contains("border style: boxes"),
+        "the full cycle must land back on boxes"
     );
 
     // Split via the CHORD: the split's re-seed used to restore the
@@ -2118,7 +2103,7 @@ fn render_mode_border_label_paints_the_user_title() {
         "render client up (mouse reporting enabled)",
     );
 
-    // Cycle to herdr: the per-pane-box mode labels paint in.
+    // Cycle to `boxes`: the per-pane-box mode labels paint in.
     for _ in 0..4 {
         host.to_child.write_all(&[0x02, b'B']).expect("prefix B");
     }
@@ -2143,7 +2128,7 @@ fn render_mode_border_label_paints_the_user_title() {
 }
 
 /// Card 01a11c5b (the size-path twin of 7059335's mouse inset): with the
-/// pane-border ring on (the default herdr style), a full-screen app's last
+/// pane-border ring on (the default `boxes` style), a full-screen app's last
 /// row must be VISIBLE. The client declares its per-pane chrome on the
 /// size report, so the daemon sizes the pane's PTY to the ring's interior:
 /// the 80x24 host leaves an 80x22 content grid (tab strip + status bar),
@@ -2169,6 +2154,8 @@ fn render_mode_border_ring_keeps_the_tui_last_row_visible() {
 
     // The PTY's own idea of its size: the ring's interior. The `%s`
     // printf split keeps the shell's echo of the typed line from matching.
+    // The wait is for stty's reply, which the pane's shell can put a line
+    // below the marker ([`stty_size_after`]).
     client
         .send(&format!(
             "send-keys -t {pane} -l 'printf \"SIZE%sIS \" -; stty size'"
@@ -2183,7 +2170,7 @@ fn render_mode_border_ring_keeps_the_tui_last_row_visible() {
             .send(&format!("capture-pane -t {pane}"))
             .expect("capture")
             .join("\n");
-        if body.contains("SIZE-IS ") || Instant::now() >= deadline {
+        if stty_size_after("SIZE-IS", &body).is_some() || Instant::now() >= deadline {
             break body;
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -2222,8 +2209,9 @@ fn render_mode_border_ring_keeps_the_tui_last_row_visible() {
         Some(1),
         "column 1 is the interior's first column:\n{shown}"
     );
-    assert!(
-        size_body.contains("SIZE-IS 20 78"),
+    assert_eq!(
+        stty_size_after("SIZE-IS", &size_body),
+        Some((20, 78)),
         "the pane's PTY must be the border ring's interior (20 rows x 78 cols): {size_body:?}"
     );
     host.killer.kill().ok();

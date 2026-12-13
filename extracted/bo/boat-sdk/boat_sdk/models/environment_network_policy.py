@@ -26,13 +26,14 @@ from pydantic_core import to_jsonable_python
 
 class EnvironmentNetworkPolicy(BaseModel):
     """
-    The outbound network policy that an environment gives its sandboxes.
+    The network policy that an environment gives its sandboxes.
     """ # noqa: E501
     mode: Optional[StrictStr] = Field(default=None, description="`open`: no limit, also for a sandbox whose own policy is unset. `deny`: no connection. `allow`: only the entries of `allow`.")
     allow: Optional[Annotated[List[StrictStr], Field(max_length=100)]] = Field(default=None, description="With mode `allow`, 1 to 100 entries, as in a sandbox policy. Empty or omitted with any other mode.")
     inbound: Optional[StrictStr] = Field(default=None, description="Who can connect to the sandboxes of this environment. `open`: anyone on the internet. `boat-only`: only boat; code in a sandbox cannot make a port public, and SSH, the desktop and raw ports stop. A caller outside the sandbox can still publish a port. Omitted in a request: the environment keeps what it has. With `boat-only`, the addresses of `inboundAllow` keep SSH and raw ports.")
     inbound_allow: Optional[Annotated[List[StrictStr], Field(max_length=50)]] = Field(default=None, description="The public addresses that can still connect directly to the sandboxes of this environment when `inbound` is `boat-only`. The same rules as in a sandbox policy apply. In an answer: only when the request has `include=inboundAllow`. It is then always an array.", alias="inboundAllow")
-    __properties: ClassVar[List[str]] = ["mode", "allow", "inbound", "inboundAllow"]
+    https_allow: Optional[Annotated[List[StrictStr], Field(max_length=50)]] = Field(default=None, description="Allow these public IPs or CIDR ranges on all managed HTTPS port URLs. Each sandbox that follows this environment gets the list on creation or upgrade. An empty array removes the HTTPS source limit. Omit the field to keep it. Request `include=httpsAllow` to read this list.", alias="httpsAllow")
+    __properties: ClassVar[List[str]] = ["mode", "allow", "inbound", "inboundAllow", "httpsAllow"]
 
     @field_validator('mode')
     def mode_validate_enum(cls, value):
@@ -108,7 +109,8 @@ class EnvironmentNetworkPolicy(BaseModel):
             "mode": obj.get("mode"),
             "allow": obj.get("allow"),
             "inbound": obj.get("inbound"),
-            "inboundAllow": obj.get("inboundAllow")
+            "inboundAllow": obj.get("inboundAllow"),
+            "httpsAllow": obj.get("httpsAllow")
         })
         return _obj
 

@@ -10,6 +10,12 @@ from typing_extensions import NotRequired, Required, TypedDict, Unpack
 
 from .._hydrate import parse_run_result
 from ..types import RequestOptions, RunResult
+from .._pagination import (
+    AsyncPaginator,
+    Paginator,
+    apaginate,
+    paginate,
+)
 
 if TYPE_CHECKING:
     from .._async_client import AsyncAnyAPI
@@ -63,6 +69,27 @@ class PlaystoreAppInput(TypedDict, total=False):
         ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `reviewCount` or `developerEmail`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on an app that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+
+
+class PlaystorePublisherAppsInput(TypedDict, total=False):
+    """Input for Google Play Publisher Apps."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    cursor: NotRequired[str]
+    """Pass nextCursor from the previous response with the same developerId and limit. Omit for the first page."""
+    developerId: Required[str]
+    """Numeric publisher ID from the id parameter of a Google Play developer page (for example, 4837874412965097235 for Playdigious). Send it as a string to preserve every digit."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    limit: NotRequired[int]
+    """Apps to request per page (1 to 50, default 50). Range: 1 to 50. Default: 50."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    preferQuality: NotRequired[Literal["best_value", "best_quality"]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
 
@@ -385,6 +412,128 @@ class PlaystoreAppSimilarApp(BaseModel):
     url: str | None = Field(default=None, description="Google Play page URL.")
 
 
+class PlaystorePublisherAppsData(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    developer: str | None = Field(
+        default=None,
+        description="Publisher name from the page header. Later pages can omit the header, but each app still lists its developer.",
+    )
+    developer_cover_image: str | None = Field(
+        default=None,
+        alias="developerCoverImage",
+        description="Publisher cover image URL.",
+    )
+    developer_description: str | None = Field(
+        default=None,
+        alias="developerDescription",
+        description="Publisher introduction from the page header.",
+    )
+    developer_id: str = Field(
+        alias="developerId", description="Numeric Google Play publisher ID."
+    )
+    developer_image: str | None = Field(
+        default=None, alias="developerImage", description="Publisher icon URL."
+    )
+    developer_url: str | None = Field(
+        default=None,
+        alias="developerUrl",
+        description="Google Play publisher page URL.",
+    )
+    items: list[PlaystorePublisherAppsItem] = Field(
+        description="Apps and games in Google Play listing order. Populated whenever the provider has data for the entity."
+    )
+    next_cursor: str | None = Field(
+        alias="nextCursor",
+        description="Pass this value as cursor to get the next page. Null after the last page.",
+    )
+
+
+class PlaystorePublisherAppsItem(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    app_id: str = Field(
+        alias="appId",
+        description="Android package name. Use it with playstore.app for the full listing. Populated whenever the provider has data for the entity.",
+    )
+    category: str = Field(description="Google Play category.")
+    content_descriptors: str | None = Field(
+        default=None,
+        alias="contentDescriptors",
+        description="Content warnings that accompany the age rating.",
+    )
+    content_rating: str = Field(
+        alias="contentRating", description="Age rating, for example Everyone 10+."
+    )
+    currency: str | None = Field(
+        default=None, description="ISO 4217 currency code of the listed price."
+    )
+    description: str = Field(description="App description from Google Play.")
+    developer: str = Field(
+        description="Developer name on this app's listing. Populated whenever the provider has data for the entity."
+    )
+    header_image: str | None = Field(
+        default=None, alias="headerImage", description="App feature graphic URL."
+    )
+    image: str = Field(description="App icon URL.")
+    in_app_purchase_range: str | None = Field(
+        default=None,
+        alias="inAppPurchaseRange",
+        description="Price or price range for in-app purchases as shown.",
+    )
+    installs: str | None = Field(
+        default=None,
+        description="Install bracket as shown on Google Play, for example 500,000+.",
+    )
+    interactive_elements: str | None = Field(
+        default=None,
+        alias="interactiveElements",
+        description="Interactive features listed with the rating, such as in-game purchases.",
+    )
+    is_free: bool | None = Field(
+        default=None, alias="isFree", description="Whether the app is free to install."
+    )
+    original_price: float | None = Field(
+        default=None,
+        alias="originalPrice",
+        description="Price in USD before a discount, when shown.",
+    )
+    original_price_text: str | None = Field(
+        default=None,
+        alias="originalPriceText",
+        description="Original price as displayed before a discount.",
+    )
+    price: float | None = Field(
+        default=None, description="Price to install in USD, zero for a free app."
+    )
+    price_micros: int | None = Field(
+        default=None,
+        alias="priceMicros",
+        description="Price to install in millionths of a US dollar.",
+    )
+    price_text: str | None = Field(
+        default=None,
+        alias="priceText",
+        description="Price as displayed, often absent on free apps.",
+    )
+    rank: int = Field(description="Position reported for this app on the page.")
+    rating: float | None = Field(
+        default=None, description="Average star rating out of 5, when rated."
+    )
+    rating_text: str | None = Field(
+        default=None,
+        alias="ratingText",
+        description="Rounded star rating as displayed.",
+    )
+    screenshots: list[str] | None = Field(
+        default=None, description="Screenshot URLs in listing order."
+    )
+    title: str = Field(
+        description="App name. Populated whenever the provider has data for the entity."
+    )
+    url: str = Field(description="Google Play app page URL.")
+
+
 class PlaystoreReviewsData(BaseModel):
     items: list[PlaystoreReviewsItem] = Field(
         description="Review records: star rating, review text, reviewer name, app version, helpfulness votes, and review date. Populated whenever the provider has data for the entity."
@@ -550,6 +699,49 @@ class PlaystoreNamespace:
         )
         return parse_run_result(raw, PlaystoreAppData)
 
+    def publisher_apps(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[PlaystorePublisherAppsInput],
+    ) -> RunResult[PlaystorePublisherAppsData]:
+        """Google Play Publisher Apps
+
+        List a developer's Android apps on the US Google Play Store in English by
+        numeric publisher ID. Get package names, ratings, installs, prices and
+        screenshots, one page at a time.
+
+        Example:
+            res = client.playstore.publisher_apps(developerId="4837874412965097235", limit=20)
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "playstore.publisher_apps", dict(input), options
+        )
+        return parse_run_result(raw, PlaystorePublisherAppsData)
+
+    def iter_publisher_apps(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[PlaystorePublisherAppsInput],
+    ) -> Paginator[PlaystorePublisherAppsItem, PlaystorePublisherAppsData]:
+        """Iterate Google Play Publisher Apps results, following pagination cursors.
+
+        Yields validated `PlaystorePublisherAppsItem` items from the `items` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return paginate(
+            self._client,
+            "playstore.publisher_apps",
+            dict(input),
+            "items",
+            item_model=PlaystorePublisherAppsItem,
+            data_model=PlaystorePublisherAppsData,
+            bare=False,
+            options=options,
+        )
+
     def reviews(
         self,
         *,
@@ -615,6 +807,49 @@ class AsyncPlaystoreNamespace:
             "playstore.app", dict(input), options
         )
         return parse_run_result(raw, PlaystoreAppData)
+
+    async def publisher_apps(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[PlaystorePublisherAppsInput],
+    ) -> RunResult[PlaystorePublisherAppsData]:
+        """Google Play Publisher Apps
+
+        List a developer's Android apps on the US Google Play Store in English by
+        numeric publisher ID. Get package names, ratings, installs, prices and
+        screenshots, one page at a time.
+
+        Example:
+            res = client.playstore.publisher_apps(developerId="4837874412965097235", limit=20)
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "playstore.publisher_apps", dict(input), options
+        )
+        return parse_run_result(raw, PlaystorePublisherAppsData)
+
+    def iter_publisher_apps(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[PlaystorePublisherAppsInput],
+    ) -> AsyncPaginator[PlaystorePublisherAppsItem, PlaystorePublisherAppsData]:
+        """Iterate Google Play Publisher Apps results, following pagination cursors.
+
+        Yields validated `PlaystorePublisherAppsItem` items from the `items` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return apaginate(
+            self._client,
+            "playstore.publisher_apps",
+            dict(input),
+            "items",
+            item_model=PlaystorePublisherAppsItem,
+            data_model=PlaystorePublisherAppsData,
+            bare=False,
+            options=options,
+        )
 
     async def reviews(
         self,

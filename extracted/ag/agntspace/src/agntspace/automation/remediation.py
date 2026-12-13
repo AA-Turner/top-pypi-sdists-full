@@ -63,6 +63,12 @@ class Remedy:
     # Server i18n keys. Empty means the English label/detail is the text.
     label_key: str = ""
     detail_key: str = ""
+    # A `manual` remedy may name WHERE the user does it: an in-app address
+    # ("/llm", "/settings#settings-computer") or an https page, rendered as a
+    # button beside the step. `href_label` is the button's text. Both empty
+    # = a text-only step, as before.
+    href: str = ""
+    href_label: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {

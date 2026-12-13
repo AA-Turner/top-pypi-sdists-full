@@ -151,8 +151,18 @@ COMMANDS: Tuple[Command, ...] = (
        _ED, "tokensafe burn [--agent auto|zcode|claude_code|antigravity]",
        aliases=("burn-monitor",)),
     _c("mistakes", "Dead-end ledger for this project (anti-stuck memory).",
-       _ED, "tokensafe mistakes [list | clear | record --reason TEXT [--file PATH]]",
-       aliases=("deadends",)),
+       _ED, "tokensafe mistakes [list | clear | record --reason TEXT [--file PATH] | prune [--all] [--yes]]",
+       aliases=("deadends",),
+       details="prune drops rows the guard already refuses to inject (a summary cut at "
+               "'… with target:'); it is a dry run unless --yes, and --all covers every "
+               "ledger in the repository."),
+    _c("injection-check", "Was a suspicious string ever delivered to the model?",
+       _ED, "tokensafe injection-check \"<text>\" [--session ID] [--json]",
+       aliases=("injection_check", "provenance"),
+       details="Reads the rollout logs and lets the earliest occurrence decide: "
+               "delivered, model-invented, model-output or absent. A string found first "
+               "in response.reasoning, with a clean request in that same call, is the "
+               "model's own invention — not an injection."),
     _c("dict", "String catalogs: list suspect keys, then write values back in place.",
        _ED, "tokensafe dict <lint|coverage|show|apply> --locale L [--base en] [--json]",
        aliases=("i18n",),
@@ -204,7 +214,9 @@ COMMANDS: Tuple[Command, ...] = (
        _CI, "tokensafe guard \"<command>\" | guard check|explain \"<command>\" | guard audit [PATH]",
        aliases=("security",),
        details="`explain` exits 2 when the command would be blocked and prints the "
-               "sanitized form to run instead."),
+               "sanitized form to run instead, plus the named rewrite rules that "
+               "would fire (`git-status-compact`, `pytest-short-traceback`, …) and "
+               "the command line that actually runs."),
     _c("web", "Fetch a URL and print clean Markdown.",
        _CI, "tokensafe web <url>", aliases=("fetch", "url")),
 
@@ -280,6 +292,21 @@ COMMANDS: Tuple[Command, ...] = (
        aliases=("teamcloud",)),
     _c("sync", "Push queued telemetry to the cloud backend.",
        _AC, "tokensafe sync [--force]", aliases=("push",)),
+    _c("telemetry", "What this machine sends, and whether it is switched on.",
+       _AC, "tokensafe telemetry [status | preview | sync [--force] | off | on]",
+       details="status reads local state only (no network): consent, pending events, "
+               "last attempt and last error. preview composes the next request body "
+               "from the same rows and the same field mapping as the sender, with the "
+               "license key and machine id masked, and sends nothing. off/on write "
+               "telemetry_disabled to data/config.json, which every sync path checks "
+               "before dialling out."),
+    _c("config", "Show or change the engine settings data/config.json holds.",
+       _AC, "tokensafe config [show | path | set KEY VALUE | unset KEY | restore [ID] [--list]] [--json]",
+       aliases=("settings",),
+       details="One registry of keys, shared with the panel's PUT /api/config, so the "
+               "CLI and the UI cannot accept different values. An env var wins over the "
+               "file and is shown as the effective source. Every write is snapshotted in "
+               "data/config-history/ (last 20), so `restore` undoes a bad set."),
     _c("update", "Self-update the package, re-sync agents and restart stale MCP servers.",
        _AC, "tokensafe update", aliases=("upgrade",)),
     _c("repair", "Force-refresh global rules, MCP wiring and plugins; optionally stop running MCP servers.",

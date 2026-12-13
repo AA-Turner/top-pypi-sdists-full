@@ -1,6 +1,6 @@
 """Corpus differential harness for MarkerSet.simplify.
 
-``FIXTURES`` holds 34 per-package markers, each with its lock's declared
+``simplify_corpus.json`` holds 34 per-package markers, each with its lock's declared
 ``environments`` rows, from eight PEP 751 locks nab wrote while surveying marker
 sizes across real projects.
 
@@ -14,9 +14,24 @@ clause, so it bounds the minimal size from above rather than reaching it.
 from __future__ import annotations
 
 import itertools
-from collections.abc import Iterator
+import json
+from collections.abc import Iterable, Iterator
+from pathlib import Path
+from typing import TypedDict
 
 from packaging.markers import Marker
+
+from nab_markersets.marker_syntax import marker_terms
+
+
+class _CorpusEntry(TypedDict):
+    """One package marker and its lock's declared environments."""
+
+    lock: str
+    package: str
+    marker: str
+    environments: list[str]
+
 
 # The tiers the oracle reaches on FIXTURES, in marker-string characters.
 TOTAL_CHARS = 9742
@@ -45,19 +60,11 @@ VERSION_SENTINEL = "3.99"
 
 
 def env_dict_from_marker(marker_str: str) -> dict[str, str]:
-    m = Marker(marker_str)
     env: dict[str, str] = {}
+    for var, op, val in _iter_atoms(marker_terms(Marker(marker_str))):
+        if str(op) == "==":
+            env[str(var)] = str(val)
 
-    def walk(markers: object) -> None:
-        for node in markers:  # type: ignore[attr-defined]
-            if isinstance(node, list):
-                walk(node)
-            elif isinstance(node, tuple):
-                var, op, val = node
-                if str(op) == "==":
-                    env[str(var)] = str(val)
-
-    walk(m._markers)
     pv = env.get("python_version")
     if pv and "python_full_version" not in env:
         env["python_full_version"] = pv + ".0"
@@ -177,7 +184,7 @@ def build_grid_universe(
 def marker_vars_of(marker_strings: list[str]) -> list[str]:
     used: set[str] = set()
     for mk in marker_strings:
-        for node in _iter_atoms(Marker(mk)._markers):
+        for node in _iter_atoms(marker_terms(Marker(mk))):
             used.add(str(node[0]))
     return [v for v in MARKER_VARS_ORDER if v in used] or list(used)
 
@@ -193,15 +200,15 @@ def observed_values(
             if v in env:
                 observed[v].add(env[v])
     for mk in marker_strings:
-        for node in _iter_atoms(Marker(mk)._markers):
+        for node in _iter_atoms(marker_terms(Marker(mk))):
             var, op, val = node
             if str(op) == "==" and str(var) in observed:
                 observed[str(var)].add(str(val))
     return observed
 
 
-def _iter_atoms(markers: object) -> Iterator[tuple]:
-    for node in markers:  # type: ignore[attr-defined]
+def _iter_atoms(markers: Iterable[object]) -> Iterator[tuple]:
+    for node in markers:
         if isinstance(node, list):
             yield from _iter_atoms(node)
         elif isinstance(node, tuple):
@@ -261,486 +268,6 @@ def wide_curated() -> list[dict[str, object]]:
     ]
 
 
-FIXTURES = [
-    {
-        "lock": "marker-heavy",
-        "package": "pyobjc-core",
-        "marker": 'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64"',
-        "environments": [
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython"',
-            'python_version == "3.11" and sys_platform == "win32" and platform_machine == "AMD64" and platform_python_implementation == "CPython"',
-        ],
-    },
-    {
-        "lock": "marker-heavy",
-        "package": "python-magic",
-        "marker": '(python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64") or (python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64")',
-        "environments": [
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython"',
-            'python_version == "3.11" and sys_platform == "win32" and platform_machine == "AMD64" and platform_python_implementation == "CPython"',
-        ],
-    },
-    {
-        "lock": "marker-heavy",
-        "package": "python-magic-bin",
-        "marker": 'python_version == "3.11" and sys_platform == "win32" and platform_machine == "AMD64"',
-        "environments": [
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython"',
-            'python_version == "3.11" and sys_platform == "win32" and platform_machine == "AMD64" and platform_python_implementation == "CPython"',
-        ],
-    },
-    {
-        "lock": "marker-heavy",
-        "package": "pywin32",
-        "marker": 'python_version == "3.11" and sys_platform == "win32" and platform_machine == "AMD64"',
-        "environments": [
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython"',
-            'python_version == "3.11" and sys_platform == "win32" and platform_machine == "AMD64" and platform_python_implementation == "CPython"',
-        ],
-    },
-    {
-        "lock": "max-25-tuples",
-        "package": "colorama",
-        "marker": '(python_version == "3.10" and sys_platform == "win32" and platform_machine == "AMD64") or (python_version == "3.11" and sys_platform == "win32" and platform_machine == "AMD64") or (python_version == "3.12" and sys_platform == "win32" and platform_machine == "AMD64") or (python_version == "3.13" and sys_platform == "win32" and platform_machine == "AMD64") or (python_version == "3.9" and sys_platform == "win32" and platform_machine == "AMD64")',
-        "environments": [
-            'python_version == "3.9" and sys_platform == "linux" and platform_machine == "x86_64" and platform_system == "Linux"',
-            'python_version == "3.9" and sys_platform == "linux" and platform_machine == "aarch64" and platform_system == "Linux"',
-            'python_version == "3.9" and sys_platform == "darwin" and platform_machine == "arm64" and platform_system == "Darwin"',
-            'python_version == "3.9" and sys_platform == "darwin" and platform_machine == "x86_64" and platform_system == "Darwin"',
-            'python_version == "3.9" and sys_platform == "win32" and platform_machine == "AMD64" and platform_system == "Windows"',
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and platform_system == "Linux"',
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "aarch64" and platform_system == "Linux"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64" and platform_system == "Darwin"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "x86_64" and platform_system == "Darwin"',
-            'python_version == "3.10" and sys_platform == "win32" and platform_machine == "AMD64" and platform_system == "Windows"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "aarch64" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "x86_64" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "win32" and platform_machine == "AMD64" and platform_system == "Windows"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "aarch64" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "arm64" and platform_system == "Darwin"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "x86_64" and platform_system == "Darwin"',
-            'python_version == "3.12" and sys_platform == "win32" and platform_machine == "AMD64" and platform_system == "Windows"',
-            'python_version == "3.13" and sys_platform == "linux" and platform_machine == "x86_64" and platform_system == "Linux"',
-            'python_version == "3.13" and sys_platform == "linux" and platform_machine == "aarch64" and platform_system == "Linux"',
-            'python_version == "3.13" and sys_platform == "darwin" and platform_machine == "arm64" and platform_system == "Darwin"',
-            'python_version == "3.13" and sys_platform == "darwin" and platform_machine == "x86_64" and platform_system == "Darwin"',
-            'python_version == "3.13" and sys_platform == "win32" and platform_machine == "AMD64" and platform_system == "Windows"',
-        ],
-    },
-    {
-        "lock": "max-25-tuples",
-        "package": "importlib-metadata",
-        "marker": '(python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64") or (python_version == "3.10" and sys_platform == "darwin" and platform_machine == "x86_64") or (python_version == "3.10" and sys_platform == "linux" and platform_machine == "aarch64") or (python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.10" and sys_platform == "win32" and platform_machine == "AMD64") or (python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64") or (python_version == "3.11" and sys_platform == "darwin" and platform_machine == "x86_64") or (python_version == "3.11" and sys_platform == "linux" and platform_machine == "aarch64") or (python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.11" and sys_platform == "win32" and platform_machine == "AMD64") or (python_version == "3.9" and sys_platform == "darwin" and platform_machine == "arm64") or (python_version == "3.9" and sys_platform == "darwin" and platform_machine == "x86_64") or (python_version == "3.9" and sys_platform == "linux" and platform_machine == "aarch64") or (python_version == "3.9" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.9" and sys_platform == "win32" and platform_machine == "AMD64")',
-        "environments": [
-            'python_version == "3.9" and sys_platform == "linux" and platform_machine == "x86_64" and platform_system == "Linux"',
-            'python_version == "3.9" and sys_platform == "linux" and platform_machine == "aarch64" and platform_system == "Linux"',
-            'python_version == "3.9" and sys_platform == "darwin" and platform_machine == "arm64" and platform_system == "Darwin"',
-            'python_version == "3.9" and sys_platform == "darwin" and platform_machine == "x86_64" and platform_system == "Darwin"',
-            'python_version == "3.9" and sys_platform == "win32" and platform_machine == "AMD64" and platform_system == "Windows"',
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and platform_system == "Linux"',
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "aarch64" and platform_system == "Linux"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64" and platform_system == "Darwin"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "x86_64" and platform_system == "Darwin"',
-            'python_version == "3.10" and sys_platform == "win32" and platform_machine == "AMD64" and platform_system == "Windows"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "aarch64" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "x86_64" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "win32" and platform_machine == "AMD64" and platform_system == "Windows"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "aarch64" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "arm64" and platform_system == "Darwin"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "x86_64" and platform_system == "Darwin"',
-            'python_version == "3.12" and sys_platform == "win32" and platform_machine == "AMD64" and platform_system == "Windows"',
-            'python_version == "3.13" and sys_platform == "linux" and platform_machine == "x86_64" and platform_system == "Linux"',
-            'python_version == "3.13" and sys_platform == "linux" and platform_machine == "aarch64" and platform_system == "Linux"',
-            'python_version == "3.13" and sys_platform == "darwin" and platform_machine == "arm64" and platform_system == "Darwin"',
-            'python_version == "3.13" and sys_platform == "darwin" and platform_machine == "x86_64" and platform_system == "Darwin"',
-            'python_version == "3.13" and sys_platform == "win32" and platform_machine == "AMD64" and platform_system == "Windows"',
-        ],
-    },
-    {
-        "lock": "max-25-tuples",
-        "package": "zipp",
-        "marker": '(python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64") or (python_version == "3.10" and sys_platform == "darwin" and platform_machine == "x86_64") or (python_version == "3.10" and sys_platform == "linux" and platform_machine == "aarch64") or (python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.10" and sys_platform == "win32" and platform_machine == "AMD64") or (python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64") or (python_version == "3.11" and sys_platform == "darwin" and platform_machine == "x86_64") or (python_version == "3.11" and sys_platform == "linux" and platform_machine == "aarch64") or (python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.11" and sys_platform == "win32" and platform_machine == "AMD64") or (python_version == "3.9" and sys_platform == "darwin" and platform_machine == "arm64") or (python_version == "3.9" and sys_platform == "darwin" and platform_machine == "x86_64") or (python_version == "3.9" and sys_platform == "linux" and platform_machine == "aarch64") or (python_version == "3.9" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.9" and sys_platform == "win32" and platform_machine == "AMD64")',
-        "environments": [
-            'python_version == "3.9" and sys_platform == "linux" and platform_machine == "x86_64" and platform_system == "Linux"',
-            'python_version == "3.9" and sys_platform == "linux" and platform_machine == "aarch64" and platform_system == "Linux"',
-            'python_version == "3.9" and sys_platform == "darwin" and platform_machine == "arm64" and platform_system == "Darwin"',
-            'python_version == "3.9" and sys_platform == "darwin" and platform_machine == "x86_64" and platform_system == "Darwin"',
-            'python_version == "3.9" and sys_platform == "win32" and platform_machine == "AMD64" and platform_system == "Windows"',
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and platform_system == "Linux"',
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "aarch64" and platform_system == "Linux"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64" and platform_system == "Darwin"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "x86_64" and platform_system == "Darwin"',
-            'python_version == "3.10" and sys_platform == "win32" and platform_machine == "AMD64" and platform_system == "Windows"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "aarch64" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "x86_64" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "win32" and platform_machine == "AMD64" and platform_system == "Windows"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "aarch64" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "arm64" and platform_system == "Darwin"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "x86_64" and platform_system == "Darwin"',
-            'python_version == "3.12" and sys_platform == "win32" and platform_machine == "AMD64" and platform_system == "Windows"',
-            'python_version == "3.13" and sys_platform == "linux" and platform_machine == "x86_64" and platform_system == "Linux"',
-            'python_version == "3.13" and sys_platform == "linux" and platform_machine == "aarch64" and platform_system == "Linux"',
-            'python_version == "3.13" and sys_platform == "darwin" and platform_machine == "arm64" and platform_system == "Darwin"',
-            'python_version == "3.13" and sys_platform == "darwin" and platform_machine == "x86_64" and platform_system == "Darwin"',
-            'python_version == "3.13" and sys_platform == "win32" and platform_machine == "AMD64" and platform_system == "Windows"',
-        ],
-    },
-    {
-        "lock": "poetry-numpy-deveps",
-        "package": "exceptiongroup",
-        "marker": 'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64"',
-        "environments": [
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and implementation_name == "cpython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and implementation_name == "cpython" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and implementation_name == "cpython" and platform_system == "Linux"',
-        ],
-    },
-    {
-        "lock": "poetry-numpy-deveps",
-        "package": "tomli",
-        "marker": 'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64"',
-        "environments": [
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and implementation_name == "cpython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and implementation_name == "cpython" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and implementation_name == "cpython" and platform_system == "Linux"',
-        ],
-    },
-    {
-        "lock": "poetry-numpy-deveps",
-        "package": "typing-extensions",
-        "marker": 'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64"',
-        "environments": [
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and implementation_name == "cpython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and implementation_name == "cpython" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and implementation_name == "cpython" and platform_system == "Linux"',
-        ],
-    },
-    {
-        "lock": "scientific-python-multi",
-        "package": "importlib-resources",
-        "marker": '(python_version == "3.9" and sys_platform == "darwin" and platform_machine == "arm64") or (python_version == "3.9" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.9" and sys_platform == "win32" and platform_machine == "AMD64")',
-        "environments": [
-            'python_version == "3.9" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython"',
-            'python_version == "3.9" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython"',
-            'python_version == "3.9" and sys_platform == "win32" and platform_machine == "AMD64" and platform_python_implementation == "CPython"',
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython"',
-            'python_version == "3.10" and sys_platform == "win32" and platform_machine == "AMD64" and platform_python_implementation == "CPython"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython"',
-            'python_version == "3.11" and sys_platform == "win32" and platform_machine == "AMD64" and platform_python_implementation == "CPython"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython"',
-            'python_version == "3.12" and sys_platform == "win32" and platform_machine == "AMD64" and platform_python_implementation == "CPython"',
-        ],
-    },
-    {
-        "lock": "scientific-python-multi",
-        "package": "zipp",
-        "marker": '(python_version == "3.9" and sys_platform == "darwin" and platform_machine == "arm64") or (python_version == "3.9" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.9" and sys_platform == "win32" and platform_machine == "AMD64")',
-        "environments": [
-            'python_version == "3.9" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython"',
-            'python_version == "3.9" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython"',
-            'python_version == "3.9" and sys_platform == "win32" and platform_machine == "AMD64" and platform_python_implementation == "CPython"',
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython"',
-            'python_version == "3.10" and sys_platform == "win32" and platform_machine == "AMD64" and platform_python_implementation == "CPython"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython"',
-            'python_version == "3.11" and sys_platform == "win32" and platform_machine == "AMD64" and platform_python_implementation == "CPython"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython"',
-            'python_version == "3.12" and sys_platform == "win32" and platform_machine == "AMD64" and platform_python_implementation == "CPython"',
-        ],
-    },
-    {
-        "lock": "starlette-fastapi-universal",
-        "package": "exceptiongroup",
-        "marker": '(python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64") or (python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.10" and sys_platform == "win32" and platform_machine == "AMD64")',
-        "environments": [
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.10" and sys_platform == "win32" and platform_machine == "AMD64" and platform_python_implementation == "CPython" and platform_system == "Windows"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "win32" and platform_machine == "AMD64" and platform_python_implementation == "CPython" and platform_system == "Windows"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.12" and sys_platform == "win32" and platform_machine == "AMD64" and platform_python_implementation == "CPython" and platform_system == "Windows"',
-        ],
-    },
-    {
-        "lock": "top88-parallel",
-        "package": "colorama",
-        "marker": 'python_version == "3.11" and sys_platform == "win32" and platform_machine == "AMD64"',
-        "environments": [
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "win32" and platform_machine == "AMD64" and platform_python_implementation == "CPython" and platform_system == "Windows"',
-        ],
-    },
-    {
-        "lock": "top88-parallel",
-        "package": "greenlet",
-        "marker": '(python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.11" and sys_platform == "win32" and platform_machine == "AMD64")',
-        "environments": [
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "win32" and platform_machine == "AMD64" and platform_python_implementation == "CPython" and platform_system == "Windows"',
-        ],
-    },
-    {
-        "lock": "top88-pypi-stress",
-        "package": "colorama",
-        "marker": 'python_version == "3.11" and sys_platform == "win32" and platform_machine == "AMD64"',
-        "environments": [
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "win32" and platform_machine == "AMD64" and platform_python_implementation == "CPython" and platform_system == "Windows"',
-        ],
-    },
-    {
-        "lock": "top88-pypi-stress",
-        "package": "greenlet",
-        "marker": '(python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.11" and sys_platform == "win32" and platform_machine == "AMD64")',
-        "environments": [
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "win32" and platform_machine == "AMD64" and platform_python_implementation == "CPython" and platform_system == "Windows"',
-        ],
-    },
-    {
-        "lock": "transformers-cpu-multi-python",
-        "package": "async-timeout",
-        "marker": '(python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64") or (python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64")',
-        "environments": [
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-        ],
-    },
-    {
-        "lock": "transformers-cpu-multi-python",
-        "package": "nvidia-cublas-cu12",
-        "marker": '(python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64")',
-        "environments": [
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-        ],
-    },
-    {
-        "lock": "transformers-cpu-multi-python",
-        "package": "nvidia-cuda-cupti-cu12",
-        "marker": '(python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64")',
-        "environments": [
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-        ],
-    },
-    {
-        "lock": "transformers-cpu-multi-python",
-        "package": "nvidia-cuda-nvrtc-cu12",
-        "marker": '(python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64")',
-        "environments": [
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-        ],
-    },
-    {
-        "lock": "transformers-cpu-multi-python",
-        "package": "nvidia-cuda-runtime-cu12",
-        "marker": '(python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64")',
-        "environments": [
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-        ],
-    },
-    {
-        "lock": "transformers-cpu-multi-python",
-        "package": "nvidia-cudnn-cu12",
-        "marker": '(python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64")',
-        "environments": [
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-        ],
-    },
-    {
-        "lock": "transformers-cpu-multi-python",
-        "package": "nvidia-cufft-cu12",
-        "marker": '(python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64")',
-        "environments": [
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-        ],
-    },
-    {
-        "lock": "transformers-cpu-multi-python",
-        "package": "nvidia-cufile-cu12",
-        "marker": '(python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64")',
-        "environments": [
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-        ],
-    },
-    {
-        "lock": "transformers-cpu-multi-python",
-        "package": "nvidia-curand-cu12",
-        "marker": '(python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64")',
-        "environments": [
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-        ],
-    },
-    {
-        "lock": "transformers-cpu-multi-python",
-        "package": "nvidia-cusolver-cu12",
-        "marker": '(python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64")',
-        "environments": [
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-        ],
-    },
-    {
-        "lock": "transformers-cpu-multi-python",
-        "package": "nvidia-cusparse-cu12",
-        "marker": '(python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64")',
-        "environments": [
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-        ],
-    },
-    {
-        "lock": "transformers-cpu-multi-python",
-        "package": "nvidia-cusparselt-cu12",
-        "marker": '(python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64")',
-        "environments": [
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-        ],
-    },
-    {
-        "lock": "transformers-cpu-multi-python",
-        "package": "nvidia-nccl-cu12",
-        "marker": '(python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64")',
-        "environments": [
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-        ],
-    },
-    {
-        "lock": "transformers-cpu-multi-python",
-        "package": "nvidia-nvjitlink-cu12",
-        "marker": '(python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64")',
-        "environments": [
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-        ],
-    },
-    {
-        "lock": "transformers-cpu-multi-python",
-        "package": "nvidia-nvtx-cu12",
-        "marker": '(python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64")',
-        "environments": [
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-        ],
-    },
-    {
-        "lock": "transformers-cpu-multi-python",
-        "package": "setuptools",
-        "marker": '(python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.12" and sys_platform == "darwin" and platform_machine == "arm64") or (python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64")',
-        "environments": [
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-        ],
-    },
-    {
-        "lock": "transformers-cpu-multi-python",
-        "package": "triton",
-        "marker": '(python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64") or (python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64")',
-        "environments": [
-            'python_version == "3.10" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.10" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.11" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.11" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-            'python_version == "3.12" and sys_platform == "linux" and platform_machine == "x86_64" and platform_python_implementation == "CPython" and platform_system == "Linux"',
-            'python_version == "3.12" and sys_platform == "darwin" and platform_machine == "arm64" and platform_python_implementation == "CPython" and platform_system == "Darwin"',
-        ],
-    },
-]
+FIXTURES: list[_CorpusEntry] = json.loads(
+    Path(__file__).with_name("simplify_corpus.json").read_text(encoding="utf-8")
+)

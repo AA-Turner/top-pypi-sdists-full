@@ -2,9 +2,10 @@
 //! workspace switches, each landing through the select+resync contract.
 
 use super::{Glyphs, Modal, PromptTarget, WindowSession};
+use crate::mux::attach::panels::{window_name_taken, wire_quote};
 use crate::mux::attach::targets::{
     active_window_row, displayed_session_of, marked_pane, next_in_cycle, next_workspace,
-    parse_session_line, session_active_window,
+    pane_user_title, parse_session_line, session_active_window,
 };
 use crate::mux::attach::{layout, status, ManagementKey};
 use crate::mux::layout::LayoutPreset;
@@ -73,6 +74,8 @@ impl WindowSession {
             ManagementKey::RenamePane => self.enter_prompt(PromptTarget::Pane),
             ManagementKey::StatusBar => self.toggle_status_bar(),
             ManagementKey::BorderCycle => self.cycle_border_style(),
+            ManagementKey::BorderColorCycle => self.chord_border_colors(conn),
+            ManagementKey::PaneColor => self.chord_pane_color(),
             ManagementKey::Labels => self.toggle_border_labels(),
             ManagementKey::WorkspacePicker => self.enter_ws_picker(conn),
             ManagementKey::Sidebar => self.toggle_sidebar(conn),
@@ -218,19 +221,89 @@ impl WindowSession {
         );
     }
 
-    /// prefix !: `break-pane -s <focused>` — the focused pane becomes its
-    /// session's new window and the view lands on it (the reply body IS
-    /// the new window id, like new-window's).
+    /// prefix !: promote the focused pane to a new tab. The tab takes the
+    /// pane's own name when it has one — its sticky user title, asked of
+    /// the daemon first — and the view lands on the fresh window at once
+    /// (the reply body IS the new window id, like new-window's). A pane
+    /// with no name, or a reply that carries none (a daemon older than
+    /// `#{pane_user_title}` expands it to nothing), opens the new-tab
+    /// prompt instead; its commit breaks the pane under the typed name.
+    /// A name another tab of the shown session wears opens that prompt
+    /// too, prefilled with the pane's name: the TUI makes no second tab
+    /// with one label.
     fn chord_break_pane(&mut self, conn: &mut crate::mux::attach::conn::AttachConn) {
-        let focused = self.focused_pane();
-        self.send_then(conn, &format!("break-pane -s {focused}"), |s, c, reply| {
-            if !reply.ok {
-                return;
-            }
-            if let Some(window) = reply.body.first().map(|w| w.trim().to_string()) {
-                s.land_window(c, &window);
-            }
-        });
+        let Some(pane) = self.renderer.focused() else {
+            return;
+        };
+        self.send_then(
+            conn,
+            &format!("list-panes -t %{pane} -F '#{{pane_id}} #{{pane_user_title}}'"),
+            move |s, c, reply| {
+                // Only an ok reply names the pane; a refusal's error text
+                // is not a listing.
+                let title = reply
+                    .ok
+                    .then(|| pane_user_title(&reply.body, pane))
+                    .flatten();
+                match title {
+                    Some(title)
+                        if window_name_taken(
+                            s.status.windows(),
+                            &title,
+                            s.tab_freed_by_promote(pane).as_deref(),
+                        ) =>
+                    {
+                        s.enter_promote_prompt_for(pane, &title);
+                    }
+                    Some(title) => s.break_pane_named(c, pane, &title),
+                    None => s.enter_prompt(PromptTarget::PromotePane(pane)),
+                }
+            },
+        );
+    }
+
+    /// The tab a promoted `pane` frees: the shown window's, when the pane
+    /// is that window's only pane (the break closes the window). Its name
+    /// is no collision for the new tab.
+    pub(super) fn tab_freed_by_promote(&self, pane: u32) -> Option<String> {
+        let panes: Vec<u32> = self.tree_layout().iter().map(|row| row.pane).collect();
+        (panes.as_slice() == [pane]).then(|| self.window.clone())
+    }
+
+    /// The promote prompt for a pane whose own name a tab of the shown
+    /// session wears: opened with that name, so the collision is what the
+    /// user sees and edits (a commit of the taken name is refused like
+    /// any other — `commit_prompt`).
+    fn enter_promote_prompt_for(&mut self, pane: u32, name: &str) {
+        self.enter_prompt(PromptTarget::PromotePane(pane));
+        if let Modal::Prompt(prompt) = &mut self.modals.current {
+            prompt.text = name.to_string();
+        }
+        self.refresh_prompt();
+    }
+
+    /// `break-pane -s <pane> -n <name>`: move `pane` into a new tab named
+    /// `name` (quoted, so spaces survive) and land the view on it. The
+    /// source window's frame follows through the `%layout-change` /
+    /// `%window-close` broadcasts; a refused break changes nothing.
+    pub(super) fn break_pane_named(
+        &mut self,
+        conn: &mut crate::mux::attach::conn::AttachConn,
+        pane: u32,
+        name: &str,
+    ) {
+        self.send_then(
+            conn,
+            &format!("break-pane -s %{pane} -n {}", wire_quote(name)),
+            |s, c, reply| {
+                if !reply.ok {
+                    return;
+                }
+                if let Some(window) = reply.body.first().map(|w| w.trim().to_string()) {
+                    s.land_window(c, &window);
+                }
+            },
+        );
     }
 
     /// prefix J: the window picker in join mode — the picked window
@@ -409,7 +482,7 @@ impl WindowSession {
         self.draw_status_row();
     }
 
-    /// herdr style: every pane draws its own complete box, not
+    /// The `boxes` style: every pane draws its own complete box, not
     /// the shared dividers — the style owns the paint mode.
     /// Through the session-level setter: the chord used to
     /// flip the renderer's flag only, so every re-seed (a
@@ -418,10 +491,64 @@ impl WindowSession {
     fn cycle_border_style(&mut self) {
         let glyphs = self.render_opts.glyphs.next();
         self.set_glyphs(glyphs);
-        self.set_pane_borders(matches!(glyphs, Glyphs::Herdr));
+        self.set_pane_borders(matches!(glyphs, Glyphs::Boxes));
         self.chrome
             .flash(format!("border style: {}", glyphs.name()));
         self.draw_status_row();
+    }
+
+    /// The border-color chord: the next of the named presets — the
+    /// focused and the unfocused border together — shown at once and
+    /// written to the config file, so a later reload keeps it. Colors
+    /// that are no preset (typed by hand) step to the first named one.
+    /// With no config file location the pair stays on for this session
+    /// only, and the status row says so.
+    fn chord_border_colors(&mut self, conn: &mut crate::mux::attach::conn::AttachConn) {
+        use super::colors;
+        let preset = colors::next_border_preset(
+            self.render_opts.border_active,
+            self.render_opts.border_plain,
+        );
+        self.set_border_colors(preset.active, preset.plain);
+        let Some(path) = self.settings_path.clone() else {
+            self.chrome.flash(format!(
+                "border colors: {} (not saved: no config file location known)",
+                preset.name
+            ));
+            self.draw_status_row();
+            return;
+        };
+        let hex = |color: Option<ratatui::style::Color>| {
+            crate::mux::attach::settings_write::SettingValue::Str(
+                color.and_then(colors::hex_of).unwrap_or_default(),
+            )
+        };
+        let (active, plain) = (hex(preset.active), hex(preset.plain));
+        let written = crate::mux::attach::settings_write::write_client_key(
+            &path,
+            "border-active-color",
+            &active,
+        )
+        .and_then(|()| {
+            crate::mux::attach::settings_write::write_client_key(&path, "border-color", &plain)
+        });
+        // The reload re-applies the file: the pair just written, or —
+        // after a failed write — the colors the file still holds. Its
+        // status text names what happened instead of `config reloaded`.
+        let outcome = written
+            .map(|()| format!("border colors: {}", preset.name))
+            .unwrap_or_else(|err| format!("border colors not saved: {err}"));
+        self.reload_config_with(conn, &outcome);
+        self.draw_status_row();
+    }
+
+    /// The pane-color chord: the color palette on the focused pane's
+    /// own border color. No pane focused (nothing shown): nothing.
+    fn chord_pane_color(&mut self) {
+        let Some(pane) = self.renderer.focused() else {
+            return;
+        };
+        self.enter_color_palette(super::modal_palette::PaletteTarget::Pane(pane));
     }
 
     /// Toggle each pane's title in its border: the session's
@@ -499,15 +626,29 @@ impl WindowSession {
         if conn.has_command_feature("client-snapshot", "v1") {
             // The snapshot already carried every pane's title: no query.
             let panes: Vec<u32> = self.renderer.layout().iter().map(|r| r.pane).collect();
-            for pane in panes {
+            for pane in &panes {
                 let title = self
                     .status
                     .pane_titles()
                     .iter()
-                    .find(|(p, _)| *p == pane)
+                    .find(|(p, _)| p == pane)
                     .map(|(_, title)| title.trim().to_string())
                     .unwrap_or_default();
-                self.renderer.set_user_title(pane, &title);
+                self.renderer.set_user_title(*pane, &title);
+            }
+            // It is authoritative for the panes' own border colors too: a
+            // pane without a `panecolor` row has none. A palette that is
+            // previewing a pane's color owns it until it closes.
+            if !self.palette_previews_a_pane() {
+                for pane in &panes {
+                    let color = self
+                        .status
+                        .pane_colors()
+                        .iter()
+                        .find(|(p, _)| p == pane)
+                        .and_then(|(_, hex)| super::colors::rgb_of(hex));
+                    self.renderer.set_pane_color(*pane, color);
+                }
             }
             return Ok(());
         }
@@ -671,9 +812,20 @@ impl WindowSession {
     /// passthrough session performs, plus a status-row flash, plus the
     /// daemon's `reload-config` — best-effort either way.
     pub(super) fn reload_config(&mut self, conn: &mut crate::mux::attach::conn::AttachConn) {
+        self.reload_config_with(conn, "config reloaded");
+    }
+
+    /// [`Self::reload_config`] flashing `ok_text` when the file applies
+    /// cleanly — a caller that made one change names it instead of the
+    /// reload. A display warning or a load failure still wins.
+    pub(super) fn reload_config_with(
+        &mut self,
+        conn: &mut crate::mux::attach::conn::AttachConn,
+        ok_text: &str,
+    ) {
         match self.load_client_file() {
             Ok(file) => {
-                let text = self.apply_client_file(&file, "config reloaded");
+                let text = self.apply_client_file(&file, ok_text);
                 self.chrome.flash(text);
             }
             Err(err) => self.chrome.flash(format!("reload failed: {err}")),

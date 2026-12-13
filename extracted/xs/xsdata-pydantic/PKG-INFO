@@ -1,6 +1,6 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: xsdata_pydantic
-Version: 24.5
+Version: 26.12
 Summary: xsdata pydantic plugin
 Author-email: Christodoulos Tsoulloftas <chris@komposta.net>
 License: MIT
@@ -15,22 +15,22 @@ Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 Classifier: Topic :: Software Development :: Code Generators
 Classifier: Topic :: Text Processing :: Markup :: XML
-Requires-Python: >=3.8
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: pydantic>=2.6
-Requires-Dist: xsdata>=24.5
+Requires-Dist: xsdata>=26.11
 Provides-Extra: cli
-Requires-Dist: xsdata[cli]>=24.5; extra == "cli"
+Requires-Dist: xsdata[cli]>=26.11; extra == "cli"
 Provides-Extra: docs
 Requires-Dist: mkdocs; extra == "docs"
 Requires-Dist: mkdocs-gen-files; extra == "docs"
@@ -50,6 +50,7 @@ Requires-Dist: lxml; extra == "test"
 Requires-Dist: pre-commit; extra == "test"
 Requires-Dist: pytest; extra == "test"
 Requires-Dist: pytest-cov; extra == "test"
+Dynamic: license-file
 
 [![image](https://github.com/tefra/xsdata-pydantic/raw/main/docs/logo.svg)](https://xsdata-pydantic.readthedocs.io/)
 
@@ -58,7 +59,6 @@ Requires-Dist: pytest-cov; extra == "test"
 [![image](https://github.com/tefra/xsdata-pydantic/workflows/tests/badge.svg)](https://github.com/tefra/xsdata-pydantic/actions)
 [![image](https://readthedocs.org/projects/xsdata-pydantic/badge)](https://xsdata-pydantic.readthedocs.io/)
 [![image](https://codecov.io/gh/tefra/xsdata-pydantic/branch/main/graph/badge.svg)](https://codecov.io/gh/tefra/xsdata-pydantic)
-[![image](https://img.shields.io/github/languages/top/tefra/xsdata-pydantic.svg)](https://xsdata-pydantic.readthedocs.io/)
 [![image](https://www.codefactor.io/repository/github/tefra/xsdata-pydantic/badge)](https://www.codefactor.io/repository/github/tefra/xsdata-pydantic)
 [![image](https://img.shields.io/pypi/pyversions/xsdata-pydantic.svg)](https://pypi.org/pypi/xsdata-pydantic/)
 [![image](https://img.shields.io/pypi/v/xsdata-pydantic.svg)](https://pypi.org/pypi/xsdata-pydantic/)
@@ -71,7 +71,7 @@ use XML and JSON documents as simple objects rather than using DOM.
 Now powered by pydantic!
 
 ```console
-$ xsdata http://rss.cnn.com/rss/edition.rss --output pydantic
+$ xsdata generate http://rss.cnn.com/rss/edition.rss --output pydantic
 Parsing document edition.rss
 Analyzer input: 9 main and 0 inner classes
 Analyzer output: 9 main and 0 inner classes
@@ -88,13 +88,11 @@ class Rss(BaseModel):
     version: float = field(
         metadata={
             "type": "Attribute",
-            "required": True,
         }
     )
     channel: Channel = field(
         metadata={
             "type": "Element",
-            "required": True,
         }
     )
 ```
@@ -118,8 +116,18 @@ class Rss(BaseModel):
 
 ```
 
-## Changelog: 24.5 (2024-05-08)
+## Changelog: 26.12 (2026-12-13)
 
-- Support pydantic v2 models
-- Add missing parser/serializer shortcuts
-- General project maintenance
+- Support xsdata 26.11 and drop support for Python < 3.11
+- Fix fixed and prohibited fields, they are now excluded from init
+- Fix fields named after BaseModel attributes, e.g. `register`, `validate`
+- Fix subclasses of models with circular references in other modules
+- Fix circular import when importing `xsdata_pydantic.compat` first
+- Generated models extend `xsdata_pydantic.models.BaseModel`, which accepts derived
+  elements with an xsi:type that is not a subclass of the field type
+- Register the xsdata data types on any `xsdata_pydantic` import
+- Fix prepended class extensions, they now come before the BaseModel
+- Fix JSON schema generation for the xsdata data types, e.g. `XmlDateTime`
+- Fix classes named `Config`, they are now suffixed, e.g. `ConfigType`
+- Fix pydantic 2.11 deprecation warning for `model_fields` on serialization
+- Run the samples and W3C suites in CI

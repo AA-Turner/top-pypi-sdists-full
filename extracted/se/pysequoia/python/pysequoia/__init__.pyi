@@ -48,6 +48,8 @@ class Cert:
     def add_user_id(self, /, value: str, certifier: PySigner) -> Cert:
         """
         Add a User ID to this certificate, certified by the given signer.
+
+        The certificate must be valid under its policy.
         """
     @property
     def expiration(self, /) -> datetime | None:
@@ -543,12 +545,16 @@ class Tsk:
         its associated user IDs, user attributes, subkeys, and signatures).
         """
     @staticmethod
-    def generate(user_id: str | None = None, user_ids: SupportsGetItem[int, str] | None = None, profile: Profile | None = None, cipher_suite: CipherSuite | None = None, validity_seconds: SupportsIndex | None = None, *, signing_algorithm: SigningAlgorithm | None = None, encryption_algorithm: EncryptionAlgorithm | None = None, policy: Policy | None = None) -> Tsk:
+    def generate(user_id: str | None = None, user_ids: SupportsGetItem[int, str] | None = None, profile: Profile | None = None, cipher_suite: CipherSuite | None = None, validity_seconds: SupportsIndex | None = None, *, signing_algorithm: SigningAlgorithm | None = None, encryption_algorithm: EncryptionAlgorithm | None = None, creation_time: datetime | None = None, policy: Policy | None = None) -> Tsk:
         """
         Generate a new TSK with a certification-capable primary key,
         a signing subkey, and an encryption subkey.
 
         The generated certificate does not expire unless explicitly instructed.
+        creation_time requires a timezone-aware datetime in OpenPGP's timestamp
+        range (1970 through 2106). Offsets are normalized to UTC and fractional
+        seconds discarded. Validity is measured from this time, not from now.
+        Omitting creation_time uses Sequoia's default (60 seconds before now).
         """
     def signer(self, /, password: str | None = None) -> PySigner:
         """
@@ -605,36 +611,40 @@ def decrypt_file(input: str | PathLike[str], output: str | PathLike[str], decryp
     Optionally provide a `store` callback for signature verification during decryption.
     """
 
-def encrypt(bytes: bytes, recipients: SupportsGetItem[int, Cert] = ..., signer: PySigner | None = None, passwords: SupportsGetItem[int, str] = ..., *, armor: bool = True) -> bytes:
+def encrypt(bytes: bytes, recipients: SupportsGetItem[int, Cert] = ..., signer: PySigner | None = None, passwords: SupportsGetItem[int, str] = ..., *, armor: bool = True, hash_algorithm: HashAlgorithm | None = None) -> bytes:
     """
     Encrypt data for the given recipients and/or passwords.
 
     Optionally sign the message with the given `signer`.
     Set `armor=False` to produce binary output instead of ASCII-armored.
+    Use `hash_algorithm` to choose the digest of the signature; by default the library picks one.
     """
 
-def encrypt_file(input: str | PathLike[str], output: str | PathLike[str], recipients: SupportsGetItem[int, Cert] = ..., signer: PySigner | None = None, passwords: SupportsGetItem[int, str] = ..., *, armor: bool = True) -> None:
+def encrypt_file(input: str | PathLike[str], output: str | PathLike[str], recipients: SupportsGetItem[int, Cert] = ..., signer: PySigner | None = None, passwords: SupportsGetItem[int, str] = ..., *, armor: bool = True, hash_algorithm: HashAlgorithm | None = None) -> None:
     """
     Encrypt a file for the given recipients and/or passwords, writing to an output file.
 
     Optionally sign the message with the given `signer`.
     Set `armor=False` to produce binary output instead of ASCII-armored.
+    Use `hash_algorithm` to choose the digest of the signature; by default the library picks one.
     """
 
-def sign(signer: PySigner, bytes: bytes, *, mode: SignatureMode = ..., armor: bool = True) -> bytes:
+def sign(signer: PySigner, bytes: bytes, *, mode: SignatureMode = ..., armor: bool = True, hash_algorithm: HashAlgorithm | None = None) -> bytes:
     """
     Sign data with the given signer.
 
     The `mode` controls whether the signature is inline (the default), detached, or cleartext.
     Set `armor=False` to produce binary output instead of ASCII-armored.
+    Use `hash_algorithm` to choose the digest of the signature; by default the library picks one.
     """
 
-def sign_file(signer: PySigner, input: str | PathLike[str], output: str | PathLike[str], *, mode: SignatureMode = ..., armor: bool = True) -> None:
+def sign_file(signer: PySigner, input: str | PathLike[str], output: str | PathLike[str], *, mode: SignatureMode = ..., armor: bool = True, hash_algorithm: HashAlgorithm | None = None) -> None:
     """
     Sign a file with the given signer, writing the result to an output file.
 
     The `mode` controls whether the signature is inline (the default), detached, or cleartext.
     Set `armor=False` to produce binary output instead of ASCII-armored.
+    Use `hash_algorithm` to choose the digest of the signature; by default the library picks one.
     """
 
 def verify(bytes: bytes | None = None, store: Any | None = None, file: str | PathLike[str] | None = None, signature: Sig | None = None, policy: Policy | None = None) -> Decrypted:

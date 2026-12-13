@@ -12,7 +12,10 @@ use std::sync::Arc;
 /// Records every spawn's cwd and runs a bounded sleeper instead of a
 /// shell, so no pane process keeps a checkout busy past the test.
 #[derive(Clone, Default)]
-struct CwdFactory(Arc<Mutex<Vec<Spawned>>>);
+struct CwdFactory(
+    Arc<Mutex<Vec<Spawned>>>,
+    Arc<Mutex<Option<(PathBuf, bool)>>>,
+);
 
 /// One recorded spawn: the pane and the cwd its context carried.
 type Spawned = (PaneId, Option<PathBuf>);
@@ -26,6 +29,19 @@ impl PaneFactory for CwdFactory {
         _command: Option<&str>,
         context: &SpawnContext<'_>,
     ) -> Result<MuxPane, MuxError> {
+        if let Some((cwd, write_ignored_file)) = self
+            .1
+            .lock()
+            .as_ref()
+            .filter(|(cwd, _)| context.cwd == Some(cwd.as_path()))
+        {
+            if *write_ignored_file {
+                std::fs::write(cwd.join("local-cache"), "preserve me").unwrap();
+            }
+            return Err(MuxError::Pty(
+                par_term_emu_core::pty_error::PtyError::NotStartedError,
+            ));
+        }
         self.0.lock().push((id, context.cwd.map(Path::to_path_buf)));
         ShellPaneFactory::default().create_pane(id, cols, rows, Some("sleep 60"), context)
     }
@@ -99,6 +115,67 @@ impl Harness {
 
 fn quoted(path: &Path) -> String {
     format!("'{}'", path.display())
+}
+
+#[test]
+fn worktree_create_startup_error_rolls_back_clean_checkout() {
+    let (_dir, repo) = test_repo();
+    let socket_dir = tempfile::tempdir().unwrap();
+    let socket = socket_dir.path().join("m.sock");
+    let checkout = default_checkout_path(&repo, "recover");
+    let factory = CwdFactory::default();
+    *factory.1.lock() = Some((checkout.clone(), false));
+    let tree = MuxTree::new(Box::new(factory.clone()));
+    let server = crate::mux::server::MuxServer::bind_with_tree(&socket, tree).unwrap();
+    let shutdown = server.shutdown_handle();
+    let worker = std::thread::spawn(move || server.run());
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut client = crate::mux::client::MuxClient::connect(&socket).unwrap();
+        let command = format!("worktree-create -c {} -b recover", quoted(&repo));
+        let err = client.send_ok(&command).unwrap_err();
+        assert!(err.to_string().contains("rolled back"), "{err}");
+        assert!(!checkout.exists(), "the checkout was not rolled back");
+        let worktrees = client.send_ok("list-worktrees").unwrap().join("\n");
+        assert!(!worktrees.contains(" recover "), "{worktrees}");
+
+        *factory.1.lock() = None;
+        let reply = client.send_ok(&command).unwrap().join("\n");
+        let workspace = Harness::workspace_id(&reply);
+        let worktrees = client.send_ok("list-worktrees").unwrap().join("\n");
+        assert!(
+            worktrees.lines().any(|line| {
+                line.starts_with(&format!("{workspace} worktree ")) && line.contains(" recover ")
+            }),
+            "{worktrees}"
+        );
+        assert!(checkout.is_dir());
+    }));
+    shutdown.store(true, std::sync::atomic::Ordering::Release);
+    worker.join().unwrap();
+    if let Err(panic) = result {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+#[test]
+fn worktree_create_startup_error_preserves_ignored_files() {
+    let (_dir, repo) = test_repo();
+    std::fs::write(repo.join(".git/info/exclude"), "local-cache\n").unwrap();
+    let h = Harness::new();
+    let checkout = default_checkout_path(&repo, "recover");
+    *h.spawns.1.lock() = Some((checkout.clone(), true));
+    let (ok, body) = h.run(&format!("worktree-create -c {} -b recover", quoted(&repo)));
+    assert!(!ok);
+    assert_eq!(
+        std::fs::read_to_string(checkout.join("local-cache")).unwrap(),
+        "preserve me"
+    );
+    assert!(
+        body.contains("worktree-open -c"),
+        "missing recovery hint: {body}"
+    );
+    *h.spawns.1.lock() = None;
+    h.ok(&format!("worktree-open -c {}", quoted(&checkout)));
 }
 
 #[test]
@@ -291,13 +368,14 @@ fn kill_workspace_of_a_parent_with_linked_worktrees_requires_g() {
 fn kill_workspace_group_broadcasts_releases_for_linked_members() {
     let (_dir, repo) = test_repo();
     let h = Harness::new();
-    let (sink_tx, sink) = std::sync::mpsc::sync_channel(1024);
+    let (sink_tx, sink) = crate::mux::server::client_channel();
     h.clients.lock().push((
         u64::MAX,
         sink_tx,
         Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         Arc::new(std::sync::atomic::AtomicBool::new(false)),
         crate::mux::ipc::ConnectionAbort::none(),
+        true,
     ));
     let a = Harness::workspace_id(&h.ok(&format!("worktree-create -c {} -b a", quoted(&repo))));
     let parent = h.tree.lock().repo_workspace(&repo).unwrap();
@@ -386,13 +464,14 @@ fn kill_workspace_group_broadcasts_releases_for_linked_members() {
 fn worktree_remove_force_broadcasts_releases_for_claimed_panes() {
     let (_dir, repo) = test_repo();
     let h = Harness::new();
-    let (sink_tx, sink) = std::sync::mpsc::sync_channel(1024);
+    let (sink_tx, sink) = crate::mux::server::client_channel();
     h.clients.lock().push((
         u64::MAX,
         sink_tx,
         Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         Arc::new(std::sync::atomic::AtomicBool::new(false)),
         crate::mux::ipc::ConnectionAbort::none(),
+        true,
     ));
     let linked =
         Harness::workspace_id(&h.ok(&format!("worktree-create -c {} -b wip", quoted(&repo))));
@@ -503,6 +582,61 @@ fn worktree_remove_refuses_dirty_and_running_agents_unless_forced() {
     assert!(!checkout.exists(), "the checkout is gone");
     assert!(h.live(parent), "the repo workspace stays");
     assert!(h.tree.lock().linked_worktrees_of(parent).is_empty());
+}
+
+/// PM-034: `-f` removes a worktree workspace whose checkout directory is
+/// gone (the dirty check cannot run there), pruning git's stale record;
+/// without `-f` the refusal says the checkout is missing.
+#[test]
+fn worktree_remove_force_closes_a_workspace_whose_checkout_is_gone() {
+    let (_dir, repo) = test_repo();
+    let h = Harness::new();
+    let linked =
+        Harness::workspace_id(&h.ok(&format!("worktree-create -c {} -b gone", quoted(&repo))));
+    let checkout = canonical(&default_checkout_path(&repo, "gone"));
+    // A running pane still holds the directory; stop it first, as a
+    // user's `rm -rf` of the checkout would.
+    h.ok(&format!("kill-workspace -t {linked}"));
+    let relinked = Harness::workspace_id(&h.ok(&format!("worktree-open -c {}", quoted(&checkout))));
+    std::fs::remove_dir_all(&checkout).unwrap();
+
+    let (ok, err) = h.run(&format!("worktree-remove -t {relinked}"));
+    assert!(!ok && err.contains("checkout is missing"), "{err}");
+    assert!(h.live(relinked), "a refusal changes nothing");
+
+    h.ok(&format!("worktree-remove -t {relinked} -f"));
+    assert!(!h.live(relinked), "the workspace closed");
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&repo)
+        .args(["worktree", "list", "--porcelain"])
+        .output()
+        .unwrap();
+    let listing = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        !listing.contains(checkout.to_str().unwrap()),
+        "git's stale record is pruned: {listing}"
+    );
+}
+
+/// PM-056: a `+N` that names no workspace is "no such workspace", not "not
+/// a linked worktree workspace".
+#[test]
+fn worktree_remove_of_a_missing_workspace_says_so() {
+    let h = Harness::new();
+    let (ok, err) = h.run("worktree-remove -t +99");
+    assert!(!ok && err.contains("no such workspace: +99"), "{err}");
+}
+
+/// IMP-008: two branches whose slugs collide get an error that points at
+/// `-p`, since the default path is lossy.
+#[test]
+fn worktree_create_slug_collision_points_at_the_path_flag() {
+    let (_dir, repo) = test_repo();
+    let h = Harness::new();
+    h.ok(&format!("worktree-create -c {} -b a-b", quoted(&repo)));
+    let (ok, err) = h.run(&format!("worktree-create -c {} -b a_b", quoted(&repo)));
+    assert!(!ok && err.contains("-p"), "{err}");
 }
 
 #[test]

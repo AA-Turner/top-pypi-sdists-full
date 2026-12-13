@@ -54,6 +54,7 @@ from shipmill.gate import HOLDS_ON_MAINTAINER as MAINTAINER_PART
 from shipmill.github import UPGRADE_LABEL, GitHub, labelled_command, parse_labelled
 from shipmill.gitrepo import Git
 from shipmill.launchd import label
+from shipmill.model import Holder
 from shipmill.planner import (
     MilestoneFinding,
     MilestoneMissing,
@@ -66,7 +67,8 @@ from shipmill.plugin import GateCli
 from shipmill.policy import Policy
 from shipmill.refused import Refusal
 from shipmill.roles import ResolvedRole, arguments
-from shipmill.triage_states import HOLDERS, ISSUE_BUCKETS, Holder, issue_bucket
+from shipmill.start import Start, parse_start
+from shipmill.triage_states import HOLDERS, ISSUE_BUCKETS, issue_bucket
 from shipmill.upgrades import Offer, Proposals, offers, pending
 from shipmill.version import Version
 
@@ -80,7 +82,10 @@ UV_CAUSE = re.compile(r"^\s+Caused by: (.*)$")  # the chain uv prints under its 
 # #848: uv couldn't reach the index: its fetch failed on DNS or on the connection itself
 UV_OFFLINE = re.compile(r"^(?:dns error\b|client error \(Connect\)$)")
 # #2492: a PAUSED line of a preflight's pause of the host, as host_pause.PreflightPause.reason writes it
-HOST_PREFLIGHT = re.compile(r"^PAUSED: (hooks_failed|claude_auth|github_auth): .*? reads GitHub until (.*)$")
+# #2492's preflight pauses, and #2493's that a session's end writes
+HOST_PREFLIGHT = re.compile(
+    r"^PAUSED: (hooks_failed|claude_auth|github_auth|network|claude_refused): .*? reads GitHub until (.*)$"
+)
 # spec 100: the fixes the gate writes after "; fix: " for an API key file, as claude_token
 # writes them: KEY_REJECTED a key's authentication failure (key_rejected_fix: the preflight's,
 # a dead session's, an auth pause's), and KEY_FIX every CLAUDE_AUTH fix a key file brings
@@ -156,6 +161,7 @@ PLACED = {
     *TAG_ROWS,
     "ISSUES",
     "ISSUES_OPEN",
+    "ISSUES_IN_PROGRESS",  # S-130-9: tier 6's under [agents] wip, data for the gate's wip clause
     "PRS_OPEN",
     PRS_PARKED,  # #853: the parked line says it, with whom each waits on
     "NEEDS_DECISION",
@@ -328,6 +334,14 @@ class Issue:
     # #2485: its line's holder, S-094-4's included, which triage_state.py alone computes; None
     # on a line without one
     holder: Holder | None = None
+    # #2266: the condition a TRIAGED opportunity issue is kept open on, its note's last part
+    # "kept open until: <condition>"; None for any other
+    kept: str | None = None
+    # S-130-11: a candidate's start record, which triage_state.py gives a candidate for build
+    # work alone; None for any other issue
+    start: Start | None = None
+    # S-130-9: triage_state.py --wip counts it among the agents' issues in progress ("in_flight")
+    flight: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -342,6 +356,11 @@ class Pull:
     base: str
     ready: bool = False
     maintainer: bool = False
+    # spec 130: labelled needs-decision, its head branch (None: not read), and whether that head
+    # is in another repo, which the start predicate's stack clause reads
+    asked: bool = False
+    branch: str | None = None
+    fork: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -473,10 +492,16 @@ def parse_rows(text: str) -> list[Row]:
 PARENT_REF = re.compile(r"[\w.-]+/[\w.-]+#[1-9]\d*")  # spec 094: a line's "parent"
 
 
+# S-130-9: the last line triage_state.py --wip --json prints, the room left under the limit
+WIP_LINE = frozenset({"wip", "in_progress", "room", "ready"})
+
+
 def parse_issues(text: str) -> list[Issue]:
     found = (r for r in map(json.loads, text.splitlines()) if r)
     issues = []
     for r in found:
+        if isinstance(r, dict) and "number" not in r and set(r) == WIP_LINE:
+            continue  # S-130-9: the room --wip prints; each issue it counts says so on its own line
         people, teams = person_logins(r)
         verdict = r.get("verdict")
         if verdict is not None and (r["state"] != "TRIAGED" or verdict not in TRIAGE_VERDICTS):
@@ -491,10 +516,54 @@ def parse_issues(text: str) -> list[Issue]:
         number, state, note, closed = int(r["number"]), str(r["state"]), str(r["note"]), r.get("closed") is True
         parked = parked_of(r)
         holder = holder_of(r)
+        kept = kept_of(state, verdict, proposal, note)
+        start = start_of(r, number)
+        flight = r.get("in_flight", False)
+        if flight is not True and flight is not False:
+            raise ReleaseError(f"triage_state.py printed an in_flight it doesn't write: {r!r}")
         issues.append(
-            Issue(number, state, note, people, closed, teams, verdict, parent, proposal, grouped, title, parked, holder)
+            Issue(
+                number,
+                state,
+                note,
+                people,
+                closed,
+                teams,
+                verdict,
+                parent,
+                proposal,
+                grouped,
+                title,
+                parked,
+                holder,
+                kept,
+                start,
+                flight,
+            )
         )
     return issues
+
+
+def start_of(raw: Mapping[str, Any], number: int) -> Start | None:
+    """S-130-11: a line's start record, read as watch_state.py reads it; None without one"""
+    if "start" not in raw:
+        return None
+    ((_, record),) = parse_start({str(number): raw["start"]})
+    return record
+
+
+# #2266: triage_state.py's KEPT_NOTE, the last part of a kept opportunity issue's note
+KEPT_NOTE = re.compile(r"(?:^|; )kept open until: (?P<condition>\S.*)\Z", re.DOTALL)
+
+
+def kept_of(state: str, verdict: str | None, proposal: bool, note: str) -> str | None:
+    """#2266: the condition a TRIAGED opportunity issue (a proposal) is kept open on, from its
+    note's last part, which triage_state.py writes only from a trusted triage comment's line;
+    None for any other line, or a note without it"""
+    if state != "TRIAGED" or verdict != "opportunity" or not proposal:
+        return None
+    found = KEPT_NOTE.search(note)
+    return None if found is None else found["condition"]
 
 
 def holder_of(raw: Mapping[str, Any]) -> Holder | None:
@@ -625,14 +694,24 @@ def maintainer_of(roles: Sequence[ResolvedRole]) -> tuple[Filler, ...]:
 
 
 def read_issues(
-    repo: str, run: StateRunner, bot_login: str | None, roles: Sequence[ResolvedRole] = (), parked_days: int = 0
+    repo: str,
+    run: StateRunner,
+    bot_login: str | None,
+    roles: Sequence[ResolvedRole] = (),
+    parked_days: int = 0,
+    by_number: bool = False,
+    wip: int | None = None,
 ) -> list[Issue]:
     """triage_state.py's states, read as watch_state.py read them (the same --bot-login and
-    --role flags, spec 036, and [agents] parked_days as --parked-days when not 0, spec 092)"""
+    --role flags, spec 036, and [agents] parked_days as --parked-days when not 0, spec 092);
+    by_number reads the open issues past the first page beside each other (#1995); wip, the
+    config's [agents] wip, as --wip, so each line says whether it counts in progress (S-130-9)"""
     script = skills_dir() / "github-issue-triage" / "scripts" / "triage_state.py"
     login = [] if bot_login is None else ["--bot-login", bot_login]
     parked = ["--parked-days", str(parked_days)] if parked_days else []
-    proc = run([sys.executable, str(script), repo, "--json", *arguments(roles), *parked, *login])
+    faster = ["--open-by-number"] if by_number else []
+    limit = [] if wip is None else ["--wip", str(wip)]
+    proc = run([sys.executable, str(script), repo, "--json", *arguments(roles), *parked, *login, *faster, *limit])
     if proc.returncode not in (0, 1):  # 1: an issue needs triage, an answer like 0
         raise ReleaseError(f"triage_state.py failed (exit {proc.returncode}): {proc.stderr.strip()[-500:]}")
     return parse_issues(proc.stdout)
@@ -646,8 +725,10 @@ def gh_read(cmd: list[str], run: StateRunner, what: str, pause: Callable[[float]
 
 def read_pulls(repo: str, run: StateRunner, pause: Callable[[float], None] = time.sleep) -> list[Pull]:
     """The open pull requests, with their labels in the same read (spec 040's shipmill-ready,
-    D-153's role:maintainer or human)"""
-    fields = "number,isDraft,mergeStateStatus,baseRefName,labels"
+    D-153's role:maintainer or human, spec 130's needs-decision) and the head the start
+    predicate's stack clause reads (spec 130); a head the read gave no branch of is none a stack
+    can branch from, so the blocker clause holds what waits on it"""
+    fields = "number,isDraft,mergeStateStatus,baseRefName,labels,headRefName,isCrossRepository"
     out = gh_read(["gh", "pr", "list", "-R", repo, "--json", fields, "-L", "1000"], run, "gh pr list", pause)
     found = json.loads(out)
     return [
@@ -658,9 +739,29 @@ def read_pulls(repo: str, run: StateRunner, pause: Callable[[float], None] = tim
             str(p["baseRefName"]),
             any(str(name["name"]) == READY_LABEL for name in p["labels"]),
             any(str(name["name"]).lower() in MAINTAINER_LABELS for name in p["labels"]),
+            any(str(name["name"]) == label_registry.NEEDS_DECISION for name in p["labels"]),
+            head_branch(p),
+            cross_repo(p),
         )
         for p in found
     ]
+
+
+def head_branch(raw: Mapping[str, Any]) -> str | None:
+    """A pull request's head branch as gh pr list gave it; None when the read gave none"""
+    found = raw.get("headRefName")
+    if found is not None and (not isinstance(found, str) or not found):
+        raise ReleaseError(f"gh pr list gave #{raw['number']} a headRefName that is no branch: {found!r}")
+    return found
+
+
+def cross_repo(raw: Mapping[str, Any]) -> bool:
+    """A pull request whose head is in another repo, as gh pr list gave it; a read that gave none
+    reads False, its branch unread too, so no stack branches from it either way"""
+    found = raw.get("isCrossRepository", False)
+    if not isinstance(found, bool):
+        raise ReleaseError(f"gh pr list gave #{raw['number']} an isCrossRepository that is no boolean: {found!r}")
+    return found
 
 
 def read_autonomy(root: Path) -> tuple[AutonomyPolicy, tuple[EnvironmentName, ...]]:

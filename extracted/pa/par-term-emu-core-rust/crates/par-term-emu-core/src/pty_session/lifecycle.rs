@@ -2,6 +2,45 @@
 
 use super::*;
 
+/// Environment variables a spawned PTY never inherits, besides the
+/// `PAR_MUX_` prefix (see [`dropped_by_name`]).
+const DROP_VARS: &[&str] = &[
+    "COLUMNS",
+    "LINES",
+    "TMUX",
+    "TMUX_PANE",
+    "STY",
+    "WINDOW",
+    "CLAUDECODE",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "OMPCODE",
+    "CODEX_THREAD_ID",
+];
+
+/// Whether a spawned PTY's environment drops `name`: the one list a pane's
+/// child and a par-mux plugin hook both read, so a third-party hook never
+/// receives the agent-session identity a pane is stripped of.
+#[doc(hidden)]
+pub fn dropped_by_name(name: &str) -> bool {
+    DROP_VARS.contains(&name) || name.starts_with("PAR_MUX_")
+}
+
+/// Kill and reap a child whose session never finished starting, so a failed
+/// `spawn()` leaves no orphan. Best effort: the child may already be gone.
+fn reap_failed_child(mut child: Box<dyn Child + Send + Sync>) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// How long after the PTY reader sees the end of the output a child with
+/// no readable exit status is still alive to [`PtySession::poll_running`].
+/// The status can lag the last closed descriptor by a moment; after this
+/// the reader's flag decides and the pane is dead, as it was on the next
+/// pass of a periodic reaper.
+pub const EXIT_STATUS_GRACE: std::time::Duration = std::time::Duration::from_millis(250);
+
 impl PtySession {
     /// The environment a spawn inherits: the real process env, or the test
     /// override when one is set.
@@ -375,23 +414,6 @@ impl PtySession {
         // CommandBuilder::new() pre-loads the full parent environment via
         // get_base_env(), so we must explicitly remove unwanted vars with
         // env_remove() — simply skipping them in the loop below is not enough.
-        const DROP_VARS: &[&str] = &[
-            "COLUMNS",
-            "LINES",
-            "TMUX",
-            "TMUX_PANE",
-            "STY",
-            "WINDOW",
-            "CLAUDECODE",
-            "CLAUDE_CODE_SESSION_ID",
-            "CLAUDE_CODE_CHILD_SESSION",
-            "CLAUDE_CODE_MESSAGING_TOKEN",
-            "OMPCODE",
-            "CODEX_THREAD_ID",
-        ];
-        fn dropped_by_name(name: &str) -> bool {
-            DROP_VARS.contains(&name) || name.starts_with("PAR_MUX_")
-        }
         // A test override replaces the preloaded real env wholesale.
         #[cfg(test)]
         if self.parent_env_override.is_some() {
@@ -482,17 +504,53 @@ impl PtySession {
             drop(slave);
             None
         };
+        #[cfg(test)]
+        test_seam::record_child_pid(child.process_id());
 
-        // Get the master reader
-        let reader = master
-            .try_clone_reader()
-            .map_err(|e| PtyError::ProcessSpawnError(e.to_string()))?;
+        // Every step from here to the stores below can fail with the child
+        // already running. Nothing is installed on `self` until all of them
+        // succeed, so a failure only has to reap the child; the master and
+        // slave drop on return.
+        let setup = (|| -> Result<_, PtyError> {
+            let reader = master
+                .try_clone_reader()
+                .map_err(|e| PtyError::ProcessSpawnError(e.to_string()))?;
 
-        // Get the master writer (wrapped in Arc<Mutex<>> for shared access)
-        let writer = master
-            .take_writer()
-            .map_err(|e| PtyError::ProcessSpawnError(e.to_string()))?;
-        let writer = Arc::new(Mutex::new(writer));
+            // The master writer, wrapped in Arc<Mutex<>> for shared access.
+            #[cfg(test)]
+            if let Some(e) = test_seam::take("take-writer") {
+                return Err(PtyError::ProcessSpawnError(e.to_string()));
+            }
+            let writer = master
+                .take_writer()
+                .map_err(|e| PtyError::ProcessSpawnError(e.to_string()))?;
+            let writer = Arc::new(Mutex::new(writer));
+
+            // Background input writer (card 01a218f2): writes enqueue onto a
+            // bounded queue; the drain thread owns the tty write. Caller
+            // throughput is enqueue-limited, not tty-round-trip-limited.
+            let queue = InputWriterQueue::start(
+                Arc::clone(&writer),
+                Arc::clone(&self.terminal),
+                Arc::clone(&self.recording_flag),
+            )
+            .map_err(|e| {
+                PtyError::ProcessSpawnError(format!("failed to start pty-input-writer: {e}"))
+            })?;
+            Ok((reader, writer, queue))
+        })();
+        let (reader, writer, queue) = match setup {
+            Ok(parts) => parts,
+            Err(e) => {
+                // Close both pty ends before reaping: an exiting session
+                // leader stalls on macOS while its tty is still open, which
+                // would block the reap's wait.
+                drop(master);
+                drop(held_slave);
+                reap_failed_child(child);
+                return Err(e);
+            }
+        };
 
         // Get child PID before storing
         let child_pid = child.process_id();
@@ -502,14 +560,7 @@ impl PtySession {
         self.held_slave = held_slave;
         self.child = Some(child);
         self.writer = Some(Arc::clone(&writer));
-        // Background input writer (card 01a218f2): writes enqueue onto a
-        // bounded queue; the drain thread owns the tty write. Caller
-        // throughput is enqueue-limited, not tty-round-trip-limited.
-        self.input_queue = Some(Arc::new(InputWriterQueue::start(
-            Arc::clone(&writer),
-            Arc::clone(&self.terminal),
-            Arc::clone(&self.recording_flag),
-        )));
+        self.input_queue = Some(Arc::new(queue));
         self.running.store(true, Ordering::SeqCst);
         self.child_pid = child_pid;
         // A fresh record, not a cleared one: a previous reader still
@@ -517,7 +568,16 @@ impl PtySession {
         self.reaped = Arc::new(Mutex::new(None));
 
         // Spawn the reader thread (shares writer for device query responses)
-        self.start_reader_thread(reader, writer, child_pid);
+        if let Err(e) = self.start_reader_thread(reader, writer, child_pid) {
+            // Everything is installed and the child is live: the same
+            // teardown a respawn runs stops the queue, closes the master
+            // and reaps the child, leaving the never-started shape.
+            self.running.store(false, Ordering::SeqCst);
+            self.cleanup_previous_session();
+            return Err(PtyError::ProcessSpawnError(format!(
+                "failed to start pty-reader: {e}"
+            )));
+        }
 
         Ok(())
     }
@@ -571,8 +631,21 @@ impl PtySession {
     /// flag stays true for 15+ s. A reaper that only trusts the flag never
     /// reaps on Windows; this poll asks the OS when the flag claims alive.
     pub fn poll_running(&mut self) -> bool {
-        if self.reaped.lock().is_some() || !self.running.load(Ordering::SeqCst) {
+        if self.reaped.lock().is_some() {
             return false;
+        }
+        if !self.running.load(Ordering::SeqCst) {
+            // The reader saw the end of the output. That normally means the
+            // child is gone, but its exit status can lag its last closed
+            // descriptor by a moment: ask the OS before calling the pane
+            // dead, or a reaper that runs at once records a death with no
+            // code. Once the grace has passed the flag decides, as it did
+            // on the next pass of a periodic reaper.
+            return match self.try_wait() {
+                Ok(Some(_)) => false,
+                Ok(None) => self.exit_is_recent(),
+                Err(_) => false,
+            };
         }
         match self.try_wait() {
             // Still waiting on the OS: alive. A poll error is not evidence
@@ -580,6 +653,33 @@ impl PtySession {
             Ok(Some(_)) => false,
             Ok(None) | Err(_) => true,
         }
+    }
+
+    /// Whether the reader saw the end of the output and the child's exit
+    /// status is not readable yet ([`PtySession::poll_running`] then says
+    /// alive). True only within [`EXIT_STATUS_GRACE`] of the reader seeing
+    /// it, so a reaper that asks again shortly finds the status; false once
+    /// it has, once the grace has passed, and for a child whose output
+    /// never ended.
+    pub fn exit_status_pending(&mut self) -> bool {
+        self.reaped.lock().is_none()
+            && !self.running.load(Ordering::SeqCst)
+            && self.exit_is_recent()
+            && matches!(self.try_wait(), Ok(None))
+    }
+
+    /// Whether the reader saw the end of the output less than
+    /// [`EXIT_STATUS_GRACE`] ago.
+    fn exit_is_recent(&self) -> bool {
+        let seen_ms = self.exit_seen_at.load(Ordering::SeqCst);
+        if seen_ms == 0 {
+            return false;
+        }
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        now_ms.saturating_sub(seen_ms) < EXIT_STATUS_GRACE.as_millis() as u64
     }
 
     /// Return the PID of the spawned child process (shell or command).
@@ -595,6 +695,13 @@ impl PtySession {
         } else {
             self.child_pid
         }
+    }
+
+    /// The child's process handle. It belongs to the session and closes
+    /// with it: a caller that needs it to outlive the child takes a copy.
+    #[cfg(windows)]
+    pub fn child_process_handle(&self) -> Option<std::os::windows::io::RawHandle> {
+        self.child.as_ref().and_then(|child| child.as_raw_handle())
     }
 
     /// Try to get the exit status without blocking
@@ -642,6 +749,7 @@ impl PtySession {
             },
         };
         self.running.store(false, Ordering::SeqCst);
+        self.notify_exit();
         Ok(Some(code))
     }
 
@@ -676,6 +784,7 @@ impl PtySession {
                 }
             }
             self.running.store(false, Ordering::SeqCst);
+            self.notify_exit();
             Ok(())
         } else {
             Err(PtyError::NotStartedError)

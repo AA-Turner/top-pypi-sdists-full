@@ -25,11 +25,13 @@ from .discovery_types import (
     DiscoveryLatency,
     DiscoveryPricing,
     DiscoverySource,
+    FilePrice,
     FlatPricingOffer,
     HighlightField,
     LaneHealth,
     LinearPricingOffer,
     PricingOffer,
+    RateOffer,
 )
 
 __all__ = [
@@ -44,6 +46,8 @@ __all__ = [
     "FlatPricingOffer",
     "LinearPricingOffer",
     "PricingOffer",
+    "RateOffer",
+    "FilePrice",
     "DiscoveryPricing",
     "DiscoveryExecution",
     "DiscoverySource",

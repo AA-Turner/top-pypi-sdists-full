@@ -18,6 +18,7 @@ from .component import ComponentModel, validate_until_dtstart, validate_recurren
 from .types import (
     Attachment,
     CalAddress,
+    CaseInsensitiveEnum,
     Classification,
     ExtraProperty,
     Image,
@@ -49,7 +50,7 @@ _ONE_HOUR = datetime.timedelta(hours=1)
 _ONE_DAY = datetime.timedelta(days=1)
 
 
-class JournalStatus(str, enum.Enum):
+class JournalStatus(CaseInsensitiveEnum):
     """Status or confirmation of the journal entry."""
 
     DRAFT = "DRAFT"
@@ -161,9 +162,10 @@ class Journal(ComponentModel):
 
     def timespan_of(self, tzinfo: datetime.tzinfo) -> Timespan:
         """Return a timespan representing the item start and due date."""
-        assert self.dtstart is not None
-        dtstart = normalize_datetime(self.dtstart, tzinfo) or datetime.datetime.now(
-            tz=tzinfo
+        dtstart = (
+            normalize_datetime(self.dtstart, tzinfo)
+            if self.dtstart is not None
+            else datetime.datetime.now(tz=tzinfo)
         )
         return Timespan.of(dtstart, dtstart + self.computed_duration, tzinfo)
 

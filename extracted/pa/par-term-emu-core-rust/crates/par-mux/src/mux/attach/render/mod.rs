@@ -26,6 +26,7 @@ use std::collections::{HashMap, VecDeque};
 pub(super) mod cell_borders;
 mod chord_router;
 mod chrome;
+mod colors;
 mod copy_mode;
 mod cursor;
 mod drag;
@@ -40,6 +41,7 @@ mod modal;
 mod modal_help;
 mod modal_layouts;
 mod modal_menu;
+mod modal_palette;
 mod modal_picker;
 mod modal_prompt;
 mod modal_settings;
@@ -247,6 +249,12 @@ pub struct PaneRenderer {
     /// pairs the title with the emulator's OSC title as of the query, so
     /// a later OSC change marks the entry stale.
     user_titles: HashMap<u32, (String, String)>,
+    /// Each pane's own border color (`select-pane -b`): a pane with an
+    /// entry paints its border and its divider halves in that color,
+    /// whatever the client's border colors are. The daemon is
+    /// authoritative: seeded from the client snapshot's `panecolor` rows
+    /// and patched by `%pane-border-color`.
+    pane_colors: HashMap<u32, RtColor>,
     /// Reserve a right-edge gutter column in each pane rect (config
     /// `scrollbar-gutter`): content narrows by one; the gutter renders a
     /// minimal position indicator while the pane's client scroll offset
@@ -265,6 +273,11 @@ pub struct PaneRenderer {
     /// focused boundary half, DIM for unfocused dividers).
     border_active: Option<RtColor>,
     border_plain: Option<RtColor>,
+    /// The scrollbar thumb color (config `scrollbar-thumb-color`,
+    /// `#rrggbb` hex; `None` = the accent in force at reduced intensity
+    /// (dim) — the theme's, else bright cyan — a shade apart from the
+    /// bold border): every scrollbar thumb the renderer paints takes it.
+    scrollbar_thumb: Option<RtColor>,
     /// The color theme's palette (config `theme`); `None` = the built-in
     /// look. Explicit border colors win over it.
     palette: Option<crate::mux::theme::Palette>,
@@ -485,6 +498,10 @@ struct WindowSession {
     /// a refit's layout change consumed ([`Self::drain_around_layout`]);
     /// the pump ends the view on it right after the refit returns.
     pending_end: bool,
+    /// Why the view ended when the user did not detach: the entry turns
+    /// it into the exit message and code so a crash never reads as a
+    /// detach.
+    end_reason: Option<EndReason>,
     /// Pushes the seed drained before the view existed, in arrival
     /// order: the pump handles them ahead of the channel on its first
     /// drain, so an event that landed mid-seed (an agent's state change)
@@ -511,6 +528,9 @@ enum PromptTarget {
     Window(String),
     /// A new window's name (the daemon creates the window on commit).
     NewWindow,
+    /// The new tab's name for a promoted pane with no name of its own,
+    /// by pane id (the daemon breaks the pane out on commit).
+    PromotePane(u32),
     /// A workspace's name, by id (`+N`).
     Workspace(String),
     /// A new workspace's name (the daemon creates it on commit).
@@ -623,6 +643,9 @@ enum Modal {
     Settings(modal_settings::SettingsState),
     /// The layouts dialog (the command menu's `Layouts…`).
     Layouts(modal_layouts::LayoutsState),
+    /// The color palette: a border color row of the settings dialog, or
+    /// the focused pane's own border color.
+    Palette(modal_palette::PaletteState),
     /// Sticky resize mode: arrows adjust the focused pane's edges; Enter,
     /// Escape, and `q` exit; any other key leaves the mode (consumed, so
     /// keys never leak into the pane during a modal chord).
@@ -643,6 +666,7 @@ impl Modal {
                 | Modal::Picker(_)
                 | Modal::Settings(_)
                 | Modal::Layouts(_)
+                | Modal::Palette(_)
                 | Modal::Resize
                 | Modal::Copy(_)
         )
@@ -802,6 +826,7 @@ impl WindowSession {
             detach_requested: false,
             frame_hold_since: None,
             pending_end: false,
+            end_reason: None,
             deferred: std::collections::VecDeque::new(),
             geometry,
         }
@@ -927,6 +952,7 @@ impl WindowSession {
         if self.status_inflight.end
             || (self.status_inflight.dirty && self.refresh_status(conn) == EventOutcome::End)
         {
+            self.end_reason.get_or_insert(EndReason::SessionEnded);
             return std::ops::ControlFlow::Break(());
         }
         std::ops::ControlFlow::Continue(())
@@ -1019,6 +1045,7 @@ impl WindowSession {
         while let Some(event) = self.deferred.pop_front() {
             *handled = true;
             if self.handle_event(event) == EventOutcome::End {
+                self.end_reason.get_or_insert(EndReason::SessionEnded);
                 return std::ops::ControlFlow::Break(());
             }
         }
@@ -1027,6 +1054,7 @@ impl WindowSession {
                 Ok(event) => {
                     *handled = true;
                     if self.handle_event(event) == EventOutcome::End {
+                        self.end_reason.get_or_insert(EndReason::SessionEnded);
                         return std::ops::ControlFlow::Break(());
                     }
                 }
@@ -1034,6 +1062,7 @@ impl WindowSession {
                     return std::ops::ControlFlow::Continue(());
                 }
                 Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    self.end_reason = Some(EndReason::ServerLost);
                     return std::ops::ControlFlow::Break(());
                 }
             }
@@ -1115,13 +1144,17 @@ impl WindowSession {
                 match event {
                     Ok(event) => {
                         if self.handle_event(event) == EventOutcome::End {
+                            self.end_reason.get_or_insert(EndReason::SessionEnded);
                             return std::ops::ControlFlow::Break(());
                         }
                     }
                     // Empty + disconnected: the reader thread ended and
                     // dropped the sender — the connection-ended signal
                     // (the recv-family disconnect contract).
-                    Err(_) => return std::ops::ControlFlow::Break(()),
+                    Err(_) => {
+                        self.end_reason = Some(EndReason::ServerLost);
+                        return std::ops::ControlFlow::Break(());
+                    }
                 }
             }
             recv(stdin.wake_rx()) -> msg => stdin.stash_wake(msg),
@@ -1461,7 +1494,10 @@ impl WindowSession {
                 self.on_layout_change(&window_layout, &window_visible_layout, &window_raw_flags);
                 EventOutcome::Continue
             }
-            TmuxNotification::Exit => EventOutcome::End,
+            TmuxNotification::Exit => {
+                self.end_reason = Some(EndReason::DaemonExited);
+                EventOutcome::End
+            }
             // The status facts that the payload does not carry (session
             // churn, window add/close, selection moves) re-query (the
             // contract's throttled re-query; one burst of events collapses
@@ -1489,6 +1525,10 @@ impl WindowSession {
             }
             TmuxNotification::PaneTitleChanged { pane_id, title } => {
                 self.on_pane_title_changed(&pane_id, &title);
+                EventOutcome::Continue
+            }
+            TmuxNotification::PaneBorderColor { pane_id, color } => {
+                self.on_pane_border_color(&pane_id, &color);
                 EventOutcome::Continue
             }
             // Agent churn carries its own fact: patch the cached roster
@@ -1635,6 +1675,17 @@ impl WindowSession {
         }
         false
     }
+}
+
+/// Why a render view ended without the user detaching.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EndReason {
+    /// The daemon closed or died under the client: an error exit.
+    ServerLost,
+    /// The daemon announced `%exit` (a graceful shutdown).
+    DaemonExited,
+    /// The shown session, and every session to land on, is gone.
+    SessionEnded,
 }
 
 /// What handling one event told the pump.

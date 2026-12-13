@@ -68,9 +68,9 @@ pub(super) fn reap_dead_panes(
     tree: &Arc<Mutex<MuxTree>>,
     clients: &Clients,
     config: Option<&Arc<Mutex<crate::mux::config::EffectiveConfig>>>,
-    persist: Option<&Sender<(SaveOrigin, PersistState)>>,
+    persist: Option<&PersistTx>,
     epoch: &OutputEpoch,
-) {
+) -> bool {
     // No published config (an embedded `run()` server) keeps the library's
     // historical held-dead behavior; the daemon binary always publishes one,
     // and ITS default (the product default) is auto-remove.
@@ -85,6 +85,7 @@ pub(super) fn reap_dead_panes(
         .map(|config| config.lock().exit_action)
         .unwrap_or(crate::mux::config::ExitAction::Hold);
     let mut just_died: Vec<(PaneId, Option<i32>)> = Vec::new();
+    let mut status_pending = false;
     {
         let mut guard = tree.lock();
         // Enumerate first, then poll mutably: poll_running consults the OS
@@ -102,6 +103,10 @@ pub(super) fn reap_dead_panes(
             if !pane.poll_running() {
                 pane.mark_dead();
                 just_died.push((pane_id, pane.exit_code()));
+            } else if pane.exit_status_pending() {
+                // The output ended but the child's exit status is not
+                // readable yet: the next pass asks again, shortly.
+                status_pending = true;
             }
         }
     }
@@ -263,8 +268,13 @@ pub(super) fn reap_dead_panes(
             // Same off-lock capture discipline as the command path
             // (ARC-032): collect handles under the lock, walk grids after.
             let capture = tree.lock().collect_persist_capture();
-            let state = capture.capture();
-            let _ = tx.send((SaveOrigin::Reap, state));
+            match capture.try_capture() {
+                Ok(state) => {
+                    let _ = tx.send((SaveOrigin::Reap, state));
+                }
+                Err(err) => log::warn!("par-mux: reap save skipped: {err}"),
+            }
         }
     }
+    status_pending
 }

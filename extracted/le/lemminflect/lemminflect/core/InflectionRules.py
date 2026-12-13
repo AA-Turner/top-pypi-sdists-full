@@ -121,13 +121,24 @@ class InflectionRules(object):
     @classmethod
     def buildRegAdjAdv(cls, base):
         base = base.lower()
+        # Ends with the letter "y" preceded by a non-vowel
+        # ie.. angry, busy
         if re.search(r'(?:[^aeiou])y$', base):
             b = base[:-1]
             return [b+'ier', b+'iest']
+        # Ends with a vowel followed by the letter y
+        # ie.. grey, sly
         elif re.search(r'(?:[aeiou])y$', base):
             return [base+'er', base+'est']
+        # Ends with a single non-vowel character followed by an "e"
+        # ie.. large, safe
         elif re.search(r'(?:[^aeiou])e$', base):
             return [base+'r', base+'st']
+        # # Ends with a vowel character followed by an "e"
+        # ie.. free, blue, true
+        elif re.search(r'(?:[aeiou])e$', base):
+            b = base[:-1]
+            return [b+'er', b+'est']
         else:
             return [base+'er', base+'est']
 

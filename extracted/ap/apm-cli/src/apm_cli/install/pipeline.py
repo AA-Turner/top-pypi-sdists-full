@@ -164,6 +164,7 @@ def _run_integration_phase(ctx: InstallContext) -> DeploymentMaterializationSess
     if session is not None:
         session.locked_sources = locked
         session.verify_only = InstallService.frozen_disposition(ctx).replay
+        session.admit_proven_renames()
         ctx.old_local_deployed = session.adopt_root_receipts(ctx.old_local_deployed, ctx.targets)
         retire_receipts_of_missing_projects()
     try:
@@ -476,9 +477,9 @@ def run_install_pipeline(  # noqa: C901, PLR0913, PLR0915, RUF100
     if scope is None:
         scope = InstallScope.PROJECT
 
-    from .phases.targets import reject_undeployable_manifest_targets
+    from .errors import reject_manifest_before_write
 
-    reject_undeployable_manifest_targets(apm_package, logger)  # before any write
+    reject_manifest_before_write(apm_package, logger)
 
     apm_deps = apm_package.get_apm_dependencies()
     dev_apm_deps = apm_package.get_dev_apm_dependencies()
@@ -510,7 +511,7 @@ def run_install_pipeline(  # noqa: C901, PLR0913, PLR0915, RUF100
         from .phases.lockfile_rekey import LegacyReceiptCarry, rekey_legacy_local_identities
 
         # A writable install re-keys pre-#5418 absolute local identities once.
-        _receipts = LegacyReceiptCarry(project_root, scope)
+        _receipts = LegacyReceiptCarry(project_root, scope, _early_lockfile)
         rekey_legacy_local_identities(
             _early_lockfile,
             source_root,

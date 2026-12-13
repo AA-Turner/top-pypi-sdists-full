@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: atlan-application-sdk
-Version: 3.64.0
+Version: 3.65.0
 Summary: Atlan Application SDK is a Python library for developing applications on the Atlan Platform
 Project-URL: Repository, https://github.com/atlanhq/application-sdk
 Project-URL: Documentation, https://github.com/atlanhq/application-sdk/README.md
@@ -20,7 +20,7 @@ Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Requires-Python: <3.15,>=3.11
-Requires-Dist: atlan-application-sdk-api==3.64.0
+Requires-Dist: atlan-application-sdk-api==3.65.0
 Requires-Dist: authlib<2,>=1.9.11
 Requires-Dist: azure-identity>=1.15.0
 Requires-Dist: boto3<2.0.0,>=1.38.6
@@ -47,7 +47,7 @@ Requires-Dist: python-dotenv<2.0.0,>=1.2.2
 Requires-Dist: python-multipart>=0.0.26
 Requires-Dist: pyyaml<7.0.0,>=6.0.2
 Requires-Dist: rocksdict<0.4.0,>=0.3.0
-Requires-Dist: temporalio<2.0.0,>=1.35.0
+Requires-Dist: temporalio<2.0.0,>=1.38.0
 Requires-Dist: typing-extensions<5,>=4.12.2
 Requires-Dist: uvicorn[standard]<1.0.0,>=0.30.0
 Provides-Extra: azure
@@ -94,7 +94,7 @@ Requires-Dist: pytest-asyncio<2.0.0,>=1.4.0; extra == 'tests'
 Requires-Dist: pytest<10.0.0,>=8.3.3; extra == 'tests'
 Provides-Extra: workflows
 Requires-Dist: orjson<4.0.0,>=3.11.6; extra == 'workflows'
-Requires-Dist: temporalio<2.0.0,>=1.35.0; extra == 'workflows'
+Requires-Dist: temporalio<2.0.0,>=1.38.0; extra == 'workflows'
 Description-Content-Type: text/markdown
 
 # Atlan Application SDK

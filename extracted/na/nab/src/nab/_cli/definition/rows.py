@@ -6,23 +6,20 @@ objects on each table class.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Generic, TypeVar
+from types import GenericAlias
+from typing import TYPE_CHECKING, Any, Generic, TypeVar, cast
 
 from ..._compat import override
+from .model import UNSET
 
 if TYPE_CHECKING:
     import enum
     from collections.abc import Callable
 
-    from .model import Scope
+    from .model import Scope, Unset
 
 _ArgumentValue = TypeVar("_ArgumentValue")
 _ConfigValue = TypeVar("_ConfigValue")
-
-# The marker for a field the row does not write.  It is typed Any so an
-# omitted default works for every argument type while a written one is checked;
-# nab._cli.definition.build turns it into the Opt sentinel or into None.
-OMITTED: Any = object()
 
 
 class Layer(Generic[_ConfigValue]):
@@ -35,7 +32,7 @@ class Layer(Generic[_ConfigValue]):
 
     __slots__ = ("label", "parse", "rdefault", "render", "sample")
 
-    def __class_getitem__(cls, item: object) -> type[Layer[Any]]:
+    def __class_getitem__(cls, item: object) -> type[Layer[_ConfigValue]]:
         """Hand the class back: the parameter is the checker's alone."""
         return cls
 
@@ -43,7 +40,7 @@ class Layer(Generic[_ConfigValue]):
         self,
         *,
         rdefault: _ConfigValue,
-        parse: Callable[[Any, str], _ConfigValue],
+        parse: Callable[[object, str], _ConfigValue],
         render: Callable[[_ConfigValue], str],
         label: str = "",
         sample: str = "",
@@ -66,11 +63,10 @@ class Row:
     kind = ""
 
     __slots__ = (
-        "__orig_class__",
         "action",
         "alias",
+        "argument_type",
         "default",
-        "deprecated",
         "docs",
         "env",
         "environ",
@@ -94,12 +90,11 @@ class Row:
         help: str,  # noqa: A002 - the row's own field name
         docs: str = "",
         short: str = "",
-        default: Any = OMITTED,
+        default: object = UNSET,
         on: tuple[str, ...] = (),
         key: Layer[Any] | None = None,
         negatable: bool = False,
         env: bool = False,
-        deprecated: bool = False,
         required: bool = False,
         mirrors: type[enum.Enum] | None = None,
         action: bool = False,
@@ -109,6 +104,7 @@ class Row:
         """Record one row; the table names it and fills its defaults."""
         self.action = action
         self.alias = alias
+        self.argument_type: object = None
         self.environ = environ
         self.help = help
         self.docs = docs
@@ -118,7 +114,6 @@ class Row:
         self.key = key
         self.negatable = negatable
         self.env = env
-        self.deprecated = deprecated
         self.required = required
         self.mirrors = mirrors
 
@@ -136,6 +131,28 @@ class Row:
     def __repr__(self) -> str:
         """Name the row, so a refusal says which one broke."""
         return f"{type(self).__name__}({self.name!r})"
+
+
+class _RowAlias(GenericAlias):
+    """Runtime alias for a subscripted CLI row class."""
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Row:
+        """Construct a row with its declared argument type."""
+        # _TypedRow supplies its own class as the origin.
+        row_type = cast("type[Row]", self.__origin__)
+        row = row_type(*args, **kwargs)
+        (row.argument_type,) = self.__args__
+        return row
+
+
+class _TypedRow(Row, Generic[_ArgumentValue]):
+    """A row whose argument type is used by the checker and the CLI builder."""
+
+    __slots__ = ()
+
+    def __class_getitem__(cls, item: object) -> _RowAlias:
+        """Bind the argument type while keeping the row constructor."""
+        return _RowAlias(cls, item)
 
 
 class Count(Row):
@@ -251,7 +268,7 @@ class Toggle(Tri):
     __slots__ = ()
 
 
-class Value(Row, Generic[_ArgumentValue]):
+class Value(_TypedRow[_ArgumentValue]):
     """An option that reads one token, of the type parameter's type."""
 
     kind = "value"
@@ -267,13 +284,12 @@ class Value(Row, Generic[_ArgumentValue]):
         self,
         *,
         help: str,  # noqa: A002
-        default: _ArgumentValue = OMITTED,
+        default: _ArgumentValue | Unset = UNSET,
         short: str = "",
         docs: str = "",
         on: tuple[str, ...] = (),
         key: Layer[Any] | None = None,
         env: bool = False,
-        deprecated: bool = False,
         mirrors: type[enum.Enum] | None = None,
         action: bool = False,
         alias: str = "",
@@ -288,7 +304,6 @@ class Value(Row, Generic[_ArgumentValue]):
             on=on,
             key=key,
             env=env,
-            deprecated=deprecated,
             mirrors=mirrors,
             action=action,
             alias=alias,
@@ -296,7 +311,7 @@ class Value(Row, Generic[_ArgumentValue]):
         )
 
 
-class Many(Row, Generic[_ArgumentValue]):
+class Many(_TypedRow[_ArgumentValue]):
     """A repeatable option: one occurrence contributes one value.
 
     The name is plural and the flag is its singular, so ``constraints``
@@ -330,7 +345,7 @@ class Many(Row, Generic[_ArgumentValue]):
         )
 
 
-class Star(Row, Generic[_ArgumentValue]):
+class Star(_TypedRow[_ArgumentValue]):
     """An option that takes every token up to the next flag."""
 
     kind = "star"
@@ -397,7 +412,7 @@ class Pairs(Star[_ArgumentValue]):
     __slots__ = ()
 
 
-class Operand(Row, Generic[_ArgumentValue]):
+class Operand(_TypedRow[_ArgumentValue]):
     """A positional word.  It has no flag, so it takes no short name."""
 
     kind = "positional"
@@ -413,7 +428,7 @@ class Operand(Row, Generic[_ArgumentValue]):
         self,
         *,
         help: str,  # noqa: A002
-        default: _ArgumentValue = OMITTED,
+        default: _ArgumentValue | Unset = UNSET,
         docs: str = "",
         on: tuple[str, ...] = (),
     ) -> None:
@@ -421,7 +436,7 @@ class Operand(Row, Generic[_ArgumentValue]):
         super().__init__(help=help, default=default, docs=docs, on=on)
 
 
-class Verb(Row, Generic[_ArgumentValue]):
+class Verb(_TypedRow[_ArgumentValue]):
     """A required positional word out of a fixed set."""
 
     kind = "verb"
@@ -455,7 +470,6 @@ class Key(Row):
         *,
         help: str,  # noqa: A002
         docs: str = "",
-        deprecated: bool = False,
     ) -> None:
         """Record one row; the table names it and fills its defaults."""
-        super().__init__(help=help, docs=docs, key=layer, deprecated=deprecated)
+        super().__init__(help=help, docs=docs, key=layer)

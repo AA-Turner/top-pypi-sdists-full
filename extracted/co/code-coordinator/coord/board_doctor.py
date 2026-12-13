@@ -62,7 +62,7 @@ import re
 import time as _time
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Callable, Collection, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Collection, Iterable, Mapping, Sequence
 
 from coord import board_doctor_followthrough, queue_diagnose
 from coord.dao import TERMINAL_STATUSES as _ASSIGNMENT_TERMINAL_STATUSES
@@ -3429,6 +3429,15 @@ class SweepReport:
     #: auto_dispatchers/convergence decision" shape as
     #: *base_sync_fix_ceiling_dispatch* above.
     already_done_verify: list[dict] = field(default_factory=list)
+    #: #4435: one dict per :class:`~coord.preflight_size.RelatednessCluster`
+    #: :func:`run_relatedness_cluster_sweep` found this round —
+    #: ``{"repo", "issue_numbers", "confidence", "rationale", "alerted"}``.
+    #: Same "not a tier/auto_dispatchers/convergence decision" shape as
+    #: *already_done_verify* above, for the same reason: the issues a
+    #: cluster groups are never drive-queue rows (the whole point is that
+    #: nobody has queued them yet), so there is no `StuckRow`, no cause, no
+    #: convergence counter to thread through :func:`sweep` for them.
+    relatedness_clusters: list[dict] = field(default_factory=list)
 
 
 def merge_queue_rows(
@@ -4785,20 +4794,26 @@ def _episode_stuck_row(
     yet (empty or still :data:`coord.queue_diagnose.CAUSE_UNKNOWN`) — same
     as today's effective behavior for those, just reached without a retry.
 
-    #4135: also returns ``None`` when *entries_by_key* names a LIVE
-    drive-queue row for this episode's key whose :attr:`QueueEntry.state`
-    already reads :data:`coord.drive_queue.STATE_DONE`. `block_log`'s
-    stored diagnosis is a point-in-time snapshot from whenever the episode
-    settled, which can predate the row finishing by any amount — rebuilding
-    a stuck row from it after the live row has moved to `done` reproduces
-    exactly the quadraui#2825 shape (a daemon acting on stale state instead
-    of asking the one thing that changed). The live row wins; the stored
-    episode never overrides it. ``None`` (the default) skips this check
-    entirely — a caller with no live rows on hand gets the pre-#4135
-    behavior, never a crash.
+    Also returns ``None`` when *entries_by_key* names a LIVE drive-queue
+    row for this episode's key whose :attr:`QueueEntry.state` already
+    reads :data:`coord.drive_queue.STATE_DONE` or
+    :data:`coord.drive_queue.STATE_MERGED_PARTIAL`. `block_log`'s stored
+    diagnosis is a point-in-time snapshot from whenever the episode
+    settled, which can predate the row finishing — or merging, partially
+    — by any amount: rebuilding a stuck row from it after the live row
+    has moved on means acting on state that is no longer true. For
+    `merged-partial` specifically this also matters one level up — a
+    stale cause rebuilt here (e.g. `premise-refusal`, latched before the
+    row's PR merged) would permanently shadow `merged_partial_rows`'s own
+    row for the same key in :func:`_collect_rows_with_board`'s
+    ``covered_keys`` fold, so `run_followthrough_sweep` would never see it
+    either. The live row always wins; the stored episode never overrides
+    it. ``None`` (the default) skips this check entirely — a caller with
+    no live rows on hand never crashes, it just never gets this
+    protection.
 
-    Leaves :attr:`StuckRow.fresh` at its default ``False`` (#3777) for
-    every other case: the cause/confidence here are whatever `block_log`
+    Leaves :attr:`StuckRow.fresh` at its default ``False`` for every
+    other case: the cause/confidence here are whatever `block_log`
     persisted from the diagnosis event that concluded the episode, which
     can be arbitrarily old — this never re-confirms them, so nothing
     downstream may treat this row as this-sweep live evidence.
@@ -4810,10 +4825,13 @@ def _episode_stuck_row(
     if not key:
         return None
     if entries_by_key is not None:
-        from coord.drive_queue import STATE_DONE  # noqa: PLC0415
+        from coord.drive_queue import (  # noqa: PLC0415
+            STATE_DONE,
+            STATE_MERGED_PARTIAL,
+        )
 
         live_entry = entries_by_key.get(str(key))
-        if live_entry is not None and live_entry.state == STATE_DONE:
+        if live_entry is not None and live_entry.state in (STATE_DONE, STATE_MERGED_PARTIAL):
             return None
     return StuckRow(
         queue="drive-queue",
@@ -9079,6 +9097,260 @@ def run_base_sync_fix_ceiling_sweep(
     return results
 
 
+# ---------------------------------------------------------------------------
+# Relatedness-cluster discovery (#4435)
+#
+# A standalone, read-only sweep — deliberately NOT funneled through the
+# StuckRow/queue_diagnose cause-tier pipeline above. Every row that
+# pipeline classifies is a drive-queue or merge-queue entry; the issues
+# this sweep looks at are the opposite of that by construction (open,
+# unqueued, never dispatched), so there is no cause, no tier, no
+# convergence counter, no "absent now so presumed resolved" semantics that
+# would make sense to thread through `sweep()` for them. It only ever logs
+# an advisory alert for a human to act on — it never files anything.
+# ---------------------------------------------------------------------------
+
+#: Cluster confidence at/above which :func:`run_relatedness_cluster_sweep`
+#: treats a discovered :class:`~coord.preflight_size.RelatednessCluster` as
+#: alert-worthy. A SEPARATE, higher gate from `discover_relatedness_
+#: clusters`' own per-EDGE `DEFAULT_EDGE_CONFIDENCE_THRESHOLD` (0.3): that
+#: one only decides which PAIRS may union into a cluster at all; this one
+#: decides which already-formed CLUSTER is confident enough to surface as
+#: a human-actionable "file an epic + `## Work order`" proposal rather than
+#: silently logged noise — #4421's own "should not auto-file... without a
+#: confidence/size gate".
+RELATEDNESS_CLUSTER_ALERT_CONFIDENCE = 0.5
+
+
+def _issue_carries_epic_label(issue: Mapping[str, Any]) -> bool:
+    """``True`` when *issue* (one ``gh issue list --json ...,labels`` dict)
+    carries the tracking/epic label — delegates to
+    :func:`coord.github_ops.labels_include_epic` so "is this issue itself
+    an epic" has one answer across this codebase (the same check
+    :func:`coord.github_ops.is_epic_issue` makes)."""
+    from coord import github_ops  # noqa: PLC0415
+
+    return github_ops.labels_include_epic(issue.get("labels"))
+
+
+def _epic_member_issue_numbers(issues: Iterable[Mapping[str, Any]]) -> set[int]:
+    """Every issue number already claimed by an OPEN epic's own
+    ``## Work order``/``## Sub-issues`` block, across every *issues* entry
+    that itself carries the epic label (#4435 review).
+
+    "Epic-less" means more than "is not itself labelled epic": a sub-issue
+    or ``## Work order`` member of an EXISTING epic already has a home —
+    clustering it again here is exactly the false-positive bundling noise
+    #4421 says this gate must avoid, since :func:`coord.preflight_size.
+    propose_ride_along`'s existing epic-sibling machinery already bundles
+    those siblings. *issues* is the SAME raw ``gh issue list`` batch
+    :func:`relatedness_candidate_issues_for_repo` is filtering — every
+    epic's body is already in that one fetch, so finding its members costs
+    no extra `gh` call. A single epic whose body fails to parse (malformed
+    ``## Work order``/``## Sub-issues``) is skipped, never sinking the rest
+    of the exclusion set."""
+    from coord.milestone_order import parse_sub_issues, parse_work_order  # noqa: PLC0415
+
+    members: set[int] = set()
+    for issue in issues:
+        if not _issue_carries_epic_label(issue):
+            continue
+        body = issue.get("body") or ""
+        for parser in (parse_work_order, parse_sub_issues):
+            try:
+                work_order = parser(body)
+            except Exception:  # noqa: BLE001 — one unparseable epic body must not sink the exclusion set
+                continue
+            members.update(node.issue_number for node in work_order.nodes)
+    return members
+
+
+def relatedness_candidate_issues_for_repo(
+    repo_name: str,
+    *,
+    github_repo: str,
+    queued_issue_numbers: Collection[int],
+    list_issues: Callable[[str], list[dict]],
+) -> list[Any]:
+    """Open, unqueued, epic-less issues in *github_repo* (logged as
+    *repo_name*, the board-local name, in any read failure the caller
+    surfaces), converted to :class:`~coord.preflight_size.CandidateIssue`
+    for :func:`~coord.preflight_size.discover_relatedness_clusters` (#4435).
+
+    *list_issues* is always :func:`coord.github_ops.
+    get_relatedness_candidate_issues` in production — injectable so a test
+    never needs a live ``gh`` call. *queued_issue_numbers* is this repo's
+    slice of the live drive-queue (by `issue_number`) — "unqueued" is
+    board-local state `github_ops`'s own read has no way to know, so it is
+    always resolved by the caller, never re-derived here from a second
+    queue read.
+
+    "Epic-less" excludes both the epic issues themselves AND every issue
+    already claimed as a member of an open epic's own ``## Work order``/
+    ``## Sub-issues`` block (:func:`_epic_member_issue_numbers`) — those
+    siblings already have a home that :func:`coord.preflight_size.
+    propose_ride_along` bundles on its own, so re-clustering them here
+    would just be false-positive noise.
+    """
+    from coord.preflight_size import CandidateIssue  # noqa: PLC0415
+
+    all_issues = list_issues(github_repo)
+    epic_member_numbers = _epic_member_issue_numbers(all_issues)
+
+    candidates: list[Any] = []
+    for issue in all_issues:
+        number = issue.get("number")
+        if number is None or int(number) in queued_issue_numbers:
+            continue
+        if _issue_carries_epic_label(issue):
+            continue
+        if int(number) in epic_member_numbers:
+            _log.debug(
+                "relatedness-cluster sweep: %s issue #%s already belongs "
+                "to an epic's Work order/Sub-issues block — excluded",
+                repo_name, number,
+            )
+            continue
+        author_field = issue.get("author")
+        login = (
+            author_field.get("login", "")
+            if isinstance(author_field, Mapping)
+            else (author_field or "")
+        )
+        # GitHub's ISO-8601 `createdAt` (e.g. "2026-07-02T01:27:50Z") ->
+        # epoch seconds, same one-liner `coord.state._parse_github_timestamp`
+        # and every other `createdAt` reader in this codebase already uses
+        # (`coord.ci_github`, `coord.reports`, ...) — blank/unparseable
+        # degrades to `CandidateIssue`'s own 0.0 default, which simply
+        # never fires the same-author-proximity signal for this candidate.
+        created_at = 0.0
+        raw_created_at = issue.get("createdAt")
+        if raw_created_at:
+            try:
+                created_at = datetime.fromisoformat(
+                    str(raw_created_at).replace("Z", "+00:00")
+                ).timestamp()
+            except (TypeError, ValueError):
+                created_at = 0.0
+        candidates.append(
+            CandidateIssue(
+                issue_number=int(number),
+                title=issue.get("title") or "",
+                body=issue.get("body"),
+                created_at=created_at,
+                author=login or "",
+            )
+        )
+    return candidates
+
+
+def run_relatedness_cluster_sweep(
+    *,
+    config: Any,
+    list_issues: Callable[[str], list[dict]] | None = None,
+    queued_issue_numbers_by_repo: Mapping[str, Collection[int]] | None = None,
+    alert_dispatcher: Callable[[str, Any], bool | str] | None = None,
+    min_confidence: float = RELATEDNESS_CLUSTER_ALERT_CONFIDENCE,
+) -> list[dict]:
+    """#4435: for every configured repo, cluster its open/unqueued/
+    epic-less issues (:func:`relatedness_candidate_issues_for_repo`) via
+    :func:`coord.preflight_size.discover_relatedness_clusters`, and alert
+    on any cluster whose confidence reaches *min_confidence*.
+
+    *list_issues* defaults to :func:`coord.github_ops.
+    get_relatedness_candidate_issues`; *queued_issue_numbers_by_repo*
+    defaults to a fresh read of the live drive-queue
+    (:func:`coord.state.list_drive_queue`) grouped by repo name. Both are
+    injectable so a test never needs a live `gh` call or a real queue.
+
+    *alert_dispatcher* defaults to logging the cluster via
+    :func:`coord.preflight_size.render_relatedness_cluster_advisory` at
+    ``WARNING`` — this sweep never files an epic, never edits an issue, and
+    never auto-dispatches anything; a cluster crossing *min_confidence* is
+    purely a proposal for a human (or a later sweep) to act on by filing an
+    epic + ``## Work order`` so :func:`coord.preflight_size.
+    propose_ride_along`'s existing epic-sibling bundling can then pick the
+    cluster's issues up.
+
+    A `gh` read failure for one repo is fail-open (logged, empty result for
+    that repo) and never sinks the rest of the sweep across other repos —
+    same posture as :func:`_covering_prs_by_issue`.
+
+    Returns one dict per alert-worthy cluster — ``{"repo", "issue_numbers",
+    "confidence", "rationale", "alerted"}`` — reported onto
+    :attr:`SweepReport.relatedness_clusters` by :func:`run_sweep`, never
+    onto :attr:`SweepReport.decisions`: there is no :class:`StuckRow`
+    backing any of this.
+    """
+    from coord import github_ops  # noqa: PLC0415
+    from coord import state as _state  # noqa: PLC0415
+    from coord.preflight_size import discover_relatedness_clusters  # noqa: PLC0415
+
+    fetch_issues = list_issues or github_ops.get_relatedness_candidate_issues
+
+    if queued_issue_numbers_by_repo is None:
+        queued_by_repo: dict[str, set[int]] = {}
+        for entry in _state.list_drive_queue():
+            repo_name = entry.get("repo_name")
+            issue_number = entry.get("issue_number")
+            if repo_name is None or issue_number is None:
+                continue
+            queued_by_repo.setdefault(repo_name, set()).add(int(issue_number))
+    else:
+        queued_by_repo = {
+            repo_name: set(numbers)
+            for repo_name, numbers in queued_issue_numbers_by_repo.items()
+        }
+
+    dispatch = alert_dispatcher or _log_relatedness_cluster_alert
+
+    results: list[dict] = []
+    for repo_cfg in getattr(config, "repos", ()):
+        repo_name = repo_cfg.name
+        github_repo = getattr(repo_cfg, "github", None) or repo_name
+        try:
+            candidates = relatedness_candidate_issues_for_repo(
+                repo_name,
+                github_repo=github_repo,
+                queued_issue_numbers=queued_by_repo.get(repo_name, set()),
+                list_issues=fetch_issues,
+            )
+        except Exception:  # noqa: BLE001 — one unreachable repo must not sink the sweep
+            _log.warning(
+                "relatedness-cluster sweep: failed to list open issues for %s",
+                github_repo, exc_info=True,
+            )
+            continue
+
+        for cluster in discover_relatedness_clusters(candidates):
+            if cluster.confidence < min_confidence:
+                continue
+            alerted = bool(dispatch(repo_name, cluster))
+            results.append({
+                "repo": repo_name,
+                "issue_numbers": list(cluster.issue_numbers),
+                "confidence": cluster.confidence,
+                "rationale": cluster.rationale,
+                "alerted": alerted,
+            })
+    return results
+
+
+def _log_relatedness_cluster_alert(repo_name: str, cluster: Any) -> bool:
+    """Default *alert_dispatcher* for :func:`run_relatedness_cluster_sweep`:
+    log the advisory at ``WARNING`` so it surfaces in `coord doctor`'s own
+    log-tailing the same way every other alert-tier board-doctor finding
+    does. Always returns ``True`` — logging locally has no failure mode
+    this sweep's read-only contract needs to distinguish from success."""
+    from coord.preflight_size import render_relatedness_cluster_advisory  # noqa: PLC0415
+
+    _log.warning(
+        "relatedness cluster found in %s: %s",
+        repo_name, render_relatedness_cluster_advisory(cluster),
+    )
+    return True
+
+
 def run_sweep(
     *,
     config,
@@ -9122,6 +9394,8 @@ def run_sweep(
     already_done_verify_sweep: Callable[..., list[dict]] = (
         run_already_done_verify_sweep
     ),
+    discover_relatedness_clusters_sweep: bool | None = None,
+    relatedness_cluster_sweep: Callable[..., list[dict]] = run_relatedness_cluster_sweep,
 ) -> SweepReport:
     """Production entry point: :func:`collect_rows` then :func:`sweep` (#3758).
 
@@ -9303,8 +9577,41 @@ def run_sweep(
     sees it; the tight-cadence, *mechanical_causes*-filtered call never
     pays for that extra walk, the same gating every other advisory pass
     documented above already uses.
+
+    #4435: *relatedness_cluster_sweep* (default :func:`run_relatedness_
+    cluster_sweep`) runs once per call, gated by *discover_relatedness_
+    clusters_sweep* AND ``mechanical_causes is None``. It reports onto
+    :attr:`SweepReport.relatedness_clusters` and a failure is
+    advisory-only, never taking the rest of this report down. Unlike every
+    other pass here it never touches *rows*/*board* at all: it scans every
+    CONFIGURED REPO's own open issues directly — one `gh issue list` call
+    per repo, every call — rather than working off *collect_rows*'s
+    already-fetched candidates.
+
+    *discover_relatedness_clusters_sweep* defaults to ``None``, NOT a plain
+    ``False`` (every other kill switch above defaults ``True``/``False``
+    directly): when the caller leaves it unset, this resolves live, every
+    call, to ``config``'s own ``board_doctor.discover_relatedness_
+    clusters`` (:data:`coord.config.BoardDoctorConfig.
+    discover_relatedness_clusters`, itself defaulting ``False``) — the same
+    "read fresh from config every sweep, no daemon restart needed" posture
+    *log_retention_days*/*backoff_initial_hours*/etc. already get a few
+    lines down. A caller that explicitly passes ``True``/``False`` (every
+    existing test, and the mechanical-only gate above) always wins over
+    config either way. Production's only caller, ``coord drive-queue
+    sweep``, leaves this ``None`` unless its own ``--relatedness-clusters``
+    flag is given (which forces ``True``) — so it is reachable in
+    production either via that one-shot CLI flag or via the
+    `coordinator.yml` knob, never a hardcoded default, since the sweep
+    pays for N fresh `gh` reads no existing `run_sweep` call should have to
+    opt out of by hand. No drive-queue row exists yet for the issues it
+    clusters — discovering that is the whole point.
     """
     board_doctor_cfg = getattr(config, "board_doctor", None)
+    if discover_relatedness_clusters_sweep is None:
+        discover_relatedness_clusters_sweep = bool(
+            getattr(board_doctor_cfg, "discover_relatedness_clusters", False)
+        )
     rows, board = _collect_rows_with_board(
         config=config,
         merge_pending_stale_after_seconds=(
@@ -9643,6 +9950,14 @@ def run_sweep(
         except Exception:  # noqa: BLE001 — advisory, see docstring
             _log.warning(
                 "board-doctor: merged-partial dependent hold sweep failed this round",
+                exc_info=True,
+            )
+    if discover_relatedness_clusters_sweep and mechanical_causes is None:
+        try:
+            report.relatedness_clusters = relatedness_cluster_sweep(config=config)
+        except Exception:  # noqa: BLE001 — advisory, see docstring
+            _log.warning(
+                "board-doctor: relatedness-cluster discovery sweep failed this round",
                 exc_info=True,
             )
     return report

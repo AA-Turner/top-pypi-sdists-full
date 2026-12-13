@@ -50,6 +50,7 @@ from .mcp_servers import (
     McpToolReference,
     OAuthClientCredentials,
     QueryParam,
+    mcp_tool,
     mcp_tool_reference,
     mcp_tools,
 )
@@ -159,6 +160,7 @@ __all__ = [
     "OptimizeError",
     "OptimizeFailed",
     # MCP tool servers
+    "mcp_tool",
     "mcp_tools",
     "Bearer",
     "OAuthClientCredentials",

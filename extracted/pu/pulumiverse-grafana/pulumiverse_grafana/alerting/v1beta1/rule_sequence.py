@@ -396,8 +396,6 @@ class RuleSequence(pulumi.CustomResource):
             __props__.__dict__["metadata"] = metadata
             __props__.__dict__["options"] = options
             __props__.__dict__["spec"] = spec
-        alias_opts = pulumi.ResourceOptions(aliases=[pulumi.Alias(type_="grafana:alerting/v0alpha1/ruleSequence:RuleSequence")])
-        opts = pulumi.ResourceOptions.merge(opts, alias_opts)
         super(RuleSequence, __self__).__init__(
             'grafana:alerting/v1beta1/ruleSequence:RuleSequence',
             resource_name,

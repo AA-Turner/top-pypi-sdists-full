@@ -22,6 +22,8 @@ from .op_handlers.upload import _record_upload_fallback, _upload_fallback_reques
 from ...values import unstorable
 from ...own_credentials import to_redacted_json
 from ....foundation.idempotency import idempotency as idempotency_routes
+from ...answer_records import to_answer
+from ...artifact.kept_coordinates import note_kept_coordinates
 from .ignored_points import record_ignored
 from .ops import AFTER_KEY, CHILD_CREATE_KIND, CREATES_KEY
 
@@ -173,8 +175,12 @@ def _execute(
             response = _send_http(client, op, run_ids)
         if op.get(PAGE_CHECKOUT_KEY):
             op_handler("page_landed")(client, op, response)  # its checkout's base moves to the text sent
-        # What a metrics answer ignored, for the training process to warn about (`ignored_points.py`).
-        record_ignored(journal.dir, op["method"], op["path"], response)
+        # What a metrics answer ignored, or a file write's kept, for the training process to warn about
+        # (`ignored_points.py`, `kept_coordinates.py`). The answer is parsed once, for both.
+        answer = to_answer(response)
+        record_ignored(journal.dir, op["method"], op["path"], answer)
+        if routes.is_artifact_write(op["method"], op["path"]):
+            note_kept_coordinates(journal.dir, op.get("body"), answer, path=op["path"])
         if op.get(CREATES_KEY):
             op_handler("awaited_landed")(journal, client, op, response)  # before the op leaves ops/
         return response

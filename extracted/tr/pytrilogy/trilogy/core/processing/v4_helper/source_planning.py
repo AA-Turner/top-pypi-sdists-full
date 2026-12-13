@@ -20,6 +20,9 @@ from trilogy.core.graph_models import (
     ReferenceGraph,
     concept_to_node,
     datasource_to_node,
+    is_concept_node,
+    is_datasource_node,
+    node_address,
 )
 from trilogy.core.models.build import (
     BoolExpr,
@@ -47,7 +50,11 @@ from trilogy.core.processing.condition_utility import (
     condition_implies,
     is_scalar_condition,
 )
+from trilogy.core.processing.functional_dependency import (
+    strict_fd_closure,
+)
 from trilogy.core.processing.join_key_groups import (
+    coalescing_axis_group,
     is_join_key_group,
     without_transits,
 )
@@ -57,7 +64,6 @@ from trilogy.core.processing.node_generators.common import (
     inject_authored_join_key_terminals,
 )
 from trilogy.core.processing.node_generators.presence_probe import (
-    coalescing_axis_group,
     gen_coalescing_axis_node,
     is_presence_probe,
     member_binding_datasources,
@@ -79,6 +85,8 @@ from trilogy.core.processing.nodes import (
     SelectNode,
     StrategyNode,
 )
+from trilogy.core.processing.nodes.base_node import region_reads
+from trilogy.core.processing.nodes.select_node_v2 import row_chain
 from trilogy.core.processing.relation_rollup import (
     names_each_once,
     relation_rollup_concepts,
@@ -88,7 +96,6 @@ from trilogy.core.processing.source_dominance import dominators
 from trilogy.core.processing.utility import walk_lineage
 from trilogy.core.processing.v4_helper.condition_injection import condition_row_args
 from trilogy.core.processing.v4_helper.constants import ROW_SHAPE_BARRIER_DERIVATIONS
-from trilogy.core.processing.v4_helper.functional_dependency import strict_fd_closure
 from trilogy.core.processing.v4_helper.history import V4History
 from trilogy.core.processing.v4_helper.models import pairing_keys
 from trilogy.core.processing.v4_helper.network_build import (
@@ -104,7 +111,6 @@ from trilogy.core.processing.v4_helper.network_model import (
     SourceNetwork,
     SourceSolution,
     find,
-    node_address,
     union,
 )
 from trilogy.core.processing.v4_helper.network_search import search_sources
@@ -139,6 +145,9 @@ class SourceRequest:
     # are an aggregate's input, which its consumer reassembles, or a sibling
     # contributor brings every other arm (see `_axis_arm_pinned`).
     arm_local: bool = False
+    # the built nodes the group reads: where one holds a span's rows
+    # (`SpanScope.reads`), a re-scan of the holder's table reads it instead
+    holders: Sequence[StrategyNode] = ()
 
 
 @dataclass(frozen=True)
@@ -795,7 +804,7 @@ def _network_source(
     def _keep(node: str) -> bool:
         if node in chosen or node in rollup_nodes:
             return True
-        if not node.startswith("c~"):
+        if not is_concept_node(node):
             return False
         address = node_address(node)
         # `keep_addresses` is in equivalence-class terms; a graph node may spell a
@@ -939,7 +948,7 @@ def _datasource_nodes_for_bridge(
             if isinstance(ds, BuildDatasource)
             for concept in ds.output_concepts
         }
-        for ds_node in sorted(n for n in plan.graph.nodes if n.startswith("ds~")):
+        for ds_node in sorted(n for n in plan.graph.nodes if is_datasource_node(n)):
             if ds_node in plan.graph.datasources:
                 continue
             source_ds = request.graph.datasources.get(ds_node)
@@ -958,7 +967,7 @@ def _datasource_nodes_for_bridge(
                 unsearched[ds_node] = frozenset(
                     node_address(n)
                     for n in _graph_neighbors(plan.graph, ds_node)
-                    if n.startswith("c~")
+                    if is_concept_node(n)
                 )
     for ds_node in sorted(node for node in plan.graph.datasources):
         concept_nodes = _local_concept_nodes_for_datasource(
@@ -1177,14 +1186,14 @@ def _datasource_grain_concept_nodes(
     environment: BuildEnvironment,
 ) -> list[str]:
     selected_addresses = {
-        node_address(node) for node in concept_nodes if node.startswith("c~")
+        node_address(node) for node in concept_nodes if is_concept_node(node)
     }
     datasource = graph.datasources.get(ds_node)
     if datasource is None:
         return []
     grain_addresses: set[str] = set()
     for node in concept_nodes:
-        if node.startswith("c~") and isinstance(datasource, BuildUnionDatasource):
+        if is_concept_node(node) and isinstance(datasource, BuildUnionDatasource):
             grain_addresses.update(_concept_node_grain_addresses(node))
     for address in selected_addresses:
         concept = environment.concepts.get(address)
@@ -1199,7 +1208,7 @@ def _datasource_grain_concept_nodes(
     nodes = [
         neighbor
         for neighbor in graph.neighbors(ds_node)
-        if neighbor.startswith("c~") and node_address(neighbor) in grain_addresses
+        if is_concept_node(neighbor) and node_address(neighbor) in grain_addresses
     ]
     node_addresses = {node_address(node) for node in nodes}
     for address in sorted(grain_addresses - node_addresses):
@@ -1336,7 +1345,7 @@ def _original_datasource_concept_nodes(
         return concept_nodes
     ds_obj = source_graph.datasources.get(ds_node)
     for neighbor in source_graph.neighbors(ds_node):
-        if not neighbor.startswith("c~"):
+        if not is_concept_node(neighbor):
             continue
         address = node_address(neighbor)
         if address not in bridge_addresses or address not in environment.concepts:
@@ -1379,10 +1388,10 @@ def _local_concept_nodes_for_datasource(
         for neighbor in graph.neighbors(node):
             if neighbor in seen:
                 continue
-            if neighbor.startswith("ds~"):
+            if is_datasource_node(neighbor):
                 continue
             seen.add(neighbor)
-            if not neighbor.startswith("c~"):
+            if not is_concept_node(neighbor):
                 continue
             address = node_address(neighbor)
             canonical = environment.canonical_concepts.get(address)
@@ -2392,7 +2401,7 @@ def _lineage_connected(graph: ReferenceGraph, outputs: list[BuildConcept]) -> bo
         matches = {
             node
             for node in graph.nodes
-            if node.startswith("c~") and node_address(node) in concept.spellings
+            if is_concept_node(node) and node_address(node) in concept.spellings
         }
         if not matches:
             return False
@@ -2639,24 +2648,68 @@ def _mark_grouped_at_source(node: StrategyNode) -> None:
         stack.extend(current.parents)
 
 
-def _stamp_holder_rescans(node: StrategyNode, reads: frozenset[str]) -> None:
-    """A scan binding a holder span the group reads whole is a re-scan of the
-    holder's table: its rows are the holder's, and it is stamped as the holder
-    is (`region_reads`)."""
-    if not reads:
-        return
-    seen: set[int] = set()
-    stack = [node]
+def _holder_node(
+    scan: SelectNode, spans: frozenset[str], holders: Sequence[StrategyNode]
+) -> StrategyNode | None:
+    """The built node holding `spans`' rows that renders what `scan` reads off
+    the holder's table."""
+    wanted = {c.address for c in scan.output_concepts}
+    stack, seen = list(holders), set[int]()
     while stack:
         current = stack.pop()
-        if id(current) in seen:
+        if id(current) in seen or not spans <= region_reads(current):
             continue
         seen.add(id(current))
-        if isinstance(current, SelectNode) and current.datasource is not None:
-            partial = {c.address for c in current.partial_concepts}
-            whole = {c.address for c in current.output_concepts} - partial
-            current.holder_rescans = current.holder_rescans | (reads & whole)
-        stack.extend(current.parents)
+        holder = next((n for n in row_chain(current) if spans <= n.region_spans), None)
+        if (
+            holder is not None
+            and holder.grain is not None
+            and holder.grain.components <= wanted
+            and wanted <= {c.address for c in current.usable_outputs}
+            and not wanted & {c.address for c in current.partial_concepts}
+        ):
+            return current
+        if not current.region_boundary:
+            stack.extend(current.parents)
+    return None
+
+
+def _read_holders(
+    node: StrategyNode, holders: Sequence[StrategyNode], reads: frozenset[str]
+) -> StrategyNode:
+    """A scan binding a holder span the group reads whole re-reads the
+    holder's table: the plan reads the holder's built node there instead, so
+    the merge joining it joins the holder's rows (`merge_node.joined_scope`)."""
+    if (
+        isinstance(node, SelectNode)
+        and node.datasource is not None
+        and node.conditions is None
+    ):
+        partial = {c.address for c in node.partial_concepts}
+        spans = reads & ({c.address for c in node.output_concepts} - partial)
+        held = _holder_node(node, spans, holders) if spans else None
+        if held is None:
+            return node
+        if {c.address for c in held.usable_outputs} == {
+            c.address for c in node.output_concepts
+        }:
+            return held.copy()
+        return SelectNode(
+            input_concepts=list(node.output_concepts),
+            output_concepts=list(node.output_concepts),
+            environment=node.environment,
+            parents=[held.copy()],
+            grain=node.grain,
+        )
+    if not isinstance(node, MergeNode):
+        return node
+    parents = [_read_holders(parent, holders, reads) for parent in node.parents]
+    if all(new is old for new, old in zip(parents, node.parents)):
+        return node
+    clone = node.copy()
+    clone.replace_parents(parents)
+    clone.rebuild_cache()
+    return clone
 
 
 def plan_source(request: SourceRequest) -> StrategyNode | None:
@@ -2671,7 +2724,8 @@ def plan_source(request: SourceRequest) -> StrategyNode | None:
         node = None
     if node is not None:
         _mark_grouped_at_source(node)
-        _stamp_holder_rescans(node, request.environment.span_scope.reads)
+        if request.holders and (reads := request.environment.span_scope.reads):
+            node = _read_holders(node, request.holders, reads)
     if not plan_trace.active():
         return node
     plan_trace.note_sourced(node)

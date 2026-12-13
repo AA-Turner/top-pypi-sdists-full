@@ -48,6 +48,7 @@ from scripts.fleet_watchdog import (  # noqa: E402
 # fleet_watchdog.py's necessarily-reimplemented mirrors, does not weaken
 # that guarantee at all.
 from coord.health.checks import index_lock as coord_index_lock  # noqa: E402
+from coord.health.checks import timer_active as coord_timer_active  # noqa: E402
 from coord.release_cordon import Cordon as CoordCordon  # noqa: E402
 
 
@@ -456,6 +457,252 @@ class TestDisabledTimerCheck:
         assert finding.signature == "coord-some-other.timer"
 
 
+def _fake_timer_schedule_systemctl(
+    tmp_path: Path, *, unit: str, enabled_state: str, sub_state: str, next_monotonic: str, next_realtime: str
+) -> Path:
+    """A fake ``systemctl`` binary answering both ``list-unit-files`` (one
+    unit, *enabled_state*) and ``show`` (the same unit's ``SubState``/
+    ``NextElapseUSec{Monotonic,Realtime}``) — the two calls
+    ``check_dead_timer_schedule`` makes."""
+    fake_systemctl = tmp_path / "fake-systemctl"
+    fake_systemctl.write_text(
+        "#!/usr/bin/env bash\n"
+        "if [[ \"$*\" == *list-unit-files* ]]; then\n"
+        f"  echo '{unit} {enabled_state}'\n"
+        "elif [[ \"$*\" == *show* ]]; then\n"
+        f"  echo 'Id={unit}'\n"
+        f"  echo 'SubState={sub_state}'\n"
+        f"  echo 'NextElapseUSecMonotonic={next_monotonic}'\n"
+        f"  echo 'NextElapseUSecRealtime={next_realtime}'\n"
+        "fi\n"
+    )
+    fake_systemctl.chmod(0o755)
+    return fake_systemctl
+
+
+class TestDeadTimerScheduleCheck:
+    """#4423: `check_dead_timer_schedule` — a SEPARATE blind spot from
+    `check_disabled_timers`'s enabled/disabled read. `grade_timer_state`'s
+    own reasoning (``coord/health/checks/timer_active.py``) is what this
+    mirrors; see TestMirroredLogicCrossCheck below for the direct
+    cross-check of the pure predicate."""
+
+    def test_dead_schedule_timer_is_reported(self, tmp_path, monkeypatch):
+        fake = _fake_timer_schedule_systemctl(
+            tmp_path,
+            unit="coord-drive-queue.timer",
+            enabled_state="enabled",
+            sub_state="waiting",
+            next_monotonic="infinity",
+            next_realtime="infinity",
+        )
+        monkeypatch.setattr(fleet_watchdog, "SYSTEMCTL", str(fake))
+
+        ctx = _ctx(tmp_path)
+        findings = fleet_watchdog.check_dead_timer_schedule(ctx)
+        [finding] = findings
+        assert finding.condition == "timer-dead-schedule"
+        assert finding.signature == "coord-drive-queue.timer"
+        assert finding.tier == 2
+        assert finding.suppress_keys == (
+            "coord-drive-queue.timer",
+            "timer_active:coord-drive-queue.timer",
+        )
+
+    def test_healthy_timer_with_scheduled_run_is_not_reported(self, tmp_path, monkeypatch):
+        fake = _fake_timer_schedule_systemctl(
+            tmp_path,
+            unit="coord-drive-queue.timer",
+            enabled_state="enabled",
+            sub_state="waiting",
+            next_monotonic="123456789",
+            next_realtime="n/a",
+        )
+        monkeypatch.setattr(fleet_watchdog, "SYSTEMCTL", str(fake))
+
+        ctx = _ctx(tmp_path)
+        assert fleet_watchdog.check_dead_timer_schedule(ctx) == []
+
+    def test_running_sub_state_is_not_reported(self, tmp_path, monkeypatch):
+        """A timer whose triggered service is mid-run reports the same
+        "both elapse fields infinity" shape as a genuinely dead schedule —
+        `SubState=running` is what tells the two apart."""
+        fake = _fake_timer_schedule_systemctl(
+            tmp_path,
+            unit="coord-drive-queue.timer",
+            enabled_state="enabled",
+            sub_state="running",
+            next_monotonic="infinity",
+            next_realtime="infinity",
+        )
+        monkeypatch.setattr(fleet_watchdog, "SYSTEMCTL", str(fake))
+
+        ctx = _ctx(tmp_path)
+        assert fleet_watchdog.check_dead_timer_schedule(ctx) == []
+
+    def test_disabled_timer_is_not_double_reported(self, tmp_path, monkeypatch):
+        """A disabled/masked unit is already `check_disabled_timers`'s
+        finding — `check_dead_timer_schedule` must not also grade its
+        (irrelevant) schedule."""
+        fake = _fake_timer_schedule_systemctl(
+            tmp_path,
+            unit="coord-release-propagate.timer",
+            enabled_state="disabled",
+            sub_state="dead",
+            next_monotonic="infinity",
+            next_realtime="infinity",
+        )
+        monkeypatch.setattr(fleet_watchdog, "SYSTEMCTL", str(fake))
+
+        ctx = _ctx(tmp_path)
+        assert fleet_watchdog.check_dead_timer_schedule(ctx) == []
+
+
+class TestDeadTimerPaging:
+    """#4423: on an unsuppressed CRIT, this must actually invoke the phone
+    channel — not merely log a line and set an exit code."""
+
+    def _fake_notify_script(self, tmp_path: Path, out_file: Path) -> Path:
+        script = tmp_path / "coord-failure-notify.sh"
+        script.write_text(
+            "#!/usr/bin/env bash\n"
+            f"echo \"$COORD_FAILURE_NOTIFY_MESSAGE\" > '{out_file}'\n"
+        )
+        script.chmod(0o755)
+        return script
+
+    def test_page_invokes_the_script_with_the_message(self, tmp_path):
+        out_file = tmp_path / "notified.txt"
+        script = self._fake_notify_script(tmp_path, out_file)
+        ctx = _ctx(tmp_path, coord_failure_notify_sh=script)
+
+        result = fleet_watchdog.page_coord_failure_notify(ctx, "something is dead")
+
+        assert result is True
+        assert out_file.read_text().strip() == "something is dead"
+
+    def test_page_missing_script_returns_false(self, tmp_path):
+        ctx = _ctx(tmp_path, coord_failure_notify_sh=tmp_path / "does-not-exist.sh")
+        assert fleet_watchdog.page_coord_failure_notify(ctx, "msg") is False
+
+    def test_page_dry_run_never_invokes_the_script(self, tmp_path):
+        out_file = tmp_path / "notified.txt"
+        script = self._fake_notify_script(tmp_path, out_file)
+        ctx = _ctx(tmp_path, coord_failure_notify_sh=script)
+        ctx.dry_run = True
+
+        assert fleet_watchdog.page_coord_failure_notify(ctx, "msg") is False
+        assert not out_file.exists()
+
+    def test_run_dead_timer_page_pages_on_unsuppressed_finding(self, tmp_path, monkeypatch):
+        out_file = tmp_path / "notified.txt"
+        script = self._fake_notify_script(tmp_path, out_file)
+        fake_systemctl = _fake_timer_schedule_systemctl(
+            tmp_path,
+            unit="coord-drive-queue.timer",
+            enabled_state="enabled",
+            sub_state="waiting",
+            next_monotonic="infinity",
+            next_realtime="infinity",
+        )
+        monkeypatch.setattr(fleet_watchdog, "SYSTEMCTL", str(fake_systemctl))
+        ctx = _ctx(tmp_path, coord_failure_notify_sh=script)
+
+        rc = fleet_watchdog.run_dead_timer_page(ctx)
+
+        assert rc == 1
+        assert "coord-drive-queue.timer" in out_file.read_text()
+
+    def test_run_dead_timer_page_reports_page_failed_when_script_is_missing(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        """A dead-schedule finding that was NOT actually paged (missing/non-
+        executable script, dry-run, timeout, OSError — anything
+        ``page_coord_failure_notify`` returns ``False`` for) must never be
+        reported as ``PAGED``: that would claim a phone push happened when
+        it did not (epic #2096's "unconfirmed success is reported as
+        success" rule)."""
+        fake_systemctl = _fake_timer_schedule_systemctl(
+            tmp_path,
+            unit="coord-drive-queue.timer",
+            enabled_state="enabled",
+            sub_state="waiting",
+            next_monotonic="infinity",
+            next_realtime="infinity",
+        )
+        monkeypatch.setattr(fleet_watchdog, "SYSTEMCTL", str(fake_systemctl))
+        ctx = _ctx(tmp_path, coord_failure_notify_sh=tmp_path / "does-not-exist.sh")
+
+        rc = fleet_watchdog.run_dead_timer_page(ctx)
+
+        assert rc == 1
+        out = capsys.readouterr().out
+        assert "PAGED" not in out
+        assert "PAGE FAILED" in out
+
+    def test_run_dead_timer_page_is_clean_when_nothing_is_dead(self, tmp_path, monkeypatch):
+        out_file = tmp_path / "notified.txt"
+        script = self._fake_notify_script(tmp_path, out_file)
+        fake_systemctl = _fake_timer_schedule_systemctl(
+            tmp_path,
+            unit="coord-drive-queue.timer",
+            enabled_state="enabled",
+            sub_state="waiting",
+            next_monotonic="123456789",
+            next_realtime="n/a",
+        )
+        monkeypatch.setattr(fleet_watchdog, "SYSTEMCTL", str(fake_systemctl))
+        ctx = _ctx(tmp_path, coord_failure_notify_sh=script)
+
+        rc = fleet_watchdog.run_dead_timer_page(ctx)
+
+        assert rc == 0
+        assert not out_file.exists()
+
+    def test_run_dead_timer_page_respects_suppression(self, tmp_path, monkeypatch):
+        out_file = tmp_path / "notified.txt"
+        script = self._fake_notify_script(tmp_path, out_file)
+        fake_systemctl = _fake_timer_schedule_systemctl(
+            tmp_path,
+            unit="coord-drive-queue.timer",
+            enabled_state="enabled",
+            sub_state="waiting",
+            next_monotonic="infinity",
+            next_realtime="infinity",
+        )
+        monkeypatch.setattr(fleet_watchdog, "SYSTEMCTL", str(fake_systemctl))
+        coord_dir = tmp_path / ".coord"
+        coord_dir.mkdir()
+        (coord_dir / "watchdog-suppress.json").write_text(
+            json.dumps(
+                {
+                    "coord-drive-queue.timer": {
+                        "reason": "known maintenance",
+                        "set": "2026-01-01",
+                        "expires": None,
+                    }
+                }
+            )
+        )
+        ctx = _ctx(tmp_path, coord_failure_notify_sh=script)
+
+        rc = fleet_watchdog.run_dead_timer_page(ctx)
+
+        assert rc == 0
+        assert not out_file.exists()
+
+    def test_cli_page_dead_timers_flag_runs_the_dedicated_path(self, tmp_path, monkeypatch):
+        """Wires ``--page-dead-timers`` to the independent entry point
+        rather than the full Tier-1/Tier-2 sweep."""
+        called = []
+        monkeypatch.setattr(
+            fleet_watchdog, "run_dead_timer_page", lambda ctx: called.append(ctx) or 0
+        )
+        rc = main(["--home", str(tmp_path), "--page-dead-timers"])
+        assert rc == 0
+        assert len(called) == 1
+
+
 # ---------------------------------------------------------------------------
 # Acceptance test 4: the Nth consecutive identical repair escalates instead
 # of repairing.
@@ -724,6 +971,26 @@ class TestMirroredLogicCrossCheck:
         original = CoordCordon(machine="thishost", expires_at=expires_at).active(now)
         assert mirrored == original
 
+    @pytest.mark.parametrize(
+        ("sub_state", "next_monotonic", "next_realtime"),
+        [
+            ("waiting", "infinity", "infinity"),  # dead
+            ("waiting", "infinity", "n/a"),  # dead
+            ("waiting", "", ""),  # dead
+            ("elapsed", "infinity", "infinity"),  # dead
+            ("running", "infinity", "infinity"),  # mid-trigger, not dead
+            ("waiting", "123456789", "n/a"),  # scheduled, not dead
+            ("waiting", None, "infinity"),  # unverified, not dead
+            ("waiting", "infinity", None),  # unverified, not dead
+        ],
+    )
+    def test_timer_schedule_dead_matches_coord_original(
+        self, sub_state, next_monotonic, next_realtime
+    ):
+        mirrored = fleet_watchdog._timer_schedule_dead(sub_state, next_monotonic, next_realtime)
+        original = coord_timer_active.is_dead_schedule(sub_state, next_monotonic, next_realtime)
+        assert mirrored == original
+
 
 class TestStaleGitLock:
     def test_stale_lock_with_no_holder_is_removed(self, tmp_path):
@@ -975,3 +1242,60 @@ class TestFleetWatchdogUnitOwnOnFailure:
         OnFailure= line rather than a generic byte-diff assertion."""
         assert WATCHDOG_UNIT_PACKAGED_PATH.exists(), "coord/deploy/coord-fleet-watchdog.service is missing"
         assert WATCHDOG_UNIT_PACKAGED_PATH.read_text() == WATCHDOG_UNIT_PATH.read_text()
+
+
+# ---------------------------------------------------------------------------
+# claude-version-drift: headless workers never trigger claude's auto-updater.
+# ---------------------------------------------------------------------------
+
+
+class TestClaudeVersionDrift:
+    def _fake_claude(self, tmp_path: Path, version: str) -> Path:
+        binary = tmp_path / ".local" / "bin" / "claude"
+        binary.parent.mkdir(parents=True)
+        ver = tmp_path / "ver"
+        ver.write_text(version)
+        binary.write_text(
+            "#!/bin/sh\n"
+            f'if [ "$1" = update ]; then echo "$NEWVER" > {ver}; exit 0; fi\n'
+            f'echo "$(cat {ver}) (Claude Code)"\n'
+        )
+        binary.chmod(0o755)
+        return ver
+
+    def _registry(self, monkeypatch, tags: dict):
+        import io
+
+        monkeypatch.setattr(
+            fleet_watchdog.urllib.request, "urlopen",
+            lambda *_a, **_k: io.StringIO(json.dumps(tags)),
+        )
+
+    def test_behind_own_channel_is_updated(self, tmp_path, monkeypatch):
+        ver = self._fake_claude(tmp_path, "2.1.319")
+        monkeypatch.setenv("NEWVER", "2.1.332")
+        (tmp_path / ".claude").mkdir()
+        (tmp_path / ".claude" / "settings.json").write_text('{"autoUpdatesChannel": "stable"}')
+        self._registry(monkeypatch, {"stable": "2.1.332", "latest": "2.1.346"})
+        findings = run_sweep(_ctx(tmp_path))
+        [f] = [f for f in findings if f.condition == "claude-version-drift"]
+        assert f.repaired is True
+        assert ver.read_text().strip() == "2.1.332"  # stable, not latest
+
+    def test_current_or_ahead_is_left_alone(self, tmp_path, monkeypatch):
+        self._fake_claude(tmp_path, "2.1.346")
+        (tmp_path / ".claude").mkdir()
+        (tmp_path / ".claude" / "settings.json").write_text('{"autoUpdatesChannel": "stable"}')
+        self._registry(monkeypatch, {"stable": "2.1.332", "latest": "2.1.346"})
+        findings = run_sweep(_ctx(tmp_path))
+        assert not any(f.condition == "claude-version-drift" for f in findings)
+
+    def test_registry_unreachable_is_silent(self, tmp_path, monkeypatch):
+        self._fake_claude(tmp_path, "2.1.100")
+
+        def boom(*_a, **_k):
+            raise OSError("offline")
+
+        monkeypatch.setattr(fleet_watchdog.urllib.request, "urlopen", boom)
+        findings = run_sweep(_ctx(tmp_path))
+        assert not any(f.condition == "claude-version-drift" for f in findings)

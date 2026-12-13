@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from fastapi import APIRouter, HTTPException, Request
@@ -362,8 +363,14 @@ async def list_extraction_upgrades(request: Request, kb: str | None = None) -> d
 
     from agntspace.kb.file_types import propose_extractor_upgrades
     svc = request.app.state.kb_service
-    records = svc.list_source_records(slug=kb)
-    proposals = propose_extractor_upgrades(records, svc._file_types)
+
+    def _scan() -> tuple[list[dict], list]:
+        # Reads every source page: in a worker thread, never on the event
+        # loop (8.7 s stall on the owner's vault, audit 2026-12-13).
+        recs = svc.list_source_records(slug=kb)
+        return recs, propose_extractor_upgrades(recs, svc._file_types)
+
+    records, proposals = await asyncio.to_thread(_scan)
     return {
         "scanned": len(records),
         "proposals": [_asdict(p) for p in proposals],

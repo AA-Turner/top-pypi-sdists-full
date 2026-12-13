@@ -15,8 +15,8 @@ pub struct Management {
     pub split_down: ChordKey,
     /// Kill the focused pane — `kill-pane -t <pane>`.
     pub kill_pane: ChordKey,
-    /// Break the focused pane out into a new window of its session —
-    /// `break-pane -s <pane>` — and land on the fresh window.
+    /// Promote the focused pane to a new tab of its session —
+    /// `break-pane -s <pane> [-n name]` — and land on the fresh tab.
     pub break_pane: ChordKey,
     /// Open the window picker in join mode: the picked window receives
     /// the focused pane (`join-pane -s <pane> -t <pane>`).
@@ -73,6 +73,14 @@ pub struct Management {
     pub rename_pane: ChordKey,
     /// Cycle the divider/border glyph set.
     pub border_cycle: ChordKey,
+    /// Cycle the border colors through the named presets — the focused
+    /// and the unfocused border together — and write the pair to the
+    /// config file (render mode). Lower-case `b`; `B` is the style.
+    pub border_color_cycle: ChordKey,
+    /// Pick the focused pane's own border color from the color palette
+    /// (render mode): the pane keeps it whatever the client's border
+    /// colors are.
+    pub pane_color: ChordKey,
     /// Toggle pane titles embedded in the pane borders (render mode).
     pub label_toggle: ChordKey,
     /// Open the workspace picker modal — the window picker's
@@ -128,6 +136,8 @@ impl Default for Management {
             rename_window: ChordKey::plain(b','),
             rename_pane: ChordKey::plain(b'$'),
             border_cycle: ChordKey::plain(b'B'),
+            border_color_cycle: ChordKey::plain(b'b'),
+            pane_color: ChordKey::plain(b'm'),
             label_toggle: ChordKey::plain(b'l'),
             workspace_picker: ChordKey::plain(b'g'),
             sidebar: ChordKey::plain(b's'),

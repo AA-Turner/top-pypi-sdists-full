@@ -78,7 +78,10 @@ class CdnConfig:
             on). `customer_chose`: the customer picked No CDN. `partner_move`: a site move kept the domain behind the
             previous host's own edge. `disconnected_account`: the CDN account the site was on was disconnected.
             `preview_address`: the site is on a preview address. `hosted_edge`: the hosting package fronts the site with its
-            own edge. `unknown`: recorded before reasons existed. Default: CdnConfigOffReason.VALUE_0.
+            own edge. `unknown`: recorded before reasons existed. P6e-040, shown and never stored: a stored `no_plan_yet`
+            whose site's plan now includes the CDN reads `awaiting_domain` (still on its preview address) or
+            `awaiting_delegation` (its own domain does not use our nameservers yet); the CDN switches on by itself when that
+            changes. Default: CdnConfigOffReason.VALUE_0.
         unmanaged (CdnConfigUnmanagedType1 | None | Unset): P6e-045. Present (non-null) only while `tier` is `off` with
             `off_reason` `disconnected_account` and the disconnect held the zone: the site is STILL served by the customer's
             own CDN account, which we can no longer purge or change. Connecting the same account again re-links the site

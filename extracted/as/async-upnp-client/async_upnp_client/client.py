@@ -34,6 +34,7 @@ from async_upnp_client.exceptions import (
     UpnpError,
     UpnpResponseError,
     UpnpValueError,
+    UpnpXmlContentError,
     UpnpXmlParseError,
 )
 from async_upnp_client.utils import CaseInsensitiveDict
@@ -118,7 +119,10 @@ class UpnpRequester(ABC):
     """
     Abstract base class used for performing async HTTP requests.
 
-    Implement method async_do_http_request() in your concrete class.
+    Implement method async_http_request() in your concrete class.
+
+    An implementation must not follow HTTP redirects if HttpRequest.allow_redirects is False, but return the
+    redirect response itself. Otherwise a device can have requests sent to other hosts.
     """
 
     # pylint: disable=too-few-public-methods
@@ -358,6 +362,7 @@ class UpnpDevice:
         """Ping the device."""
         bare_request = HttpRequest("GET", self.device_url, {}, None)
         request = self.on_pre_receive_device_spec(bare_request)
+        request = dataclasses.replace(request, allow_redirects=False)
         await self.requester.async_http_request(request)
 
     def __str__(self) -> str:
@@ -686,6 +691,8 @@ class UpnpAction:
         if request_timeout is not None and request.timeout is None:
             # keep the timeout if a pre-call hook built a new request
             request = dataclasses.replace(request, timeout=request_timeout)
+        # Never follow a redirect, which may lead to another host than the device, also if a hook built a new request.
+        request = dataclasses.replace(request, allow_redirects=False)
         bare_response = await self.service.requester.async_http_request(request)
         response = self.service.on_post_call_action(self, bare_response)
         if not isinstance(response.body, str):
@@ -694,7 +701,8 @@ class UpnpAction:
         if response.status_code != 200:
             try:
                 xml = DET.fromstring(response.body)
-            except ET.ParseError:
+            except (ET.ParseError, ValueError):
+                # ValueError covers defusedxml's forbidden-construct errors.
                 pass
             else:
                 self._parse_fault(xml, response.status_code, response.headers)
@@ -753,7 +761,7 @@ class UpnpAction:
             "Content-Type": 'text/xml; charset="utf-8"',
         }
 
-        return HttpRequest("POST", control_url, headers, body, timeout=request_timeout)
+        return HttpRequest("POST", control_url, headers, body, timeout=request_timeout, allow_redirects=False)
 
     def _format_request_args(self, **kwargs: Any) -> str:
         self.validate_arguments(**kwargs)
@@ -762,31 +770,36 @@ class UpnpAction:
         ]
         return "\n".join(arg_strs)
 
+    def _parse_response_xml(self, body: str | None) -> ET.Element:
+        """Parse the XML of a response, ignoring namespaces if needed in non-strict mode."""
+        try:
+            element: ET.Element = DET.fromstring(body)
+            return element
+        except ET.ParseError:
+            if not self._non_strict:
+                raise
+
+        # Try again ignoring namespaces.
+        with DisableXmlNamespaces():
+            parser = DET.XMLParser()
+
+        it = DET.iterparse(io.StringIO(body), parser=parser)
+        for _, el in it:
+            _, _, el.tag = el.tag.rpartition(":")  # Strip namespace.
+        root: ET.Element = it.root
+        return root
+
     def parse_response(self, service_type: str, http_response: HttpResponse) -> Mapping[str, Any]:
         """Parse response from called Action."""
-        # pylint: disable=unused-argument
-        stripped_response_body = http_response.body
         try:
-            xml = DET.fromstring(stripped_response_body)
+            xml = self._parse_response_xml(http_response.body)
         except ET.ParseError as err:
-            if self._non_strict:
-                # Try again ignoring namespaces.
-                try:
-                    with DisableXmlNamespaces():
-                        parser = DET.XMLParser()
-
-                    source = io.StringIO(stripped_response_body)
-                    it = DET.iterparse(source, parser=parser)
-                    for _, el in it:
-                        _, _, el.tag = el.tag.rpartition(":")  # Strip namespace.
-                    it_root = it.root  # type: ET.Element
-                    xml = it_root
-                except ET.ParseError as err2:
-                    _LOGGER.debug("Unable to parse XML: %s\nXML:\n%s", err2, http_response.body)
-                    raise UpnpXmlParseError(err2) from err2
-            else:
-                _LOGGER.debug("Unable to parse XML: %s\nXML:\n%s", err, http_response.body)
-                raise UpnpXmlParseError(err) from err
+            _LOGGER.debug("Unable to parse XML: %s\nXML:\n%s", err, http_response.body)
+            raise UpnpXmlParseError(err) from err
+        except ValueError as err:
+            # ValueError covers defusedxml's forbidden-construct errors.
+            _LOGGER.debug("Refused to parse XML: %s\nXML:\n%s", err, http_response.body)
+            raise UpnpXmlContentError(message=f"Refused to parse XML: {err}") from err
 
         # Check if a SOAP fault occurred. It should have been caught earlier, by
         # the device sending an HTTP 500 status, but not all devices do.

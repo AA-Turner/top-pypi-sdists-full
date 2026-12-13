@@ -1835,3 +1835,63 @@ tier = 5
 title = "package-linux discards dnf's output, so the nightly's 2026-10-21 red cannot say why (same checkout green on re-run)"
 status = "open"
 why = "harness: a CI job's red that discards the reason; its own failure said only 'exit code: 1'"
+
+[issue.3658]
+tier = 4
+title = "make install-deps leaves uv off the pin, so a fresh dev box refuses every uv target"
+status = "open"
+why = "a fresh dev box cannot reach any uv target without a hand step: swiftgo-ai9465-two refused the v0.89.0 bench at its first build"
+
+[issue.3660]
+tier = 3
+title = "bench: groups and single rows (#3649 Phase 2)"
+status = "open"
+why = "measured cost: one full pass is about 840 s and cannot be split, so a release run serialises on one box; the groups are the way out"
+
+[issue.3663]
+tier = 3
+title = "bench-ab GROUP=/ROW= compares the whole Python pass, not the selection's rows"
+status = "open"
+why = "a dev tool judges rows outside the selection it was given; its exit code and CONFIRM= then cover rows the group does not own"
+
+[issue.3665]
+tier = 3
+title = "bench_once drops the failed make bench's stdout, so its error is lost"
+status = "open"
+why = "a failed bench pass says its stderr is above, but jm reports its refusal on stdout, which was read and discarded"
+
+[issue.3662]
+tier = 3
+title = "bench: the rows that read at two levels, as a file generated from committed data"
+status = "open"
+why = "the levels table exists only as a #3649 comment and two JSON files on one machine, so no release can read or check it"
+
+[issue.3671]
+tier = 1
+title = "bench: a threaded row declares threads=<N|all>, and lint holds the declaration"
+status = "open"
+why = "bench-ab's parallel mode pins a pass to one CPU and leaves a row unpaired only by that spelling, so correlator's _t8 rows and the ring buffer's producer thread were judged as single-threaded"
+
+[issue.3672]
+tier = 1
+title = "bench: the threads= gate is per file; a per-row check from dp_thread_create's spawn count"
+status = "open"
+why = "a new threaded row added to a bench file that already declares one passes the per-file gate, and so does a row threaded by its constructor's default"
+
+[issue.3674]
+tier = 2
+title = "bench groups: three units with threaded rows share a box group"
+status = "open"
+why = "buffer, async_dsss_receiver and the delay-Doppler map run threads beside other units' timed rows; correlator alone is pinned exclusive"
+
+[issue.3668]
+tier = 3
+title = "bench: the distributed release run (#3649 phase 3): fragments per group, one assembler, refusals"
+status = "open"
+why = "a release is measured by one box per group; nothing yet assembles the four published files from them or refuses a mixed set"
+
+[issue.3675]
+tier = 2
+title = "bench: the fixed-/tmp scan misses three shapes, and ignores the selection"
+status = "open"
+why = "a relative fixed path, a /tmp joined at run time, or gettempdir() plus a fixed name still shares a file across concurrent parallel passes"

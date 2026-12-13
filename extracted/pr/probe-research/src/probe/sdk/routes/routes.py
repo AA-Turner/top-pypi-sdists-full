@@ -129,6 +129,16 @@ def is_span_batch(method: str, path: str) -> bool:
 _RUN_PATH = re.compile(r"^/v1/runs/([^/]+)(?:/|$)")
 
 
+_ARTIFACT_WRITE = "POST /v1/runs/{run}/artifacts"
+
+
+def is_artifact_write(method: str, path: str | None) -> bool:
+    """A run file's write: a POST to `/v1/runs/{run}/artifacts` or an upload door under it, whose answer may name
+    the coordinate the file kept (`kept_coordinate`)."""
+    template = get_route_template(method, path)
+    return template == _ARTIFACT_WRITE or template.startswith(_ARTIFACT_WRITE + "/")
+
+
 def run_ref_of(path: str) -> str | None:
     """The run a v1 path addresses, as written (a query stays on the segment): the lane and
     barrier key stamped on every op, so it keeps the shape older releases stamped."""

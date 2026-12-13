@@ -1,14 +1,13 @@
 [package]
 name = "no-defaults"
-version = "2026.9.1"
+version = "2026.12.12"
 edition = "2021"
-rust-version = "1.83"
+rust-version = "1.92"
 description = "A fast Python linter that forbids function and dataclass defaults"
 license = "MIT"
-readme = "README.md"
 repository = "https://github.com/adamtheturtle/no-defaults"
-homepage = "https://github.com/adamtheturtle/no-defaults"
 documentation = "https://github.com/adamtheturtle/no-defaults#readme"
+readme = "README.md"
 
 [[bin]]
 name = "no-defaults"
@@ -39,8 +38,10 @@ xattr = "1.6"
 
 [dev-dependencies]
 divan = { package = "codspeed-divan-compat", version = "5.0.1" }
+proptest = { version = "1.11.0", default-features = false, features = ["std"] }
 
 [lints.rust]
+unexpected_cfgs = { level = "deny", check-cfg = ["cfg(fuzzing)"] }
 warnings = "deny"
 unsafe_code = "forbid"
 

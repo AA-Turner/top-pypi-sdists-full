@@ -1,9 +1,12 @@
 [package]
 name = "xtask"
-version = "0.1.36"
+version = "0.1.37"
 edition = "2024"
 
 [dependencies]
-clap = { version = "4.6.7", features = ["derive", "env"] }
-testresult = "0.4.2"
+clap = { version = "4", features = ["derive", "env"] }
+testresult = "0.4"
 pyo3-introspection = "0.30"
+
+[lints]
+workspace = true

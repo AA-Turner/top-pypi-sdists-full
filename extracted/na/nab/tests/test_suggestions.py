@@ -8,11 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from nab._resolve import _error_text
 from nab.cli import run
 from nab.output import Printer, Verbosity, _LevelFormatter, install_log_handler
-from nab_project.diagnostics import ResolutionMessage
-from nab_provider.diagnostics import Diagnostic
+from nab_index.simple.config import SimpleSerialization
+from nab_provider.diagnostics import Diagnostic, ResolutionMessage
 from nab_resolver.diagnostics import DiagnosticMessage, Suggestion
 from nab_resolver.errors import ResolutionError
 
@@ -35,6 +34,22 @@ def test_errors_emit_shared_advice_once_at_every_verbosity(
     assert "error: first" in stderr.getvalue()
     assert "error: operation: second" in stderr.getvalue()
     assert stderr.getvalue().count("try: change policy") == 1
+
+
+def test_index_format_advice_is_shared_across_packages() -> None:
+    stream = io.StringIO()
+    printer = Printer(stderr=stream)
+
+    for package in ("first", "second"):
+        error = SimpleSerialization.JSON.mismatch_error(
+            "https://example.org/simple/", package, "text/html", served_html=True
+        )
+        printer.error(error)
+
+    output = stream.getvalue()
+    assert "first" in output
+    assert "second" in output
+    assert output.count("try: drop the pin") == 1
 
 
 def test_suppressed_warnings_do_not_consume_later_error_suggestions() -> None:
@@ -111,9 +126,8 @@ def test_verbose_logging_keeps_suggestion_context() -> None:
 def test_typed_resolution_reports_share_the_command_renderer() -> None:
     stream = io.StringIO()
     printer = Printer(stderr=stream)
-    message = ResolutionMessage(
-        "unsatisfiable", (("pkg", Diagnostic("refused", remedy="edit policy")),)
-    )
+    diagnostic = Diagnostic("refused", suggestions=(Suggestion("edit policy"),))
+    message = ResolutionMessage("unsatisfiable", (("pkg", diagnostic),))
     for target in ("linux", "macos"):
         printer.error(ResolutionError(message), prefix=f"{target}: ")
     output = stream.getvalue()
@@ -147,17 +161,3 @@ def test_matrix_failures_emit_an_action_once_and_the_next_command_emits_it_again
         )
         assert "# py313-linux_x86_64: FAILED" in captured.err
         assert "# py313-macos_arm64: FAILED" in captured.err
-
-
-def test_legacy_resolution_hosts_keep_their_verbose_report(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    error = ResolutionError("compact legacy report")
-    error.verbose_message = "detailed legacy report"
-    monkeypatch.setattr("nab.output._printer", Printer(verbosity=Verbosity.VERBOSE))
-
-    assert _error_text(error) == "detailed legacy report"
-
-    monkeypatch.setattr("nab.output._printer", Printer())
-
-    assert _error_text(error) == "compact legacy report"

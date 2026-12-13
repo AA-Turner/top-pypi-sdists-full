@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import override
 
 # Initialize the plugin API before helpers with cyclic dependencies.
 from mypy import plugin as mypy_plugin
@@ -32,9 +33,8 @@ from mypy.types import (
     UnionType,
     get_proper_type,
 )
-from typing_extensions import override
 
-PARAMETRIZE = ErrorCode(
+PARAMETRIZE: ErrorCode = ErrorCode(
     code="pytest-parametrize",
     description="Invalid direct pytest or Karva parametrization",
     category="General",
@@ -55,7 +55,9 @@ _PARAMETER_SETS = frozenset(
 )
 
 
-def _argument(call: CallExpr, name: str, position: int) -> Expression | None:
+def _argument(
+    *, call: CallExpr, name: str, position: int
+) -> Expression | None:
     """Find a named or positional argument without interpreting starred
     calls.
     """
@@ -72,7 +74,7 @@ def _argument(call: CallExpr, name: str, position: int) -> Expression | None:
     return None
 
 
-def _string(expr: Expression, ctx: mypy_plugin.MethodContext) -> str | None:
+def _string(*, expr: Expression, ctx: mypy_plugin.MethodContext) -> str | None:
     """Read a literal string, including a Final literal alias."""
     match expr:
         case StrExpr(value=value):
@@ -90,7 +92,7 @@ def _string(expr: Expression, ctx: mypy_plugin.MethodContext) -> str | None:
 
 
 def _strings(
-    expr: Expression, ctx: mypy_plugin.MethodContext
+    *, expr: Expression, ctx: mypy_plugin.MethodContext
 ) -> list[str] | None:
     """Read a literal sequence of strings."""
     match expr:
@@ -106,27 +108,38 @@ def _strings(
             return None
 
 
+@dataclass(frozen=True, kw_only=True)
+class _ParameterNames:
+    """The names and value-wrapping rule for a parametrization."""
+
+    names: list[str]
+    wrap: bool
+
+
 def _names(
-    expr: Expression, ctx: mypy_plugin.MethodContext, *, karva: bool
-) -> tuple[list[str], bool] | None:
+    *, expr: Expression, ctx: mypy_plugin.MethodContext, karva: bool
+) -> _ParameterNames | None:
     """Return parameter names and the framework's wrapping rule."""
     text = _string(expr=expr, ctx=ctx)
     if text is not None:
         if karva:
             names = [name.strip() for name in text.split(sep=",")]
-            return names, len(names) == 1
+            return _ParameterNames(names=names, wrap=len(names) == 1)
         names = [
             name.strip() for name in text.split(sep=",") if name.strip() != ""
         ]
-        return names, len(names) == 1 and not text.rstrip().endswith(",")
+        return _ParameterNames(
+            names=names,
+            wrap=len(names) == 1 and not text.rstrip().endswith(","),
+        )
     sequence = _strings(expr=expr, ctx=ctx)
-    return (
-        None if sequence is None else (sequence, karva and len(sequence) == 1)
-    )
+    if sequence is None:
+        return None
+    return _ParameterNames(names=sequence, wrap=karva and len(sequence) == 1)
 
 
 def _indirect(
-    expr: Expression | None, ctx: mypy_plugin.MethodContext
+    *, expr: Expression | None, ctx: mypy_plugin.MethodContext
 ) -> list[str] | None:
     """Return excluded names, or None when fixture routing is not
     static.
@@ -141,6 +154,7 @@ def _indirect(
 
 
 def _check_type(
+    *,
     actual: Type,
     expected: Type,
     name: str,
@@ -161,7 +175,11 @@ def _check_type(
 
 
 def _check_value(
-    expr: Expression, expected: Type, name: str, ctx: mypy_plugin.MethodContext
+    *,
+    expr: Expression,
+    expected: Type,
+    name: str,
+    ctx: mypy_plugin.MethodContext,
 ) -> None:
     """Infer literals in the annotation's context, like a normal function
     call.
@@ -173,6 +191,7 @@ def _check_value(
 
 
 def _arity(
+    *,
     size: int,
     names: list[str],
     location: Context,
@@ -189,7 +208,7 @@ def _arity(
     return False
 
 
-def _element_type(typ: Instance, base_name: str) -> Type | None:
+def _element_type(*, typ: Instance, base_name: str) -> Type | None:
     """Read the item type through a generic collection's base class."""
     for base in typ.type.mro:
         if base.fullname == base_name:
@@ -198,7 +217,7 @@ def _element_type(typ: Instance, base_name: str) -> Type | None:
     return None
 
 
-def _is_parameter_set(typ: Type) -> bool:
+def _is_parameter_set(*, typ: Type) -> bool:
     """Recognize parameter objects whose individual types are erased."""
     match get_proper_type(typ=typ):
         case (
@@ -210,7 +229,7 @@ def _is_parameter_set(typ: Type) -> bool:
             return False
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class _Parameters:
     """Names, wrapping rules, and direct test annotations for one mark."""
 
@@ -297,7 +316,7 @@ def _check_row_type(
             return
 
 
-def _param_values(call: CallExpr) -> list[Expression] | None:
+def _param_values(*, call: CallExpr) -> list[Expression] | None:
     """Extract param values unless a starred argument prevents
     mapping.
     """
@@ -414,10 +433,10 @@ def _check_values(
 
 
 def _check_decorator(
+    *,
     call: CallExpr,
     signature: CallableType,
     ctx: mypy_plugin.MethodContext,
-    *,
     karva: bool,
 ) -> None:
     """Associate direct parameter names with the test's original
@@ -441,7 +460,8 @@ def _check_decorator(
     )
     if parsed is None or excluded is None:
         return
-    names, wrap = parsed
+    names = parsed.names
+    wrap = parsed.wrap
     if len(names) == 0:
         return
     if len(names) != len(set(names)):
@@ -474,7 +494,7 @@ def _check_decorator(
         )
 
 
-def _check_mark(ctx: mypy_plugin.MethodContext) -> Type:
+def _check_mark(ctx: mypy_plugin.MethodContext, /) -> Type:
     """Inspect a mark application without altering the decorated function
     type.
     """
@@ -538,6 +558,6 @@ class ParametrizePlugin(mypy_plugin.Plugin):
         return _check_mark if fullname in _MARK_CALLS else None
 
 
-def plugin(_version: str) -> type[mypy_plugin.Plugin]:
+def plugin(_version: str, /) -> type[mypy_plugin.Plugin]:
     """Return the plugin class for mypy's configured entry point."""
     return ParametrizePlugin

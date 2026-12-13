@@ -84,6 +84,9 @@ class TestSandboxListResponse(unittest.TestCase):
                             inbound_allow = [
                                 ''
                                 ], 
+                            https_allow = [
+                                ''
+                                ], 
                             pending_reason = 'host', 
                             api_bound = True, 
                             source = 'environment', 
@@ -175,6 +178,9 @@ class TestSandboxListResponse(unittest.TestCase):
                             status = 'enforced', 
                             inbound = 'open', 
                             inbound_allow = [
+                                ''
+                                ], 
+                            https_allow = [
                                 ''
                                 ], 
                             pending_reason = 'host', 

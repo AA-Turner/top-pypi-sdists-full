@@ -132,13 +132,8 @@ class _RuleSequenceState:
         pulumi.set(self, "spec", value)
 
 
-warnings.warn("""This resource uses the v0alpha1 API. Use grafana.alerting.v1beta1.RuleSequence instead""", DeprecationWarning)
-
-
 @pulumi.type_token("grafana:alerting/v0alpha1/ruleSequence:RuleSequence")
 class RuleSequence(pulumi.CustomResource):
-    warnings.warn("""This resource uses the v0alpha1 API. Use grafana.alerting.v1beta1.RuleSequence instead""", DeprecationWarning)
-
     @overload
     def __init__(__self__,
                  resource_name: str,
@@ -394,7 +389,6 @@ class RuleSequence(pulumi.CustomResource):
                  options: pulumi.Input[Optional[Union['RuleSequenceOptionsArgs', 'RuleSequenceOptionsArgsDict', 'outputs.RuleSequenceOptions']]] = None,
                  spec: pulumi.Input[Optional[Union['RuleSequenceSpecArgs', 'RuleSequenceSpecArgsDict', 'outputs.RuleSequenceSpec']]] = None,
                  __props__=None):
-        pulumi.log.warn("""RuleSequence is deprecated: This resource uses the v0alpha1 API. Use grafana.alerting.v1beta1.RuleSequence instead""")
         opts = pulumi.ResourceOptions.merge(_utilities.get_resource_opts_defaults(), opts)
         if not isinstance(opts, pulumi.ResourceOptions):
             raise TypeError('Expected resource options to be a ResourceOptions instance')

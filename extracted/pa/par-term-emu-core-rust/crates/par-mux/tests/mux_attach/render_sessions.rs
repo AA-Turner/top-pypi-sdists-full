@@ -1288,3 +1288,445 @@ fn a_live_pane_osc52_write_reaches_the_host_stdout() {
         String::from_utf8_lossy(&got)
     );
 }
+
+/// Every byte the client wrote so far, draining the reader channel.
+#[cfg(unix)]
+fn drain_host(host: &AttachHost) -> Vec<u8> {
+    let mut all = Vec::new();
+    while let Ok(bytes) = host.output_rx.try_recv() {
+        all.extend_from_slice(&bytes);
+    }
+    all
+}
+
+/// Poll the daemon until `query`'s reply satisfies `met`, or the deadline
+/// passes (then the last reply is returned for the assertion message).
+#[cfg(unix)]
+fn poll_reply(
+    client: &mut par_mux::mux::MuxClient,
+    query: &str,
+    met: impl Fn(&[String]) -> bool,
+) -> Vec<String> {
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let reply = client.send(query).unwrap_or_default();
+        if met(&reply) || Instant::now() > end {
+            return reply;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Promote (prefix `!`) in render mode, through the real daemon: a pane
+/// carrying a user title becomes a new tab named after it with no prompt
+/// (the view lands on the tab), and a pane with no title opens the
+/// `promote to tab` prompt — nothing breaks before the commit — whose
+/// commit names the tab. The `#{pane_user_title}` lookup and
+/// `break-pane -n` ride the real wire grammar here, where the scripted
+/// render suites pin the client's own sequencing. The first pane is the
+/// named one and is also the daemon-active pane the `-t %0` target names.
+#[cfg(unix)]
+#[ignore = "load-sensitive: PTY/timing suite; run via make test-rust-sensitive or checkall-ci"]
+#[test]
+fn render_mode_promote_names_the_tab_after_the_pane_or_asks() {
+    let (fixture, _daemon, mut client) = fixture_with_session("promote");
+    wait_shell_ready(&mut client, &fixture, "$0", "promote");
+    common::send(&mut client, "split-window -t %0").expect("split");
+    common::send(&mut client, "select-pane -t %0 -T 'build tool'").expect("name the pane");
+    let (mut host, stderr) = spawn_attach_render(&fixture, &["-t", "%0"]);
+    expect_output(
+        &host,
+        b"\x1b[?1002h",
+        Duration::from_secs(10),
+        "render client up (mouse reporting enabled)",
+    );
+    // The pane's own border label proves the window is seeded; the
+    // settle collects the seed's trailing repaint burst.
+    let mut got = wait_for_output(&host, b"build tool", Duration::from_secs(10));
+    screen_stable(
+        &host,
+        &mut got,
+        Duration::from_millis(500),
+        Duration::from_secs(10),
+    );
+    let _ = drain_host(&host);
+
+    // A named pane: no prompt — the tab takes the pane's title, and the
+    // landing selects it daemon-side.
+    host.to_child.write_all(&[0x02, b'!']).expect("prefix !");
+    host.to_child.flush().ok();
+    let windows = poll_reply(&mut client, "list-windows -t $0", |rows| {
+        rows.iter().any(|row| row.contains("* build tool"))
+    });
+    let promoted = windows
+        .iter()
+        .find(|row| row.contains("* build tool"))
+        .and_then(|row| row.split_whitespace().next())
+        .map(str::to_string);
+    if promoted.is_none() {
+        let shown = drain_host(&host);
+        let (grid, _) = reconstructed_screen(&shown, 24, 80);
+        panic!(
+            "a named pane promotes to a tab named after it, landed on. windows: {windows:?}\n{}\nstderr: {}",
+            grid.join("\n"),
+            stderr.lock().unwrap()
+        );
+    }
+    let promoted = promoted.expect("checked above");
+    let panes = common::send(&mut client, &format!("list-panes -t {promoted}"))
+        .expect("list-panes")
+        .join("\n");
+    assert!(
+        panes.starts_with("%0 ") && panes.lines().count() == 1,
+        "the promoted tab holds the named pane alone: {panes:?}"
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    let shown = drain_host(&host);
+    assert!(
+        !shown.windows(15).any(|w| w == b" promote to tab "),
+        "a named pane promotes without the prompt: {:?}",
+        String::from_utf8_lossy(&shown)
+    );
+    let (grid, _) = reconstructed_screen(&shown, 24, 80);
+    assert!(
+        grid.iter().take(2).any(|row| row.contains("build tool")),
+        "the tab strip names the promoted tab:\n{}\nstderr: {}",
+        grid.join("\n"),
+        stderr.lock().unwrap()
+    );
+
+    // An unnamed pane: a split of the promoted tab (its fresh pane has no
+    // title) opens the prompt, and only the commit breaks the pane out.
+    host.to_child.write_all(&[0x02, b'"']).expect("split down");
+    host.to_child.flush().ok();
+    let split = poll_reply(&mut client, &format!("list-panes -t {promoted}"), |rows| {
+        rows.iter().filter(|row| row.starts_with('%')).count() == 2
+    });
+    assert_eq!(
+        split.iter().filter(|row| row.starts_with('%')).count(),
+        2,
+        "the split lands in the promoted tab: {split:?}"
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    let _ = drain_host(&host);
+    host.to_child.write_all(&[0x02, b'!']).expect("prefix !");
+    host.to_child.flush().ok();
+    wait_for_output(&host, b" promote to tab ", Duration::from_secs(10));
+    let before = common::send(&mut client, "list-windows -t $0")
+        .expect("list-windows")
+        .join("\n");
+    assert_eq!(
+        before.lines().count(),
+        2,
+        "nothing breaks before the commit: {before:?}"
+    );
+    // ^C clears the seed, the name replaces it, Enter commits.
+    host.to_child
+        .write_all(b"\x03solo\r")
+        .expect("type the tab name");
+    host.to_child.flush().ok();
+    let windows = poll_reply(&mut client, "list-windows -t $0", |rows| {
+        rows.iter().any(|row| row.contains("* solo"))
+    });
+    let solo = windows
+        .iter()
+        .find(|row| row.contains("* solo"))
+        .and_then(|row| row.split_whitespace().next())
+        .map(str::to_string);
+    assert!(
+        solo.is_some(),
+        "the commit promotes the pane under the typed name, landed on. windows: {windows:?} stderr: {}",
+        stderr.lock().unwrap()
+    );
+    let panes = common::send(
+        &mut client,
+        &format!("list-panes -t {}", solo.expect("checked")),
+    )
+    .expect("list-panes")
+    .join("\n");
+    assert!(
+        panes.starts_with("%2 ") && panes.lines().count() == 1,
+        "the typed tab holds the unnamed pane alone: {panes:?}"
+    );
+    host.killer.kill().ok();
+}
+
+/// A fresh render attach with `-t %N` shows THAT pane focused, through the
+/// real daemon: the second pane is the named one while the daemon's active
+/// pane is the first, so promote names the tab after `%1` without a prompt
+/// only when the renderer's focus is the targeted pane (an unnamed `%0`
+/// would open the `promote to tab` prompt instead).
+#[cfg(unix)]
+#[ignore = "load-sensitive: PTY/timing suite; run via make test-rust-sensitive or checkall-ci"]
+#[test]
+fn render_mode_fresh_attach_focuses_the_targeted_pane() {
+    let (fixture, _daemon, mut client) = fixture_with_session("freshfocus");
+    wait_shell_ready(&mut client, &fixture, "$0", "freshfocus");
+    common::send(&mut client, "split-window -t %0").expect("split");
+    common::send(&mut client, "select-pane -t %1 -T 'second tool'").expect("name the pane");
+    common::send(&mut client, "select-pane -t %0").expect("daemon-active pane is the first");
+    let (mut host, stderr) = spawn_attach_render(&fixture, &["-t", "%1"]);
+    expect_output(
+        &host,
+        b"\x1b[?1002h",
+        Duration::from_secs(10),
+        "render client up (mouse reporting enabled)",
+    );
+    let mut got = wait_for_output(&host, b"second tool", Duration::from_secs(10));
+    screen_stable(
+        &host,
+        &mut got,
+        Duration::from_millis(500),
+        Duration::from_secs(10),
+    );
+    let _ = drain_host(&host);
+
+    host.to_child.write_all(&[0x02, b'!']).expect("prefix !");
+    host.to_child.flush().ok();
+    let windows = poll_reply(&mut client, "list-windows -t $0", |rows| {
+        rows.iter().any(|row| row.contains("* second tool"))
+    });
+    let promoted = windows
+        .iter()
+        .find(|row| row.contains("* second tool"))
+        .and_then(|row| row.split_whitespace().next())
+        .map(str::to_string);
+    assert!(
+        promoted.is_some(),
+        "promote acted on the targeted pane %1. windows: {windows:?} stderr: {}",
+        stderr.lock().unwrap()
+    );
+    let panes = common::send(
+        &mut client,
+        &format!("list-panes -t {}", promoted.expect("checked")),
+    )
+    .expect("list-panes")
+    .join("\n");
+    assert!(
+        panes.starts_with("%1 ") && panes.lines().count() == 1,
+        "the promoted tab holds the targeted pane alone: {panes:?}"
+    );
+    host.killer.kill().ok();
+}
+
+/// The taken-name rule through the real daemon: a tab of the shown
+/// session already shows the focused pane's name, so promote opens the
+/// `promote to tab` prompt prefilled with it instead of a second tab with
+/// one label. Enter on the prefilled name is refused — the flash names
+/// the collision and the tree is unchanged — and a different name
+/// commits. The first pane is the promoted one because a fresh attach
+/// focuses the window's first pane.
+#[cfg(unix)]
+#[ignore = "load-sensitive: PTY/timing suite; run via make test-rust-sensitive or checkall-ci"]
+#[test]
+fn render_mode_promote_asks_when_a_tab_already_shows_the_panes_name() {
+    let (fixture, _daemon, mut client) = fixture_with_session("promotetaken");
+    wait_shell_ready(&mut client, &fixture, "$0", "promotetaken");
+    common::send(&mut client, "rename-window -t @0 -n main").expect("name the first tab");
+    common::send(&mut client, "select-pane -t %0 -T build").expect("title its pane");
+    common::send(&mut client, "new-window -t @0 -n build").expect("a tab named build");
+    let (mut host, stderr) = spawn_attach_render(&fixture, &["-t", "%0"]);
+    expect_output(
+        &host,
+        b"\x1b[?1002h",
+        Duration::from_secs(10),
+        "render client up (mouse reporting enabled)",
+    );
+    // The strip shows both tabs once the seed and its trailing repaint
+    // burst have settled.
+    let mut got = wait_for_output(&host, b"main", Duration::from_secs(10));
+    screen_stable(
+        &host,
+        &mut got,
+        Duration::from_millis(500),
+        Duration::from_secs(10),
+    );
+    let (grid, _) = reconstructed_screen(&got, 24, 80);
+    assert!(
+        grid.iter()
+            .take(3)
+            .any(|row| row.contains("main") && row.contains("build")),
+        "the strip shows both tabs:\n{}\nstderr: {}",
+        grid.join("\n"),
+        stderr.lock().unwrap()
+    );
+    let _ = drain_host(&host);
+
+    // The chord asks instead of making a twin: the prompt opens with the
+    // pane's name, and nothing breaks.
+    host.to_child.write_all(&[0x02, b'!']).expect("prefix !");
+    host.to_child.flush().ok();
+    let shown = wait_for_output(&host, b" promote to tab ", Duration::from_secs(10));
+    let (grid, _) = reconstructed_screen(&shown, 24, 80);
+    assert!(
+        grid.iter().any(|row| row.contains("> build")),
+        "the prompt opens prefilled with the pane's name:\n{}\nstderr: {}",
+        grid.join("\n"),
+        stderr.lock().unwrap()
+    );
+    let before = common::send(&mut client, "list-windows -t $0")
+        .expect("list-windows")
+        .join("\n");
+    assert_eq!(
+        before.lines().count(),
+        2,
+        "nothing breaks before a name is committed: {before:?}"
+    );
+
+    // Enter on the prefilled name: refused. The flash lasts a second, so
+    // it is read from the status row's snapshots.
+    host.to_child
+        .write_all(b"\r")
+        .expect("Enter on the prefilled name");
+    host.to_child.flush().ok();
+    let refused = wait_for_output(
+        &host,
+        b"tab name already in use: build",
+        Duration::from_secs(10),
+    );
+    let (_, ever) = reconstructed_screen(&refused, 24, 80);
+    assert!(
+        ever.iter().any(|snaps| snaps
+            .iter()
+            .any(|row| row.contains("tab name already in use: build"))),
+        "the refusal flashes the collision:\n{}\nstderr: {}",
+        String::from_utf8_lossy(&refused),
+        stderr.lock().unwrap()
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    let after = common::send(&mut client, "list-windows -t $0")
+        .expect("list-windows")
+        .join("\n");
+    assert_eq!(after, before, "a refused commit changes nothing: {after:?}");
+
+    // ^C clears the refused name, a different one replaces it, Enter
+    // commits — the prompt was still up.
+    host.to_child
+        .write_all(b"\x03build 2\r")
+        .expect("type a free name");
+    host.to_child.flush().ok();
+    let windows = poll_reply(&mut client, "list-windows -t $0", |rows| {
+        rows.iter().any(|row| row.contains("* build 2"))
+    });
+    let promoted = windows
+        .iter()
+        .find(|row| row.contains("* build 2"))
+        .and_then(|row| row.split_whitespace().next())
+        .map(str::to_string);
+    assert!(
+        promoted.is_some(),
+        "the commit promotes the pane under the free name, landed on. windows: {windows:?} stderr: {}",
+        stderr.lock().unwrap()
+    );
+    let panes = common::send(
+        &mut client,
+        &format!("list-panes -t {}", promoted.expect("checked")),
+    )
+    .expect("list-panes")
+    .join("\n");
+    assert!(
+        panes.starts_with("%0 ") && panes.lines().count() == 1,
+        "the committed tab holds the pane alone: {panes:?}"
+    );
+    assert_eq!(
+        windows
+            .iter()
+            // The row is `@N <marker> <name>`: the name is the remainder.
+            .filter(|row| row.splitn(3, ' ').nth(2) == Some("build"))
+            .count(),
+        1,
+        "exactly one tab is named build: {windows:?}"
+    );
+    host.killer.kill().ok();
+}
+
+/// `attach -t <window name>` in render mode, through the real daemon: the
+/// client resolves the name to its window id — the token the seed matches
+/// `%layout-change` against — and shows that tab alone. The name used to
+/// ride through as the window token, so every attach by window name
+/// exited 1 with "no %layout-change for <name> — the daemon predates
+/// layout broadcast".
+#[cfg(unix)]
+#[ignore = "load-sensitive: PTY/timing suite; run via make test-rust-sensitive or checkall-ci"]
+#[test]
+fn render_mode_attach_by_window_name_shows_that_tab() {
+    let (fixture, _daemon, mut client) = fixture_with_session("windownamed");
+    wait_shell_ready(&mut client, &fixture, "$0", "windownamed-base");
+    common::send(&mut client, "new-window -t $0 -n solo").expect("the tab to attach to by name");
+    wait_shell_ready(&mut client, &fixture, "solo", "windownamed-solo");
+
+    let (mut host, _stderr) = spawn_attach_render(&fixture, &["-t", "solo"]);
+    expect_output(
+        &host,
+        b"\x1b[?1002h",
+        Duration::from_secs(10),
+        "render client up (mouse reporting enabled)",
+    );
+    let mut got = wait_for_output(&host, b"windownamed-solo-READY", Duration::from_secs(10));
+    let (grid, _) = reconstructed_screen(&got, 24, 80);
+    assert!(
+        grid.iter()
+            .any(|row| row.contains("windownamed-solo-READY")),
+        "the named tab's pane is shown:\n{}\noutput: {}",
+        grid.join("\n"),
+        String::from_utf8_lossy(&got)
+    );
+    screen_stable(
+        &host,
+        &mut got,
+        Duration::from_millis(500),
+        Duration::from_secs(10),
+    );
+    let (grid, _) = reconstructed_screen(&got, 24, 80);
+    assert!(
+        grid.iter()
+            .all(|row| !row.contains("windownamed-base-READY")),
+        "only the named tab is shown:\n{}",
+        grid.join("\n")
+    );
+    host.killer.kill().ok();
+}
+
+/// A window name two tabs hold refuses the render attach and names both
+/// tabs — never a silent pick. The refusal rides the output stream (the
+/// harness wires the client's stderr into the PTY).
+#[cfg(unix)]
+#[ignore = "load-sensitive: PTY/timing suite; run via make test-rust-sensitive or checkall-ci"]
+#[test]
+fn render_mode_attach_by_a_name_two_tabs_hold_refuses_with_both() {
+    let (fixture, _daemon, mut client) = fixture_with_session("windowtwin");
+    wait_shell_ready(&mut client, &fixture, "$0", "windowtwin");
+    common::send(&mut client, "new-window -t $0 -n twin").expect("the first twin");
+    common::send(&mut client, "new-window -t $0 -n twin").expect("the second twin");
+    // The row is `@N <marker> <name>`: the name is the remainder.
+    let twins: Vec<String> = common::send(&mut client, "list-windows -t $0")
+        .expect("list-windows")
+        .iter()
+        .filter(|row| row.splitn(3, ' ').nth(2) == Some("twin"))
+        .filter_map(|row| row.split_whitespace().next())
+        .map(str::to_string)
+        .collect();
+    assert_eq!(twins.len(), 2, "two tabs hold the name: {twins:?}");
+
+    let (mut host, _stderr) = spawn_attach_render(&fixture, &["-t", "twin"]);
+    let got = wait_for_output(
+        &host,
+        b"ambiguous window target: twin",
+        Duration::from_secs(10),
+    );
+    assert_eq!(
+        child_exit(&mut host, Duration::from_secs(10)),
+        Some(1),
+        "a name two tabs hold refuses the attach; output: {}",
+        String::from_utf8_lossy(&got)
+    );
+    let text = String::from_utf8_lossy(&got);
+    let expected = format!(
+        "ambiguous window target: twin (matching: {}, {})",
+        twins[0], twins[1]
+    );
+    assert!(
+        text.contains(&expected),
+        "the refusal names both tabs: {text}"
+    );
+}

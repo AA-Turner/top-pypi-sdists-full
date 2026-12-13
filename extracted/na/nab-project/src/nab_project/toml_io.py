@@ -14,7 +14,7 @@ __lazy_modules__ = ("copy", "tomli")
 import copy
 from collections.abc import Mapping
 from math import isnan
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import tomli
 
@@ -31,13 +31,17 @@ __all__ = [
     "load_path",
     "loads",
     "loads_if_valid",
+    "require_table",
     "tool_nab_section",
     "values_match",
 ]
 
 
-def loads(text: str) -> dict[str, Any]:
-    """Parse ``text`` as a TOML document."""
+def loads(text: str | bytes) -> dict[str, object]:
+    """Parse TOML text or UTF-8 bytes."""
+    if isinstance(text, bytes):
+        text = text.decode()
+
     try:
         return tomli.loads(text)
     except tomli.TOMLDecodeError:
@@ -55,14 +59,12 @@ def loads_if_valid(text: str) -> dict[str, object] | None:
         return None
 
 
-def load(f: BinaryIO) -> dict[str, Any]:
+def load(f: BinaryIO) -> dict[str, object]:
     """Parse the TOML document in the binary file ``f``.
 
-    Reading and decoding here rather than calling :func:`tomli.load` routes the
-    parse through :func:`loads`.  Bytes that are not UTF-8 still raise
-    :class:`UnicodeDecodeError`.
+    Bytes that are not UTF-8 raise :class:`UnicodeDecodeError`.
     """
-    return loads(f.read().decode())
+    return loads(f.read())
 
 
 class ReadCache:
@@ -72,19 +74,19 @@ class ReadCache:
 
     def __init__(self) -> None:
         """Start without a document."""
-        self._last: tuple[bytes, dict[str, Any]] | None = None
+        self._last: tuple[bytes, dict[str, object]] | None = None
 
-    def parse(self, raw: bytes) -> dict[str, Any]:
+    def parse(self, raw: bytes) -> dict[str, object]:
         """Reuse the table only if the bytes still match."""
         if self._last is not None and raw == self._last[0]:
             return self._last[1]
 
-        document = loads(raw.decode())
+        document = loads(raw)
         self._last = (raw, document)
         return document
 
 
-def load_path(path: Path, *, cache: ReadCache | None = None) -> dict[str, Any]:
+def load_path(path: Path, *, cache: ReadCache | None = None) -> dict[str, object]:
     """Parse the TOML document in the file at ``path``.
 
     Failures reach the caller unwrapped: :class:`OSError` for an unreadable
@@ -113,36 +115,50 @@ def is_table(value: object) -> TypeGuard[dict[str, object]]:
     return isinstance(value, dict) and all(isinstance(key, str) for key in value)
 
 
+def require_table(value: object, where: str) -> dict[str, object]:
+    """Validate a TOML table before interpreting its declarations."""
+    if not is_table(value):
+        msg = f"{where} must be a table"
+        raise ValueError(msg)
+
+    return value
+
+
+def _copy_value(
+    value: object,
+    memo: dict[int, object],
+    pending: list[dict[str, object] | list[object]],
+) -> object:
+    if id(value) in memo:
+        return memo[id(value)]
+
+    # Copy the container now and fill its nested values on the work list.
+    child: dict[str, object] | list[object]
+    if type(value) is dict:
+        child = dict(value)
+    elif type(value) is list:
+        child = list(value)
+    else:
+        return copy.deepcopy(value, memo)
+    memo[id(value)] = child
+    pending.append(child)
+    return child
+
+
 def copy_table(document: Mapping[str, object]) -> dict[str, object]:
     """Copy a parsed TOML table without using one Python frame per nested value."""
     result = dict(document)
     pending: list[dict[str, object] | list[object]] = [result]
     memo: dict[int, object] = {id(document): result}
 
-    def copy_value(value: object) -> object:
-        if id(value) in memo:
-            return memo[id(value)]
-
-        # Copy the container now and fill its nested values on the work list.
-        child: dict[str, object] | list[object]
-        if type(value) is dict:
-            child = dict(value)
-        elif type(value) is list:
-            child = list(value)
-        else:
-            return copy.deepcopy(value, memo)
-        memo[id(value)] = child
-        pending.append(child)
-        return child
-
     while pending:
         container = pending.pop()
         if isinstance(container, dict):
             for key, value in container.items():
-                container[key] = copy_value(value)
+                container[key] = _copy_value(value, memo, pending)
         else:
             for index, value in enumerate(container):
-                container[index] = copy_value(value)
+                container[index] = _copy_value(value, memo, pending)
     return result
 
 

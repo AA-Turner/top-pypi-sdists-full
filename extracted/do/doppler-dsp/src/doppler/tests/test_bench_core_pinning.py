@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from doppler.tests._bench_fake import fake_interleaved as _fake_interleaved
 from doppler.tests._repo import repo_root
 
 if TYPE_CHECKING:
@@ -121,9 +122,43 @@ def test_the_snapshot_records_what_it_was_pinned_to():
     )
 
 
-def test_the_doctests_in_bench_report_run():
+def _doctests(monkeypatch, name: str) -> doctest.TestResults:
+    """Run `doctest` over a by-path copy of `scripts/<name>.py`.
+
+    The copy is registered as `sys.modules[name]` for the run only.
+    `doctest` keeps a function only when `inspect.getmodule` resolves its
+    `__module__` to the module under test, and that lookup goes through
+    `sys.modules`; a different module already registered under the name
+    (one that another script imported) would drop every function, and the
+    run would report `attempted=0` and pass. The monkeypatch restores it.
+    """
+    mod = _load(name)
+    monkeypatch.setitem(sys.modules, name, mod)
+    return doctest.testmod(mod)
+
+
+def test_the_doctests_in_bench_report_run(monkeypatch):
     """scripts/ has no doctest gate of its own; this is it for this file."""
-    result = doctest.testmod(_load("bench_report"))
+    result = _doctests(monkeypatch, "bench_report")
+    assert result.attempted >= 6
+    assert result.failed == 0
+
+
+def test_an_earlier_import_of_bench_report_does_not_hide_its_doctests(
+    monkeypatch,
+):
+    """The failing case the doctest run must survive.
+
+    `bench_levels` does `from bench_report import ...`, which puts that
+    module into `sys.modules`. `doctest` then resolves a function's module
+    by NAME through `sys.modules`, so a second by-path copy of bench_report
+    loses every function to the first and reports `attempted=0`, which
+    passes a `failed == 0` check silently. Before the fix this test reads
+    attempted=0 and fails; with the copy registered under its own name it
+    reads the 98 examples bench_report has.
+    """
+    _load("bench_levels")
+    result = _doctests(monkeypatch, "bench_report")
     assert result.attempted >= 6
     assert result.failed == 0
 
@@ -148,6 +183,43 @@ def test_a_ready_machine_has_no_problems(tmp_path):
     report = _load("bench_report")
     paths = _fake_machine(tmp_path, ["performance"] * 4, "performance", "0.4")
     assert report.machine_not_ready(*paths) == []
+
+
+@pytest.mark.parametrize(
+    ("host_value", "refused"),
+    [
+        ("powersave", True),
+        ("performance", False),
+        ("absent", False),
+        ("", True),
+    ],
+)
+def test_a_container_takes_the_profile_from_the_host(
+    tmp_path, monkeypatch, host_value, refused
+):
+    """Inside the container the profile file is hidden; the host's value wins.
+
+    The host sends its profile as BENCH_PLATFORM_PROFILE, or ``absent`` when
+    it has no file either (a desktop). A host that is set to powersave must
+    refuse even though the container cannot read the file (#3709).
+    """
+    report = _load("bench_report")
+    paths = _fake_machine(tmp_path, ["performance"] * 2, None, "0.1")
+    monkeypatch.setenv("BENCH_PLATFORM_PROFILE", host_value)
+    problems = report.machine_not_ready(*paths)
+    assert bool(any("platform profile" in p for p in problems)) is refused
+
+
+def test_an_empty_platform_profile_file_refuses(tmp_path):
+    """A profile file that reads nothing is a refusal, not a pass (#3709).
+
+    The machine cannot say what it is set to, so the bench cannot say what
+    it measured under.
+    """
+    report = _load("bench_report")
+    paths = _fake_machine(tmp_path, ["performance"] * 2, "", "0.1")
+    problems = report.machine_not_ready(*paths)
+    assert any("reads empty" in p for p in problems), problems
 
 
 def test_a_machine_without_a_platform_profile_is_not_refused_for_it(
@@ -208,7 +280,7 @@ def _publish_tree(root, c_rows, *, with_c=True, sources=("fir", "rs")):
 
 def _quiet_publish(report, monkeypatch):
     """Stub the parts of cmd_publish that probe this machine and repo."""
-    monkeypatch.setattr(report, "_build_info", lambda: ("cc 1.0", "-O2"))
+    monkeypatch.setattr(report, "build_info", lambda: ("cc 1.0", "-O2"))
     monkeypatch.setattr(report, "_git_short_sha", lambda: "abc1234")
     monkeypatch.setattr(report, "collect_meta", lambda *a, **k: {})
 
@@ -239,6 +311,22 @@ def test_publish_refuses_a_run_with_no_c_half(tmp_path, monkeypatch):
     assert not (tmp_path / "benchmarks" / "published").exists()
 
 
+def test_publish_refuses_an_empty_compiler(tmp_path, monkeypatch, capsys):
+    """A whole run with no recorded compiler publishes nothing.
+
+    The completeness checks pass here, so only the compiler refusal stands
+    between this run and a published set with an empty compiler (#3709).
+    """
+    report = _load("bench_report")
+    _publish_tree(tmp_path, ["fir::step", "rs::decode", "rs::encode"])
+    monkeypatch.chdir(tmp_path)
+    _quiet_publish(report, monkeypatch)
+    monkeypatch.setattr(report, "build_info", lambda: ("", ""))
+    assert report.cmd_publish("9.9.9", "portable") == 1
+    assert "no compiler recorded" in capsys.readouterr().out
+    assert not (tmp_path / "benchmarks" / "published").exists()
+
+
 def test_publish_accepts_a_whole_run(tmp_path, monkeypatch):
     """The precondition: every component present publishes both halves, so
     the refusals above are the check and not a publish that never works."""
@@ -255,9 +343,9 @@ def test_publish_accepts_a_whole_run(tmp_path, monkeypatch):
 # ── bench-interleaved, the RELEASE path, is held to the same two rules ──────
 
 
-def test_the_doctests_in_bench_interleaved_run():
+def test_the_doctests_in_bench_interleaved_run(monkeypatch):
     """bench_args_set's examples are its MAKEFLAGS / environment contract."""
-    result = doctest.testmod(_load("bench_interleaved"))
+    result = _doctests(monkeypatch, "bench_interleaved")
     assert result.attempted >= 4
     assert result.failed == 0
 
@@ -278,52 +366,6 @@ def test_interleaved_refuses_a_leaked_bench_args_before_building(
     monkeypatch.setattr(sys, "argv", ["bench_interleaved.py", "9.9.9"])
     assert inter.main() == 2
     assert "BENCH_ARGS" in capsys.readouterr().out
-
-
-def _fake_interleaved(inter, monkeypatch, tmp_path, c_names):
-    """Stub every slow or machine-bound step; the C passes record c_names."""
-    bench = tmp_path / "native" / "benchmarks"
-    bench.mkdir(parents=True)
-    # The mirrored layout the tree uses: native/benchmarks/<x>/bench_<x>_core.c
-    for x in ("fir", "rs"):
-        (bench / x).mkdir()
-        (bench / x / f"bench_{x}_core.c").write_text("")
-    published = tmp_path / "published"
-    monkeypatch.setattr(inter, "BENCH_SRC", str(bench))
-    monkeypatch.setattr(inter, "PUBLISHED", str(published))
-    monkeypatch.delenv("MAKEFLAGS", raising=False)
-    monkeypatch.delenv("BENCH_ARGS", raising=False)
-    monkeypatch.setattr(inter, "machine_not_ready", lambda: [])
-    # The preflight fetches and reads the real clone (test_bench_preflight
-    # covers it); these tests are about what the measurement publishes.
-    monkeypatch.setattr(inter, "clear_published_copies", lambda base: 0)
-    monkeypatch.setattr(
-        inter, "setup_worktree", lambda b, commit: str(tmp_path / b)
-    )
-    # The provenance line asks the real repository about the stamp (#1976);
-    # these tests are about the completeness refusal, so it is held fixed.
-    monkeypatch.setattr(
-        inter, "_provenance", lambda commit, base: f"measuring {commit}"
-    )
-    monkeypatch.setattr(inter, "_build_info", lambda wt: ("cc 1.0", "-O2"))
-    monkeypatch.setattr(inter, "fastest_cpus", lambda: None)
-    monkeypatch.setattr(inter, "collect_meta", lambda *a, **k: {})
-
-    class _Done:
-        stdout = "abc1234\n"
-        returncode = 0
-
-    monkeypatch.setattr(inter, "_run", lambda *a, **k: _Done())
-    rows = [{"name": f"{n}::x", "stats": {"mean": 1.0}} for n in c_names]
-    monkeypatch.setattr(
-        inter,
-        "bench_once",
-        lambda wt, cpus=None: ({"benchmarks": []}, {"benchmarks": rows}),
-    )
-    monkeypatch.setattr(
-        sys, "argv", ["bench_interleaved.py", "9.9.9", "-k", "1"]
-    )
-    return published
 
 
 def test_interleaved_refuses_a_c_set_short_of_the_tree(
@@ -347,20 +389,15 @@ def test_a_failed_bench_run_replays_its_stderr(tmp_path, monkeypatch, capsys):
     inter = _load("bench_interleaved")
     why = 'jm_bench: row "push[nfft=1024,hop=64]": out of memory\n'
 
-    class _Failed:
-        returncode = 2
-        stderr = why
-
-    seen = {}
-
-    def fake_run(cmd, cwd, **kw):
-        seen.update(kw)
-        return _Failed()
-
-    monkeypatch.setattr(inter, "_run", fake_run)
+    # The make's stderr is read from a file by _timed_make_bench; a failed
+    # run hands it back, and bench_once must replay it.
+    monkeypatch.setattr(
+        inter,
+        "_timed_make_bench",
+        lambda argv, wt, cpus, on_start=None: (2, why, []),
+    )
     with pytest.raises(SystemExit, match=r"`make bench` failed .*exit 2"):
         inter.bench_once(str(tmp_path))
-    assert seen["stderr"] is inter.subprocess.PIPE
     assert why in capsys.readouterr().err
 
 

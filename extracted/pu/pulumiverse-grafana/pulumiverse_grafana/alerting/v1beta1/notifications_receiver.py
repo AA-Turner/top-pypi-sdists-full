@@ -183,6 +183,10 @@ class NotificationsReceiver(pulumi.CustomResource):
                     },
                 ],
                 "webhook_v1s": [{
+                    "uid": "operations-webhook",
+                    "url": "https://example.com/hook",
+                    "http_method": "POST",
+                    "max_alerts": 10,
                     "http_config": {
                         "oauth2": {
                             "client_id": "grafana",
@@ -190,10 +194,6 @@ class NotificationsReceiver(pulumi.CustomResource):
                             "token_url": "https://example.com/oauth/token",
                         },
                     },
-                    "uid": "operations-webhook",
-                    "url": "https://example.com/hook",
-                    "http_method": "POST",
-                    "max_alerts": 10,
                 }],
                 "title": "Operations",
             })
@@ -428,6 +428,10 @@ class NotificationsReceiver(pulumi.CustomResource):
                     },
                 ],
                 "webhook_v1s": [{
+                    "uid": "operations-webhook",
+                    "url": "https://example.com/hook",
+                    "http_method": "POST",
+                    "max_alerts": 10,
                     "http_config": {
                         "oauth2": {
                             "client_id": "grafana",
@@ -435,10 +439,6 @@ class NotificationsReceiver(pulumi.CustomResource):
                             "token_url": "https://example.com/oauth/token",
                         },
                     },
-                    "uid": "operations-webhook",
-                    "url": "https://example.com/hook",
-                    "http_method": "POST",
-                    "max_alerts": 10,
                 }],
                 "title": "Operations",
             })

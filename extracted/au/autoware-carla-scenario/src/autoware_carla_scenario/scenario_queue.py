@@ -1003,18 +1003,34 @@ class ScenarioQueue:
         self._runner.t4 = self._t4
         self._runner.t4scene = self._t4scene
         self._runner.preparer = self._backends
-        self._runner.lanelet2_path = self._lanelet2_path
-        self._runner.projector_type = self._projector_type
+        lanelet2_path, projector_type = self._lanelet2_path, self._projector_type
+        if lanelet2_path is None and xodr_path is not None and xodr_path.is_file():
+            # A map with only an OpenDRIVE file: its Lanelet2 side is the one
+            # roadgen converts it to, in the OpenDRIVE's own frame.
+            from .maps.derived_lanelet2 import (  # noqa: PLC0415
+                DERIVED_LANELET2_PROJECTION,
+                lanelet2_from_opendrive,
+            )
+
+            try:
+                lanelet2_path = lanelet2_from_opendrive(xodr_path)
+                projector_type = DERIVED_LANELET2_PROJECTION
+            except ImportError as error:
+                # As before roadgen could: no MapManager, so a scenario placed
+                # on lanelets fails, and one that is not still runs.
+                logger.warning("%s; running without a Lanelet2 map", error)
+        self._runner.lanelet2_path = lanelet2_path
+        self._runner.projector_type = projector_type
         # Always: the runs read the map the MapManager holds (run_carla_map),
         # so one an earlier queue of this process left there would stand in
         # for this queue's world.
         MapManager.reset()
-        if xodr_path is not None and self._lanelet2_path is not None:
+        if xodr_path is not None and lanelet2_path is not None:
             MapManager.get_instance().initialize(
                 xodr_path=xodr_path,
-                lanelet2_path=self._lanelet2_path,
+                lanelet2_path=lanelet2_path,
                 carla_world=self._runner._world,
-                projector_type=self._projector_type,
+                projector_type=projector_type,
             )
 
     def _server_down(self) -> bool:
@@ -1064,9 +1080,14 @@ class ScenarioQueue:
         time this runs, so the road network is right there in the world -- and
         writing it to *opendrive_path* means the sweeper and the editor, which
         run before any world exists, find it on disk from then on.
+
+        It is the CARLA town's: the saved original (``.orig``) when a run
+        overwrote the town's installed file (``capture_opendrive``, #3485), and
+        never a world this queue installed its own map into
+        (``overwrite_xodr``).
         """
         destination = self._opendrive_path
-        if destination is None or self._runner is None:
+        if destination is None or self._runner is None or self._overwrite_xodr:
             return None
         if destination.is_file():
             return destination
@@ -1074,8 +1095,8 @@ class ScenarioQueue:
         world = runner._world
         if world is None:
             return None
-        written = capture_opendrive(world, destination)
-        logger.info("Wrote the loaded world's OpenDRIVE to %s", written)
+        written = capture_opendrive(world, destination, self._map_name)
+        logger.info("Wrote the town's OpenDRIVE to %s", written)
         return written
 
     def stop(self) -> None:

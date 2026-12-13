@@ -26,9 +26,9 @@ class VisibilityPlan:
             on. An upsell surface reads this and says "included in your plan" instead of offering to sell a capability the
             customer already holds.
         sellable (list[VisibilityAuditKind]):
-        external_allowance (int):
+        external_allowance (int): External targets allowed; -1 is unlimited.
         external_used (int):
-        external_remaining (int | Unset):
+        external_remaining (int | Unset): Room for more external targets; -1 is unlimited.
         seo_basics_start_when_paid (bool | Unset): True while the organisation is on a site trial only (TRIALCUT, owner
             2026-12-03). A trial gets no free SEO basics (index checks, Trust Flow, rank phrases); they start the moment it
             moves to a paid plan. A surface shows that notice instead of an upsell.

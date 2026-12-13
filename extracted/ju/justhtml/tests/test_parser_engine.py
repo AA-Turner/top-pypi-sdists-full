@@ -508,12 +508,15 @@ class TestCountingStack(unittest.TestCase):
     def assert_index_matches_contents(self, stack: _CountingStack) -> None:
         """Every ascending list the stack maintains must still describe it."""
         html_expected: dict[str, list[int]] = {}
+        html_positions: list[int] = []
         other_expected: dict[str, list[int]] = {}
         rendered: list[int] = []
         boundaries: list[int] = []
         for index, node in enumerate(stack):
             positions = html_expected if node.namespace in {None, "html"} else other_expected
             positions.setdefault(node.name, []).append(index)
+            if positions is html_expected:
+                html_positions.append(index)
             if node.namespace != "justhtml-parser-only":
                 rendered.append(index)
             if node.namespace not in {None, "html", "justhtml-parser-only"} and _CountingStack._is_foreign_boundary(
@@ -521,6 +524,8 @@ class TestCountingStack(unittest.TestCase):
             ):
                 boundaries.append(index)
         assert stack._html_positions == html_expected
+        assert stack._html_element_positions == html_positions
+        assert stack.last_html_index() == (html_positions[-1] if html_positions and html_positions[-1] else -1)
         assert stack._other_positions == other_expected
         assert stack._rendered_positions == rendered
         assert stack._foreign_boundaries == boundaries
@@ -2129,6 +2134,93 @@ class TestParserAttributeProjection(_ParserEngineTestCase):
 
 
 class TestParserEngineInternals(_ParserEngineTestCase):
+    def test_trailing_comment_placement_does_not_copy_preceding_comments(self) -> None:
+        class NoTrailingSlice(str):
+            __slots__ = ()
+
+            def __getitem__(self, key):
+                if isinstance(key, slice) and key.start == 7 and key.stop == 17:
+                    raise AssertionError("comment placement must not copy previously parsed comments")
+                return super().__getitem__(key)
+
+        engine = ParseEngine("</body><!--one--><!--two-->", fragment=False, plan=compile_raw_engine_plan(False))
+        engine.parse()
+        engine._html_input = NoTrailingSlice(engine._html_input)
+        engine._append_comment("two", source_pos=17)
+        assert engine._after_document_mode == _AFTER_BODY
+
+    def test_list_item_start_scope_respects_html_boundaries_at_any_depth(self) -> None:
+        engine = ParseEngine("", fragment=True)
+        for depth in (0, _STACK_COUNT_THRESHOLD):
+            root = DocumentFragment()
+            for name, targets in (("li", ("li",)), ("dt", ("dd", "dt"))):
+                item = Element(name, {}, "html")
+                prefix = [root, item, *[Element("div", {}, "html") for _ in range(depth)]]
+                boundary = Element("section", {}, "html")
+                engine._stack = _CountingStack([*prefix, boundary])
+                engine._close_open_item_for_start(targets)
+                assert engine._stack == [*prefix, boundary]
+                engine._stack = _CountingStack([*prefix, Element("section", {}, "svg")])
+                engine._close_open_item_for_start(targets)
+                assert engine._stack == [root]
+
+    def test_special_end_scope_ignores_foreign_namesakes_of_html_boundaries(self) -> None:
+        engine = ParseEngine("", fragment=True)
+        for depth in (0, _STACK_COUNT_THRESHOLD):
+            audio = Element("audio", {}, "html")
+            prefix = [DocumentFragment(), audio, *[Element("span", {}, "html") for _ in range(depth)]]
+            engine._stack = _CountingStack([*prefix, Element("div", {}, "svg")])
+            assert engine._find_open_end_before_special("audio") == 1
+            assert engine._find_open_end_before_special("slot") is None
+            engine._stack = _CountingStack([*prefix, Element("div", {}, "html")])
+            assert engine._find_open_end_before_special("audio") is None
+
+    def test_table_scope_uses_indexes_for_missing_elements(self) -> None:
+        class NoStackReads(_CountingStack):
+            def __getitem__(self, index):
+                raise AssertionError("indexed lookup must not walk the open-element stack")
+
+        engine = ParseEngine("", fragment=True)
+        stack = NoStackReads(
+            [DocumentFragment(), *[Element("div", {}, "html") for _ in range(_STACK_COUNT_THRESHOLD)]]
+        )
+        assert stack._indexed
+        engine._stack = stack
+        engine._close_table_cell()
+        assert engine._find_open_table_scoped_end_index("table") is None
+        assert not engine._close_until_before_boundary("tr", _TABLE_CONTEXT_BOUNDARIES)
+        assert not engine._close_open_template_table_section()
+        assert not engine._close_template_cell()
+        engine._close_stray_table_content_to_section()
+
+    def test_table_recovery_respects_parser_only_template_boundary(self) -> None:
+        engine = ParseEngine("", fragment=True)
+        root = DocumentFragment()
+        outer_row = Element("tr", {}, "html")
+        inner_row = Element("tr", {}, "html")
+        engine._stack = _CountingStack([root, outer_row])
+        engine._start_parser_only_template()
+        assert not engine._close_until_before_boundary("tr", frozenset({"template"}))
+        engine._stack.append(inner_row)
+        assert engine._close_until_before_boundary("tr", frozenset({"template"}))
+        assert engine._stack[1] is outer_row
+
+    def test_table_end_scope_keeps_html_table_and_template_boundaries(self) -> None:
+        engine = ParseEngine("", fragment=True)
+        for depth in (0, _STACK_COUNT_THRESHOLD):
+            prefix = [DocumentFragment(), *[Element("div", {}, "html") for _ in range(depth)]]
+            table = Element("table", {}, "html")
+            cell = Element("td", {}, "html")
+            inner_table = Element("table", {}, "html")
+            for boundary in (inner_table, Template("template", namespace="html")):
+                engine._stack = _CountingStack([*prefix, table, cell, boundary])
+                assert engine._find_open_table_scoped_end_index("td") is None
+            engine._stack = _CountingStack([*prefix, table, cell, Element("table", {}, "svg")])
+            assert engine._find_open_table_scoped_end_index("table") == len(prefix)
+            assert engine._find_open_table_scoped_end_index("td") == len(prefix) + 1
+            engine._close_table_cell()
+            assert len(engine._stack) == len(prefix) + 3
+
     def test_direct_engine_state_transitions(self) -> None:
         raw_plan = compile_raw_engine_plan(fragment=False)
         raw_fragment_plan = compile_raw_engine_plan(fragment=True)

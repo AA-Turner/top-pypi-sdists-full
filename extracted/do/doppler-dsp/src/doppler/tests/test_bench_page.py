@@ -525,6 +525,22 @@ def test_since_last_is_computed_here_and_honours_a_break(
     assert (steps["sl"], steps["slb"]) == (1.0, False)
 
 
+def test_the_since_last_legend_names_both_sides_of_the_re_run_rule(
+    tmp_path: Path,
+) -> None:
+    """Failing case (#3708): the legend tells a reader when a row is measured
+    again. It must name both sides, as the trigger does: a row more than 5%
+    slower or more than 5% faster. Sabotage: restore the slower-only wording
+    in `render_page` and this goes red."""
+    rel = {"v0.70.0": [_c("costas::align", 8e-4, 65536)]}
+    text = _load().render_page(str(_tree(tmp_path, rel)))
+    assert (
+        "measures a row again only when the row, or another row of its file, "
+        "is more than 5% slower or more than 5% faster than its previous "
+        "published number, or has none"
+    ) in " ".join(text.split())
+
+
 def test_a_hollow_point_is_dropped_not_drawn(tmp_path: Path) -> None:
     """py:corr read 203 GSa/s before v0.65.0 (#1918): past the coverage
     gate's ceiling a point is a hollow benchmark, so it is no point, and
@@ -882,6 +898,74 @@ def test_the_rename_table_refuses(
 ) -> None:
     rel = {"v0.71.0": [_c("oldloop::steps", 1e-3, 4096, {"unit": "sample"})]}
     tree = _renames(_tree(tmp_path, rel, LABEL), text, built)
+    bad = _load().label_problems(str(tree))
+    assert any(said in b for b in bad), bad
+
+
+# ── A renamed row (#3671) ──────────────────────────────────────────────────
+#
+# A row entry renames one row: `c:costas::steps_t8` became
+# `c:costas::steps[threads=8]` when threaded rows took one spelling.
+
+ROW_RENAME = '"c:costas::steps_t8" = "c:costas::steps[threads=8]"\n'
+ROW_LABEL = LABEL.replace("c:costas::steps", "c:costas::steps[threads=8]")
+
+
+def test_a_renamed_rows_history_continues_row_by_row(tmp_path: Path) -> None:
+    """Failing case: without the row entry the new name starts a history
+    of its own, and its first release reads as no data."""
+    rel = {
+        "v0.70.0": [_c("costas::steps_t8", 2e-3, 4096, {"unit": "sample"})],
+        "v0.71.0": [
+            _c("costas::steps[threads=8]", 1e-3, 4096, {"unit": "sample"})
+        ],
+    }
+    br = _load()
+    tree = _renames(_tree(tmp_path, rel, ROW_LABEL), ROW_RENAME)
+    data = br.page_data(str(tree))
+    assert [r["id"] for r in data["rows"]] == ["c:costas::steps[threads=8]"]
+    row = _row(data, "c:costas::steps[threads=8]")
+    assert all(p is not None for p in row["p"]), row["p"]
+    assert row["sl"] == 1.0
+    assert br.label_problems(str(tree)) == []
+    tree = _renames(_tree(tmp_path / "none", rel, ROW_LABEL), "")
+    row = _row(br.page_data(str(tree)), "c:costas::steps[threads=8]")
+    assert any(p is None for p in row["p"]), row["p"]
+
+
+def test_a_row_entry_follows_its_familys_rename() -> None:
+    table = {
+        "c:oldloop": "c:costas",
+        "c:costas::steps_t8": "c:costas::steps[threads=8]",
+    }
+    assert (
+        _load().canon("c:oldloop::steps_t8", table)
+        == "c:costas::steps[threads=8]"
+    )
+    assert _load().canon("c:oldloop::steps", table) == "c:costas::steps"
+
+
+@pytest.mark.parametrize(
+    ("text", "built", "said"),
+    [
+        (
+            '"c:costas::never" = "c:costas::x[threads=8]"\n',
+            ("costas",),
+            "published by no release",
+        ),
+        (ROW_RENAME, (), "built by no bench"),
+        (
+            '"c:costas::steps_t8" = "py:costas::steps[threads=8]"\n',
+            ("costas",),
+            "is not one family",
+        ),
+    ],
+)
+def test_the_rename_table_refuses_a_row_entry(
+    tmp_path: Path, text: str, built: tuple, said: str
+) -> None:
+    rel = {"v0.71.0": [_c("costas::steps_t8", 1e-3, 4096, {"unit": "sample"})]}
+    tree = _renames(_tree(tmp_path, rel, ROW_LABEL), text, built)
     bad = _load().label_problems(str(tree))
     assert any(said in b for b in bad), bad
 

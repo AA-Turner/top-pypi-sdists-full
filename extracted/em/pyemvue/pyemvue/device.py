@@ -6,9 +6,17 @@ from typing_extensions import Self
 from dateutil.parser import parse
 from dateutil import tz
 
+from pyemvue.enums import UsageAttribute
+
 
 class VueDevice(object):
-    def __init__(self, gid=0, manId="", modelNum="", firmwareVersion=""):
+    def __init__(
+        self,
+        gid: int = 0,
+        manId: str = "",
+        modelNum: str = "",
+        firmwareVersion: str = "",
+    ) -> None:
         self.device_id: str = ""
         self.device_gid: int = gid
         self.manufacturer_id = manId
@@ -189,6 +197,11 @@ class VueDevice(object):
         # outlets are a special type
         if "outlet" in js and js["outlet"]:
             self.outlet = OutletDevice().from_json_dictionary(js["outlet"])
+        elif js.get("category") == "OUTLET" or js.get("model") == "SSO001":
+            # V1 /customers/devices returns smart plugs flat, without a nested
+            # "outlet" object; the flat entry carries device_id, device_gid
+            # and load_gid (outlet state comes from /customers/devices/status)
+            self.outlet = OutletDevice().from_json_dictionary(js)
         # EVSEs are also special
         if js.get("evCharger"):
             self.ev_charger = EVSEDevice().from_json_dictionary(js["evCharger"])
@@ -512,12 +525,106 @@ class VueDeviceChannelUsage(VueDeviceChannel):
         return d
 
 
+class UsagePoint(object):
+    def __init__(self) -> None:
+        self.value: Optional[float] = None
+        self.percentage: Optional[float] = None
+        self.raw_usage: Optional[float] = None
+        self.included_in_total_usage: Optional[bool] = None
+        self.attribute: Optional[UsageAttribute] = None
+        self.raw: Any = None
+
+    def from_json_dictionary(self, js: Any) -> Self:
+        self.raw = js
+        if not isinstance(js, dict):
+            return self
+        self.value = js.get("value")
+        self.percentage = js.get("percentage")
+        self.raw_usage = js.get("raw_usage")
+        self.included_in_total_usage = js.get("included_in_total_usage")
+        attribute = js.get("attribute")
+        if attribute:
+            try:
+                self.attribute = UsageAttribute(attribute)
+            except ValueError:
+                self.attribute = UsageAttribute.UNKNOWN_VALUE
+        return self
+
+
+class ChannelUsageSeries(object):
+    def __init__(self) -> None:
+        self.device_id: str = ""
+        self.channel_id: str = ""
+        self.built_in: bool = False
+        self.usages: list[UsagePoint] = []
+        self.raw: dict[str, Any] = {}
+
+    def from_json_dictionary(self, js: dict[str, Any]) -> Self:
+        self.raw = js
+        self.device_id = js.get("device_id", "")
+        self.channel_id = js.get("channel_id", "")
+        self.built_in = js.get("built_in", False)
+        self.usages = [
+            UsagePoint().from_json_dictionary(point)
+            for point in js.get("usages", [])
+        ]
+        return self
+
+
+class DeviceUsageSeries(object):
+    def __init__(self) -> None:
+        self.device_id: str = ""
+        self.channel_usage_series: list[ChannelUsageSeries] = []
+        self.raw: dict[str, Any] = {}
+
+    def from_json_dictionary(self, js: dict[str, Any]) -> Self:
+        self.raw = js
+        self.device_id = js.get("device_id", "")
+        self.channel_usage_series = [
+            ChannelUsageSeries().from_json_dictionary(channel)
+            for channel in js.get("channel_usage_series", [])
+            if channel
+        ]
+        return self
+
+
+class UsageTimeseries(object):
+    def __init__(self) -> None:
+        self.start: Optional[datetime.datetime] = None
+        self.end: Optional[datetime.datetime] = None
+        self.scale: Optional[str] = None
+        self.energy_unit: Optional[str] = None
+        self.device_usage_series: list[DeviceUsageSeries] = []
+        self.raw: dict[str, Any] = {}
+
+    def from_json_dictionary(self, js: dict[str, Any]) -> Self:
+        self.raw = js
+        if js.get("start"):
+            self.start = parse(js["start"])
+        if js.get("end"):
+            self.end = parse(js["end"])
+        self.scale = js.get("scale")
+        self.energy_unit = js.get("energy_unit")
+        self.device_usage_series = [
+            DeviceUsageSeries().from_json_dictionary(device)
+            for device in js.get("device_usage_series", [])
+            if device
+        ]
+        return self
+
+
 class OutletDevice(object):
     def __init__(self, gid: int = 0, on: bool = False):
         self.device_id: str = ""
         self.device_gid = gid
         self.outlet_on = on
         self.load_gid: int = 0
+        self.disabled_since: Optional[datetime.datetime] = None
+        self.generation_only: bool = False
+        self.connected: bool = True
+        self.offline_since: Optional[datetime.datetime] = None
+        self.connected_changed_time: Optional[datetime.datetime] = None
+        self.name: str = ""
         self.schedules = []
 
     def from_json_dictionary(self, js: "dict[str, Any]") -> Self:
@@ -537,6 +644,22 @@ class OutletDevice(object):
             self.load_gid = js["loadGid"]
         elif "load_gid" in js:
             self.load_gid = js["load_gid"]
+        if "disabled_since" in js:
+            self.disabled_since = parse(js["disabled_since"]) if js[
+                "disabled_since"
+            ] else None
+        if "generation_only" in js:
+            self.generation_only = bool(js["generation_only"])
+        if "connected" in js:
+            self.connected = bool(js["connected"])
+        offline = js.get("offline_since") or js.get("offlineSince")
+        if offline:
+            self.offline_since = parse(offline)
+        changed = js.get("connected_changed_time") or js.get("connectedChangedTime")
+        if changed:
+            self.connected_changed_time = parse(changed)
+        if "name" in js:
+            self.name = js["name"]
         # don't have support for schedules yet
         return self
 
@@ -932,8 +1055,9 @@ class EVSEDevice(object):
         self.category = ""
         self.name = ""
         self.device_description = ""
-        self.connected = False
+        self.connected = True
         self.connected_changed_time: Optional[datetime.datetime] = None
+        self.offline_since: Optional[datetime.datetime] = None
         self.time_zone = datetime.timezone.utc
         self.time_zone_string = "UTC"
         self.billing_cycle_start_day = 0
@@ -1270,7 +1394,7 @@ class VehicleStatus(object):
 
 
 class VueSite(object):
-    def __init__(self):
+    def __init__(self) -> None:
         self.site_gid: int = 0
         self.display_name: str = ""
         self.latitude: float = 0.0
@@ -1327,7 +1451,7 @@ class VueSite(object):
 
 
 class ChannelDevice(object):
-    def __init__(self):
+    def __init__(self) -> None:
         self.device_gid: int = 0
         self.device_id: str = ""
         self.channels: list[Channel] = []
@@ -1647,3 +1771,135 @@ class EnergyMonitorPeakDemand(object):
             "demand_goal_kwatts": self.demand_goal_kwatts,
             "loads": [ld.as_dictionary() for ld in self.loads],
         }
+
+
+def link_v1_devices(
+    devices: list[VueDevice], include_channels: bool = True
+) -> list[VueDevice]:
+    # Post-parse tree linking pass:
+    # Resolve parent_device_id -> parent_device_gid, parent_device_gid -> parent_device_id, and parent.children
+    devices_by_id: dict[str, VueDevice] = {
+        d.device_id: d for d in devices if d.device_id
+    }
+    devices_by_gid: dict[int, VueDevice] = {
+        d.device_gid: d for d in devices if d.device_gid
+    }
+
+    for d in devices:
+        parent = None
+        if d.parent_device_id and d.parent_device_id in devices_by_id:
+            parent = devices_by_id[d.parent_device_id]
+            if not d.parent_device_gid:
+                d.parent_device_gid = parent.device_gid
+        elif d.parent_device_gid and d.parent_device_gid in devices_by_gid:
+            parent = devices_by_gid[d.parent_device_gid]
+            if not d.parent_device_id:
+                d.parent_device_id = parent.device_id
+
+        if parent:
+            # Map parent_channel_id -> parent_channel_num if channel number is missing
+            if d.parent_channel_id and not d.parent_channel_num:
+                if parent.channels:
+                    for ch in parent.channels:
+                        if (
+                            ch.channel_id
+                            and ch.channel_id.lower() == d.parent_channel_id.lower()
+                        ):
+                            d.parent_channel_num = ch.channel_num
+                            break
+                        if (
+                            ch.channel_num
+                            and ch.channel_num.lower() == d.parent_channel_id.lower()
+                        ):
+                            d.parent_channel_num = ch.channel_num
+                            break
+                if not d.parent_channel_num:
+                    if d.parent_channel_id == "Mains":
+                        d.parent_channel_num = "1,2,3"
+                    elif d.parent_channel_id.startswith("Branch_"):
+                        d.parent_channel_num = d.parent_channel_id.split("_")[1]
+                    else:
+                        d.parent_channel_num = d.parent_channel_id
+
+            # Map parent_channel_num -> parent_channel_id if channel id is missing
+            elif d.parent_channel_num and not d.parent_channel_id and parent.channels:
+                for ch in parent.channels:
+                    if (
+                        ch.channel_num
+                        and ch.channel_num.lower() == d.parent_channel_num.lower()
+                    ):
+                        d.parent_channel_id = ch.channel_id
+                        break
+
+            if d not in parent.children:
+                parent.children.append(d)
+
+    if not include_channels:
+        for d in devices:
+            d.channels = []
+
+    return devices
+
+
+def _parse_offline_since(
+    value: str, time_zone: Optional[str] = None
+) -> datetime.datetime:
+    """Parse an offline_since value from either status payload shape.
+
+    The outlets list uses ISO 8601; the devices_connected list uses a
+    human-readable form like "since May 10, 2026, 8:36 PM" with no
+    timezone. When the device's time_zone is known, the prose form is
+    interpreted in that zone so the result is timezone-aware.
+    """
+    try:
+        return parse(value)
+    except (ValueError, OverflowError):
+        # Strip the leading "since " and retry; the remainder parses fine.
+        parsed = parse(value.removeprefix("since ").strip())
+    if parsed.tzinfo is None and time_zone:
+        zone = tz.gettz(time_zone)
+        if zone is not None:
+            parsed = parsed.replace(tzinfo=zone)
+    return parsed
+
+
+def parse_device_status(
+    data: dict[str, Any], device_list: Optional[list[VueDevice]] = None
+) -> tuple[list[OutletDevice], list[EVSEDevice]]:
+    """Parse status and update discovered device connectivity."""
+    chargers = [
+        EVSEDevice().from_json_dictionary(item)
+        for item in (data.get("evses") or data.get("evChargers") or [])
+    ]
+    outlets = [
+        OutletDevice().from_json_dictionary(item)
+        for item in (data.get("outlets") or [])
+    ]
+
+    if device_list:
+        devices_by_gid = {}
+        for device in device_list:
+            devices_by_gid.setdefault(device.device_gid, device)
+        for raw in data.get("devices_connected") or data.get("devicesConnected") or []:
+            if not raw:
+                continue
+            gid = raw.get("device_gid") or raw.get("deviceGid")
+            if not gid:
+                continue
+            device = devices_by_gid.get(gid)
+            if device is None:
+                continue
+            if "device_id" in raw:
+                device.device_id = raw["device_id"]
+            elif "deviceId" in raw:
+                device.device_id = raw["deviceId"]
+            device.connected = raw.get("connected", device.connected)
+            offline = raw.get("offline_since") or raw.get("offlineSince")
+            if offline:
+                device.offline_since = _parse_offline_since(
+                    offline, device.time_zone or None
+                )
+            elif offline is not None:
+                device.offline_since = None
+
+    return outlets, chargers

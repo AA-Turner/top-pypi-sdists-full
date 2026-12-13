@@ -15,6 +15,7 @@ from muxtower.terminal.ports import PaneRef
 
 if TYPE_CHECKING:
     from muxtower.agents.account_models import AccountBinding
+    from muxtower.infra.bus import EventBus
     from muxtower.runtimes.models import AgentState
     from muxtower.sessions.claude_processes import ClaudeProcess
     from muxtower.sessions.models import Conversation, Session
@@ -80,8 +81,13 @@ class ArchiveRecord:
 
 class ArchiveRepository(Protocol):
     def list(self) -> list[ArchiveRecord]: ...
-    def add(self, record: ArchiveRecord) -> None: ...
+    def add(self, record: ArchiveRecord, replace: bool = True) -> bool: ...
     def delete(self, session_id: str) -> None: ...
+    # Started again, not yet proven (`recovery/service.py`).
+    def take_out(self, session_id: str, started_at: datetime) -> None: ...
+    def hold(self, session_id: str, started_at: datetime) -> None: ...
+    def holds(self) -> dict[str, tuple[ArchiveRecord | None, datetime]]: ...
+    def release(self, session_id: str) -> None: ...
 
 
 class ClaudeProcessPort(Protocol):
@@ -145,10 +151,12 @@ class ConversationLookup(Protocol):
         ...
 
 
+@runtime_checkable
 class HeadlessStarter(Protocol):
-    """A source that also starts sessions of one runtime without a terminal."""
+    """A source that also starts sessions of one runtime without a terminal, where `headless` says so."""
 
     runtime: str
+    headless: bool
 
     def start(self, cwd: str, name: str | None) -> Session: ...
 
@@ -157,14 +165,23 @@ class SessionSourcePort(Protocol):
     """Sessions muxtower reaches other than through local tmux (e.g. Remote Control). A source owns
     the ids it lists, keeps its own cache fresh, and does the actions its sessions' capabilities offer."""
 
+    @property
+    def runtime(self) -> str | None:
+        """The runtime its sessions run (`Session.runtime`): their account and label follow its spec. None:
+        several (a node's sessions, each saying its own)."""
+        ...
+
     def owns(self, session_id: str) -> bool: ...
     def views(self) -> list[Session]: ...
     def get(self, session_id: str) -> Session: ...
     def conversation(self, session_id: str, after: int, limit: int) -> Conversation: ...
     def approve(
-        self, session_id: str, option: str | None, answers: list[list[str]] | None = None
-    ) -> tuple[AgentState, str]: ...
-    def deny(self, session_id: str) -> AgentState: ...
+        self, session_id: str, option: str | None, answers: list[list[str]] | None = None, expected: str | None = None
+    ) -> tuple[AgentState, str]:
+        """`expected`: the request the owner saw (`PendingAction.request_id`); a source that holds its own requests
+        answers only that one (else Conflict), one that does not may ignore it."""
+
+    def deny(self, session_id: str, expected: str | None = None) -> AgentState: ...
     def send_text(self, session_id: str, text: str, images: list[ImageInput] | None = None) -> None: ...
     def send_key(self, session_id: str, key: str) -> None: ...
     def mark_read(self, session_id: str) -> None: ...
@@ -177,6 +194,17 @@ class SessionSourcePort(Protocol):
         ...
 
 
+class LoopedSource(SessionSourcePort, Protocol):
+    """A source that keeps itself fresh in a loop of its own (`app.py` runs it): the agent's app-server
+    sources (`builders.py` build_sources)."""
+
+    loop_name: str  # its loop's task, as the logs name it
+    shared: bool  # its sessions are threads of its runtime's own shared app-server (the pane plugin drives them)
+
+    async def run_loop(self, bus: EventBus) -> None: ...
+    def close(self) -> None: ...
+
+
 @runtime_checkable
 class PaneInputSource(Protocol):
     """A source whose sessions run in a terminal pane elsewhere (a node's), and that acts on the agent's input
@@ -185,6 +213,15 @@ class PaneInputSource(Protocol):
     def accept_suggestion(self, session_id: str, text: str) -> None: ...
     def send_now(self, session_id: str) -> None: ...
     def resolve_unsent(self, session_id: str, unsent_id: str, *, send: bool) -> None: ...
+
+
+@runtime_checkable
+class Interruptible(Protocol):
+    """A source that stops what one of its sessions is doing in its own way (an API call, not a key)."""
+
+    def interrupt(self, session_id: str) -> AgentState:
+        """Stops its turn, if one runs; its state when asked (idempotent: nothing running sends nothing)."""
+        ...
 
 
 @runtime_checkable

@@ -345,6 +345,7 @@ if TYPE_CHECKING:
         GetRepseProfileParams,
         GetRepseReturnParams,
         GetResicoAnnualReturnParams,
+        GetRetentionBatchParams,
         GetRetentionParams,
         GetRetentionPdfParams,
         GetRetentionXmlParams,
@@ -3338,6 +3339,7 @@ class RetentionBatchesResource:
     def get(
         self,
         id: str,
+        params: GetRetentionBatchParams | None = None,
         *,
         timeout: float | None = None,
         max_retries: int | None = None,
@@ -3345,13 +3347,13 @@ class RetentionBatchesResource:
     ) -> RetentionBatch:
         """Ver un lote de constancias
 
-        Con cada constancia: timbrada (su ret_… y UUID) o por qué no (error.code y error.message).
+        Con cada constancia: timbrada (su ret_… y UUID) o por qué no (error.code y error.message). Con include_retentions=false devuelve solo los totales, sin el arreglo retentions.
 
         GET /v1/retention_batches/{id}
         https://fiscalisto.com/docs/api/referencia/retenciones/get-retention-batch
         """
         result: RetentionBatch = self._client.request(
-            "GET", f"/v1/retention_batches/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+            "GET", f"/v1/retention_batches/{_path(id)}", query=params, timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
 

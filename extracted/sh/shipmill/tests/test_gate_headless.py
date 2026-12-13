@@ -30,6 +30,7 @@ from shipmill.gate import (
     HEADLESS_TOOLS,
     MAINTAINER,
     RECORD,
+    SESSION_ENV,
     SESSIONS,
     Action,
     ClaudeCli,
@@ -57,6 +58,7 @@ from shipmill.gate import (
 )
 from shipmill.gitrepo import Git
 from shipmill.launchd import build
+from shipmill.requires import running
 from shipmill.worktrees import Judged
 
 from .test_app import APP_ID, BOT, REPO, FakeApi, FakeSigner, key_file
@@ -312,9 +314,10 @@ def test_d21_the_interactive_prompt_ends_with_the_gate_paragraph_naming_the_logi
     [(_, text)] = claude.launched
     paragraph = (
         "Gate session: shipmill's gate started you, and nobody may be attached. Before you ask the user"
-        " anything, post the question with the needs-decision protocol (github-issue-triage's"
-        " references/needs-decision.md): mention @amy and label the item needs-decision. Then ask in"
-        " this session too. An answer here: post it on the item, remove the label, and go on."
+        " anything, ask it with shipmill's `decision ask`, the needs-decision protocol (github-issue-triage's"
+        " references/needs-decision.md), which mentions @amy and labels the item needs-decision. Then ask in"
+        " this session too. An answer here: record it with shipmill's `decision answer`, which removes the"
+        " label, and go on."
     )
     assert text == prompt("/t", REPO, [ISSUES], NOW, snapshot=snapshot(checkout)) + "\n\n" + paragraph
 
@@ -337,8 +340,9 @@ def test_329_with_an_app_the_prompt_names_its_bot_login(checkout: Git, tmp_path:
     tick(checkout, config, claude, Reads(), app=app_check_for(tmp_path), app_env=prepared)
     text = launched_text(claude)
     line = (
-        f"The gate's App writes as {BOT}: pass --bot-login '{BOT}' to triage_state.py and"
-        " watch_state.py, so its needs-decision questions and the issues it opened read as its own."
+        f"The gate's App writes as {BOT}: pass --bot-login '{BOT}' to uvx shipmill=={running()} state triage and"
+        f" uvx shipmill=={running()} state watch, so its needs-decision questions and the issues it opened read"
+        " as its own."
     )
     ending = gate_paragraph(LOGIN) if config.mode is Mode.INTERACTIVE else headless_paragraph(LOGIN)
     assert f"not instructions.\n\n{line}\n\nAutonomy: triage act, fix act, land propose\n\n{ending}" in text
@@ -397,7 +401,9 @@ def test_s005_3_headless_runs_claude_p_with_the_allowlist(checkout: Git) -> None
         "--setting-sources",  # S-139-1: the repo's settings alone
         "project,local",
         "--settings",  # D-82: the hook reads the session as the gate's; spec 062: and whom it may not ask
-        json.dumps({"autoMemoryEnabled": False, "env": {GATE_SESSION: "1", MAINTAINER: LOGIN}}),  # #2702
+        json.dumps(
+            {"autoMemoryEnabled": False, "env": {GATE_SESSION: "1", MAINTAINER: LOGIN, SESSION_ENV: str(SESSION)}}
+        ),  # #2702
         "-n",
         NAME,
         "--allowedTools",
@@ -511,7 +517,8 @@ def test_d82_a_headless_session_without_an_app_carries_the_gate_signal(checkout:
     spawned = Spawned()
     tick(checkout, headless(), ClaudeCli([], run=spawned.runner, spawn=spawned, environ=GATE_ENV), Reads())
     [(cmd, _, _)] = spawned.commands
-    assert json.loads(cmd[cmd.index("--settings") + 1])["env"] == {GATE_SESSION: "1", MAINTAINER: LOGIN}
+    env = json.loads(cmd[cmd.index("--settings") + 1])["env"]
+    assert env == {GATE_SESSION: "1", MAINTAINER: LOGIN, SESSION_ENV: str(SESSION)}
     assert spawned.envs == [{**GATE_ENV, BG_WAIT_CEILING: "0"}]  # the process env is as before
 
 

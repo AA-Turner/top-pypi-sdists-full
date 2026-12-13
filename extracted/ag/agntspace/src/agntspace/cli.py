@@ -11391,9 +11391,12 @@ def finance_unassigned(limit: int = typer.Option(30, "--limit")) -> None:
         f"{totals.get('counterparty', 0)} more are income/loans/transfers and "
         f"are not counted — a merchant is the wrong concept there.[/dim]",
     )
-    if data.get("has_more"):
+    # Rule 20: count against the groups that are WORK. `total` also counts
+    # settled and income-only groups, which this table never lists.
+    open_groups = int(totals.get("open_groups", len(groups)) or 0)
+    if open_groups > len(groups):
         console.print(
-            f"[dim]Showing {len(groups)} of {data.get('total', 0)} groups "
+            f"[dim]Showing {len(groups)} of {open_groups} groups "
             f"(--limit to see more).[/dim]",
         )
     console.print(
@@ -12638,6 +12641,12 @@ def proposals_show(
             who = {"manual": "you", "code": "development work",
                    "auto": "the system"}.get(str(r.get("kind")), str(r.get("kind")))
             console.print(f"  - ({who}) {r.get('label', '')}")
+            # Where the step is done. An in-app address is printed against
+            # the server's own base URL so it can be opened from here.
+            href = str(r.get("href") or "")
+            if href:
+                target = href if href.startswith("https://") else f"{_get_base_url()}{href}"
+                console.print(f"      {r.get('href_label') or 'Open'}: {target}", markup=False, highlight=False)
 
 
 def _act_on_proposal(proposal_id: str, verb: str, yes: bool) -> None:

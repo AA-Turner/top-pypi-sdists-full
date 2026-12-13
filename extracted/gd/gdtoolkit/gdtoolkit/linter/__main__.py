@@ -11,11 +11,14 @@ Usage:
 Options:
   -d --dump-default-config   Dump default config to 'gdlintrc' file
   -v --verbose               Show extra prints
+  --format=<format>          Output format: text or gitlab [default: text].
   -h --help                  Show this screen.
   --version                  Show version.
 """
+
 import sys
 import os
+import json
 import logging
 import pathlib
 from typing import List, Optional
@@ -27,17 +30,18 @@ import yaml
 from docopt import docopt
 
 from gdtoolkit.linter import lint_code, DEFAULT_CONFIG
-from gdtoolkit.linter.problem_printer import print_problem
+from gdtoolkit.linter.problem import Problem
+from gdtoolkit.linter.problem_printer import print_problem, problems_to_gitlab_issues
 from gdtoolkit.common.exceptions import (
     lark_unexpected_token_to_str,
     lark_unexpected_input_to_str,
 )
 from gdtoolkit.common.utils import find_gd_files_from_paths
 
-
 Path = str
 
 CONFIG_FILE_NAME = "gdlintrc"
+OUTPUT_FORMATS = ("text", "gitlab")
 
 
 def main():
@@ -47,23 +51,47 @@ def main():
     )
 
     if arguments["--verbose"]:
-        logging.basicConfig(stream=sys.stdout, level=logging.INFO)
+        logging.basicConfig(stream=sys.stderr, level=logging.INFO)
 
     if arguments["--dump-default-config"]:
         _dump_default_config()
+
+    output_format = arguments["--format"]
+    if output_format not in OUTPUT_FORMATS:
+        print(
+            "Unsupported format '{}'. Supported formats: {}.".format(
+                output_format, ", ".join(OUTPUT_FORMATS)
+            ),
+            file=sys.stderr,
+        )
+        sys.exit(2)
 
     config_file_path = _find_config_file()
     config = _load_config_file_or_default(config_file_path)
     _log_config_entries(config)
     _update_config_with_missing_entries_inplace(config)
 
-    problems_total = 0
-
     files: List[Path] = find_gd_files_from_paths(
         arguments["<path>"], excluded_directories=set(config["excluded_directories"])
     )
+
+    problems_total = 0
+    gitlab_issues: List[dict] = []
     for file_path in files:
-        problems_total += _lint_file(file_path, config)
+        problems = _lint_file(file_path, config)
+        if problems is None:
+            problems_total += 1
+            continue
+        problems_total += len(problems)
+        if output_format == "gitlab":
+            gitlab_issues += problems_to_gitlab_issues(problems, file_path)
+        else:
+            for problem in problems:  # TODO: friendly frontend like in halint
+                print_problem(problem, file_path)
+
+    if output_format == "gitlab":
+        print(json.dumps(gitlab_issues, indent=2))
+        sys.exit(1 if problems_total > 0 else 0)
 
     if problems_total > 0:
         print(
@@ -127,21 +155,18 @@ def _update_config_with_missing_entries_inplace(config: dict) -> None:
             config[key] = DEFAULT_CONFIG[key]
 
 
-def _lint_file(file_path: str, config: MappingProxyType) -> int:
+def _lint_file(file_path: str, config: MappingProxyType) -> Optional[List[Problem]]:
+    # Returns 'None' if the file cannot be opened or parsed (reported to stderr).
     try:
         with open(file_path, "r", encoding="utf-8") as handle:
             content = handle.read()
-            problems = lint_code(content, config)
-            if len(problems) > 0:  # TODO: friendly frontend like in halint
-                for problem in problems:
-                    print_problem(problem, file_path)
-            return len(problems)
+            return lint_code(content, config)
     except OSError as exception:
         print(
             "Cannot open file '{}': {}".format(file_path, exception.strerror),
             file=sys.stderr,
         )
-        return 1
+        return None
     except lark.exceptions.UnexpectedToken as exception:
         print(
             f"{file_path}:\n",
@@ -149,7 +174,7 @@ def _lint_file(file_path: str, config: MappingProxyType) -> int:
             sep="\n",
             file=sys.stderr,
         )
-        return 1
+        return None
     except lark.exceptions.UnexpectedInput as exception:
         print(
             f"{file_path}:\n",
@@ -157,7 +182,7 @@ def _lint_file(file_path: str, config: MappingProxyType) -> int:
             sep="\n",
             file=sys.stderr,
         )
-        return 1
+        return None
     except lark.indenter.DedentError as exception:
         print(
             f"{file_path}:\n",
@@ -165,7 +190,7 @@ def _lint_file(file_path: str, config: MappingProxyType) -> int:
             sep="\n",
             file=sys.stderr,
         )
-        return 1
+        return None
 
 
 if __name__ == "__main__":

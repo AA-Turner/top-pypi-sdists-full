@@ -168,6 +168,7 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     "tripadvisor": ("tripadvisor", "TripadvisorNamespace", "AsyncTripadvisorNamespace"),
     "trustpilot": ("trustpilot", "TrustpilotNamespace", "AsyncTrustpilotNamespace"),
     "truthsocial": ("truthsocial", "TruthsocialNamespace", "AsyncTruthsocialNamespace"),
+    "twitch": ("twitch", "TwitchNamespace", "AsyncTwitchNamespace"),
     "twitter": ("twitter", "TwitterNamespace", "AsyncTwitterNamespace"),
     "unsplash": ("unsplash", "UnsplashNamespace", "AsyncUnsplashNamespace"),
     "upwork": ("upwork", "UpworkNamespace", "AsyncUpworkNamespace"),

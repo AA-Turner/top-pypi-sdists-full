@@ -10,7 +10,7 @@ for fields whose runtime value is genuinely dynamic.
 """
 
 from collections.abc import Iterable
-from typing import Any, Callable, ClassVar
+from typing import Any, Callable, ClassVar, Literal
 
 __version__: str
 
@@ -171,4 +171,6 @@ class Tool:
     # because `mcp` is an optional extra: a real annotation would make the stub
     # unresolvable for anyone who has not installed it.
     @classmethod
-    def from_mcp_tool(cls, session: Any, tool: Any) -> Tool: ...
+    def from_mcp_tool(cls, session: Any, tool: Any, *, result_mode: Literal["text", "structured"] = ...) -> Tool: ...
+    @classmethod
+    def model_construct(cls, **values: Any) -> Tool: ...

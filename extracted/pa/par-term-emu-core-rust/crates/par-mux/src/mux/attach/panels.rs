@@ -170,7 +170,7 @@ pub(crate) fn help_rows(
             ),
             (
                 format!("{p} {}", spell_chord(&m.break_pane)),
-                "break the pane out to a new tab".to_string(),
+                "promote the pane to a new tab".to_string(),
             ),
             (
                 format!("{p} {}", spell_chord(&m.join_pane)),
@@ -215,7 +215,15 @@ pub(crate) fn help_rows(
             ),
             (
                 format!("{p} {}", spell_chord(&m.border_cycle)),
-                "cycle the border style (herdr = per-pane boxes)".to_string(),
+                "cycle the border style (boxes = a box around every pane)".to_string(),
+            ),
+            (
+                format!("{p} {}", spell_chord(&m.border_color_cycle)),
+                "cycle the border colors through the named presets".to_string(),
+            ),
+            (
+                format!("{p} {}", spell_chord(&m.pane_color)),
+                "pick the focused pane's own border color".to_string(),
             ),
             (
                 format!("{p} {}", spell_chord(&m.label_toggle)),
@@ -376,6 +384,10 @@ pub(crate) const NEW_PROMPT_FOOTER: &str = " enter save · ^c clear · esc cance
 /// `+` button).
 pub(crate) const PROMPT_NEW_WINDOW_OVERLAY_TITLE: &str = " new tab ";
 
+/// The modal overlay's title for the promote-pane prompt (a pane with no
+/// name of its own: the new tab's name is asked, like the `+` button's).
+pub(crate) const PROMPT_PROMOTE_PANE_OVERLAY_TITLE: &str = " promote to tab ";
+
 /// The modal overlay's title for the rename-workspace prompt.
 pub(crate) const PROMPT_WORKSPACE_OVERLAY_TITLE: &str = " rename workspace ";
 
@@ -409,6 +421,25 @@ pub(crate) fn next_window_name(windows: &[(String, String)]) -> String {
         candidate += 1;
     }
     candidate.to_string()
+}
+
+/// Whether `name` is already the label of a tab other than `own` among
+/// `windows` (the tab strip's roster, `(id, label)`; `own` is the window
+/// being renamed, `None` for a new tab). The prompts that name a tab
+/// refuse such a name: two tabs with one label cannot be told apart in
+/// the strip, and a name two windows hold stops naming either on the
+/// control wire. Labels compare as the strip shows them, so a name that
+/// differs only in whitespace still counts. Pure over the roster — the
+/// unit-test surface.
+pub(crate) fn window_name_taken(
+    windows: &[(String, String)],
+    name: &str,
+    own: Option<&str>,
+) -> bool {
+    let shown = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    windows
+        .iter()
+        .any(|(id, label)| Some(id.as_str()) != own && label == &shown)
 }
 
 /// The new-workspace prompt's editable default: the roster's next free
@@ -576,7 +607,7 @@ pub(crate) const PALETTE_ACTIONS: &[(Option<ManagementKey>, &str)] = &[
     (None, "reload config"),
     (None, "detach"),
     (Some(ManagementKey::NewWindow), "new window"),
-    (Some(ManagementKey::BreakPane), "break pane out"),
+    (Some(ManagementKey::BreakPane), "promote pane to tab"),
     (Some(ManagementKey::JoinPane), "join pane into tab"),
     (Some(ManagementKey::SplitRight), "split right"),
     (Some(ManagementKey::SplitDown), "split down"),

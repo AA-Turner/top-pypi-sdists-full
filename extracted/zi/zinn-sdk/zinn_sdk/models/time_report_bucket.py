@@ -24,6 +24,8 @@ class TimeReportBucket:
         billed_minor (int | Unset):
         currency (str | Unset):
         entry_count (int | Unset):
+        proof_entry_count (int | Unset): How many of this row's entries carry proof of work.
+        proof_minutes (int | Unset): The minutes those entries cover.
     """
 
     key: str
@@ -36,6 +38,8 @@ class TimeReportBucket:
     billed_minor: int | Unset = UNSET
     currency: str | Unset = UNSET
     entry_count: int | Unset = UNSET
+    proof_entry_count: int | Unset = UNSET
+    proof_minutes: int | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         key = self.key
@@ -58,6 +62,10 @@ class TimeReportBucket:
 
         entry_count = self.entry_count
 
+        proof_entry_count = self.proof_entry_count
+
+        proof_minutes = self.proof_minutes
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -79,6 +87,10 @@ class TimeReportBucket:
             field_dict["currency"] = currency
         if entry_count is not UNSET:
             field_dict["entry_count"] = entry_count
+        if proof_entry_count is not UNSET:
+            field_dict["proof_entry_count"] = proof_entry_count
+        if proof_minutes is not UNSET:
+            field_dict["proof_minutes"] = proof_minutes
 
         return field_dict
 
@@ -105,6 +117,10 @@ class TimeReportBucket:
 
         entry_count = d.pop("entry_count", UNSET)
 
+        proof_entry_count = d.pop("proof_entry_count", UNSET)
+
+        proof_minutes = d.pop("proof_minutes", UNSET)
+
         time_report_bucket = cls(
             key=key,
             minutes=minutes,
@@ -116,6 +132,8 @@ class TimeReportBucket:
             billed_minor=billed_minor,
             currency=currency,
             entry_count=entry_count,
+            proof_entry_count=proof_entry_count,
+            proof_minutes=proof_minutes,
         )
 
         return time_report_bucket

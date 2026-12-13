@@ -18,8 +18,8 @@ from trilogy.core.models.build import (
     BuildNavigationWindowItem,
     BuildNumberingWindowItem,
     BuildOrderBy,
-    BuildRowsetItem,
     LooseBuildConceptList,
+    handle_content,
 )
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.execute import Join, QueryDatasource, UnnestJoin
@@ -321,10 +321,9 @@ def nullability_aliases(concept: BuildConcept) -> set[str]:
     """Every address a concept's nullability can arrive under: its own, its
     pseudonyms and, for a rowset handle, the body content it wraps (a handle
     is a new address over that content)."""
-    aliases = {concept.address, *concept.pseudonyms}
-    if isinstance(concept.lineage, BuildRowsetItem):
-        content = concept.lineage.content
-        aliases.update((content.address, *content.pseudonyms))
+    aliases = concept.equivalent_addresses
+    if (content := handle_content(concept)) is not None:
+        aliases |= content.equivalent_addresses
     return aliases
 
 
@@ -335,8 +334,7 @@ def _visible_addresses(
     canonical: set[str] = set()
     for parent in parents:
         for output in parent.usable_outputs:
-            addresses.add(output.address)
-            addresses.update(output.pseudonyms)
+            addresses.update(output.equivalent_addresses)
             canonical.add(output.canonical_address)
     return addresses, canonical
 
@@ -377,22 +375,6 @@ def region_reads(node: "StrategyNode") -> frozenset[str]:
     return out
 
 
-def holder_rows(node: "StrategyNode") -> frozenset[str]:
-    """The holder spans whose rows `node` carries to a merge joining it: the
-    region domains under it (`region_reads`) and the re-scans of a holder's
-    table source search marked (`StrategyNode.holder_rescans`)."""
-    out = region_reads(node)
-    stack, seen = [node], set()
-    while stack:
-        current = stack.pop()
-        if id(current) in seen:
-            continue
-        seen.add(id(current))
-        out |= current.holder_rescans
-        stack.extend(current.parents)
-    return out
-
-
 StrategyNodeT = TypeVar("StrategyNodeT", bound="StrategyNode")
 
 
@@ -410,10 +392,6 @@ class StrategyNode:
     # contributes ROWS (the region's own members), so no sibling that renders
     # its columns can stand in for it. Copies keep it (`with_marks`).
     region_spans: frozenset[str] = frozenset()
-    # Set by source search on a scan re-reading a holder span's table whole
-    # (`source_planning._stamp_holder_rescans`): the holder's rows, read by the
-    # merge joining them (`holder_rows`) and by nothing past it
-    holder_rescans: frozenset[str] = frozenset()
     # `region_reads` stops here: a rowset boundary's regions are its own stamp
     region_boundary: bool = False
     # The group-graph group whose build produced this node; copies keep it.
@@ -833,7 +811,6 @@ class StrategyNode:
         node.nullable_concepts = list(self.nullable_concepts)
         node.rollup_concepts = list(self.rollup_concepts)
         node.region_spans = self.region_spans
-        node.holder_rescans = self.holder_rescans
         node.origin_group = self.origin_group
         node.distinct_counts = self.distinct_counts
         node.at_grain_aggregates = self.at_grain_aggregates

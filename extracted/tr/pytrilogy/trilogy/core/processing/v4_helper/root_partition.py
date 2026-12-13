@@ -41,9 +41,13 @@ from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing import plan_trace
 from trilogy.core.processing.condition_utility import decompose_condition
+from trilogy.core.processing.functional_dependency import (
+    build_fd_determines,
+    build_fd_determines_all,
+    strict_fd_determines,
+)
 from trilogy.core.processing.utility import walk_lineage
 
-from .concept_graph import condition_stage_of_label
 from .constants import (
     GROUPING_DERIVATIONS,
     ROW_SHAPE_BARRIER_DERIVATIONS,
@@ -51,11 +55,6 @@ from .constants import (
     EdgeKind,
 )
 from .edges import EdgeMap, edge_kind, feeds_existence
-from .functional_dependency import (
-    build_fd_determines,
-    build_fd_determines_all,
-    strict_fd_determines,
-)
 from .group_rules import overlap_components
 from .keyspace import null_rejected
 from .models import ConceptAttrs, GroupBucket, RootReason
@@ -167,9 +166,7 @@ def _d1_calc_subgraph(
         if n not in pristine
         and _constrains_scanned_output(concept_graph, concept_edges, concept_attrs, n)
     ]
-    stage_of = {
-        n: condition_stage_of_label(concept_attrs[n].label) for n in d1_subgraph
-    }
+    stage_of = {n: concept_attrs[n].condition_stage for n in d1_subgraph}
     roots_by_stage: dict[int | None, list[set[str]]] = {}
     for stage in {stage_of[n] for n in (*pristine, *cycle_only)}:
         # Each semijoin set is its own discovery; other pristine calcs share

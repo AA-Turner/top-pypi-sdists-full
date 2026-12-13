@@ -33,6 +33,7 @@ class XmlDateTests(TestCase):
             "2001-13-45",
             "2001-00-00",
             "2001-10-32",
+            "2001-10-01+14:01",
         ]
         for example in examples:
             with self.assertRaises(ValueError, msg=example):
@@ -148,6 +149,7 @@ class XmlDateTimeTests(TestCase):
             "2002-01-01T12-01:01",
             "2002-01-01T12:01-01",
             "2002-01-01T12:01:01U",
+            "2002-01-01T12:01:01-14:01",
         ]
         for example in examples:
             with self.assertRaises(ValueError, msg=example):
@@ -302,6 +304,7 @@ class XmlTimeTests(TestCase):
             "12-01:01",
             "12:01-01",
             "12:01:01U",
+            "12:01:01+99:00",
         ]
         for example in examples:
             with self.assertRaises(ValueError, msg=example):
@@ -449,11 +452,26 @@ class XmlDurationTests(TestCase):
             "P2M1Y",
             "P",
             "PT15.S",
+            "P\u0661Y",
+            "P\u0661M",
+            "P\u0661D",
+            "PT\u0661H",
+            "PT\u0661M",
+            "PT\u0661S",
+            "PT1.\u0665S",
+            "PT1_5S",
+            "P1Y\u00a0",
+            "P1Y\x0b",
         ]
 
         for fixture in fixtures:
             with self.assertRaises(ValueError, msg=fixture):
                 XmlDuration(fixture)
+
+    def test_init_strips_xml_whitespace(self) -> None:
+        obj = XmlDuration(" \t\nP1Y\r\n ")
+        self.assertEqual("P1Y", str(obj))
+        self.assertEqual(1, obj.years)
 
     def test_repr(self) -> None:
         obj = XmlDuration("PT20M")
@@ -533,7 +551,7 @@ class XmlPeriodTests(TestCase):
             "--30-",
             "---35",
             "---5",
-            "15"
+            "15",
             # gMonth
             "-01-",
             "--13",
@@ -550,6 +568,7 @@ class XmlPeriodTests(TestCase):
             "2001-13",
             "2001-13-26+02:00",
             "01-10",
+            "2001+14:01",
         ]
 
         for value in fixtures:

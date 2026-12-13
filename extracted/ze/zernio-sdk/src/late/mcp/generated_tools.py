@@ -26574,11 +26574,9 @@ def register_generated_tools(mcp, _get_client):
 
             Prefer `commentId` for new integrations; it also works on Instagram, which rejects a comment id passed as `postId`. YouTube does not support either form: `postId` must be a video id.
 
-            ### Caching
+            ### Facebook order
 
-            Responses are cached for up to 10 minutes, so a page may lag new comments by that window.
-
-            Do not poll this endpoint for real-time updates: ...
+            Facebook returns top-level comments oldest first, so on a post with many comments the newest ones are on the last page: follow `cursor` to ...
 
             Args:
                 post_id: Zernio post ID or platform-specific post ID. Zernio IDs are auto-resolved.
@@ -30442,13 +30440,11 @@ def register_generated_tools(mcp, _get_client):
         Without it, a sign-in that lists no location still ends with `no_google_locations`. The marker travels in the redirect_url we hand you, so pass that URL back unchanged in headless mode.
                 redirect_url: Your custom redirect URL after the connection completes. It MUST be an absolute http(s) URL or a custom app scheme for mobile deeplinks (e.g. myapp://callback). A relative path is rejected with 400 `INVALID_REDIRECT_URL`.
 
-        **Exit notice:** when `redirect_url` is an http(s) URL on another site (anything but zernio.com), every redirect of the flow lands first on `https://zernio.com/connect/continue?to=<your URL>`, a Zernio page that names your site and continues to it with one click. All params below reach your URL unchanged.
+        Redirects go straight to your `redirect_url` (both `http(s)` URLs and custom app schemes like `myapp://callback`) with the parameters below appended.
 
-        A custom app scheme (myapp://...) never goes through the notice. In headless mode the redirects we hand you (and the `redirect_url` returned by the selection endpoints) are notice URLs: pass them back or navigate to them as they are.
+        **X (twitter) length limit:** X caps the OAuth `state` at 500 characters and `redirect_url` travels directly inside it. Its URL-encoded form must be at most 258 characters for API callers, 310 for dashboard sessions.
 
-        **X (twitter) length limit:** X caps the OAuth `state` at 500 characters and the redirect travels inside it (wrapped in the notice URL for an http(s) URL on another site). The URL-encoded form must be at most 258 characters for API callers, 310 for dashboard sessions.
-
-        In headless mode the appended `headless=true` counts toward that limit. A plain https URL on another site leaves about 165 to 190 characters of your own URL, depending on encoding. A longer one is rejected with 400 `INVALID_REDIRECT_URL`, and the error says by how much.
+        In headless mode the appended `headless=true` counts toward that limit. A longer URL is rejected with 400 `INVALID_REDIRECT_URL`, naming how much to trim.
 
         **Success params** are appended with the URL API, so an existing query string is preserved:
 
@@ -39561,7 +39557,8 @@ def register_generated_tools(mcp, _get_client):
             every earning in a ledger. Activate the campaign to start accepting submissions.
 
             On `per_post` and `retainer` economics a budget above zero must cover at least one payout
-            (`perApprovedPostCents` or `amountCents`), otherwise 400 `invalid_field_value`.
+            (`perApprovedPostCents`, or the first `viewBonuses` tier when `perApprovedPostCents` is `0`,
+            or `amountCents`), otherwise 400 `invalid_field_value`.
 
             Creator campaigns run on usage-based billing; a workspace not on it gets 403
             `feature_not_available`. `profileId` must be a profile this key can reach, otherwise 404.
@@ -39869,7 +39866,8 @@ def register_generated_tools(mcp, _get_client):
         starting state answers 409.
 
         On `per_post` and `retainer` campaigns the budget must cover at least one payout
-        (`perApprovedPostCents` or `amountCents`), otherwise 409.
+        (`perApprovedPostCents`, or the first `viewBonuses` tier when `perApprovedPostCents` is `0`,
+        or `amountCents`), otherwise 409.
 
         Args:
             campaign_id: Campaign ID. (required)"""
@@ -40608,7 +40606,7 @@ def register_generated_tools(mcp, _get_client):
 
         - What the post earned so far moves to owed and is held for the campaign's `holdDays`.
         - Later earnings post straight to owed.
-        - A per-post campaign pays `perApprovedPostCents` here.
+        - A per-post campaign pays `perApprovedPostCents` here when above zero.
 
         ### Errors
 

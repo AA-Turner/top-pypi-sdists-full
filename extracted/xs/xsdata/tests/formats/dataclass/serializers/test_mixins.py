@@ -199,6 +199,8 @@ class XmlWriterTests(TestCase):
         self.writer.add_attribute("b", True)
         self.writer.add_attribute("c", "{")
         self.writer.add_attribute("d", "{a}b")
+        self.writer.add_attribute("À30", "e")
+        self.writer.add_attribute("a·b", "f")
         self.writer.add_attribute(QNames.XSI_TYPE, str(DataType.STRING))
 
         expected = {
@@ -206,10 +208,19 @@ class XmlWriterTests(TestCase):
             (None, "b"): "true",
             (None, "c"): "{",
             (None, "d"): "{a}b",
+            (None, "À30"): "e",
+            (None, "a·b"): "f",
             ("http://www.w3.org/2001/XMLSchema-instance", "type"): "xs:string",
         }
 
         self.assertEqual(expected, self.writer.attrs)
+
+    def test_add_attribute_raises_for_invalid_name(self) -> None:
+        self.writer.start_tag("a")
+        with self.assertRaises(XmlWriterError) as cm:
+            self.writer.add_attribute('x"><XInclude href="/etc/passwd"/><a y="', "v")
+
+        self.assertIn("Invalid attribute name", str(cm.exception))
 
     def test_is_xsi_type(self) -> None:
         self.assertFalse(self.writer.is_xsi_type("key", 1))

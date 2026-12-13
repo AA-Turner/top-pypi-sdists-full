@@ -7,15 +7,10 @@ keeps the session. What starts
 one again is kept from its start: the options it was started with (never its first prompt, never a
 token) and the agent's own id for its conversation, resumed (`claude --resume <id>`, `codex resume <id>`)."""
 
-import os
-import re
-
 from muxtower.runtimes.models import AgentState
 from muxtower.runtimes.spec import RuntimeConfig
 from muxtower.sessions.models import Capabilities, Session, StateSource
 from muxtower.sessions.ports import SessionRecord
-
-UUID_AT_END = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 # Nothing runs: it can only be resumed (`/v1/recovery`) or removed (terminate).
 # Nothing runs: it can be started again, or archived (its history kept: a recovery that failed is no reason
@@ -66,19 +61,14 @@ def gone(record: SessionRecord, server: str | None, seen: str | None) -> str:
     return "ended" if seen == record.server_id else "interrupted"
 
 
-def agent_id_of(transcript: str | None) -> str | None:
-    """The agent's own id for a session, from its transcript's name (Claude Code: `<id>.jsonl`; Codex:
-    `rollout-<time>-<thread id>.jsonl`)."""
-    found = UUID_AT_END.search(os.path.basename(transcript or "").removesuffix(".jsonl"))
-    return found.group(0) if found else None
-
-
 def interrupted_view(record: SessionRecord) -> Session:
     return Session(
         id=record.id, name=record.name, runtime=record.runtime, cwd=record.cwd, source=record.source,
         account_id=record.account.id if record.account else None,
         account=record.account.label if record.account else None,
-        tmux_socket=record.pane.socket, capabilities=STOPPED, state=AgentState.UNKNOWN,
+        tmux_socket=record.pane.socket,
+        # Its conversation, read from where it is kept (its transcript, its agent's store) by its own id.
+        capabilities=STOPPED.model_copy(update={"conversation": record.agent_id is not None}), state=AgentState.UNKNOWN,
         state_source=StateSource.DEFAULT, matched_rule=None, needs_attention=False, pending=None, last_message=None,
         auto_approve=record.auto_approve, can_auto_approve=False, created_at=record.created_at,
         updated_at=record.interrupted_at or record.created_at, interrupted_at=record.interrupted_at,

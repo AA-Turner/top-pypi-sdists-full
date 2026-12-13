@@ -42,6 +42,15 @@ JSON_LT = "\\u003c"  # no </script> inside JSON in HTML
 # WireGuard renews the handshake every 2 minutes while packets flow (the
 # keepalive makes sure they do): older means the tunnel is dead
 STALE_SECONDS = 180
+# longest delay of the hotspot after the start of the computer, minutes
+HOTSPOT_DELAY_MAX = 24 * 60
+# transmit power of the hotspot: attr value -> label
+POWER_LEVELS = {
+    "high": "high (maximum)",
+    "medium": "medium (15 dBm)",
+    "low": "low (10 dBm)",
+    "minimum": "minimum (5 dBm)",
+}
 # after a (re)start: time for the first handshake
 CONNECT_GRACE = 45
 # warning in the notification center when the tunnel is down this long
@@ -49,7 +58,7 @@ NOTIFY_AFTER = 300
 SETUP_INTERVAL = 10
 LOG_LINES = 40
 NOT_CONFIGURED = "waiting for configuration: paste or upload it on the device page"
-TRAFFIC_OPTIONS = ("remote", "all", "services")
+TRAFFIC_OPTIONS = ("remote", "all", "devices", "services")
 # the domain lists of the selected services are checked once a day
 CATALOG_INTERVAL = 24 * 3600
 
@@ -153,7 +162,7 @@ class TunnelDown(ConnectionError):
 class wireguard_client(RootHelper, generic.FhemModule):
     # the client-* commands came with version 3 of the helper
     # client-* commands came with version 3, services 4, hotspot 5
-    min_helper_version = 5
+    min_helper_version = 10
     root_reason = "A VPN connection needs root rights."
 
     def __init__(self, logger):
@@ -174,6 +183,10 @@ class wireguard_client(RootHelper, generic.FhemModule):
         self.session = None
         self.state = "-"
         self.found = []
+        self.manage_error = ""
+        self.hotspot_delay_error = ""
+        self.hotspot_power_note = ""
+        self.managing = False
         self.catalog = services.Catalog(
             os.path.join(data_directory(), "services"), logger
         )
@@ -193,7 +206,12 @@ class wireguard_client(RootHelper, generic.FhemModule):
                     "networks of the other side, the internet of this "
                     "computer stays direct (default).<br>all: everything, "
                     "also the internet. Without VPN connection this computer "
-                    "then has no internet (cloud modules!).<br>services: "
+                    "then has no internet (cloud modules!).<br>devices: all "
+                    "internet of the devices which use this computer as "
+                    "router (gateway) goes through the VPN (e.g. a TV with "
+                    "the internet of home), this computer itself stays "
+                    "direct. attr devices limits it to some devices.<br>"
+                    "services: "
                     "only the services of attr services (e.g. ORF ON, "
                     "Netflix) for the devices which use this computer as "
                     "router and DNS, everything else stays direct.",
@@ -203,6 +221,28 @@ class wireguard_client(RootHelper, generic.FhemModule):
                     "help": "Services through the VPN with traffic services, "
                     "comma separated, e.g. orf,servustv,netflix. Easiest: the "
                     "tiles on the device page. Known: " + ", ".join(services.SERVICES),
+                },
+                "devices": {
+                    "default": "",
+                    "help": "With traffic devices: addresses of the devices "
+                    "whose internet goes through the VPN, e.g. "
+                    "192.168.2.50,192.168.2.51. Empty (default): all devices "
+                    "which use this computer as router.",
+                },
+                "hotspot_delay": {
+                    "default": "0",
+                    "help": "Start the Wi-Fi hotspot this many minutes after "
+                    "the computer started (it needs a lot of power while the "
+                    "computer starts), 0 (default): right away. Also works "
+                    "when fhempy doesn't run (systemd timer).",
+                },
+                "hotspot_power": {
+                    "default": "high",
+                    "options": ",".join(POWER_LEVELS),
+                    "help": "Transmit power of the Wi-Fi hotspot: high "
+                    "(default, the maximum of the Wi-Fi chip), medium (15 dBm), "
+                    "low (10 dBm), minimum (5 dBm, least power and range). "
+                    "Set each time the hotspot starts.",
                 },
                 "hotspot_traffic": {
                     "default": "all",
@@ -259,8 +299,9 @@ class wireguard_client(RootHelper, generic.FhemModule):
                     "args": ["what"],
                     "options": ",".join(TRAFFIC_OPTIONS),
                     "help": "What goes through the VPN (sets attr traffic): "
-                    "remote (the network of the other side), all, services "
-                    "(only selected services).",
+                    "remote (the network of the other side), all, devices "
+                    "(internet of the devices which use this computer as "
+                    "router), services (only selected services).",
                 },
                 "services": {
                     "args": ["ids"],
@@ -298,10 +339,17 @@ class wireguard_client(RootHelper, generic.FhemModule):
                 },
                 "adopt": {
                     "args": ["name"],
-                    "help": "Take over a tunnel set up by hand in "
-                    "/etc/wireguard, e.g. <code>adopt wg0</code>: its "
-                    "configuration is imported, the old tunnel is stopped and "
-                    "disabled (its file stays). The device page lists them.",
+                    "help": "Use a VPN connection which is already set up "
+                    "in /etc/wireguard, e.g. <code>adopt wg0</code>: it keeps "
+                    "running as it is, fhempy watches and reconnects it. "
+                    "fhempy does this by itself when it finds one.",
+                },
+                "manage": {
+                    "help": "Let fhempy manage the connection which is used "
+                    "as it is (adopt): needed to choose what goes through "
+                    "the VPN or for the own Wi-Fi. Its configuration is "
+                    "imported, the old tunnel is stopped and disabled (its "
+                    "file stays).",
                 },
                 "remove": {
                     "help": "Disconnect and delete the VPN configuration of "
@@ -343,6 +391,9 @@ class wireguard_client(RootHelper, generic.FhemModule):
     def set_attr_share_network(self, hash):
         self.reapply()
 
+    def set_attr_devices(self, hash):
+        self.reapply()
+
     def set_attr_services(self, hash):
         self.test_results = {}
         if self._started and self.config:
@@ -350,6 +401,63 @@ class wireguard_client(RootHelper, generic.FhemModule):
 
     def set_attr_hotspot_traffic(self, hash):
         self.reapply()
+
+    def set_attr_hotspot_delay(self, hash):
+        if self._started and self.config.get("hotspot"):
+            self.create_async_task(self.apply_hotspot_delay())
+
+    def set_attr_hotspot_power(self, hash):
+        if self._started and self.config.get("hotspot"):
+            self.create_async_task(self.apply_hotspot_power())
+
+    def hotspot_power(self):
+        level = str(self._attr_hotspot_power or "high")
+        return level if level in POWER_LEVELS else "high"
+
+    async def apply_hotspot_power(self, level=None):
+        """the error text or "" """
+        connection = self.hotspot_connection()
+        if connection is None or self.helper_problem:
+            return ""
+        code, out = await self.run_helper(
+            "client-hotspot-power", level or self.hotspot_power(), connection, limit=120
+        )
+        self.hotspot_power_note = last_line(out) if out.strip() else ""
+        if code != 0:
+            self.logger.warning(f"hotspot power: {self.hotspot_power_note}")
+        return self.hotspot_power_note if code != 0 else ""
+
+    def hotspot_delay_minutes(self):
+        try:
+            minutes = int(float(str(self._attr_hotspot_delay or "0").strip()))
+        except ValueError:
+            return 0
+        return max(0, min(minutes, HOTSPOT_DELAY_MAX))
+
+    def hotspot_connection(self):
+        """NetworkManager connection of the hotspot, None: not possible
+        (e.g. hostapd)"""
+        hotspot = self.config.get("hotspot") or {}
+        if hotspot.get("own"):
+            return helper.HOTSPOT_CONNECTION
+        if hotspot.get("adopted") and hotspot.get("kind") == "networkmanager":
+            return hotspot["adopted"]
+        return None
+
+    async def apply_hotspot_delay(self):
+        """the error text or "" """
+        connection = self.hotspot_connection()
+        if connection is None or self.helper_problem:
+            self.hotspot_delay_error = ""
+            return ""
+        seconds = str(self.hotspot_delay_minutes() * 60)
+        code, out = await self.run_helper(
+            "client-hotspot-delay", seconds, connection, limit=60
+        )
+        self.hotspot_delay_error = "" if code == 0 else last_line(out)
+        if self.hotspot_delay_error:
+            self.logger.warning(f"hotspot delay: {self.hotspot_delay_error}")
+        return self.hotspot_delay_error
 
     def set_attr_custom_domains(self, hash):
         self.test_results = {}
@@ -378,6 +486,19 @@ class wireguard_client(RootHelper, generic.FhemModule):
     def interface(self):
         return self.config.get("interface") or interface_name(self.hash["NAME"])
 
+    @property
+    def external(self):
+        """name of a tunnel in /etc/wireguard which is used as it is"""
+        return self.config.get("external", "")
+
+    def own_tunnel_error(self):
+        if self.external:
+            return (
+                f"{self.external} is used as it is: set manage first, then "
+                "fhempy can change what goes through the VPN"
+            )
+        return None
+
     # --- networks ---
 
     def remote_networks(self):
@@ -394,6 +515,21 @@ class wireguard_client(RootHelper, generic.FhemModule):
     def services_mode(self):
         return self._attr_traffic == "services"
 
+    def devices_mode(self):
+        return self._attr_traffic == "devices"
+
+    def device_addresses(self):
+        """the addresses of attr devices, invalid ones left out"""
+        result = []
+        for part in str(self._attr_devices or "").replace(";", ",").split(","):
+            try:
+                address = str(ipaddress.IPv4Address(part.strip()))
+            except ValueError:
+                continue
+            if address not in result:
+                result.append(address)
+        return result
+
     def selected_services(self):
         return services.parse_ids(self._attr_services)
 
@@ -404,12 +540,14 @@ class wireguard_client(RootHelper, generic.FhemModule):
         """what goes through the tunnel: the remote networks without those
         which collide with the local network, or everything (services: the
         tunnel takes everything, the routing chooses)"""
+        if self.external:
+            return list(self.config["peer"]["allowed_ips"])
         if self.full_tunnel():
             nets = ["0.0.0.0/0"]
             if any(":" in a for a in self.config["addresses"]):
                 nets.append("::/0")
             return nets
-        if self.services_mode() or self.hotspot_all():
+        if self.services_mode() or self.devices_mode() or self.hotspot_all():
             return ["0.0.0.0/0"]
         return self.split_networks()
 
@@ -476,6 +614,9 @@ class wireguard_client(RootHelper, generic.FhemModule):
             if not self.full_tunnel()
             else [],
             "services": self.services_config(),
+            "devices": {"addresses": self.device_addresses()}
+            if self.devices_mode()
+            else None,
             "hotspot": {
                 "interface": self.config["hotspot"]["interface"],
                 "all": self.hotspot_all(),
@@ -526,6 +667,15 @@ class wireguard_client(RootHelper, generic.FhemModule):
         if not self.config or self.helper_problem:
             return None
         if not self.config.get("wanted", True):
+            return None
+        if self.external:
+            async with self._lock:
+                code, out = await self.run_helper("client-start-other", self.external)
+            if code != 0:
+                await self.set_readings(
+                    "error: " + last_line(out), lastError=out[-500:]
+                )
+                return last_line(out) or "starting the VPN failed"
             return None
         if self.services_mode() and not self.services_config():
             return "no service selected: choose them on the device page"
@@ -584,9 +734,13 @@ class wireguard_client(RootHelper, generic.FhemModule):
             await self.try_sudo_setup()
         while not await self.check_helper():
             await asyncio.sleep(SETUP_INTERVAL)
+        if not self.config:
+            # the state of the setup is gone now
+            await self.set_readings(NOT_CONFIGURED)
         await self.find_tunnels()
+        adopted = await self.adopt_found()
         await self.check_wifi()
-        if self.config.get("wanted", True):
+        if self.config.get("wanted", True) and not adopted:
             await self.apply()
         self.poll(
             self.update_status,
@@ -641,8 +795,12 @@ class wireguard_client(RootHelper, generic.FhemModule):
     async def restart(self):
         """restart of the tunnel: the server name is resolved again (new IP
         of a DynDNS name), the handshake starts again"""
+        if self.external:
+            command = ("client-restart-other", self.external)
+        else:
+            command = ("client-connect", self.interface)
         async with self._lock:
-            code, out = await self.run_helper("client-connect", self.interface)
+            code, out = await self.run_helper(*command)
         if code != 0:
             self.logger.debug(f"VPN restart failed: {last_line(out)}")
         self.started_at = time.time()
@@ -692,9 +850,9 @@ class wireguard_client(RootHelper, generic.FhemModule):
 
     async def use_config(self, parsed, adopted=None):
         """the new configuration, the error text or "" """
-        parsed["interface"] = self.config.get("interface") or interface_name(
-            self.hash["NAME"]
-        )
+        # a taken over tunnel keeps its name (no second tunnel)
+        current = adopted or str(self.config.get("interface") or "")
+        parsed["interface"] = current or interface_name(self.hash["NAME"])
         parsed["wanted"] = True
         parsed["imported"] = int(time.time())
         if adopted:
@@ -728,7 +886,7 @@ class wireguard_client(RootHelper, generic.FhemModule):
             self.wifi = {}
 
     async def set_hotspot(self, hash, params):
-        error = self.check_ready()
+        error = self.check_ready() or self.own_tunnel_error()
         if error:
             return error
         await self.check_wifi()
@@ -754,11 +912,14 @@ class wireguard_client(RootHelper, generic.FhemModule):
             return "Hotspot failed: " + last_line(out)
         self.config["hotspot"] = {**hotspot, "own": True}
         await self.save_config()
+        await self.apply_hotspot_delay()
+        if self.hotspot_power() != "high":
+            await self.apply_hotspot_power()
         await self.apply_and_check()
         return ""
 
     async def set_hotspot_adopt(self, hash, params):
-        error = self.check_ready()
+        error = self.check_ready() or self.own_tunnel_error()
         if error:
             return error
         await self.check_wifi()
@@ -773,8 +934,13 @@ class wireguard_client(RootHelper, generic.FhemModule):
             "interface": found.get("interface") or self.wifi.get("interface"),
             "ssid": found.get("ssid", ""),
             "adopted": name,
+            "kind": found.get("kind", ""),
         }
         await self.save_config()
+        if self.hotspot_delay_minutes():
+            await self.apply_hotspot_delay()
+        if self.hotspot_power() != "high":
+            await self.apply_hotspot_power()
         await self.apply_and_check()
         return ""
 
@@ -784,6 +950,15 @@ class wireguard_client(RootHelper, generic.FhemModule):
             return "No hotspot"
         if hotspot.get("own") and not self.helper_problem:
             await self.run_helper("client-hotspot-down")
+        elif self.hotspot_connection():
+            # the adopted hotspot as before: starts with the computer, power
+            # as the chip decides
+            if self.hotspot_delay_minutes():
+                await self.run_helper(
+                    "client-hotspot-delay", "0", self.hotspot_connection()
+                )
+            if self.hotspot_power() != "high":
+                await self.apply_hotspot_power("high")
         del self.config["hotspot"]
         await self.save_config()
         await self.apply_and_check()
@@ -799,43 +974,134 @@ class wireguard_client(RootHelper, generic.FhemModule):
             found = json.loads(out) if code == 0 else []
         except ValueError:
             found = []
-        self.found = [t for t in found if isinstance(t, dict) and t.get("name")]
+        own = self.config.get("interface") if self.config.get("adopted") else None
+        self.found = [
+            t
+            for t in found
+            if isinstance(t, dict) and t.get("name") and t["name"] != own
+        ]
         if not self.config and self.found:
             names = ", ".join(t["name"] for t in self.found)
             await self.set_readings(
-                f"found {names}: take it over on the device page (set adopt)"
+                f"found {names}: use it on the device page (set adopt)"
             )
 
+    async def adopt_found(self):
+        """the running connection of this computer is simply used further"""
+        if self.config or self.managing:
+            return False
+        # a stopped one is not started by itself, several: the user chooses
+        running = [t for t in self.found if t.get("running")]
+        if len(running) != 1:
+            return False
+        error = await self.use_existing(running[0]["name"])
+        if error:
+            self.logger.warning(error)
+        return True
+
     async def set_adopt(self, hash, params):
-        """takes over a tunnel set up by hand: its configuration is
-        imported, the old tunnel is stopped (its file stays)"""
-        name = str(params.get("name") or "")
+        """uses a tunnel set up by hand as it is: it keeps running"""
         if self.helper_problem:
             return "Please run the setup shown on the device page first"
         if self.config:
             return "This device has a VPN already, set remove first"
+        return await self.use_existing(str(params.get("name") or ""))
+
+    async def export_tunnel(self, name):
+        """(configuration, error text) of a tunnel in /etc/wireguard"""
         code, out = await self.run_helper("client-export", name, limit=30)
         if code != 0:
-            return f"{name} can't be taken over: {last_line(out)}"
+            return None, f"{name} can't be used: {last_line(out)}"
         try:
-            parsed = conf.parse(out)
+            return conf.parse(out), ""
         except conf.ConfError as err:
-            return f"{name} can't be taken over: {err}"
-        # both would add the same routes
-        await self.run_helper("client-stop-other", name)
-        error = await self.use_config(parsed, adopted=name)
+            return None, f"{name} can't be used: {err}"
+
+    async def use_existing(self, name):
+        parsed, error = await self.export_tunnel(name)
         if error:
-            await self.run_helper("client-start-other", name)
-            self.config = {}
-            await utils.run_blocking(functools.partial(remove_file, self.state_file()))
-            await self.set_readings(NOT_CONFIGURED)
-            return f"{error} ({name} runs again as before)"
+            return error
+        parsed["interface"] = name
+        parsed["external"] = name
+        parsed["wanted"] = True
+        parsed["imported"] = int(time.time())
+        self.config = parsed
+        await self.save_config()
         self.found = [t for t in self.found if t["name"] != name]
+        await self.detect_networks()
+        await self.update_info()
+        await self.set_readings("connecting")
+        # starts it only if it isn't running
+        error = await self.apply()
+        self.started_at = time.time()
+        self.down_since = None
+        self.reconnect_now()
+        return f"{name} could not be started: {error}" if error else ""
+
+    async def take_over_device_rules(self, parsed):
+        """its own rules for devices (e.g. via_home of the module wireguard)
+        become traffic devices"""
+        rules = parsed.get("device_rules")
+        if not rules:
+            return
+        addresses = "" if rules.get("all") else ",".join(rules.get("addresses", []))
+        await self.set_traffic("devices", addresses)
+
+    async def set_traffic(self, traffic, devices):
+        """attr traffic and devices, also right away for the next apply"""
+        name = self.hash["NAME"]
+        for attr, value in (("traffic", traffic), ("devices", devices)):
+            if value:
+                await fhem.CommandAttr(self.hash, f"{name} {attr} {value}")
+            else:
+                await fhem.CommandDeleteAttr(self.hash, f"{name} {attr}")
+        self._attr_traffic = traffic or "remote"
+        self._attr_devices = devices or ""
+
+    async def set_manage(self, hash, params):
+        """fhempy takes the tunnel used as it is over completely: its
+        configuration is imported, the old tunnel is stopped (its file
+        stays)"""
+        name = self.external
+        if not name:
+            return "Nothing to do: fhempy manages this VPN already"
+        if self.helper_problem:
+            return "Please run the setup shown on the device page first"
+        parsed, error = await self.export_tunnel(name)
+        if error:
+            self.manage_error = error
+            return error
+        old = self.config
+        old_attrs = (self._attr_traffic, self._attr_devices)
+        # while the config is empty, nothing else may adopt the tunnel again
+        self.managing = True
+        try:
+            self.config = {}
+            await self.take_over_device_rules(parsed)
+            # both would add the same routes
+            await self.run_helper("client-stop-other", name)
+            error = await self.use_config(parsed, adopted=name)
+        finally:
+            self.managing = False
+        if error:
+            # its own file again (if fhempy wrote it already) and running
+            await self.run_helper("client-restore", name)
+            await self.set_traffic(*old_attrs)
+            self.config = old
+            await self.save_config()
+            await self.update_info()
+            self.reconnect_now()
+            self.manage_error = f"{error} ({name} runs again as before)"
+            self.logger.warning(f"set manage: {self.manage_error}")
+            return self.manage_error
+        self.manage_error = ""
         return ""
 
     # --- what goes through the VPN ---
 
     async def set_route(self, hash, params):
+        if self.own_tunnel_error():
+            return self.own_tunnel_error()
         what = str(params.get("what") or "")
         if what not in TRAFFIC_OPTIONS:
             return "route: " + ", ".join(TRAFFIC_OPTIONS)
@@ -843,6 +1109,8 @@ class wireguard_client(RootHelper, generic.FhemModule):
         return ""
 
     async def set_services(self, hash, params):
+        if self.own_tunnel_error():
+            return self.own_tunnel_error()
         value = str(params.get("ids") or "")
         ids = services.parse_ids(value)
         unknown = [
@@ -939,8 +1207,12 @@ class wireguard_client(RootHelper, generic.FhemModule):
             return error
         self.config["wanted"] = False
         await self.save_config()
+        if self.external:
+            command = ("client-stop-other", self.external)
+        else:
+            command = ("client-disconnect", self.interface)
         async with self._lock:
-            code, out = await self.run_helper("client-disconnect", self.interface)
+            code, out = await self.run_helper(*command)
         if code != 0:
             return "Disconnect failed: " + last_line(out)
         self.down_since = None
@@ -949,7 +1221,8 @@ class wireguard_client(RootHelper, generic.FhemModule):
         return ""
 
     async def set_remove(self, hash, params):
-        if not self.helper_problem and self.config:
+        # a tunnel used as it is stays as it is, fhempy only forgets it
+        if not self.helper_problem and self.config and not self.external:
             async with self._lock:
                 code, out = await self.run_helper("client-remove", self.interface)
             if code != 0:
@@ -964,6 +1237,11 @@ class wireguard_client(RootHelper, generic.FhemModule):
     async def get_config(self, hash, params):
         if not self.config:
             return "No configuration imported yet"
+        if self.external:
+            return (
+                f"Used as it is: /etc/wireguard/{self.external}.conf "
+                "(set manage lets fhempy manage it)"
+            )
         text = helper.client_render(helper.client_check_config(self.helper_config()))
         return text.replace(self.config["private_key"], "(hidden)")
 
@@ -1043,15 +1321,14 @@ class wireguard_client(RootHelper, generic.FhemModule):
                 f"<tr><td><b>{html.escape(str(tunnel['name']))}</b></td><td>"
                 f"{html.escape(str(tunnel.get('endpoint', '')))}</td><td>"
                 f"{running}</td><td>"
-                + self.command_button(f"adopt {tunnel['name']}", "Take over")
+                + self.command_button(f"adopt {tunnel['name']}", "Use it")
                 + "</td></tr>"
             )
         return (
             "<div class='wgcCard'><h4>VPN connections on this computer</h4>"
-            "<p>These WireGuard connections were set up by hand. Take one "
-            "over: fhempy watches and reconnects it from now on, the old "
-            "tunnel is stopped so that only one runs (its file in "
-            "/etc/wireguard stays).</p><table class='wgcTable'><tr><th>Name"
+            "<p>These WireGuard connections are already set up on this "
+            "computer. Choose the one to use: it keeps running as it is, "
+            "fhempy watches and reconnects it from now on.</p><table class='wgcTable'><tr><th>Name"
             "</th><th>VPN server</th><th>Status</th><th></th></tr>"
             + "".join(rows)
             + "</table></div>"
@@ -1094,14 +1371,16 @@ class wireguard_client(RootHelper, generic.FhemModule):
         notes = [
             f"<div class='wgcWarn'>{html.escape(p)}</div>" for p in self.problems()
         ]
-        if self.config.get("ignored"):
+        if self.config.get("ignored") and not self.external:
             notes.append(
                 "<div class='wgcNote'>Not taken over from the configuration: "
                 f"{html.escape(', '.join(sorted(set(self.config['ignored']))))} "
                 "(commands and routing tables, fhempy sets up the routing "
                 "itself).</div>"
             )
-        if conf.wants_all_traffic(self.config) and not self.full_tunnel():
+        if self.external:
+            notes.append(self.external_html())
+        elif conf.wants_all_traffic(self.config) and not self.full_tunnel():
             notes.append(
                 "<div class='wgcNote'>The configuration would send all "
                 "traffic through the VPN. Only the remote network goes "
@@ -1109,12 +1388,43 @@ class wireguard_client(RootHelper, generic.FhemModule):
                 f"<code>attr {inform} traffic all</code> changes it.</div>"
             )
         notes += [f"<div class='wgcNote'>{html.escape(n)}</div>" for n in self.notes]
-        return (
+        card = (
             "<div class='wgcCard'><h4>VPN connection</h4>"
             f"<table class='wgcTable'>{table}</table>{''.join(notes)}"
-            f"{self.share_html()}{self.buttons_html()}</div>"
+        )
+        if self.external:
+            return card + f"{self.buttons_html()}</div>"
+        return (
+            card
+            + f"{self.share_html()}{self.buttons_html()}</div>"
             + self.traffic_html()
             + self.hotspot_html()
+        )
+
+    def external_html(self):
+        name = html.escape(self.external)
+        warning = ""
+        if self.config.get("device_rules"):
+            warning = (
+                "<br>It also sends the internet of devices of this network "
+                "through the VPN: fhempy keeps this (<i>Devices of this "
+                "network</i>). "
+            )
+        error = ""
+        if self.manage_error:
+            error = (
+                "<div class='wgcWarn'>Managing it did not work: "
+                f"{html.escape(self.manage_error)}</div>"
+            )
+        return error + (
+            f"<div class='wgcNote'>The connection <b>{name}</b> of this "
+            "computer is used as it is (/etc/wireguard/"
+            f"{name}.conf): fhempy watches it and reconnects it, nothing of "
+            "it is changed. To choose what goes through the VPN (e.g. only "
+            "some services) or for an own Wi-Fi, fhempy has to manage it. "
+            + warning
+            + self.command_button("manage", "Let fhempy manage it")
+            + "</div>"
         )
 
     def hotspot_html(self):
@@ -1139,6 +1449,7 @@ class wireguard_client(RootHelper, generic.FhemModule):
                 f"Wi-Fi name: <b>{html.escape(hotspot.get('ssid') or '?')}</b>"
                 f"{password}<br><br>Connect the TV, tablet... to this Wi-Fi "
                 f"(scan the code with the phone). {how}<br><br>"
+                f"{self.hotspot_delay_html()}"
                 f"<button type='button' onclick=\"{off}\">"
                 "Switch the Wi-Fi off</button></td></tr></table></div>"
             )
@@ -1177,13 +1488,53 @@ class wireguard_client(RootHelper, generic.FhemModule):
             "here with a QR code.</small></div>"
         )
 
+    def hotspot_delay_html(self):
+        """when the Wi-Fi starts after the computer started"""
+        if self.hotspot_connection() is None:
+            return ""
+        name = self.hash["NAME"]
+        current = self.hotspot_delay_minutes()
+        choices = sorted({0, 2, 5, 10, 30, current})
+        options = "".join(
+            f"<option value='{m}'{' selected' if m == current else ''}>"
+            + ("right away" if m == 0 else f"{m} minutes later")
+            + "</option>"
+            for m in choices
+        )
+        command = html.escape(json.dumps(f"attr {name} hotspot_delay "))
+        error = ""
+        if self.hotspot_delay_error:
+            error = (
+                f"<div class='wgcWarn'>{html.escape(self.hotspot_delay_error)}</div>"
+            )
+        power = self.hotspot_power()
+        power_options = "".join(
+            f"<option value='{key}'{' selected' if key == power else ''}>"
+            f"{label}</option>"
+            for key, label in POWER_LEVELS.items()
+        )
+        power_command = html.escape(json.dumps(f"attr {name} hotspot_power "))
+        if self.hotspot_power_note:
+            error += (
+                f"<div class='wgcNote'>{html.escape(self.hotspot_power_note)}</div>"
+            )
+        return (
+            "<label>Start the Wi-Fi when the computer starts: <select "
+            f'onchange="wgcCmd({command} + this.value)">{options}</select>'
+            "</label><br><small>Later saves power while the computer "
+            "starts.</small><br><label>Transmit power: <select "
+            f'onchange="wgcCmd({power_command} + this.value)">{power_options}'
+            "</select></label><br><small>Lower: less power, shorter range."
+            f"</small>{error}<br><br>"
+        )
+
     def js_set(self, command):
         """onclick: FHEM command, reload the page after"""
         cmd = json.dumps(command).replace("<", JSON_LT)
         return html.escape(f"wgcCmd({cmd})", quote=True)
 
     def traffic_html(self):
-        """three tiles: the network there, everything, some services"""
+        """tiles: the network there, everything, devices, some services"""
         name = self.hash["NAME"]
         current = self._attr_traffic or "remote"
         tiles = [
@@ -1200,6 +1551,14 @@ class wireguard_client(RootHelper, generic.FhemModule):
                 "All internet of this computer goes through the VPN.",
             ),
             (
+                "devices",
+                "📡",
+                "Devices of this network",
+                "e.g. a TV with the internet of the other place: all internet "
+                "of the devices with this computer as router goes through the "
+                "VPN, this computer itself stays direct.",
+            ),
+            (
                 "services",
                 "📺",
                 "Only some services",
@@ -1214,10 +1573,31 @@ class wireguard_client(RootHelper, generic.FhemModule):
             "</button>"
             for key, icon, title, text in tiles
         )
-        body = self.services_html() if current == "services" else ""
+        body = ""
+        if current == "services":
+            body = self.services_html()
+        elif current == "devices":
+            body = self.devices_html()
         return (
             "<div class='wgcCard'><h4>What should go through the VPN?</h4>"
             f"<div class='wgcTiles'>{cells}</div>{body}</div>" + CMD_SCRIPT
+        )
+
+    def devices_html(self):
+        lan_ip = html.escape(server.network.local_ip() or "the IP of this computer")
+        addresses = self.device_addresses()
+        which = (
+            "Only these devices: <b>" + html.escape(", ".join(addresses)) + "</b>"
+            if addresses
+            else "All devices which use this computer as router"
+        )
+        return (
+            f"<p>{which} send their internet through the VPN "
+            f"(<code>attr {html.escape(self.hash['NAME'])} devices</code> "
+            "chooses single devices). Devices of this network stay reachable "
+            "directly.</p><p><b>On the device</b> (e.g. TV, network "
+            f"settings, manual): router / gateway <b>{lan_ip}</b>. Or for "
+            "all devices in the DHCP settings of the router.</p>"
         )
 
     def services_html(self):
@@ -1280,8 +1660,17 @@ class wireguard_client(RootHelper, generic.FhemModule):
         )
 
     def routed_text(self):
+        if self.external:
+            return ", ".join(self.allowed_ips()) or "nothing"
         if self.full_tunnel():
             return "everything (attr traffic all)"
+        if self.devices_mode():
+            addresses = self.device_addresses()
+            return "internet of " + (
+                ", ".join(addresses)
+                if addresses
+                else "all devices with this computer as router"
+            )
         if self.services_mode():
             names = [services.SERVICES[s]["name"] for s in self.selected_services()]
             names += self.custom_domains()
@@ -1380,7 +1769,7 @@ CMD_SCRIPT = """<script>
 function wgcCmd(cmd) {
   FW_cmd(FW_root + "?cmd=" + encodeURIComponent(cmd) + "&XHR=1", function(r) {
     if (r) FW_okDialog("<pre>" + FW_htmlQuote(r) + "</pre>");
-    location.reload();
+    else location.reload();
   });
   return false;
 }

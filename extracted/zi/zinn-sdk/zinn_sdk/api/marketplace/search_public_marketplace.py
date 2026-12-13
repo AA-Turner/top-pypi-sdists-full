@@ -126,8 +126,10 @@ def sync_detailed(
 ) -> Response[Error | MarketplaceSearchResult]:
     """Filter, sort and page one vertical's live Zinn®s.
 
-     step 4. Anonymous, single-variant, and answered entirely from the derived publication projection —
-    never from the org-scoped authoring tables.
+     Members-only sections (adult) are absent for an anonymous caller and listed for a signed-in one
+    (bearer token); such a response is Cache-Control private. step 4. Anonymous, single-variant, and
+    answered entirely from the derived publication projection — never from the org-scoped authoring
+    tables.
 
     ⛔ **The facet parameters are generic on purpose.** Fields are defined by staff in admin, so a typed
     parameter per filter would mean a spec change, an SDK regeneration and a deploy every time somebody
@@ -209,8 +211,10 @@ def sync(
 ) -> Error | MarketplaceSearchResult | None:
     """Filter, sort and page one vertical's live Zinn®s.
 
-     step 4. Anonymous, single-variant, and answered entirely from the derived publication projection —
-    never from the org-scoped authoring tables.
+     Members-only sections (adult) are absent for an anonymous caller and listed for a signed-in one
+    (bearer token); such a response is Cache-Control private. step 4. Anonymous, single-variant, and
+    answered entirely from the derived publication projection — never from the org-scoped authoring
+    tables.
 
     ⛔ **The facet parameters are generic on purpose.** Fields are defined by staff in admin, so a typed
     parameter per filter would mean a spec change, an SDK regeneration and a deploy every time somebody
@@ -287,8 +291,10 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplaceSearchResult]:
     """Filter, sort and page one vertical's live Zinn®s.
 
-     step 4. Anonymous, single-variant, and answered entirely from the derived publication projection —
-    never from the org-scoped authoring tables.
+     Members-only sections (adult) are absent for an anonymous caller and listed for a signed-in one
+    (bearer token); such a response is Cache-Control private. step 4. Anonymous, single-variant, and
+    answered entirely from the derived publication projection — never from the org-scoped authoring
+    tables.
 
     ⛔ **The facet parameters are generic on purpose.** Fields are defined by staff in admin, so a typed
     parameter per filter would mean a spec change, an SDK regeneration and a deploy every time somebody
@@ -368,8 +374,10 @@ async def asyncio(
 ) -> Error | MarketplaceSearchResult | None:
     """Filter, sort and page one vertical's live Zinn®s.
 
-     step 4. Anonymous, single-variant, and answered entirely from the derived publication projection —
-    never from the org-scoped authoring tables.
+     Members-only sections (adult) are absent for an anonymous caller and listed for a signed-in one
+    (bearer token); such a response is Cache-Control private. step 4. Anonymous, single-variant, and
+    answered entirely from the derived publication projection — never from the org-scoped authoring
+    tables.
 
     ⛔ **The facet parameters are generic on purpose.** Fields are defined by staff in admin, so a typed
     parameter per filter would mean a spec change, an SDK regeneration and a deploy every time somebody

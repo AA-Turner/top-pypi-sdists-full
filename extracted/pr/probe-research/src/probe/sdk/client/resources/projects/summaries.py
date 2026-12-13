@@ -213,13 +213,13 @@ class SummariesMixin:
         self, *, project: str | None = None, experiment: str | None = None
     ) -> dict:
         """What the Metrics center's tables and charts may name, in the names
-        the server's checker accepts: ``scope``, ``eligible`` / ``reason``,
+        the server's checker accepts: ``scope``, ``eligible`` / ``reason``
+        (false and why when the page is withheld from this caller: its set is refused),
         ``version`` (the page's: send it back as ``expected_version``),
         ``current`` (the stored list), ``kinds``, ``runs`` (newest first) /
         ``runs_truncated`` / ``statuses``, ``metrics`` (``key``, ``kind``,
         ``dimensions``, ``per_sample``) / ``metrics_open``, ``summary_paths``
-        / ``config_paths`` / ``paths_truncated`` and ``caps`` (None when not
-        eligible)."""
+        / ``config_paths`` / ``paths_truncated`` and ``caps``."""
         return self._summary_route(
             lambda p: self.transport.get(f"/v1/projects/{p}/visuals/options"),
             lambda p, e: self.transport.get(f"/v1/projects/{p}/experiments/{e}/visuals/options"),

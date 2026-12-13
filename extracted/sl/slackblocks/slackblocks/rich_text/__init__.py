@@ -13,9 +13,13 @@ from __future__ import annotations
 
 from .elements import (
     RichText,
+    RichTextCanvasMessageUnfurl,
     RichTextChannel,
+    RichTextColor,
+    RichTextDate,
     RichTextElement,
     RichTextEmoji,
+    RichTextFile,
     RichTextLink,
     RichTextUser,
     RichTextUserGroup,

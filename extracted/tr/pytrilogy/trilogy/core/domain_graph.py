@@ -529,6 +529,26 @@ class DomainGraph:
         (historical scoped_left_anchor_keys)."""
         return {self.canonical(target) for _, target in self.declared_subset_pairs()}
 
+    def statement_subset_pairs(self) -> list[tuple[str, str]]:
+        """(subset side, anchor) of the statement's own `subset join`s."""
+        return [
+            (e.source, e.target)
+            for e in self.edges
+            if e.relation is DomainRelation.SUBSET
+            and e.provenance is EdgeProvenance.DECLARED
+            and e.scope is EdgeScope.STATEMENT
+        ]
+
+    def statement_subset_anchors(self) -> set[str]:
+        """Canonicalized anchors of the statement's own `subset join`s."""
+        return {self.canonical(a) for _, a in self.statement_subset_pairs()}
+
+    def statement_kept_side_keys(self) -> set[str]:
+        """Raw anchors of the statement's own `subset join`s that no relation
+        pads: a chained `r ⊂ t ⊂ u` keeps `u`'s rows, not `t`'s."""
+        anchors = {a for _, a in self.statement_subset_pairs()}
+        return anchors - self.padded_members()
+
     def join_key_groups(self) -> dict[str, set[str]]:
         """Authored join-key equivalence groups, canonical -> all members."""
         if self._join_key_groups is None:

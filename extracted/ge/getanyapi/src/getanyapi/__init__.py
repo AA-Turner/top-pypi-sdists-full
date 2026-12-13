@@ -40,6 +40,7 @@ from .types import (
     DiscoveryLatency,
     DiscoveryPricing,
     DiscoverySource,
+    FilePrice,
     FlatPricingOffer,
     HighlightField,
     LaneHealth,
@@ -49,13 +50,14 @@ from .types import (
     OutputFound,
     OutputNotFound,
     PricingOffer,
+    RateOffer,
     RequestOptions,
     RequestSnapshot,
     RunResult,
     unwrap,
 )
 
-__version__ = "0.250.0"
+__version__ = "0.251.1"
 
 __all__ = [
     # clients + top-level functions
@@ -76,6 +78,8 @@ __all__ = [
     "FlatPricingOffer",
     "LinearPricingOffer",
     "PricingOffer",
+    "RateOffer",
+    "FilePrice",
     "DiscoveryPricing",
     "DiscoveryExecution",
     "DiscoverySource",

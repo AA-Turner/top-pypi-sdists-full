@@ -36,7 +36,7 @@ class AiUsageRow(BaseModel):
     cache_write_tokens: StrictInt = Field(alias="cacheWriteTokens")
     day: date = Field(description="UTC day.")
     credential: StrictStr = Field(description="The credential used: a `CredentialId`, or `custom:<NAME>` for a custom API.")
-    model: StrictStr = Field(description="The model the provider reported, or empty.")
+    model: StrictStr = Field(description="The model the request names. Empty when boat finds none in it, for example in a quota check or a model list; the tokens of such a request count under the model the provider reports.")
     __properties: ClassVar[List[str]] = ["requests", "errors", "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "day", "credential", "model"]
 
     model_config = ConfigDict(

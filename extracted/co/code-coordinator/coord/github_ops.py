@@ -1235,6 +1235,24 @@ def has_open_children(repo: str, issue_number: int) -> bool:
     return bool(get_open_children(repo, issue_number))
 
 
+def labels_include_epic(labels: Any) -> bool:
+    """True when *labels* (a ``gh --json labels`` list of ``{"name": ...}``
+    dicts, as returned by :func:`get_issue`/:func:`get_relatedness_
+    candidate_issues`/etc.) carries the tracking/epic label.
+
+    One question, one answer: both :func:`is_epic_issue` (merge-time) and
+    ``coord.board_doctor._issue_carries_epic_label`` (#4435's relatedness-
+    cluster sweep) call this instead of each re-deriving the same label
+    check against :data:`coord.milestone_order.TRACKING_ISSUE_LABEL`.
+    """
+    from coord.milestone_order import TRACKING_ISSUE_LABEL  # noqa: PLC0415
+
+    names = {
+        lbl.get("name", "") for lbl in (labels or []) if isinstance(lbl, dict)
+    }
+    return TRACKING_ISSUE_LABEL in names
+
+
 def is_epic_issue(repo: str, issue_number: int) -> bool:
     """True when *issue_number* carries the tracking/epic label (#1318).
 
@@ -1249,14 +1267,11 @@ def is_epic_issue(repo: str, issue_number: int) -> bool:
     Fail-open: any ``gh`` error returns ``False`` — a transient read failure
     must not itself block a merge; the caller still has its other gates.
     """
-    from coord.milestone_order import TRACKING_ISSUE_LABEL  # noqa: PLC0415
-
     try:
         issue_data = get_issue(repo, issue_number)
     except RuntimeError:
         return False
-    labels = {lbl.get("name", "") for lbl in (issue_data.get("labels") or [])}
-    return TRACKING_ISSUE_LABEL in labels
+    return labels_include_epic(issue_data.get("labels"))
 
 
 def close_issue(
@@ -4327,6 +4342,41 @@ def search_issues(
     if label:
         args.extend(["--label", label])
     return _gh_json(*args, default=[], caller="github_ops.search_issues")
+
+
+def get_relatedness_candidate_issues(repo: str) -> list[dict]:
+    """Every open issue in *repo*, with ``body``/``createdAt``/``author``/
+    ``labels`` included — the raw read #4435's board-doctor relatedness-
+    cluster discovery sweep (`coord.board_doctor.run_relatedness_cluster_
+    sweep`) feeds through `coord.preflight_size.discover_relatedness_
+    clusters` after building one `CandidateIssue` per entry.
+
+    Unlike :func:`search_issues`, this always lists every open issue (no
+    ``--search``/``--milestone``/``--label`` filter) and always asks for the
+    fields `CandidateIssue` needs that `search_issues`' own callers never
+    do: ``body`` (declared-file overlap, title/body similarity) and
+    ``createdAt``/``author`` (same-author filing proximity). Filtering the
+    result down to unqueued and epic-less is the caller's job, not this
+    read's — this function only knows how to ask GitHub for open issues,
+    never what the local drive-queue or epic-membership state of any of
+    them is.
+    """
+    limit = 500
+    issues = _gh_json(
+        "issue", "list", "--repo", repo, "--state", "open",
+        "--json", "number,title,body,createdAt,author,labels",
+        "--limit", str(limit),
+        default=[], caller="github_ops.get_relatedness_candidate_issues",
+    )
+    if len(issues) >= limit:
+        import logging  # noqa: PLC0415
+
+        logging.getLogger(__name__).warning(
+            "get_relatedness_candidate_issues: %s returned %d open issues "
+            "(the --limit cap); older open issues are not considered",
+            repo, len(issues),
+        )
+    return issues
 
 
 def get_milestone_issues(

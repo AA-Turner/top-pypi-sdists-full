@@ -102,9 +102,8 @@ struct Cli {
     /// Permit replacing a binary inside an .app bundle (breaks signature/TCC).
     #[arg(long, requires = "self_update")]
     force_self_update: bool,
-    /// Named default socket path (par-mux::default_socket_path). Ignored if
-    /// --socket is set; if absent, `$PAR_MUX_SOCKET` decides before the
-    /// `default` name does.
+    /// Daemon label or absolute socket path. An explicit --socket takes precedence.
+    #[arg(value_parser = parse_daemon_name)]
     name: Option<String>,
 
     /// Bind an explicit socket path instead of the named default.
@@ -196,8 +195,17 @@ struct Cli {
 
     /// Export OpenTelemetry metrics over OTLP (default off; zero OTLP calls
     /// when off — kanban 01a18d2606). Daemon-only: a --cmd client or attach
-    /// invocation ignores these flags.
-    #[arg(long, default_value = "false", env = "PAR_MUX_OTEL_ENABLED")]
+    /// invocation ignores these flags. `--otel-enabled[=BOOL]` and the env
+    /// tier take true/false, yes/no, on/off, 1/0.
+    #[arg(
+        long,
+        default_value = "false",
+        default_missing_value = "true",
+        num_args = 0..=1,
+        require_equals = true,
+        env = "PAR_MUX_OTEL_ENABLED",
+        value_parser = parse_otel_enabled
+    )]
     otel_enabled: bool,
 
     /// OTLP collector endpoint for the metrics exporter
@@ -247,8 +255,9 @@ struct Cli {
 
     /// Give each pane its own hook-only socket endpoint: `PAR_MUX_SOCKET`
     /// in a pane then names a socket that accepts ONLY hook reports for
-    /// that pane, so its child processes cannot drive other panes or stop
-    /// the server. Default off — the in-pane full-socket fallback is a core
+    /// that pane, a guard against accidental control by pane children, not a
+    /// security boundary: same-uid code can still reach the control socket
+    /// directly. Default off — the in-pane full-socket fallback is a core
     /// feature; see docs/MUX.md for the trade and the default-flip gate.
     #[arg(long)]
     pane_endpoints: bool,
@@ -386,8 +395,7 @@ enum AttachCommand {
 #[cfg(feature = "attach")]
 #[derive(clap::Args, Debug)]
 struct AttachArgs {
-    /// Initial target (session/window/pane, tmux-style — resolves like a
-    /// send-keys -t target); Phase A's view attaches to it.
+    /// Initial session, window, or pane target (tmux-style).
     #[arg(short = 't', value_name = "TARGET")]
     target: Option<String>,
 
@@ -406,6 +414,7 @@ struct AttachArgs {
     /// Named default socket path. Only STARTING a daemon named "attach"
     /// needs --socket (the subcommand shadows the NAME form there);
     /// attaching by this NAME form works, including for "attach".
+    #[arg(value_parser = parse_daemon_name)]
     name: Option<String>,
 
     /// Connect to an explicit socket path instead of the named default.
@@ -629,6 +638,7 @@ struct StreamArgs {
 #[derive(clap::Args, Debug)]
 struct StartArgs {
     /// Named default socket path.
+    #[arg(value_parser = parse_daemon_name)]
     name: Option<String>,
     /// Bind an explicit socket path instead of the named default.
     #[arg(long, value_name = "PATH")]
@@ -664,6 +674,7 @@ struct StartArgs {
 #[derive(clap::Args, Debug)]
 struct TargetArgs {
     /// Named default socket path.
+    #[arg(value_parser = parse_daemon_name)]
     name: Option<String>,
     /// Connect to an explicit socket path instead of the named default.
     #[arg(long, value_name = "PATH")]
@@ -848,6 +859,9 @@ fn run_arms(arms: &[(&str, Arm)]) -> std::process::ExitCode {
     for (name, action) in arms {
         match action() {
             Ok(detail) => println!("par-mux: {name} hook: {detail}"),
+            Err(err) if par_mux::mux::integrations::is_install_skipped(&err) => {
+                println!("par-mux: {name} hook: skipped ({err})")
+            }
             Err(err) => {
                 failed = true;
                 eprintln!("par-mux: {name} hook failed: {err}")
@@ -944,6 +958,9 @@ fn run_agent_extension_action(install: bool) -> std::process::ExitCode {
     for (name, action) in arms {
         match action() {
             Ok(detail) => println!("par-mux: {name} extension: {detail}"),
+            Err(err) if par_mux::mux::integrations::is_install_skipped(&err) => {
+                println!("par-mux: {name} extension: skipped ({err})")
+            }
             Err(err) => {
                 failed = true;
                 eprintln!("par-mux: {name} extension failed: {err}")
@@ -954,6 +971,37 @@ fn run_agent_extension_action(install: bool) -> std::process::ExitCode {
         std::process::ExitCode::FAILURE
     } else {
         std::process::ExitCode::SUCCESS
+    }
+}
+
+fn parse_otel_enabled(value: &str) -> Result<bool, String> {
+    match value.to_ascii_lowercase().as_str() {
+        "true" | "yes" | "on" | "1" => Ok(true),
+        "false" | "no" | "off" | "0" | "" => Ok(false),
+        _ => Err("expected true/false, yes/no, on/off, or 1/0".to_string()),
+    }
+}
+
+/// A daemon NAME is a label joined into `par-mux-<NAME>.sock` under the
+/// private socket directory, so a separator or dot-segment would escape it.
+/// An absolute path stays valid: `attach <name|path>` addresses a socket
+/// directly.
+fn parse_daemon_name(value: &str) -> Result<String, String> {
+    if std::path::Path::new(value).is_absolute() {
+        return Ok(value.to_string());
+    }
+    let safe = !value.is_empty()
+        && value != "."
+        && value != ".."
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if safe {
+        Ok(value.to_string())
+    } else {
+        Err(format!(
+            "invalid daemon name {value:?}: use letters, digits, . _ - or pass --socket for a path"
+        ))
     }
 }
 
@@ -971,8 +1019,38 @@ mod update_cli;
 /// nonzero exit from the daemon path (the CLI did-you-mean card —
 /// `par-mux lss` inside a pane refuses with the nesting story alone;
 /// the hint names the verb).
+/// Exit code for a failed parse of `args`. `observe` and `control` use 2 for
+/// a mid-stream drop, so their usage errors exit 1 (refused); every other
+/// invocation keeps clap's 2.
+fn usage_exit_code(args: &[&str], err: &clap::Error) -> i32 {
+    let mut rest = args.iter().skip(1);
+    let verb = loop {
+        match rest.next() {
+            Some(&("--socket" | "--state-dir" | "--machine")) => {
+                rest.next();
+            }
+            Some(flag) if flag.starts_with('-') => {}
+            other => break other.copied(),
+        }
+    };
+    if err.use_stderr() && matches!(verb, Some("observe" | "control")) {
+        1
+    } else {
+        err.exit_code()
+    }
+}
+
 fn main() -> std::process::ExitCode {
-    let mut cli = Cli::parse();
+    let args: Vec<String> = std::env::args().collect();
+    let mut cli = match Cli::try_parse_from(&args) {
+        Ok(cli) => cli,
+        Err(err) => {
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            let code = usage_exit_code(&refs, &err);
+            let _ = err.print();
+            return std::process::ExitCode::from(u8::try_from(code).unwrap_or(2));
+        }
+    };
     // Snapshot before `resolve` consumes the verb: after it runs, a bare
     // NAME and an explicit `start NAME` look identical on the Cli.
     let name_form = name_form_start_name(&cli);
@@ -1128,11 +1206,68 @@ impl log::Log for StderrLog {
 static STDERR_LOG: StderrLog = StderrLog;
 
 #[cfg(test)]
+mod stream_usage_exit_tests {
+    use super::*;
+    use clap::Parser;
+
+    fn exit_for(args: &[&str]) -> i32 {
+        let err = Cli::try_parse_from(args).expect_err("a usage error");
+        usage_exit_code(args, &err)
+    }
+
+    #[test]
+    fn stream_verbs_report_usage_errors_as_refused_not_as_a_stream_drop() {
+        assert_eq!(exit_for(&["par-mux", "observe"]), 1);
+        assert_eq!(exit_for(&["par-mux", "observe", "--bogus"]), 1);
+        assert_eq!(exit_for(&["par-mux", "--socket", "/x", "control"]), 1);
+        assert_eq!(
+            exit_for(&["par-mux", "--bogus"]),
+            2,
+            "other verbs keep clap's 2"
+        );
+        assert_eq!(
+            exit_for(&["par-mux", "observe", "--help"]),
+            0,
+            "help is not an error"
+        );
+    }
+}
+
+#[cfg(test)]
+mod daemon_name_tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn a_name_that_would_leave_the_socket_directory_is_a_usage_error() {
+        for bad in ["../x", "a/b", "..", ".", "", "a b", "x\\y"] {
+            let err = Cli::try_parse_from(["par-mux", bad])
+                .expect_err(&format!("{bad:?} must be refused"));
+            assert_eq!(err.exit_code(), 2, "{bad:?}");
+            assert!(err.to_string().contains("invalid daemon name"), "{err}");
+        }
+        for verb in ["start", "stop", "status", "ls"] {
+            assert!(
+                Cli::try_parse_from(["par-mux", verb, "../x"]).is_err(),
+                "{verb}"
+            );
+        }
+        for good in ["work", "a.b_c-1", "/tmp/explicit.sock"] {
+            assert!(Cli::try_parse_from(["par-mux", good]).is_ok(), "{good}");
+        }
+    }
+}
+
+#[cfg(test)]
 mod mode_group_tests {
     use super::*;
     use crate::daemon::stop_inside_pane_guard;
     #[cfg(target_os = "macos")]
-    use crate::daemon::{app_handoff_launcher, launchd_handoff_job, launchd_restart_job};
+    use crate::daemon::{
+        app_handoff_launcher, job_handoff, launchd_handoff_job, launchd_instance_pid,
+        launchd_job_label, launchd_restart_job, restart_routes_through_job, JobHandoff, LaunchdJob,
+    };
+    use crate::dispatch::{command_word_form, TMUX_SPELLINGS};
 
     /// The app hand-off decision (card 01a17f9f15): a bare binary outside
     /// the bundle hands off to the installed wrapper's launcher; the
@@ -1251,6 +1386,105 @@ mod mode_group_tests {
         );
     }
 
+    /// The job a start consults is the one launchd says it started this
+    /// process as (card 01a2592cd8c2): the installed job's label, or a label
+    /// namespaced under it. Any other `XPC_SERVICE_NAME` — unset, another
+    /// app's service, the sibling log-cap job, whatever a pane carries —
+    /// leaves the installed job as the target.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn launchd_job_label_follows_the_service_launchd_named() {
+        assert_eq!(launchd_job_label(None), "com.paulrobello.par-mux");
+        assert_eq!(
+            launchd_job_label(Some("com.paulrobello.par-mux")),
+            "com.paulrobello.par-mux"
+        );
+        assert_eq!(
+            launchd_job_label(Some("com.paulrobello.par-mux.test-4242")),
+            "com.paulrobello.par-mux.test-4242",
+            "a job namespaced under the label is consulted itself"
+        );
+        assert_eq!(
+            launchd_job_label(Some("com.paulrobello.par-mux-logcap")),
+            "com.paulrobello.par-mux",
+            "the sibling log-cap job is not under the label"
+        );
+        assert_eq!(
+            launchd_job_label(Some("application.com.apple.Terminal.1234")),
+            "com.paulrobello.par-mux",
+            "another app's service is not a par-mux job"
+        );
+        assert_eq!(
+            launchd_job_label(Some("0")),
+            "com.paulrobello.par-mux",
+            "a pane may carry any value"
+        );
+    }
+
+    /// `launchctl print <job>` names the process launchd runs as the job on
+    /// one `pid = N` line and prints no such line while the job sits idle.
+    /// Both fixtures are launchd's own output (macOS 27.2, 2026-12-08).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn launchd_print_names_the_running_instance_only() {
+        let running = "\
+gui/501/com.paulrobello.par-mux.probe-14558 = {
+\tpath = /private/tmp/probe.plist
+\ttype = LaunchAgent
+\tstate = running
+\tstdout path = /private/tmp/launchd.out.log
+\tdomain = gui/501 [100021]
+\tminimum runtime = 10
+\texit timeout = 5
+\truns = 1
+\tpid = 14571
+\timmediate reason = speculative
+\tlast exit code = (never exited)
+";
+        assert_eq!(launchd_instance_pid(running), Some(14571));
+        let idle = "\
+gui/501/com.paulrobello.par-mux.probe-nr-9 = {
+\ttype = LaunchAgent
+\tstate = not running
+\tminimum runtime = 10
+\texit timeout = 5
+\truns = 1
+\tlast exit code = 0
+";
+        assert_eq!(launchd_instance_pid(idle), None, "an idle job runs nobody");
+    }
+
+    /// A fresh start kickstarts its launchd job only when launchd runs
+    /// ANOTHER process (or none) as that job. The job's own instance serves
+    /// in place: a kickstart would kill it, KeepAlive would relaunch it into
+    /// the same decision, and the job would spin once per throttle interval.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_another_process_kickstarts_the_job() {
+        assert_eq!(job_handoff(None, 7), JobHandoff::Kickstart);
+        assert_eq!(job_handoff(Some(8), 7), JobHandoff::Kickstart);
+        assert_eq!(job_handoff(Some(7), 7), JobHandoff::ServeInPlace);
+    }
+
+    /// The restart route has the same limit: it kickstarts a loaded job
+    /// unless launchd runs THIS process as it, and never an unloaded job.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_job_own_instance_never_routes_its_restart_through_the_job() {
+        let me = std::process::id();
+        let other = me.wrapping_add(1);
+        assert!(restart_routes_through_job(&LaunchdJob::Loaded {
+            instance: None
+        }));
+        assert!(restart_routes_through_job(&LaunchdJob::Loaded {
+            instance: Some(other)
+        }));
+        assert!(!restart_routes_through_job(&LaunchdJob::Loaded {
+            instance: Some(me)
+        }));
+        assert!(!restart_routes_through_job(&LaunchdJob::NotLoaded));
+    }
+
     /// The launchd restart route targets only the default instance — the
     /// same gate as the fresh-start handoff — because a non-default socket
     /// is never the job's supervised daemon.
@@ -1294,6 +1528,23 @@ mod mode_group_tests {
         assert!(Cli::try_parse_from(["par-mux", "--check-update", "--self-update"]).is_err());
     }
     use clap::{CommandFactory, Parser};
+
+    /// PM-027: a pane child can derive the control socket path from its
+    /// endpoint path, so the help must not promise confinement.
+    #[test]
+    fn pane_endpoints_help_says_it_is_not_a_boundary_against_same_uid_code() {
+        let cmd = Cli::command();
+        let arg = cmd
+            .get_arguments()
+            .find(|a| a.get_id() == "pane_endpoints")
+            .expect("the flag exists");
+        let help = arg.get_long_help().or(arg.get_help()).unwrap().to_string();
+        assert!(help.contains("same-uid"), "help: {help}");
+        assert!(
+            !help.contains("cannot drive other panes"),
+            "help promises confinement: {help}"
+        );
+    }
 
     /// The bulk --install-agent-hooks/--uninstall-agent-hooks flag covers
     /// every library CONFIG_HOOK_ARMS entry: the docs promise the full
@@ -1339,6 +1590,26 @@ mod mode_group_tests {
         assert_eq!(cli.otel_service_name, "par-mux");
         let cli = Cli::try_parse_from(["par-mux", "--otel-enabled"]).unwrap();
         assert!(cli.otel_enabled);
+        // The flag and the env tier share one lenient bool grammar: the
+        // env var with `1`, `yes` or `on` used to fail every invocation.
+        for (value, expected) in [
+            ("true", true),
+            ("yes", true),
+            ("on", true),
+            ("1", true),
+            ("false", false),
+            ("no", false),
+            ("off", false),
+            ("0", false),
+        ] {
+            let cli = Cli::try_parse_from(["par-mux", &format!("--otel-enabled={value}")])
+                .unwrap_or_else(|err| panic!("--otel-enabled={value}: {err}"));
+            assert_eq!(cli.otel_enabled, expected, "--otel-enabled={value}");
+        }
+        assert!(
+            Cli::try_parse_from(["par-mux", "--otel-enabled=maybe"]).is_err(),
+            "an unknown spelling is still a usage error"
+        );
     }
 
     #[test]
@@ -1534,6 +1805,64 @@ mod mode_group_tests {
             None,
             "no close verb, no hint"
         );
+    }
+
+    /// The collision guard's advice: a tmux spelling names the par-mux form
+    /// that does the same thing, a control command its own `--cmd` form, a
+    /// verb word the subcommand, and a plain daemon name advises nothing.
+    #[test]
+    fn command_word_form_names_the_form_the_caller_meant() {
+        assert_eq!(command_word_form("list").as_deref(), Some("par-mux ls"));
+        assert_eq!(
+            command_word_form("ls-sessions").as_deref(),
+            Some("par-mux ls")
+        );
+        assert_eq!(
+            command_word_form("list-panes").as_deref(),
+            Some("par-mux --cmd list-panes …")
+        );
+        assert_eq!(
+            command_word_form("status").as_deref(),
+            Some("par-mux status")
+        );
+        assert_eq!(command_word_form("work"), None);
+        assert_eq!(command_word_form("lss"), None);
+    }
+
+    /// The tmux table stays honest: no entry repeats a word the guard
+    /// already refuses by registry name or subcommand, and every form it
+    /// names exists in this build.
+    #[test]
+    fn tmux_spellings_name_forms_that_exist() {
+        use clap::CommandFactory;
+        let subcommands: Vec<String> = Cli::command()
+            .get_subcommands()
+            .flat_map(|sub| {
+                std::iter::once(sub.get_name().to_string())
+                    .chain(sub.get_all_aliases().map(str::to_string))
+            })
+            .collect();
+        for (word, form) in TMUX_SPELLINGS {
+            assert!(
+                !par_mux::mux::command::is_command_name(word),
+                "{word} repeats a control command's name"
+            );
+            assert!(
+                !subcommands.iter().any(|name| name == word),
+                "{word} repeats a subcommand"
+            );
+            let (_, tail) = form.split_once(' ').expect("`par-mux <rest>`");
+            match tail.strip_prefix("--cmd ") {
+                Some(command) => assert!(
+                    par_mux::mux::command::is_command_name(command),
+                    "{command} is a control command"
+                ),
+                None => assert!(
+                    subcommands.iter().any(|name| name == tail),
+                    "{tail} is a subcommand"
+                ),
+            }
+        }
     }
 
     /// The similarity rule behind the decision: proper prefix, or

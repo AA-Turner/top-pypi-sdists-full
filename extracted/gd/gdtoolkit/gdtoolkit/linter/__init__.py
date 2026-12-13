@@ -34,8 +34,10 @@ DEFAULT_CONFIG = MappingProxyType(
         "signal-name": SNAKE_CASE,
         "class-variable-name": PRIVATE_SNAKE_CASE,
         "class-load-variable-name": r"({}|{})".format(PASCAL_CASE, PRIVATE_SNAKE_CASE),
-        "function-variable-name": SNAKE_CASE,
-        "function-preload-variable-name": PASCAL_CASE,
+        "function-variable-name": PRIVATE_SNAKE_CASE,
+        "function-preload-variable-name": r"({}|{})".format(
+            PASCAL_CASE, PRIVATE_SNAKE_CASE
+        ),
         "function-argument-name": PRIVATE_SNAKE_CASE,
         "loop-variable-name": PRIVATE_SNAKE_CASE,
         "enum-name": PASCAL_CASE,
@@ -47,6 +49,7 @@ DEFAULT_CONFIG = MappingProxyType(
         "expression-not-assigned": None,
         "unnecessary-pass": None,
         "unused-argument": None,
+        "unused-variable": None,
         "comparison-with-itself": None,
         # not-in-loop (break/continue) # check in godot
         # duplicate-argument-name # check in godot
@@ -98,7 +101,6 @@ DEFAULT_CONFIG = MappingProxyType(
         # inconsistent-return-statements
         # redefined-argument-from-local
         # chained-comparison
-        # unused-variable
         # pointless-statement
         # magic values
         # misc-redundant-expression
@@ -116,7 +118,7 @@ def lint_code(
 ) -> List[Problem]:
     parse_tree = parser.parse(gdscript_code, gather_metadata=True)
     problems = design_checks.lint(parse_tree, config)
-    problems += format_checks.lint(gdscript_code, config)
+    problems += format_checks.lint(gdscript_code, parse_tree, config)
     problems += name_checks.lint(parse_tree, config)
     problems += class_checks.lint(parse_tree, config)
     problems += basic_checks.lint(parse_tree, config)
@@ -178,9 +180,12 @@ def _fetch_problem_inactivity_ranges(gdscript_code: str) -> Dict[str, List[Range
 
     problem_range_ends = _fetch_problem_enabling_lines(lines)
     for problem, range_ends in problem_range_ends.items():
-        for range_end in range_ends:
-            for a_range in problem_inactivity_ranges[problem]:
-                a_range.end = min(a_range.end, range_end)
+        for a_range in problem_inactivity_ranges[problem]:
+            # Each range is closed by the first enabling line that follows it.
+            a_range.end = min(
+                (range_end for range_end in range_ends if range_end >= a_range.begin),
+                default=a_range.end,
+            )
 
     return problem_inactivity_ranges
 

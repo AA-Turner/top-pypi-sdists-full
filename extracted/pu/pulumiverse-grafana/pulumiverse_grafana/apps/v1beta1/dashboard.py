@@ -242,8 +242,6 @@ class Dashboard(pulumi.CustomResource):
             __props__.__dict__["metadata"] = metadata
             __props__.__dict__["options"] = options
             __props__.__dict__["spec"] = spec
-        alias_opts = pulumi.ResourceOptions(aliases=[pulumi.Alias(type_="grafana:experimental/appsDashboard:AppsDashboard")])
-        opts = pulumi.ResourceOptions.merge(opts, alias_opts)
         super(Dashboard, __self__).__init__(
             'grafana:apps/v1beta1/dashboard:Dashboard',
             resource_name,

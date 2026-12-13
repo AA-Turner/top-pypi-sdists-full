@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: openmed
-Version: 4.0.0
+Version: 4.1.0
 Summary: Local-first SDK for clinical extraction and de-identification workflows on hardware you control.
 Author: Maziyar Panahi
-License: Apache-2.0
+License-Expression: Apache-2.0
 License-File: LICENSE
 License-File: NOTICE
 Keywords: LLM,NLP,biomedical,clinical,healthcare,medical,medical LLMs,medical NER,medical NLP,medical de-identification,medical extraction,medical language models,medical reasoning,natural language processing
@@ -14,6 +14,8 @@ Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Requires-Python: >=3.11.5
 Requires-Dist: faker>=22.0
 Requires-Dist: jieba<0.43,>=0.42.1
@@ -42,7 +44,7 @@ Provides-Extra: awq
 Requires-Dist: aiohttp>=3.14.4; (sys_platform == 'linux') and extra == 'awq'
 Requires-Dist: autoawq==0.2.9; (sys_platform == 'linux') and extra == 'awq'
 Requires-Dist: datasets>=5.0.1; (sys_platform == 'linux') and extra == 'awq'
-Requires-Dist: filelock>=4.2.1; (sys_platform == 'linux') and extra == 'awq'
+Requires-Dist: filelock>=4.3.3; (sys_platform == 'linux') and extra == 'awq'
 Requires-Dist: fsspec>=2026.6.0; (sys_platform == 'linux') and extra == 'awq'
 Requires-Dist: jinja2>=3.1.6; (sys_platform == 'linux') and extra == 'awq'
 Requires-Dist: multidict>=6.9.1; (sys_platform == 'linux') and extra == 'awq'
@@ -50,7 +52,7 @@ Requires-Dist: setuptools>=84.1.0; (sys_platform == 'linux') and extra == 'awq'
 Requires-Dist: torch>=2.13.0; (sys_platform == 'linux') and extra == 'awq'
 Requires-Dist: transformers==5.12.1; (sys_platform == 'linux') and extra == 'awq'
 Provides-Extra: beam
-Requires-Dist: apache-beam<3,>=2.73; extra == 'beam'
+Requires-Dist: apache-beam<3,>=2.73; (python_version < '3.15') and extra == 'beam'
 Requires-Dist: h2>=4.4.1; extra == 'beam'
 Requires-Dist: multidict>=6.9.1; extra == 'beam'
 Requires-Dist: pillow>=13.0.0; extra == 'beam'
@@ -73,7 +75,7 @@ Provides-Extra: columnar
 Requires-Dist: pyarrow>=16; extra == 'columnar'
 Provides-Extra: coreml
 Requires-Dist: coremltools>=8.0; extra == 'coreml'
-Requires-Dist: filelock>=4.2.1; extra == 'coreml'
+Requires-Dist: filelock>=4.3.3; extra == 'coreml'
 Requires-Dist: fsspec>=2026.6.0; extra == 'coreml'
 Requires-Dist: huggingface-hub>=0.30; extra == 'coreml'
 Requires-Dist: jinja2>=3.1.6; extra == 'coreml'
@@ -82,7 +84,7 @@ Requires-Dist: torch>=2.13.0; extra == 'coreml'
 Requires-Dist: transformers>=4.50; extra == 'coreml'
 Provides-Extra: dagster
 Requires-Dist: dagster<2,>=1.8; extra == 'dagster'
-Requires-Dist: filelock>=4.2.1; extra == 'dagster'
+Requires-Dist: filelock>=4.3.3; extra == 'dagster'
 Requires-Dist: fsspec>=2026.6.0; extra == 'dagster'
 Requires-Dist: jinja2>=3.1.6; extra == 'dagster'
 Requires-Dist: mako>=1.4.2; extra == 'dagster'
@@ -93,13 +95,14 @@ Requires-Dist: jinja2>=3.1.6; extra == 'dask'
 Provides-Extra: dev
 Requires-Dist: cryptography<51,>=50; extra == 'dev'
 Requires-Dist: dask[dataframe]>=2024.8; extra == 'dev'
-Requires-Dist: duckdb<2,>=1.0; extra == 'dev'
+Requires-Dist: duckdb<2,>=1.0; (python_version < '3.15') and extra == 'dev'
+Requires-Dist: duckdb<3,>=2.0; (python_version >= '3.15') and extra == 'dev'
 Requires-Dist: fastapi>=0.110; extra == 'dev'
-Requires-Dist: filelock>=4.2.1; extra == 'dev'
+Requires-Dist: filelock>=4.3.3; extra == 'dev'
 Requires-Dist: fonttools[woff]==4.61.1; extra == 'dev'
 Requires-Dist: fsspec>=2026.6.0; extra == 'dev'
 Requires-Dist: grpcio-health-checking==1.81.1; extra == 'dev'
-Requires-Dist: grpcio-tools>=1.64; extra == 'dev'
+Requires-Dist: grpcio-tools>=1.64; (python_version < '3.15') and extra == 'dev'
 Requires-Dist: grpcio>=1.64; extra == 'dev'
 Requires-Dist: httpx>=0.27; extra == 'dev'
 Requires-Dist: huggingface-hub>=0.30; extra == 'dev'
@@ -111,7 +114,7 @@ Requires-Dist: mypy==2.3.0; extra == 'dev'
 Requires-Dist: nbclient>=0.8.0; extra == 'dev'
 Requires-Dist: nbformat>=5.9.0; extra == 'dev'
 Requires-Dist: numpy>=1.26; extra == 'dev'
-Requires-Dist: opencc<2,>=1.4.1; extra == 'dev'
+Requires-Dist: opencc<2,>=1.4.1; (python_version < '3.15') and extra == 'dev'
 Requires-Dist: openpyxl<4,>=3.1; extra == 'dev'
 Requires-Dist: opentelemetry-api<2,>=1.45.2; extra == 'dev'
 Requires-Dist: opentelemetry-exporter-otlp-proto-http<2,>=1.26; extra == 'dev'
@@ -145,10 +148,11 @@ Requires-Dist: mkdocs>=1.6; extra == 'docs'
 Requires-Dist: mkdocstrings[python]; extra == 'docs'
 Requires-Dist: pymdown-extensions<12,>=11.0.1; extra == 'docs'
 Provides-Extra: duckdb
-Requires-Dist: duckdb<2,>=1.0; extra == 'duckdb'
+Requires-Dist: duckdb<2,>=1.0; (python_version < '3.15') and extra == 'duckdb'
+Requires-Dist: duckdb<3,>=2.0; (python_version >= '3.15') and extra == 'duckdb'
 Requires-Dist: numpy>=1.26; extra == 'duckdb'
 Provides-Extra: edge-asr
-Requires-Dist: filelock>=4.2.1; (sys_platform == 'darwin' and platform_machine == 'arm64') and extra == 'edge-asr'
+Requires-Dist: filelock>=4.3.3; (sys_platform == 'darwin' and platform_machine == 'arm64') and extra == 'edge-asr'
 Requires-Dist: fsspec>=2026.6.0; (sys_platform == 'darwin' and platform_machine == 'arm64') and extra == 'edge-asr'
 Requires-Dist: jinja2>=3.1.6; (sys_platform == 'darwin' and platform_machine == 'arm64') and extra == 'edge-asr'
 Requires-Dist: mlx-whisper<0.5,>=0.4.3; (sys_platform == 'darwin' and platform_machine == 'arm64') and extra == 'edge-asr'
@@ -160,7 +164,7 @@ Requires-Dist: numpy>=1.26; extra == 'edge-diarization'
 Requires-Dist: psutil>=7.1.3; extra == 'edge-diarization'
 Requires-Dist: sherpa-onnx==2.0.1; extra == 'edge-diarization'
 Provides-Extra: edge-sbc
-Requires-Dist: filelock>=4.2.1; extra == 'edge-sbc'
+Requires-Dist: filelock>=4.3.3; extra == 'edge-sbc'
 Requires-Dist: fsspec>=2026.6.0; extra == 'edge-sbc'
 Requires-Dist: jinja2>=3.1.6; extra == 'edge-sbc'
 Requires-Dist: numpy>=1.26; extra == 'edge-sbc'
@@ -175,7 +179,7 @@ Requires-Dist: extract-msg<0.57,>=0.56; extra == 'email-msg-gpl'
 Provides-Extra: fhir
 Requires-Dist: httpx>=0.27; extra == 'fhir'
 Provides-Extra: gliclass
-Requires-Dist: filelock>=4.2.1; extra == 'gliclass'
+Requires-Dist: filelock>=4.3.3; extra == 'gliclass'
 Requires-Dist: fsspec>=2026.6.0; extra == 'gliclass'
 Requires-Dist: gliclass<0.2,>=0.1.21; extra == 'gliclass'
 Requires-Dist: huggingface-hub>=0.30; extra == 'gliclass'
@@ -185,7 +189,7 @@ Requires-Dist: setuptools>=84.1.0; extra == 'gliclass'
 Requires-Dist: torch>=2.13.0; extra == 'gliclass'
 Requires-Dist: transformers>=5.0; extra == 'gliclass'
 Provides-Extra: gliformer
-Requires-Dist: filelock>=4.2.1; extra == 'gliformer'
+Requires-Dist: filelock>=4.3.3; extra == 'gliformer'
 Requires-Dist: fsspec>=2026.6.0; extra == 'gliformer'
 Requires-Dist: gliformer<0.2,>=0.1.3; extra == 'gliformer'
 Requires-Dist: gliner>=0.2.29; extra == 'gliformer'
@@ -194,14 +198,14 @@ Requires-Dist: pillow>=13.0.0; extra == 'gliformer'
 Requires-Dist: setuptools>=84.1.0; extra == 'gliformer'
 Requires-Dist: torch>=2.13.0; extra == 'gliformer'
 Provides-Extra: gliner
-Requires-Dist: filelock>=4.2.1; extra == 'gliner'
+Requires-Dist: filelock>=4.3.3; extra == 'gliner'
 Requires-Dist: fsspec>=2026.6.0; extra == 'gliner'
 Requires-Dist: gliner[tokenizers]>=0.2.0; extra == 'gliner'
 Requires-Dist: jinja2>=3.1.6; extra == 'gliner'
 Requires-Dist: setuptools>=84.1.0; extra == 'gliner'
 Requires-Dist: torch>=2.13.0; extra == 'gliner'
 Provides-Extra: gliner2
-Requires-Dist: filelock>=4.2.1; extra == 'gliner2'
+Requires-Dist: filelock>=4.3.3; extra == 'gliner2'
 Requires-Dist: fsspec>=2026.6.0; extra == 'gliner2'
 Requires-Dist: gliner2[local]<3,>=2.1.0; extra == 'gliner2'
 Requires-Dist: jinja2>=3.1.6; extra == 'gliner2'
@@ -211,7 +215,7 @@ Provides-Extra: gptq
 Requires-Dist: aiohttp>=3.14.4; extra == 'gptq'
 Requires-Dist: auto-gptq>=0.7.1; extra == 'gptq'
 Requires-Dist: datasets>=5.0.1; extra == 'gptq'
-Requires-Dist: filelock>=4.2.1; extra == 'gptq'
+Requires-Dist: filelock>=4.3.3; extra == 'gptq'
 Requires-Dist: fsspec>=2026.6.0; extra == 'gptq'
 Requires-Dist: jinja2>=3.1.6; extra == 'gptq'
 Requires-Dist: multidict>=6.9.1; extra == 'gptq'
@@ -226,7 +230,7 @@ Provides-Extra: haystack
 Requires-Dist: haystack-ai<3,>=2; extra == 'haystack'
 Provides-Extra: hf
 Requires-Dist: accelerate>=0.29; extra == 'hf'
-Requires-Dist: filelock>=4.2.1; extra == 'hf'
+Requires-Dist: filelock>=4.3.3; extra == 'hf'
 Requires-Dist: fsspec>=2026.6.0; extra == 'hf'
 Requires-Dist: huggingface-hub>=0.30; extra == 'hf'
 Requires-Dist: jinja2>=3.1.6; extra == 'hf'
@@ -268,7 +272,7 @@ Provides-Extra: medspacy
 Requires-Dist: medspacy<2,>=1.3.1; (python_version >= '3.12') and extra == 'medspacy'
 Requires-Dist: setuptools>=84.1.0; (python_version >= '3.12') and extra == 'medspacy'
 Provides-Extra: mlx
-Requires-Dist: filelock>=4.2.1; extra == 'mlx'
+Requires-Dist: filelock>=4.3.3; extra == 'mlx'
 Requires-Dist: fsspec>=2026.6.0; extra == 'mlx'
 Requires-Dist: huggingface-hub>=0.30; extra == 'mlx'
 Requires-Dist: jinja2>=3.1.6; extra == 'mlx'
@@ -281,7 +285,7 @@ Requires-Dist: tokenizers>=0.15; extra == 'mlx'
 Requires-Dist: transformers>=4.50; extra == 'mlx'
 Provides-Extra: multimodal
 Requires-Dist: easyocr>=1.7; extra == 'multimodal'
-Requires-Dist: filelock>=4.2.1; extra == 'multimodal'
+Requires-Dist: filelock>=4.3.3; extra == 'multimodal'
 Requires-Dist: fsspec>=2026.6.0; extra == 'multimodal'
 Requires-Dist: jinja2>=3.1.6; extra == 'multimodal'
 Requires-Dist: markdown-it-py<5,>=3.0; extra == 'multimodal'
@@ -305,7 +309,7 @@ Provides-Extra: ocr-paddle
 Requires-Dist: paddleocr>=2.7; extra == 'ocr-paddle'
 Requires-Dist: pillow>=13.0.0; extra == 'ocr-paddle'
 Provides-Extra: onnx
-Requires-Dist: filelock>=4.2.1; extra == 'onnx'
+Requires-Dist: filelock>=4.3.3; extra == 'onnx'
 Requires-Dist: fsspec>=2026.6.0; extra == 'onnx'
 Requires-Dist: jinja2>=3.1.6; extra == 'onnx'
 Requires-Dist: onnx>=1.21; extra == 'onnx'
@@ -315,7 +319,7 @@ Requires-Dist: setuptools>=84.1.0; extra == 'onnx'
 Requires-Dist: torch>=2.13.0; extra == 'onnx'
 Requires-Dist: transformers>=4.50; extra == 'onnx'
 Provides-Extra: onnx-runtime
-Requires-Dist: filelock>=4.2.1; extra == 'onnx-runtime'
+Requires-Dist: filelock>=4.3.3; extra == 'onnx-runtime'
 Requires-Dist: fsspec>=2026.6.0; extra == 'onnx-runtime'
 Requires-Dist: huggingface-hub>=0.30; extra == 'onnx-runtime'
 Requires-Dist: jinja2>=3.1.6; extra == 'onnx-runtime'
@@ -325,10 +329,10 @@ Requires-Dist: tokenizers>=0.15; extra == 'onnx-runtime'
 Provides-Extra: openmrs
 Requires-Dist: httpx>=0.27; extra == 'openmrs'
 Provides-Extra: openvino
-Requires-Dist: filelock>=4.2.1; extra == 'openvino'
+Requires-Dist: filelock>=4.3.3; extra == 'openvino'
 Requires-Dist: fsspec>=2026.6.0; extra == 'openvino'
 Requires-Dist: jinja2>=3.1.6; extra == 'openvino'
-Requires-Dist: nncf>=2.10; extra == 'openvino'
+Requires-Dist: nncf>=2.10; (python_version < '3.15') and extra == 'openvino'
 Requires-Dist: onnxruntime>=1.16; extra == 'openvino'
 Requires-Dist: openvino>=2024.0; extra == 'openvino'
 Requires-Dist: transformers>=4.50; extra == 'openvino'
@@ -352,8 +356,9 @@ Requires-Dist: jinja2>=3.1.6; extra == 'prefect'
 Requires-Dist: mako>=1.4.2; extra == 'prefect'
 Requires-Dist: oauthlib>=4.0.1; extra == 'prefect'
 Requires-Dist: prefect<4,>=3.7; extra == 'prefect'
+Requires-Dist: semver>=3.1.3; extra == 'prefect'
 Provides-Extra: presidio
-Requires-Dist: filelock>=4.2.1; extra == 'presidio'
+Requires-Dist: filelock>=4.3.3; extra == 'presidio'
 Requires-Dist: presidio-analyzer<3,>=2.2.354; extra == 'presidio'
 Requires-Dist: setuptools>=84.1.0; extra == 'presidio'
 Provides-Extra: pydeid
@@ -362,12 +367,12 @@ Provides-Extra: quickumls
 Requires-Dist: quickumls<2,>=1.4; extra == 'quickumls'
 Requires-Dist: setuptools>=84.1.0; extra == 'quickumls'
 Provides-Extra: ray
-Requires-Dist: filelock>=4.2.1; extra == 'ray'
+Requires-Dist: filelock>=4.3.3; extra == 'ray'
 Requires-Dist: fsspec>=2026.6.0; extra == 'ray'
 Requires-Dist: jinja2>=3.1.6; extra == 'ray'
-Requires-Dist: ray[data]<3,>=2.30; extra == 'ray'
+Requires-Dist: ray[data]<3,>=2.57.0; extra == 'ray'
 Provides-Extra: scispacy
-Requires-Dist: scispacy<1,>=0.5.4; extra == 'scispacy'
+Requires-Dist: scispacy<1,>=0.5.4; (python_version < '3.15') and extra == 'scispacy'
 Requires-Dist: setuptools>=84.1.0; extra == 'scispacy'
 Provides-Extra: scrubadub
 Requires-Dist: scrubadub<3,>=2.0; extra == 'scrubadub'
@@ -384,7 +389,7 @@ Requires-Dist: protobuf<7,>=5.26; extra == 'service'
 Requires-Dist: strawberry-graphql[fastapi]<1,>=0.327.2; extra == 'service'
 Requires-Dist: uvicorn[standard]>=0.29; extra == 'service'
 Provides-Extra: snowflake
-Requires-Dist: filelock>=4.2.1; extra == 'snowflake'
+Requires-Dist: filelock>=4.3.3; extra == 'snowflake'
 Requires-Dist: setuptools>=84.1.0; extra == 'snowflake'
 Requires-Dist: snowflake-snowpark-python<2,>=1.0; extra == 'snowflake'
 Provides-Extra: spacy
@@ -398,7 +403,7 @@ Requires-Dist: pyspark<4,>=3.5; extra == 'spark'
 Provides-Extra: sqlalchemy
 Requires-Dist: sqlalchemy<3,>=2.0; extra == 'sqlalchemy'
 Provides-Extra: triton
-Requires-Dist: filelock>=4.2.1; extra == 'triton'
+Requires-Dist: filelock>=4.3.3; extra == 'triton'
 Requires-Dist: fsspec>=2026.6.0; extra == 'triton'
 Requires-Dist: grpcio>=1.64; extra == 'triton'
 Requires-Dist: httpx>=0.27; extra == 'triton'
@@ -410,10 +415,10 @@ Provides-Extra: yasbd
 Requires-Dist: yasbd-lib<2,>=1.0; extra == 'yasbd'
 Provides-Extra: zh
 Requires-Dist: jieba>=0.42; extra == 'zh'
-Requires-Dist: opencc<2,>=1.4.1; extra == 'zh'
+Requires-Dist: opencc<2,>=1.4.1; (python_version < '3.15') and extra == 'zh'
 Requires-Dist: pypinyin>=0.51; extra == 'zh'
 Provides-Extra: zh-hanlp
-Requires-Dist: filelock>=4.2.1; extra == 'zh-hanlp'
+Requires-Dist: filelock>=4.3.3; extra == 'zh-hanlp'
 Requires-Dist: fsspec>=2026.6.0; extra == 'zh-hanlp'
 Requires-Dist: hanlp<3,>=2.1; extra == 'zh-hanlp'
 Requires-Dist: jinja2>=3.1.6; extra == 'zh-hanlp'
@@ -567,7 +572,7 @@ On supported Apple hardware, OpenMed can use **MLX** and **[OpenMedKit](swift/Op
 ```swift
 // Add OpenMedKit to your app
 dependencies: [
-    .package(url: "https://github.com/maziyarpanahi/openmed.git", from: "4.0.0"),
+    .package(url: "https://github.com/maziyarpanahi/openmed.git", from: "4.1.0"),
 ]
 ```
 
@@ -611,11 +616,11 @@ dependencyResolutionManagement {
 }
 ```
 
-Then use the immutable OpenMed `v4.0.0` release:
+Then use the immutable OpenMed `v4.1.0` release:
 
 ```kotlin
 dependencies {
-    implementation("com.github.maziyarpanahi:openmed:v4.0.0")
+    implementation("com.github.maziyarpanahi:openmed:v4.1.0")
 }
 ```
 
@@ -1099,7 +1104,7 @@ MkDocs build.
 | [FAQ](docs/faq.md) | [Anonymization](docs/anonymization.md) | [Batch Processing](https://openmed.life/docs/batch-processing) |
 | [Configuration Profiles](https://openmed.life/docs/profiles) | [REST Service](docs/rest-service.md) | [MLX Backend](docs/mlx-backend.md) |
 | [Transformers.js Export](docs/export-transformersjs.md) | [FHIR Interop](docs/fhir-interop.md) | [HL7 v2 De-identification](docs/hl7v2-deidentification.md) |
-| [OpenMed 4.0.0 Migration Guide](docs/migration/3.3-to-4.0.md) | [OpenMed 4.0.0 Release Notes](CHANGELOG.md#400---2026-11-25) | [Examples](docs/examples.md) |
+| [OpenMed 4.1.0 Migration Guide](docs/migration/4.0-to-4.1.md) | [OpenMed 4.1.0 Release Notes](CHANGELOG.md#410---2026-12-06) | [Examples](docs/examples.md) |
 | [Release Streams](docs/release/semver-and-channels.md) | [Generative Model Policy](docs/generative-model-policy.md) | [Contributing](docs/contributing.md) |
 | [Security Policy](SECURITY.md) | [Compliance Posture](docs/compliance.md) | [Extension Plugin SDK](docs/plugin-sdk.md) |
 | [v1 to v2 Migration](docs/migration.md) | [MCP Client Connections](docs/mcp-clients.md) | [African Developer Onboarding](docs/africa-onboarding.md) |
@@ -1170,7 +1175,7 @@ papers, posters, and derived documentation.
 
 If OpenMed is useful to you, a star helps others discover it.
 
-[5,700+ GitHub stars · 11 Nov 2026 snapshot](https://github.com/maziyarpanahi/openmed/stargazers)
+[6,200+ GitHub stars · 13 Dec 2026 snapshot](https://github.com/maziyarpanahi/openmed/stargazers)
 
 ---
 

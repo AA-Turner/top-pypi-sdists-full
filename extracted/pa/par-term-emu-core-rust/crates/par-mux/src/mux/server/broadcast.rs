@@ -21,17 +21,26 @@ use crate::mux::ids::SessionId;
 /// eviction also aborts the blocked I/O through the entry's
 /// [`ConnectionAbort`].
 pub(crate) fn push_to_clients(clients: &Clients, line: String) {
-    push_to_clients_skipping(clients, None, line);
+    fan_out(clients, None, BroadcastKind::General, line);
 }
 
 /// [`push_to_clients`] skipping one client (the announcement's subject, who
 /// must not hear about itself). Eviction rules are identical.
 pub(super) fn push_to_clients_except(clients: &Clients, skip: u64, line: String) {
-    push_to_clients_skipping(clients, Some(skip), line);
+    fan_out(clients, Some(skip), BroadcastKind::General, line);
 }
 
-pub(super) fn push_to_clients_skipping(clients: &Clients, skip: Option<u64>, line: String) {
+enum BroadcastKind {
+    General,
+    LivePaneOutput,
+}
+
+fn fan_out(clients: &Clients, skip: Option<u64>, kind: BroadcastKind, line: String) {
     let mut clients = clients.lock();
+    let subscribed = |entry: &ClientEntry| match kind {
+        BroadcastKind::General => true,
+        BroadcastKind::LivePaneOutput => entry.5,
+    };
     // Aggregate byte bound (ARC-008): the per-client budget alone lets K
     // stalled clients pin K x CLIENT_QUEUE_BYTES, so once the summed queue
     // byte counters cross [`CLIENT_QUEUE_AGGREGATE_BYTES`] the client
@@ -45,21 +54,24 @@ pub(super) fn push_to_clients_skipping(clients: &Clients, skip: Option<u64>, lin
     // eviction.
     let aggregate: usize = clients
         .iter()
-        .map(|(_, _, queued, _, _)| queued.load(Ordering::Relaxed))
+        .filter(|entry| subscribed(entry))
+        .map(|(_, _, queued, ..)| queued.load(Ordering::Relaxed))
         .sum();
     let victim = if aggregate >= CLIENT_QUEUE_AGGREGATE_BYTES {
         clients
             .iter()
-            .filter(|(id, _, queued, _, _)| {
+            .filter(|entry| subscribed(entry))
+            .filter(|(id, _, queued, ..)| {
                 skip != Some(*id) && queued.load(Ordering::Relaxed) >= CLIENT_QUEUE_BYTES / 4
             })
-            .max_by_key(|(_, _, queued, _, _)| queued.load(Ordering::Relaxed))
-            .map(|(id, _, _, _, _)| *id)
+            .max_by_key(|(_, _, queued, ..)| queued.load(Ordering::Relaxed))
+            .map(|(id, ..)| *id)
     } else {
         None
     };
-    clients.retain(|(id, tx, queued, evicted, abort)| {
-        if skip == Some(*id) {
+    clients.retain(|entry| {
+        let (id, tx, queued, evicted, abort, _) = entry;
+        if skip == Some(*id) || !subscribed(entry) {
             return true;
         }
         if victim == Some(*id) {
@@ -72,33 +84,31 @@ pub(super) fn push_to_clients_skipping(clients: &Clients, skip: Option<u64>, lin
             abort.cancel_blocked_io();
             return false;
         }
-        match tx.try_send(line.clone()) {
-            Ok(()) => {
-                let total = queued.fetch_add(line.len(), Ordering::Relaxed) + line.len();
-                if total >= CLIENT_QUEUE_BYTES {
-                    log::warn!(
-                        "par-mux: evicting client {id}: {total} broadcast bytes queued \
-                         exceeds the {CLIENT_QUEUE_BYTES} per-client byte budget \
-                         (stalled, or draining slower than the burst)"
-                    );
-                    evicted.store(true, Ordering::Relaxed);
-                    abort.cancel_blocked_io();
-                    false
-                } else {
-                    true
-                }
-            }
-            Err(std::sync::mpsc::TrySendError::Full(_)) => {
-                log::warn!(
-                    "par-mux: evicting client {id}: {CLIENT_QUEUE_MAX_ITEMS} broadcast queue \
-                     items undelivered (pathological item backstop — stalled, or draining \
-                     slower than the burst)"
-                );
-                evicted.store(true, Ordering::Relaxed);
-                abort.cancel_blocked_io();
-                false
-            }
-            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => false,
+        if tx.len() >= CLIENT_QUEUE_MAX_ITEMS {
+            log::warn!(
+                "par-mux: evicting client {id}: {CLIENT_QUEUE_MAX_ITEMS} broadcast queue \
+                 items undelivered (pathological item backstop — stalled, or draining \
+                 slower than the burst)"
+            );
+            evicted.store(true, Ordering::Relaxed);
+            abort.cancel_blocked_io();
+            return false;
+        }
+        if tx.send(line.clone()).is_err() {
+            return false;
+        }
+        let total = queued.fetch_add(line.len(), Ordering::Relaxed) + line.len();
+        if total >= CLIENT_QUEUE_BYTES {
+            log::warn!(
+                "par-mux: evicting client {id}: {total} broadcast bytes queued \
+                 exceeds the {CLIENT_QUEUE_BYTES} per-client byte budget \
+                 (stalled, or draining slower than the burst)"
+            );
+            evicted.store(true, Ordering::Relaxed);
+            abort.cancel_blocked_io();
+            false
+        } else {
+            true
         }
     });
 }
@@ -111,8 +121,8 @@ pub(super) fn push_to_clients_skipping(clients: &Clients, skip: Option<u64>, lin
 pub(super) fn dispatch_contained(
     command: crate::mux::command::MuxCommand,
     ctx: &Ctx<'_>,
-    persist: Option<&Sender<(SaveOrigin, PersistState)>>,
-    issuer: Option<&SyncSender<String>>,
+    persist: Option<&PersistTx>,
+    issuer: Option<&ClientTx>,
 ) -> String {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         dispatch_command(command, ctx, persist, issuer)
@@ -168,11 +178,67 @@ pub(crate) fn record_and_broadcast(
     broadcast_notification(clients, notification);
 }
 
-/// The daemon-wide output epoch: bumped once per `%output` fan-out
-/// BEFORE the push, so the pane-stream seed's race check can tell that a
-/// quiet pane stayed quiet (a bumped epoch means some pane produced
-/// output, and the seed re-exports under the lock instead).
-pub(crate) type OutputEpoch = std::sync::Arc<std::sync::atomic::AtomicU64>;
+/// One server's record of its panes' output. The epoch is bumped once per
+/// `%output` fan-out BEFORE the push, so the pane-stream seed's race check
+/// can tell that a quiet pane stayed quiet (a bumped epoch means some pane
+/// produced output, and the seed re-exports under the lock instead).
+///
+/// The cadence worker reads the same count to know that a pane produced
+/// output ([`Self::note_output`]): the scrape tier reads the screen, so it
+/// runs after output changes it.
+pub(crate) struct OutputTally {
+    epoch: std::sync::atomic::AtomicU64,
+    /// Whether an output wake is already waiting for the cadence worker.
+    woke: std::sync::atomic::AtomicBool,
+    /// The clock an output wake goes to: the daemon's, or a test's own.
+    clock: crate::mux::background::Clock,
+}
+
+impl OutputTally {
+    /// A tally whose output wakes `clock`.
+    pub(crate) fn on(clock: crate::mux::background::Clock) -> Self {
+        Self {
+            epoch: std::sync::atomic::AtomicU64::new(0),
+            woke: std::sync::atomic::AtomicBool::new(false),
+            clock,
+        }
+    }
+
+    /// The epoch: how many output chunks the panes have produced.
+    pub(crate) fn get(&self) -> u64 {
+        self.epoch.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Count one output chunk and wake the cadence worker for it. The
+    /// first chunk after a scrape wakes; the chunks that follow before the
+    /// worker scrapes only count, so a pane that floods costs one wake per
+    /// scrape and not one per chunk.
+    pub(crate) fn note_output(&self) {
+        self.epoch
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+        if !self.woke.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            self.clock.wake();
+        }
+    }
+
+    /// The cadence worker is starting a scrape: the next chunk must be
+    /// able to wake it again. Returns the epoch as of now, which is what
+    /// that scrape covers.
+    pub(crate) fn scraping(&self) -> u64 {
+        self.woke.store(false, std::sync::atomic::Ordering::Release);
+        self.get()
+    }
+}
+
+impl Default for OutputTally {
+    fn default() -> Self {
+        Self::on(crate::mux::background::clock())
+    }
+}
+
+/// A server's [`OutputTally`], shared by its panes' sinks, its connections
+/// and its cadence worker.
+pub(crate) type OutputEpoch = std::sync::Arc<OutputTally>;
 
 /// The per-pane output sink: PTY bytes become `%output` lines pushed to every
 /// connected client as they are produced, and — when the chunk carries damage
@@ -197,7 +263,7 @@ pub(crate) fn pane_output_sink(
     // chunks sees a present generation and scans nothing stale.
     let last_generation = Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX));
     move |bytes: &[u8], generation: u64, stamp: u64, ranges: &[(u32, u32)]| {
-        epoch.fetch_add(1, std::sync::atomic::Ordering::Release);
+        epoch.note_output();
         let last = last_generation.swap(generation, std::sync::atomic::Ordering::AcqRel);
         let advanced = generation != last;
         let pane = pane_id.to_string();
@@ -221,9 +287,9 @@ pub(crate) fn pane_output_sink(
             let mut combined = String::with_capacity(line.len() + damage.len());
             combined.push_str(&line);
             combined.push_str(&damage);
-            push_to_clients(&sinks, combined);
+            fan_out(&sinks, None, BroadcastKind::LivePaneOutput, combined);
         } else {
-            push_to_clients(&sinks, line);
+            fan_out(&sinks, None, BroadcastKind::LivePaneOutput, line);
         }
     }
 }

@@ -447,7 +447,8 @@ class AppendBacklog:
             is_done = True
             try:
                 # Bounded, so a busy lock costs this thread a retry, never a close its wait.
-                move_spilled(held.journal, held.path, should_bound_lock=True)
+                move_spilled(held.journal, held.path, should_bound_lock=True,
+                             is_loss_owned=held.on_late_drop is not None)
             except AppendLockBusy:
                 is_done = False  # still busy: tried again next turn
             except AlreadyLanded:
@@ -509,17 +510,16 @@ def get_lock_wait_seconds() -> float:
 
 
 def _report_drop(journal: Any, exc: BaseException, on_late_drop) -> None:
-    if not getattr(exc, "gap_recorded", False):
-        _record_gap(journal, str(exc))
-        try:
-            exc.gap_recorded = True  # once: the caller's drop count must not record it again
-        except AttributeError:
-            pass
+    """A held write that failed for good: its owner (``on_late_drop``) settles it, gap included, in one place (O6);
+    one with no owner is recorded here."""
     if on_late_drop is not None:
         try:
             on_late_drop(exc)
         except Exception:  # noqa: BLE001 -- counting a drop never stops the backlog
             pass
+        return
+    if not getattr(exc, "gap_recorded", False):
+        _record_gap(journal, str(exc))
 
 
 def _record_gap(journal: Any, reason: str) -> None:

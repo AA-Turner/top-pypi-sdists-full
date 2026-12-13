@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import secrets
 import time
@@ -17,22 +18,32 @@ from muxtower.agents.account_models import AccountBinding, AccountInfo
 from muxtower.agents.account_readers import AccountReaders
 from muxtower.agents.accounts import Accounts
 from muxtower.agents.home import AgentHome
+from muxtower.concierge.store import CONCIERGE_FILES
 from muxtower.continuing.login import check_login
 from muxtower.errors import Conflict, ConflictCode, Invalid, NotFound, Unauthorized, Unavailable
 from muxtower.hooks.events import HookEvent, apply_event
 from muxtower.hooks.harnesses import harness
-from muxtower.hooks.ports import MCP_SERVER, MCP_TOKEN_ENV, HookLaunch
+from muxtower.hooks.linked import LinkedEvent, apply_linked
+from muxtower.hooks.ports import HOOK_TOKEN_ENV, MCP_SERVER, MCP_TOKEN_ENV, HookLaunch, session_token
+from muxtower.hooks.relay import sweep_private
+from muxtower.runtimes.mcp_env import mcp_env
 from muxtower.runtimes.models import ATTENTION_STATES, AgentState
 from muxtower.runtimes.spec import Runtime, RuntimeConfig
-from muxtower.sessions.interrupted import agent_id_of, launch_options
+from muxtower.sessions.interrupted import launch_options
 from muxtower.sessions.launch import launch_args
+from muxtower.sessions.launch_files import LAUNCH_FILE_MAX_AGE, LaunchFiles
+from muxtower.sessions.link_files import LinkFiles
+from muxtower.sessions.linking import Linker
 from muxtower.sessions.live import Effective, HookState, LiveSession, merge
 from muxtower.sessions.models import CreateSession, Session, UpdateSession
 from muxtower.sessions.names import MUXTOWER, SessionNames
 from muxtower.sessions.ports import SessionRecord, SessionRepository, SessionSource
+from muxtower.sessions.stopping import Closing, StopEscalation
+from muxtower.sessions.transcript_formats import agent_id_of
 from muxtower.sessions.views import session_view
 from muxtower.terminal.ports import TmuxPort
 
+logger = logging.getLogger("muxtower.sessions")
 AccountInfos = list[AccountInfo]
 
 DEFAULT_COLS, DEFAULT_ROWS = 120, 40
@@ -82,12 +93,18 @@ class SessionService:
         self.archived_accounts: Callable[[str, str], list[AccountBinding | None]] = lambda _runtime, _agent: []
         self.live: dict[str, LiveSession] = {}
         self.gone: Callable[[str], None] = lambda _: None  # it ended or was interrupted (writes/)
+        # Its record went (closed, lost, or not recovered): what else is kept of it goes unless archived (`tokens/`).
+        self.forgotten: Callable[[str], None] = lambda _: None
+        # Its pane gone: whether it was started again moments ago and is put back instead (`recovery/`).
+        self.ended_early: Callable[[SessionRecord], bool] = lambda _: False
         # its agent said a typed prompt went in (a runtime's `submit.hook_events`): `terminal/submit.py`
         self.prompt_submitted: Callable[[str], None] = lambda _: None
         # A runtime's default permission mode and arguments (`[launch]`), set by the app.
         self.launch_defaults: Callable[[str], tuple[str, list[str]]] = lambda _: ("agent", [])
         # Where a session given no folder starts (`[sessions] default_cwd`, read each time): home, unset.
         self.default_folder: Callable[[], str] = lambda: os.path.expanduser("~")
+        self.linker: Linker | None = None  # set by the app: links panes to their agent's server (`linking.py`)
+        self.stopping: StopEscalation | None = None  # set by the app: what follows a pane's close (`stopping.py`)
         self.names: SessionNames | None = None  # every name a session went by (`names.py`), set by the app
 
     # --- views ---------------------------------------------------------------------------------
@@ -105,13 +122,15 @@ class SessionService:
         """In-memory state for a session; after a restart, seeded with the last hook state on disk."""
         live = self.live.get(session_id)
         if live is None:
-            live = self.live[session_id] = LiveSession()
+            fresh = LiveSession()
             raw = self.repo.load_hook_state(session_id)
             if raw:
-                live.hook = HookState.load(raw)
-                live.last_message = live.hook.last_message
+                fresh.hook = HookState.load(raw)
+                fresh.last_message = fresh.hook.last_message
                 # Last active when its last hook fired, not when this daemon started.
-                live.updated_at = datetime.now(UTC) - timedelta(seconds=time.monotonic() - live.hook.at)
+                fresh.updated_at = datetime.now(UTC) - timedelta(seconds=time.monotonic() - fresh.hook.at)
+            # One per session even when two threads ask at once (a hook, a link): its `writing` lock is shared.
+            live = self.live.setdefault(session_id, fresh)
         return live
 
     def effective(self, record: SessionRecord) -> Effective:
@@ -123,9 +142,9 @@ class SessionService:
     def _merge(self, record: SessionRecord, live: LiveSession) -> Effective:
         runtime = self.runtime_of(record)
         if runtime is None:
-            return merge(live.hook, live.screen, time.monotonic())
+            return merge(live.hook, live.screen, time.monotonic(), linked=live.linked)
         c = runtime.config
-        return merge(live.hook, live.screen, time.monotonic(), c.busy_stale_seconds, c.busy_stale_hidden)
+        return merge(live.hook, live.screen, time.monotonic(), c.busy_stale_seconds, c.busy_stale_hidden, live.linked)
 
     def view(self, record: SessionRecord) -> Session:
         return session_view(self, record)
@@ -141,12 +160,19 @@ class SessionService:
 
     # --- lifecycle -----------------------------------------------------------------------------
 
-    def continuation_accounts(self) -> Accounts | None:
-        expected = self.default_accounts.claude_launch_env()
+    def continuation_accounts(self, runtime: str) -> Accounts | None:
+        """The daemon's own accounts, if this tmux server launches `runtime` with the same login as the
+        daemon's own environment (else what they read would not be what a launch uses)."""
+        expected = self.default_accounts.launch_env(runtime)
         return self.default_accounts if self.tmux.launch_env_matches(self.config.socket, expected) else None
 
     def account_infos(self) -> AccountInfos:
         return self.accounts.infos({name: rt.config for name, rt in self.runtimes.items()}) if self.accounts else []
+
+    def transcript_key(self, runtime: str) -> str | None:
+        """The format of a runtime's transcripts (its TOML's `transcript`); None: a runtime not known here."""
+        found = self.runtimes.get(runtime)
+        return found.config.transcript if found else None
 
     def resolve_runtime(self, name_or_binary: str) -> Runtime:
         for runtime in self.runtimes.values():
@@ -158,12 +184,12 @@ class SessionService:
     def create(self, request: CreateSession, *, continuation_source: str | None = None) -> Session:
         runtime = self.resolve_runtime(request.runtime)
         if continuation_source:
-            accounts = self.continuation_accounts()
+            accounts = self.continuation_accounts(runtime.name)
             machine = self.accounts.machine if self.accounts else "this machine"
             check_login(
                 continuation_source,
-                accounts.claude_email() if accounts else None,
-                accounts.claude_login_label() if accounts else None,
+                accounts.email(runtime.name) if accounts else None,
+                accounts.login_label(runtime.name) if accounts else None,
                 machine,
             )
         cwd = os.path.abspath(os.path.expanduser(request.cwd or self.default_folder()))
@@ -259,33 +285,54 @@ class SessionService:
     ) -> Session:  # fmt: skip
         """Starts the runtime's binary with `args` in a tmux session of its own; with its hooks, if it has
         them, reporting to this daemon. `again`: an interrupted session started again under its own id
-        (its name, marks and team stay with it). `prompt`: its first message, last, after `--`: an option
-        that takes several values (Claude Code's `--mcp-config`) would take it for one more. Conflict, with
-        what it said, when it exits at once."""
+        (its name, marks and team stay with it). The first prompt comes last, with the
+        runtime's `prompt_args` or after `--` so an option taking several values cannot consume it.
+        Conflict, with what the agent said, when it exits at once."""
         binding, home = self._launchable(runtime, hooks, again, account_id, resume)
         session_id = again.id if again else uuid.uuid4().hex[:12]
         hook_token = secrets.token_urlsafe(24)
         argv = [runtime.config.binary]
-        env = {"MUXTOWER_SESSION_ID": session_id, "MUXTOWER_HOOK_TOKEN": hook_token}
-        if hooks and (harnessed := harness(runtime.config.hooks)):
-            url = f"{self.config.local_url}/v1/hooks/{harnessed.name}"
-            # muxtower's MCP too, reached as this session, unless its arguments bring their own (the concierge)
+        # What marks the pane as muxtower's goes on tmux's command line; its secrets only into the launch file.
+        env = {"MUXTOWER_SESSION_ID": session_id}
+        secret = {HOOK_TOKEN_ENV: hook_token}
+        if hooks:
+            harnessed = harness(runtime.config.hooks)
             mcp = None if _brings_mcp(args) else f"{self.config.local_url}/v1/mcp"
-            launch = HookLaunch(session_id, hook_token, url, self.hook_files, mcp)
-            argv += harnessed.launch_args(launch)
-            if mcp:
-                env[MCP_TOKEN_ENV] = launch.mcp_token
+            if harnessed:
+                url = f"{self.config.local_url}/v1/hooks/{harnessed.name}"
+                argv += harnessed.launch_args(HookLaunch(session_id, hook_token, url, self.hook_files, mcp))
+            if mcp and (harnessed or runtime.config.mcp_env):
+                # An `mcp_env` value may carry the owner's own config (merged in): a secret too.
+                secret.update(mcp_env(runtime.config, mcp, lambda key: self.tmux.inherited(self.config.socket, key)))
+                secret[MCP_TOKEN_ENV] = session_token(session_id, hook_token)
+        server = runtime.config.server if hooks else None  # an agent session's, not a login's
+        password = None
+        if server is not None:
+            # New for every launch, a relaunch of this session too: never reused, so a listener that took the
+            # port between the owner check and the connect is sent nothing that opens another server.
+            password = secrets.token_urlsafe(32)
+            secret[server.password_env] = password
+            argv += server.args
         # Started again: its name, if it was given one (one taken from its folder is no name).
         given = (again.name if again.named or again.named_at else None) if again else name
         argv += named(runtime.config, given, args) if hooks else []  # an agent session's, not a login's
         argv += args
         if prompt:
-            argv += ["--", prompt]
+            given_prompt = [arg.replace("{prompt}", prompt) for arg in runtime.config.prompt_args]
+            argv += given_prompt or ["--", prompt]
 
         if binding is not None:
             argv = AccountLaunch.apply(runtime.config, binding, env, argv)
         tmux_session = f"mxt-{session_id[:8]}"
-        pane = self.tmux.new_session(self.config.socket, tmux_session, cwd, argv, env, DEFAULT_COLS, DEFAULT_ROWS)
+        self.sweep_leftovers()
+        launch_file = self.launch_files.write(session_id, secret)
+        try:
+            pane = self.tmux.new_session(
+                self.config.socket, tmux_session, cwd, argv, env, DEFAULT_COLS, DEFAULT_ROWS, launch_file
+            )
+        except BaseException:
+            self.launch_files.remove(launch_file)
+            raise
         record = SessionRecord(
             id=session_id,
             name=again.name if again else name or os.path.basename(cwd.rstrip("/")) or cwd,
@@ -307,6 +354,7 @@ class SessionService:
         )
         self.repo.upsert(record)
         if (said := self.tmux.started(pane)) is not None:
+            self.launch_files.remove(launch_file)  # its wrapper may never have run
             if again is not None and again.interrupted_at:
                 self.repo.upsert(again)
             else:
@@ -319,6 +367,8 @@ class SessionService:
         if again:  # what it was before it was interrupted is no more
             self.repo.save_hook_state(session_id, None)
             self.live.pop(session_id, None)
+        if password is not None and self.linker is not None:
+            self.linker.launched(record, password)
         return self.view(record)
 
     def update(self, session_id: str, patch: UpdateSession) -> Session:
@@ -345,24 +395,42 @@ class SessionService:
         self.close(session_id)
 
     def close(self, session_id: str) -> None:
-        """Ends the agent: muxtower's own tmux session, or the pane it was found running in."""
+        """Ends the agent: muxtower's own tmux session, or the pane it was found running in. A runtime that
+        escalates (`[stop]`) then has what the pane ran signalled in the background (`stopping.py`)."""
         record = self.record(session_id)
+        closing = self._closing(record)
         if record.source == SessionSource.LAUNCHED:
             self.tmux.kill_session(record.pane.socket, record.tmux_session)
         else:
             self.tmux.kill_pane(record.pane)
         self.forget(record.id)
+        if closing is not None and self.stopping is not None:
+            self.stopping.after_close(closing)
+
+    def _closing(self, record: SessionRecord) -> Closing | None:
+        """What runs in its pane, read before it closes, when its runtime escalates."""
+        runtime = self.runtime_of(record)
+        stop = runtime.config.stop if runtime else None
+        if self.stopping is None or stop is None or not stop.escalate:
+            return None
+        pane_pid = next(
+            (p.pid for p in self.tmux.list_panes(record.pane.socket) if p.pane_id == record.pane.pane_id), 0
+        )
+        binary = runtime.config.binary if runtime else ""
+        return self.stopping.before_close(record.id, record.runtime, stop, pane_pid, binary)
 
     def interrupt(self, record: SessionRecord) -> None:
         """Its machine restarted under it: kept, with what starts it again, until resumed or removed."""
         record.interrupted_at = datetime.now(UTC)
         self.repo.upsert(record)
         self.live.pop(record.id, None)
+        if self.linker is not None:
+            self.linker.close(record.id)  # its link file stays: the session may be started again
         self.gone(record.id)
 
     def know_agent(self, record: SessionRecord, transcript: str | None) -> None:
         """The agent's own id for its conversation, from its transcript's name: what resumes it."""
-        if (agent := agent_id_of(transcript)) and agent != record.agent_id:
+        if (agent := agent_id_of(transcript, self.transcript_key(record.runtime))) and agent != record.agent_id:
             record.agent_id = agent
             self.repo.upsert(record)
 
@@ -378,13 +446,39 @@ class SessionService:
         self.repo.upsert(record)
 
     def forget(self, session_id: str) -> None:
+        if self.linker is not None:
+            self.linker.close(session_id)
         self.repo.delete(session_id)
         self.live.pop(session_id, None)
         self.gone(session_id)
+        self.forgotten(session_id)
         for hook_file in self.hook_files.glob(f"{session_id}.*"):
             hook_file.unlink(missing_ok=True)
+        self.link_files.remove(session_id)
 
     # --- hooks ---------------------------------------------------------------------------------
+
+    def sweep_leftovers(self) -> None:
+        """Secrets a launch left on disk: launch files no wrapper read, and the temporary files of a hook file
+        write that never finished (`hooks/relay.py` write_private), here and in the concierge's folder (its
+        `mcp.json` holds its token), whether or not the concierge is on now. At the daemon's start and each launch."""
+        self.launch_files.sweep()
+        # A linked server's port and password (`sessions/link_files.py`): kept while its session is live or
+        # interrupted, the rest removed.
+        self.link_files.sweep({record.id for record in self.repo.list()})
+        for folder in (self.hook_files, self.config.state_dir / CONCIERGE_FILES):
+            if removed := sweep_private(folder, LAUNCH_FILE_MAX_AGE):
+                logger.warning("removed %d unfinished private file writes in %s", removed, folder.name)
+
+    @property
+    def link_files(self) -> LinkFiles:
+        """Where each linked pane's server port and password are kept (`sessions/link_files.py`)."""
+        return LinkFiles(self.config.state_dir / "links")
+
+    @property
+    def launch_files(self) -> LaunchFiles:
+        """Where a launch's secrets wait for its pane's wrapper (`sessions/launch_files.py`)."""
+        return LaunchFiles(self.config.state_dir / "launch")
 
     @property
     def hook_files(self) -> Path:
@@ -408,15 +502,32 @@ class SessionService:
         live = self.live_of(session_id)
         if event.transcript_path:
             live.hook_transcript = event.transcript_path
-        before = self.effective(record).state
         hooks = harness(runtime.config.hooks) if (runtime := self.runtime_of(record)) else None
         if runtime and runtime.config.submit and event.hook_event_name in runtime.config.submit.hook_events:
             self.prompt_submitted(session_id)
-        live.hook = apply_event(live.hook, event, hooks.asking) if hooks else apply_event(live.hook, event)
-        if live.hook is not None and live.hook.last_message:
-            live.last_message = live.hook.last_message
-        self.repo.save_hook_state(session_id, live.hook.dump() if live.hook else None)
-        return self.refresh(record, live, before)
+        with live.writing:
+            before = self.effective(record).state
+            live.hook = apply_event(live.hook, event, hooks.asking) if hooks else apply_event(live.hook, event)
+            if live.hook is not None and live.hook.last_message:
+                live.last_message = live.hook.last_message
+            self.repo.save_hook_state(session_id, live.hook.dump() if live.hook else None)
+            return self.refresh(record, live, before)
+
+    def apply_linked(self, session_id: str, event: LinkedEvent | None) -> bool | None:
+        """What its pane's linked server said (`hooks/linked.py`); None withdraws it (the link is down). Whether
+        the session entered an attention state; None when it is no session of ours."""
+        record = self.repo.get(session_id)
+        if record is None:
+            return None
+        live = self.live_of(session_id)
+        with live.writing:
+            before = self.effective(record).state
+            live.hook = apply_linked(live.hook if live.linked else None, event)
+            live.linked = event is not None
+            if live.hook is not None and live.hook.last_message:
+                live.last_message = live.hook.last_message
+            self.repo.save_hook_state(session_id, live.hook.dump() if live.hook else None)
+            return self.refresh(record, live, before)
 
     def refresh(self, record: SessionRecord, live: LiveSession, before: AgentState) -> bool:
         effective = self._merge(record, live)

@@ -14,6 +14,10 @@ impl Session {
     /// emulator verbatim; its tracked cursor becomes the pane's truth the
     /// status draw re-places.
     pub(super) fn resync(&mut self) {
+        self.resync_at_grid(conn::terminal_grid());
+    }
+
+    pub(super) fn resync_at_grid(&mut self, (cols, rows): (u16, u16)) {
         // A refused replay must not leave the previous pane's fence armed.
         self.output_fence = None;
         self.border_queries = Default::default();
@@ -33,7 +37,6 @@ impl Session {
         // reserved below the content region — the same pane grid the
         // shadow emulator is sized to. `-T` declares the connection the
         // attach TUI, so `pane-info` names the pane passthrough shows.
-        let (cols, rows) = conn::terminal_grid();
         if rows >= 2 && cols >= 2 {
             let (pane_cols, pane_rows) = super::status_row::pane_grid(cols, rows);
             let _ = self.conn.send_checked(&format!(
@@ -114,15 +117,16 @@ impl Session {
     /// the feature missing, the tracked window unknown, transport
     /// failure, a stale window the daemon no longer knows — runs the
     /// legacy per-fact round, the spelling that also discovers `window`
-    /// from pane-info.
-    pub(super) fn refresh_status(&mut self) {
+    /// from pane-info. Returns true only when the daemon confirms that
+    /// no sessions remain.
+    pub(super) fn refresh_status(&mut self) -> bool {
         if !self.window.is_empty()
             && self.conn.has_command_feature("client-snapshot", "v1")
             && self.refresh_status_snapshot()
         {
-            return;
+            return false;
         }
-        self.refresh_status_legacy();
+        self.refresh_status_legacy()
     }
 
     /// The single-round-trip refresh. False when the daemon refused the
@@ -206,7 +210,7 @@ impl Session {
 
     /// The legacy per-fact re-read: pane-info, the session owner scan,
     /// the workspace roster, pane-title, list-agents.
-    pub(super) fn refresh_status_legacy(&mut self) {
+    fn refresh_status_legacy(&mut self) -> bool {
         if let Some(row) = self
             .conn
             .send_checked(&format!("pane-info -t {}", self.pane))
@@ -226,6 +230,9 @@ impl Session {
         self.session_id = None;
         if let Ok(reply) = self.conn.send_checked("list-sessions") {
             if reply.ok {
+                if reply.body.is_empty() {
+                    return true;
+                }
                 for line in &reply.body {
                     let Some((sid, name)) = parse_session_line(line) else {
                         continue;
@@ -289,6 +296,7 @@ impl Session {
                     .count()
             })
             .unwrap_or(0);
+        false
     }
 
     /// The pump: forward daemon pushes to stdout, stdin bytes to the pane,
@@ -406,7 +414,9 @@ impl Session {
                 }
                 status_dirty.clear();
                 status_polls = 0;
-                self.refresh_status();
+                if self.refresh_status() {
+                    return PumpOutcome::SessionEnded;
+                }
                 self.draw_status();
             } else {
                 status_polls += 1;

@@ -9,7 +9,14 @@ from stat import S_IREAD, S_IRGRP, S_IROTH
 import pytest
 import yaml
 from gersemi.return_codes import FAIL, SUCCESS
-from tests.fixtures.app import ExpectedOutcome, fail, match_not, reformatted, success
+from tests.fixtures.app import (
+    ExpectedOutcome,
+    Matcher,
+    fail,
+    match_not,
+    reformatted,
+    success,
+)
 
 
 def compare_directories(left, right):
@@ -143,6 +150,32 @@ def test_format_not_formatted_input_from_stdin(app):
     inp = "set(FOO BAR)"  # missing newline at the end
 
     assert app("-", input=inp) == success(stdout=inp + "\n", stderr="")
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (
+            [],
+            "if(TRUE)\n    unknown(\n        first  second\n      \tthird\n    )\nendif()\n",
+        ),
+        (
+            ["--indent", "tabs"],
+            "if(TRUE)\n\tunknown(\n\t    first  second\n\t  \tthird\n\t)\nendif()\n",
+        ),
+    ],
+    ids=["default-spaces", "tabs"],
+)
+def test_unknown_command_replaces_only_base_indentation(app, args, expected):
+    given = "if(TRUE)\n \tunknown(\n \t    first  second\n \t  \tthird\n \t)\nendif()\n"
+
+    assert app(
+        *args,
+        "--safe",
+        "--no-warn-about-unknown-commands",
+        "-",
+        input=given,
+    ) == success(stdout=expected, stderr="")
 
 
 def test_when_run_with_no_input_should_return_zero(app):
@@ -461,9 +494,10 @@ def test_best_definitions_in_configuration_file_but_overridden_by_command_line(
     def creator(dirname):
         return {"definitions": [str(dirname)]}
 
-    with create_configuration_files(
-        [not_formatted, formatted], creator
-    ), ExitStack() as fake_definitions:
+    with (
+        create_configuration_files([not_formatted, formatted], creator),
+        ExitStack() as fake_definitions,
+    ):
         definitions_in_not_formatted, definitions_in_formatted = [
             fake_definitions.enter_context(
                 create_fake_definitions(where=dirname, name="definitions.cmake")
@@ -757,6 +791,42 @@ def test_check_project_with_conflicting_command_definitions(
     )
 
 
+def test_dont_rewrite_files_with_non_success_return_code(app, testfiles):
+    args = "--warnings-as-errors", "--indent", 42, "--line-length", 10
+    target = testfiles / "warn_about_unknown_commands"
+    cmakelists = (target / "CMakeLists.txt").resolve()
+    watch_movies = (target / "watch_movies.cmake").resolve()
+    unknown_commands = f"""Warning: unknown command 'watch_nolan_movies' used at:
+{cmakelists}:3:1
+{cmakelists}:8:5
+
+Warning: unknown command 'watch_tarantino_movies' used at:
+{cmakelists}:6:5
+{cmakelists}:11:1
+
+"""
+
+    assert app(*args, "--check", target) == fail(
+        stdout="",
+        stderr=f"""{unknown_commands}{cmakelists} would be reformatted
+{watch_movies} would be reformatted
+""",
+    )
+
+    before_cmakelists = cmakelists.read_text()
+    before_watch_movies = watch_movies.read_text()
+    assert app(*args, "--in-place", target) == fail(
+        stdout="",
+        stderr=f"""{unknown_commands}{cmakelists} is not reformatted due to errors
+""",
+    )
+
+    after_cmakelists = cmakelists.read_text()
+    after_watch_movies = watch_movies.read_text()
+    assert before_cmakelists == after_cmakelists
+    assert before_watch_movies != after_watch_movies
+
+
 def test_check_project_with_conflicting_command_definitions_dont_warn_when_quiet(
     app, testfiles
 ):
@@ -812,6 +882,13 @@ def test_cached_result_doesnt_inhibit_printing_in_stdout_mode(app, testfiles):
     assert app(f) == success(stdout=file_content)
 
 
+def starts_with(s):
+    return Matcher(
+        matcher=lambda inp: inp.startswith(s),
+        describe=f'Starts with: "{s}"',
+    )
+
+
 @pytest.mark.parametrize(
     ("warning_args", "returncode"),
     [rest for __, *rest in warning_params],
@@ -854,7 +931,7 @@ def test_warn_about_unknown_commands(  # pylint: disable=too-many-arguments,too-
 
     assert app(*args, cmakelists, *warning_args) == ExpectedOutcome(
         returncode=returncode,
-        stderr=f"""Warning: unknown command 'watch_nolan_movies' used at:
+        stderr=starts_with(f"""Warning: unknown command 'watch_nolan_movies' used at:
 {str(cmakelists.resolve())}:3:1
 {str(cmakelists.resolve())}:8:5
 
@@ -862,7 +939,7 @@ Warning: unknown command 'watch_tarantino_movies' used at:
 {str(cmakelists.resolve())}:6:5
 {str(cmakelists.resolve())}:11:1
 
-""",
+"""),
     )
 
     if check_cache:

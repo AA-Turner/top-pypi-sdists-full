@@ -513,14 +513,14 @@ _HOST = {"hostname": "bench", "cpu_model": "i7-1255U", "kernel": "7.0.0"}
         ),
         pytest.param(
             {},
-            {"state_digest": "s1", "cold": True},
+            {"state_digest": "s1", bt.STATIC_COLD: True},
             "pass",
             ("none", "none"),
             id="baseline-predates-the-fields",
         ),
         pytest.param(
-            {"end_state_digest": "e1", "cold": False},
-            {"end_state_digest": "e2", "cold": True},
+            {"end_state_digest": "e1", bt.STATIC_COLD: False},
+            {"end_state_digest": "e2", bt.STATIC_COLD: True},
             f"incomparable (end state digest differs, cold flag differs): {_NEW}",
             ("none", "none"),
             id="end-state-and-cold",
@@ -612,8 +612,8 @@ def test_an_arm_compares_only_when_its_sides_match(
             id="expect-only",
         ),
         pytest.param(
-            {"expect": 1, "cold": False},
-            {"expect": 2, "cold": True},
+            {"expect": 1, bt.STATIC_COLD: False},
+            {"expect": 2, bt.STATIC_COLD: True},
             (
                 f"incomparable (expected digest differs, cold flag differs): {_NEW}",
                 None,
@@ -864,20 +864,20 @@ def test_a_warm_count_rise_over_5pct_of_saving_holds_a_win(
 
 
 @pytest.mark.parametrize(
-    ("counts", "cold", "expected"),
+    ("counts", "meta", "expected"),
     [
-        pytest.param((10, 12, 11), None, "11", id="median"),
-        pytest.param((10, 11), None, "10.5", id="even-count"),
-        pytest.param((10, None, 12), None, "", id="a-read-without-one"),
-        pytest.param((), None, "", id="none-reported"),
-        pytest.param((10, 12, 11), True, "", id="cold-row"),
-        pytest.param((True, 12, 11), None, "", id="a-bool-is-not-a-count"),
+        pytest.param((10, 12, 11), {}, "11", id="median"),
+        pytest.param((10, 11), {}, "10.5", id="even-count"),
+        pytest.param((10, None, 12), {}, "", id="a-read-without-one"),
+        pytest.param((), {}, "", id="none-reported"),
+        pytest.param((10, 12, 11), {bt.STATIC_COLD: True}, "", id="cold-row"),
+        pytest.param((10, 12, 11), {"cold": True}, "11", id="observed-cold-alone"),
+        pytest.param((True, 12, 11), {}, "", id="a-bool-is-not-a-count"),
     ],
 )
 def test_the_warm_count_is_the_reads_median(
-    counts: tuple, cold: bool | None, expected: str
+    counts: tuple, meta: dict, expected: str
 ) -> None:
-    meta = {} if cold is None else {"cold": cold}
     assert bt.warm_count(bt.Arm("W1/a", [1.0], meta, warm_counts=counts)) == expected
 
 
@@ -901,7 +901,7 @@ _KNOWN = {
     "expect": 1,
     "state_digest": "s",
     "end_state_digest": "e",
-    "cold": False,
+    bt.STATIC_COLD: False,
     "resettable": True,
     "view_id": "none",
 }
@@ -924,7 +924,7 @@ _KNOWN = {
             id="view-id",
         ),
         pytest.param(
-            {**_KNOWN, "cold": None, "expect": None},
+            {**_KNOWN, bt.STATIC_COLD: None, "expect": None},
             _KNOWN,
             ["expected digest unknown on before", "cold flag unknown on before"],
             id="older-harness",
@@ -1249,10 +1249,10 @@ def test_a_harness_older_than_cpus_never_asks_for_a_rerun(
     [
         pytest.param({}, {"state_digest": "s1"}, [], id="absent-present"),
         pytest.param({"state_digest": "s1"}, {}, [], id="present-absent"),
-        pytest.param({"cold": True}, {"cold": True}, [], id="equal"),
+        pytest.param({bt.STATIC_COLD: True}, {bt.STATIC_COLD: True}, [], id="equal"),
         pytest.param(
-            {"cold": False, "resettable": True},
-            {"cold": True, "resettable": True},
+            {bt.STATIC_COLD: False, "resettable": True},
+            {bt.STATIC_COLD: True, "resettable": True},
             ["cold flag differs"],
             id="differing",
         ),
@@ -2446,19 +2446,25 @@ keys = {"W1/a": "instr::app::f::a", "W1/c": "instr::app::f::c"}
 wanted = pattern.replace("\\\\", "")
 run = [i for i, k in keys.items() if not pattern or k == wanted]
 ns = {"W1/a": 4, "W1/c": fake.get("cold_n", 1)}
+static = fake.get("inventory_cold", {"W1/a": False, "W1/c": True})
 inventory = [{"id": i, "kind": "w", "tool": "gungraun", "build_class": "bench",
               "n": ns[i], "b": 1, "unit": "record", "workload": "W1", "bench_key": k}
              for i, k in keys.items()]
+for row in inventory:
+    if row["id"] in static:
+        row["cold"] = static[row["id"]]
 (home / "app-inventory.jsonl").write_text(
     "".join(json.dumps(r) + "\\n" for r in inventory))
 for row_id in run:
     cold = row_id == "W1/c" and call != fake.get("flip_at")
     ticks = fake["ticks"] if row_id == "W1/c" else 412
-    observed = {"record": "observed", "id": row_id, "cold": cold,
+    observed = {"record": "observed", "id": row_id,
                 "fingerprint": "f2" if call == fake.get("print_at") else "f1",
                 "cpus": [{"cpu": fake.get("cpus", {}).get(str(call), 0),
                           "sibling_cpu": 1, "interval_ticks": ticks,
                           "sibling_busy_ticks": 1}]}
+    if fake.get("observed_cold", True):
+        observed["cold"] = cold
     with open(os.environ["BENCH_ROWS_FILE"], "a") as rows:
         rows.write("BENCH_ROW " + json.dumps(observed) + "\\n")
     module, _, bench_id = keys[row_id].rpartition("::")
@@ -2468,9 +2474,9 @@ for row_id in run:
 """
 
 
-def _cold_side(tmp_path: Path, **fake: object) -> Path:
-    side = tmp_path / "after"
-    (side / "bin").mkdir(parents=True)
+def _cold_side(tmp_path: Path, name: str = "after", **fake: object) -> Path:
+    side = tmp_path / name
+    (side / "bin").mkdir(parents=True, exist_ok=True)
     (side / ".hyperi-ci.yaml").write_text(_GUNGRAUN_CONFIG, encoding="utf-8")
     binary = side / "bin" / "app"
     binary.write_text(f"#!{sys.executable}\n{_COLD_BIN}", encoding="utf-8")
@@ -2487,32 +2493,39 @@ _COLD_KEY = "instr::app::f::c"
 
 
 @pytest.mark.parametrize(
-    ("ticks", "processes", "unconfirmed"),
+    ("name", "ticks", "processes", "below"),
     [
-        pytest.param(150, 3, False, id="grows-to-400-ticks"),
-        pytest.param(400, 1, False, id="one-process-spans"),
-        pytest.param(1, 3, True, id="stops-at-the-cap"),
+        pytest.param("after", 150, 3, False, id="grows-to-400-ticks"),
+        pytest.param("after", 400, 1, False, id="one-process-spans"),
+        pytest.param("after", 1, 3, True, id="candidate-below-the-floor-at-the-cap"),
+        pytest.param("before", 1, 3, False, id="before-stops-at-the-cap"),
     ],
 )
 def test_a_cold_arm_calibrates_p_on_its_own_processes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    name: str,
     ticks: int,
     processes: int,
-    unconfirmed: bool,
+    below: bool,
 ) -> None:
     monkeypatch.setattr(br, "MAX_PROCESSES", 3)
-    side = _cold_side(tmp_path, ticks=ticks)
+    side = _cold_side(tmp_path, name, ticks=ticks)
     plan = br.ColdPlan()
     run = br.run_side(side, br._block(side), plan)
     assert _calls(side) == ["", *[_COLD_KEY] * processes]
     assert plan.processes == {"W1/c": processes}
-    assert plan.unconfirmed == ({"W1/c"} if unconfirmed else set())
+    assert plan.below_floor == ({"W1/c"} if below else set())
+    assert not plan.restart
+    assert run.values["W1/a"] == 101
+    assert run.fingerprints["W1/c"] == "f1"
+    if below:
+        assert "W1/c" not in run.values
+        assert "W1/c" not in run.ticks
+        return
     calls = range(2, processes + 2)
     assert run.values["W1/c"] == sum(100 + k for k in calls) / processes
-    assert run.values["W1/a"] == 101
     assert run.ticks["W1/c"] == [_cpu(ticks * processes, busy=processes)]
-    assert run.fingerprints["W1/c"] == "f1"
 
 
 @pytest.mark.parametrize(
@@ -2538,43 +2551,265 @@ def test_only_the_integer_1_is_a_cold_n(meta: dict, shown: str | None) -> None:
     assert str(caught.value) == f"W1/c is cold with n {shown}: a cold arm runs n 1"
 
 
-def test_a_cold_arm_with_n_4_fails_before_any_read(tmp_path: Path) -> None:
-    side = _cold_side(tmp_path, ticks=400, cold_n=4)
-    with pytest.raises(br.ReuseError) as caught:
-        br.run_side(side, br._block(side), br.ColdPlan())
-    assert str(caught.value) == "W1/c is cold with n 4: a cold arm runs n 1"
-    assert _calls(side) == [""]
+_WARM_SAYS_COLD = "W1/c observed cold true, its static inventory says false"
+_COLD_SAYS_WARM = "W1/c observed cold false, its static inventory says true"
 
 
 @pytest.mark.parametrize(
-    ("arms", "cold", "proof_why", "expected"),
+    ("fake", "message", "calls"),
     [
-        pytest.param(["a", "b"], set(), "", {}, id="neither"),
-        pytest.param(["a", "b"], {"b"}, "", {"b": br.COLD_SHORT}, id="cold-only"),
         pytest.param(
-            ["a", "b"],
-            {"b"},
-            "no proof",
-            {"a": "no proof", "b": "no proof"},
-            id="proof",
+            {"ticks": 400, "cold_n": 4},
+            "W1/c is cold with n 4: a cold arm runs n 1",
+            1,
+            id="n-4",
         ),
-        pytest.param([], {"c"}, "", {"c": br.COLD_SHORT}, id="cold-arm-not-listed"),
-        pytest.param([], set(), "no proof", {}, id="no-arms"),
+        pytest.param(
+            {"ticks": 400, "flip_at": 1}, _COLD_SAYS_WARM, 1, id="observed-warm"
+        ),
+        pytest.param(
+            {"ticks": 400, "inventory_cold": {"W1/a": False, "W1/c": False}},
+            _WARM_SAYS_COLD,
+            1,
+            id="inventory-warm",
+        ),
+        pytest.param(
+            {"ticks": 400, "inventory_cold": {}},
+            _WARM_SAYS_COLD,
+            1,
+            id="no-flag-reads-warm",
+        ),
+        pytest.param(
+            {"ticks": 150, "flip_at": 3}, _COLD_SAYS_WARM, 3, id="a-process-flips"
+        ),
+        pytest.param(
+            {"ticks": 400, "inventory_cold": {"W1/a": False, "W1/c": "yes"}},
+            'W1/c\'s inventory cold is "yes", not a boolean',
+            1,
+            id="string",
+        ),
+        pytest.param(
+            {"ticks": 400, "inventory_cold": {"W1/a": 0, "W1/c": True}},
+            "W1/a's inventory cold is 0, not a boolean",
+            1,
+            id="zero",
+        ),
+        pytest.param(
+            {"ticks": 400, "inventory_cold": {"W1/a": None, "W1/c": True}},
+            "W1/a's inventory cold is null, not a boolean",
+            1,
+            id="null",
+        ),
     ],
 )
-def test_an_arm_is_unconfirmed_without_a_proof_or_when_cold_stops(
-    arms: list[str], cold: set[str], proof_why: str, expected: dict[str, str]
+def test_the_inventory_alone_marks_an_arm_cold(
+    tmp_path: Path, fake: dict, message: str, calls: int
 ) -> None:
-    assert br.unconfirmed_arms(arms, cold, proof_why) == expected
+    side = _cold_side(tmp_path, **fake)
+    with pytest.raises(br.ReuseError) as caught:
+        br.run_side(side, br._block(side), br.ColdPlan())
+    assert str(caught.value) == message
+    assert len(_calls(side)) == calls
 
 
-def test_a_cold_arm_reuses_the_recorded_p(tmp_path: Path) -> None:
-    side = _cold_side(tmp_path, ticks=1)
-    plan = br.ColdPlan({"W1/c": 2}, frozenset({"W1/c"}))
+def test_an_arm_with_no_observed_flag_is_cold_by_its_inventory(
+    tmp_path: Path,
+) -> None:
+    side = _cold_side(tmp_path, ticks=400, observed_cold=False)
+    plan = br.ColdPlan()
     run = br.run_side(side, br._block(side), plan)
-    assert _calls(side) == ["", _COLD_KEY, _COLD_KEY]
-    assert run.ticks["W1/c"] == [_cpu(2, busy=2)]
-    assert plan.unconfirmed == set()
+    assert _calls(side) == ["", _COLD_KEY]
+    assert plan.processes == {"W1/c": 1}
+    assert "cold" not in run.meta["W1/c"]
+    assert bt.is_cold(run.meta["W1/c"])
+    assert not bt.is_cold(run.meta["W1/a"])
+
+
+@pytest.mark.parametrize(
+    ("arms", "proof_why", "expected"),
+    [
+        pytest.param(["a", "b"], "", {}, id="proof-holds"),
+        pytest.param(
+            ["b", "a", "b"],
+            "no proof",
+            {"a": "no proof", "b": "no proof"},
+            id="no-proof-takes-every-arm",
+        ),
+        pytest.param([], "no proof", {}, id="no-arms"),
+    ],
+)
+def test_every_arm_is_unconfirmed_without_a_proof(
+    arms: list[str], proof_why: str, expected: dict[str, str]
+) -> None:
+    assert br.unconfirmed_arms(arms, proof_why) == expected
+
+
+# A committed P per row: side, ticks a process, the committed P and the
+# fingerprint recorded below the floor (None when not floored).
+@pytest.mark.parametrize(
+    ("name", "ticks", "committed", "floored", "reads", "after"),
+    [
+        pytest.param("before", 1, 2, None, 2, (2, set(), False), id="before-keeps-p"),
+        pytest.param("after", 400, 2, None, 2, (2, set(), False), id="after-spans"),
+        pytest.param("after", 150, 2, None, 3, (3, set(), True), id="after-regrows"),
+        pytest.param(
+            "after", 1, 2, None, 3, (3, {"W1/c"}, False), id="after-hits-the-floor"
+        ),
+        pytest.param(
+            "after", 1, 3, "f1", 0, (3, {"W1/c"}, False), id="floored-after-skips"
+        ),
+        pytest.param(
+            "before", 1, 3, "f1", 0, (3, set(), False), id="floored-before-skips"
+        ),
+        pytest.param(
+            "after",
+            150,
+            3,
+            "f0",
+            3,
+            (3, set(), True),
+            id="new-fingerprint-leaves-the-floor",
+        ),
+        pytest.param(
+            "after",
+            1,
+            3,
+            "f0",
+            3,
+            (3, {"W1/c"}, False),
+            id="new-fingerprint-still-short",
+        ),
+        pytest.param(
+            "after",
+            1,
+            2,
+            "f1",
+            3,
+            (3, {"W1/c"}, False),
+            id="floored-under-the-cap-reads",
+        ),
+    ],
+)
+def test_a_cold_arm_reads_from_the_committed_p(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    ticks: int,
+    committed: int,
+    floored: str | None,
+    reads: int,
+    after: tuple[int, set[str], bool],
+) -> None:
+    monkeypatch.setattr(br, "MAX_PROCESSES", 3)
+    side = _cold_side(tmp_path, name, ticks=ticks)
+    plan = br.ColdPlan(
+        {"W1/c": committed},
+        frozenset({"W1/c"}),
+        {} if floored is None else {"W1/c": floored},
+    )
+    run = br.run_side(side, br._block(side), plan)
+    assert _calls(side) == ["", *[_COLD_KEY] * reads]
+    assert (plan.processes["W1/c"], plan.below_floor, plan.restart) == after
+    if reads and not after[1]:
+        assert run.ticks["W1/c"] == [_cpu(ticks * reads, busy=reads)]
+    else:
+        assert "W1/c" not in run.values
+    left = floored is not None and after[2]
+    assert ("W1/c" in plan.floored) is (floored is not None and not left)
+
+
+def test_a_raised_p_reads_both_sides_again_at_it(tmp_path: Path) -> None:
+    out = tmp_path / "bundle"
+    for name in br.SIDES:
+        _cold_side(out, name, ticks=150)
+    plan = br.ColdPlan({"W1/c": 2}, frozenset({"W1/c"}))
+    runs = br._run_all(out, br.SIDES, 1, plan=plan)
+    assert plan.processes == {"W1/c": 3}
+    assert not plan.restart
+    # The first BEFORE read at P 2, then every side again at P 3.
+    once = ["", *[_COLD_KEY] * 3]
+    assert _calls(out / "before") == ["", _COLD_KEY, _COLD_KEY, *once, *once]
+    assert _calls(out / "after") == ["", *[_COLD_KEY] * 3, *once, *once]
+    assert runs.seq["before"]["W1/c"] == [1, 4]
+    assert runs.ticks["after"]["W1/c"] == [[_cpu(450, busy=3)]] * 2
+
+
+_FLOOR_WARNING = (
+    "::warning title=hyperi-ci bench below floor::W1/c is below the floor:"
+    f" {br.COLD_SHORT}, so it has no reading (drop it or move it to a warm arm)"
+)
+
+
+# The committed P and below-floor record, ticks a process, then what the run reads.
+@pytest.mark.parametrize(
+    ("committed", "recorded", "ticks", "after_reads", "below"),
+    [
+        pytest.param(2, None, 150, 9, False, id="short-candidate-regrows"),
+        pytest.param(2, None, 1, 3, True, id="regrows-to-the-floor"),
+        pytest.param(3, "f1", 1, 0, True, id="floored-and-unchanged-skips"),
+        pytest.param(3, "f0", 150, 9, False, id="changed-fingerprint-leaves-the-floor"),
+    ],
+)
+def test_reuse_regrows_a_short_cold_arm_and_records_one_below_the_floor(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    committed: int,
+    recorded: str | None,
+    ticks: int,
+    after_reads: int,
+    below: bool,
+) -> None:
+    monkeypatch.setattr(br, "MAX_PROCESSES", 3)
+    rev = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
+    out = tmp_path / "bundle"
+    assert _build(repo, rev, rev, out) == 0
+    for name in br.SIDES:
+        _cold_side(out, name, ticks=ticks)
+    rows = [
+        {
+            "id": i,
+            "row_kind": "whole",
+            "run_id": "r0",
+            "required": "true",
+            "unit": "record",
+            "fingerprint": recorded or "f1",
+        }
+        for i in ("W1/a", "W1/c")
+    ]
+    log = {"processes": {"W1/c": committed}}
+    if recorded is not None:
+        log[br.BELOW_FLOOR] = ["W1/c"]
+    _committed(out / "before", rows, {"r0": json.dumps(log)})
+    for name in br.SIDES:
+        bb.write_sums(out / name)
+    monkeypatch.setattr(common, "is_github_actions", lambda: True)
+    capsys.readouterr()
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 0
+    assert _calls(out / "after").count(_COLD_KEY) == after_reads
+    line = _table(text)["W1/c"]
+    (reads,) = (out / br.READS_DIR).glob("*.json")
+    saved = json.loads(reads.read_text(encoding="utf-8"))
+    assert saved["processes"] == {"W1/c": 3}
+    assert saved.get(br.BELOW_FLOOR) == (["W1/c"] if below else None)
+    baseline = {r["id"]: r for r in bt.read_rows(out / "performance.tsv")}
+    warnings = capsys.readouterr().out.splitlines()
+    assert (_FLOOR_WARNING in warnings) is below
+    if below:
+        assert (line["status"], line["verdict"], line["gate"]) == (
+            br.BELOW_FLOOR,
+            "",
+            "",
+        )
+        row = baseline["W1/c"]
+        assert (row["median"], row["min"], row["max"]) == ("", "", "")
+        assert (row["required"], row["standing"]) == ("true", bt.PROVISIONAL)
+        assert bt.OWNER in row["until"].split(",")
+        return
+    assert line["verdict"]
+    assert baseline["W1/c"]["median"]
 
 
 @pytest.mark.parametrize(
@@ -2585,12 +2820,6 @@ def test_a_cold_arm_reuses_the_recorded_p(tmp_path: Path) -> None:
             br.ColdPlan({}, frozenset({"W1/c"})),
             "W1/c is cold and before's baseline records no process count",
             id="required-arm-without-p",
-        ),
-        pytest.param(
-            {"ticks": 150, "flip_at": 3},
-            br.ColdPlan(),
-            "after: W1/c's cold flag changed by process",
-            id="cold-flag-flips",
         ),
         pytest.param(
             {"ticks": 150, "print_at": 3},
@@ -2743,10 +2972,8 @@ def test_the_setup_proof_reads_the_counter_floor(
     assert filtered == br.PROOF_FILTER
 
 
-def _harness_lock(*versions: str) -> str:
-    blocks = [
-        f'[[package]]\nname = "{bb.HARNESS}"\nversion = "{v}"\n' for v in versions
-    ]
+def _harness_lock(*versions: str, name: str = bb.HARNESS) -> str:
+    blocks = [f'[[package]]\nname = "{name}"\nversion = "{v}"\n' for v in versions]
     return "version = 4\n\n" + "\n".join(blocks)
 
 
@@ -2801,9 +3028,17 @@ def _harness_lock(*versions: str) -> str:
             id="harness-bundle-without-a-proof",
         ),
         pytest.param(
+            {"lock": _harness_lock("0.5.0", name="grippo-bench-harness")},
+            "inconclusive (unconfirmed: no setup proof reading:"
+            " the bundle has no proof executable)",
+            {},
+            id="grippo-rs-name-bundle-without-a-proof",
+        ),
+        pytest.param(
             {"lock": _harness_lock("0.4.0", "0.5.0")},
             "inconclusive (unconfirmed: no setup proof reading: the lockfile"
-            " resolves several grippo-bench-harness: ['0.4.0', '0.5.0'])",
+            " resolves several harnesses:"
+            " ['bench-harness 0.4.0', 'bench-harness 0.5.0'])",
             {},
             id="two-harness-versions",
         ),
@@ -2894,9 +3129,10 @@ def _committed(side: Path, rows: list[dict], reads: dict[str, str]) -> None:
     tsv = side / bb.BASELINE_TSV
     tsv.parent.mkdir(parents=True, exist_ok=True)
     buffer = io.StringIO()
-    writer = csv.DictWriter(
-        buffer, fieldnames=["id", "row_kind", "run_id"], delimiter="\t"
+    fields = list(
+        dict.fromkeys(["id", "row_kind", "run_id", *(k for r in rows for k in r)])
     )
+    writer = csv.DictWriter(buffer, fieldnames=fields, delimiter="\t")
     writer.writeheader()
     writer.writerows(rows)
     tsv.write_text(buffer.getvalue(), encoding="utf-8")
@@ -2914,22 +3150,66 @@ def _committed(side: Path, rows: list[dict], reads: dict[str, str]) -> None:
         ),
         pytest.param({"r1": json.dumps({"reads": []})}, {}, id="none-recorded"),
         pytest.param({}, {}, id="no-reads-file"),
-        pytest.param({"r1": "not json"}, None, id="unreadable"),
+        pytest.param({"r1": "not json"}, "not a JSON object", id="unreadable"),
+        pytest.param({"r1": "[3]"}, "not a JSON object", id="a-list"),
         pytest.param(
-            {"r1": json.dumps({"processes": {"W1/c": "x"}})}, None, id="not-a-count"
+            {"r1": json.dumps({"processes": {"W1/c": "x"}})},
+            "unreadable process counts",
+            id="not-a-count",
         ),
         pytest.param(
-            {"r1": json.dumps({"processes": {"W1/c": 0}})}, None, id="zero-processes"
+            {"r1": json.dumps({"processes": {"W1/c": 0}})},
+            "a process count under 1",
+            id="zero-processes",
         ),
     ],
 )
 def test_committed_processes_reads_the_baselines_reads_file(
-    tmp_path: Path, reads: dict[str, str], expected: dict | None
+    tmp_path: Path, reads: dict[str, str], expected: dict | str
 ) -> None:
     side = tmp_path / "before"
     _committed(side, [{"id": "W1/c", "row_kind": "whole", "run_id": "r1"}], reads)
-    if expected is None:
-        with pytest.raises(br.ReuseError, match="process count"):
+    if isinstance(expected, str):
+        with pytest.raises(br.ReuseError) as caught:
             br.committed_processes(side)
+        assert str(caught.value) == f"before's r1.json: {expected}"
         return
     assert br.committed_processes(side) == expected
+
+
+@pytest.mark.parametrize(
+    ("floored", "expected"),
+    [
+        pytest.param(["W1/c"], {"W1/c": "f1"}, id="recorded-with-its-fingerprint"),
+        pytest.param(["W1/d"], {"W1/d": ""}, id="no-row-no-fingerprint"),
+        pytest.param(None, {}, id="none-recorded"),
+        pytest.param([], {}, id="empty"),
+        pytest.param("W1/c", "unreadable below_floor", id="not-a-list"),
+        pytest.param([3], "unreadable below_floor", id="not-an-id"),
+    ],
+)
+def test_committed_floored_reads_the_ids_and_their_fingerprints(
+    tmp_path: Path, floored: object, expected: dict | str
+) -> None:
+    side = tmp_path / "before"
+    log = {"processes": {"W1/c": 200}}
+    if floored is not None:
+        log[br.BELOW_FLOOR] = floored
+    rows = [
+        {"id": "W1/c", "row_kind": "whole", "run_id": "r1", "fingerprint": "f1"},
+        {
+            "id": "W1/c",
+            "row_kind": "net",
+            "run_id": "r1",
+            "fingerprint": "net",
+            "metric": "instructions",
+            "net_sink": "W1/s",
+        },
+    ]
+    _committed(side, rows, {"r1": json.dumps(log)})
+    if isinstance(expected, str):
+        with pytest.raises(br.ReuseError) as caught:
+            br.committed_floored(side)
+        assert str(caught.value) == f"before's r1.json: {expected}"
+        return
+    assert br.committed_floored(side) == expected

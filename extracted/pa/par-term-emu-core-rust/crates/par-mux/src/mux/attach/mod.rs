@@ -185,6 +185,13 @@ fn report_attach_error(err: AttachError) -> ExitCode {
             eprintln!("par-mux: attach failed: {err}");
             ExitCode::FAILURE
         }
+        AttachError::ConnectionLost(path) => {
+            eprintln!(
+                "par-mux: lost connection to the daemon on {}",
+                path.display()
+            );
+            ExitCode::FAILURE
+        }
     }
 }
 
@@ -249,6 +256,9 @@ pub enum AttachError {
     /// The socket is served but the handshake failed mid-way (or a
     /// client-side argument, e.g. `--prefix`, did not parse).
     Handshake(std::io::Error),
+    /// The daemon closed or died under an attached client and the one
+    /// reconnect failed.
+    ConnectionLost(std::path::PathBuf),
 }
 
 /// How many bytes one chunked `send-keys -H` carries. The wire is
@@ -331,8 +341,19 @@ fn run_inner(
     let mut session = session;
     let outcome = session.pump(probe);
     drop(guard);
+    outcome_result(outcome, &path)
+}
+
+/// The exit a pump outcome maps to: a lost connection is an error (a
+/// crash must not look like a detach), a daemon `%exit` says so.
+fn outcome_result(outcome: PumpOutcome, path: &std::path::Path) -> Result<(), AttachError> {
     match outcome {
-        PumpOutcome::Detached | PumpOutcome::ConnectionClosed => Ok(()),
+        PumpOutcome::Detached => Ok(()),
+        PumpOutcome::SessionEnded => {
+            eprintln!("par-mux: [exited]");
+            Ok(())
+        }
+        PumpOutcome::ConnectionClosed => Err(AttachError::ConnectionLost(path.to_path_buf())),
         PumpOutcome::DaemonExited => {
             eprintln!("par-mux: daemon exited");
             Ok(())
@@ -343,8 +364,10 @@ fn run_inner(
 /// How the pump ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PumpOutcome {
-    /// The user pressed prefix d.
+    /// The user pressed prefix d or stdin closed.
     Detached,
+    /// No sessions remain on the daemon.
+    SessionEnded,
     /// The daemon (or the socket) went away; the one reconnect failed.
     ConnectionClosed,
     /// The daemon said `%exit` (graceful shutdown).
@@ -842,6 +865,8 @@ impl Session {
             | ManagementKey::RenameWindow
             | ManagementKey::RenamePane
             | ManagementKey::BorderCycle
+            | ManagementKey::BorderColorCycle
+            | ManagementKey::PaneColor
             | ManagementKey::Labels
             | ManagementKey::WorkspacePicker
             | ManagementKey::Sidebar
@@ -957,7 +982,7 @@ pub(crate) enum ManagementKey {
     SplitDown,
     /// Kill the focused pane (`kill-pane`).
     KillPane,
-    /// Break the focused pane out into its session's new window
+    /// Promote the focused pane into a new tab of its session
     /// (`break-pane`), landing on it.
     BreakPane,
     /// Open the window picker in join mode: the picked window receives
@@ -1001,6 +1026,10 @@ pub(crate) enum ManagementKey {
     RenamePane,
     /// Cycle the divider/border glyph set.
     BorderCycle,
+    /// Cycle the border colors through the named presets (render mode).
+    BorderColorCycle,
+    /// Pick the focused pane's own border color (render mode).
+    PaneColor,
     /// Toggle pane titles embedded in the pane borders (render mode).
     Labels,
     /// Open the workspace picker modal (the window picker's
@@ -1055,6 +1084,8 @@ impl ManagementKey {
             | Self::RenameWindow
             | Self::RenamePane
             | Self::BorderCycle
+            | Self::BorderColorCycle
+            | Self::PaneColor
             | Self::Labels
             | Self::WorkspacePicker
             | Self::Sidebar

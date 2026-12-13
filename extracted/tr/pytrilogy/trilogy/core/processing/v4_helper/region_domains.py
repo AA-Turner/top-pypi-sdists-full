@@ -25,8 +25,10 @@ from trilogy.core.enums import Derivation
 from trilogy.core.models.build import BuildConcept, BuildConceptArgs, is_grain_pinned
 from trilogy.core.models.build_environment import BuildEnvironment
 from trilogy.core.models.keyspace import Keyspace, Region
+from trilogy.core.processing.functional_dependency import (
+    strict_fd_closure,
+)
 
-from .concept_graph import _scope_and_phase
 from .condition_placement import ConditionPlacement, PlacementReason
 from .constants import (
     FINAL_NODE_ID,
@@ -40,8 +42,8 @@ from .extent_ownership import (
     solid_groups,
     takes_a_value_on_padding,
 )
-from .functional_dependency import strict_fd_closure
 from .keyspace import lineage_reads
+from .labels import label_scope
 from .models import ConceptAttrs, DomainKind, GroupAttrs, GroupBucket, RootReason
 from .projection import reads_a_rollup
 from .region_reads import (
@@ -128,9 +130,10 @@ def _reads_absent_rows(
 def _splits_for_region(bucket: GroupBucket) -> bool:
     """A plain keyed ROOT bucket, or a cluster the dim peel took out of one,
     or a rowset boundary (a row source whose body padded the region)."""
-    if bucket.derivation == Derivation.ROWSET:
-        return not bucket.extent_spans
-    return bucket.reason in (RootReason.ROW_STREAM, RootReason.ENTITY)
+    return bucket.derivation == Derivation.ROWSET or bucket.reason in (
+        RootReason.ROW_STREAM,
+        RootReason.ENTITY,
+    )
 
 
 def _scope_members(
@@ -141,13 +144,9 @@ def _scope_members(
 ) -> Iterator[str]:
     """Primary members of `derivations` buckets in `label` (`exact`) or in any
     phase of its scope."""
-    scope = _scope_and_phase(label)[0]
+    scope = label_scope(label)
     for bucket in buckets.values():
-        in_scope = (
-            bucket.label == label
-            if exact
-            else _scope_and_phase(bucket.label)[0] == scope
-        )
+        in_scope = bucket.label == label if exact else bucket.scope == scope
         if in_scope and bucket.derivation in derivations:
             yield from bucket.primary_members
 
@@ -236,7 +235,7 @@ def _counted(
         label in (None, a.label)
         and a.derivation == Derivation.AGGREGATE
         and not a.existence_only
-        and _scope_and_phase(a.label)[1] != "condition"
+        and not a.is_condition
         and aggregates_over_region((a.address,), region, keyspace, environment)
         for a in concept_attrs.values()
     )
@@ -337,6 +336,7 @@ def _own_bucket(
         grain_components=frozenset(),
         label=label,
         discriminator=f"{rowset[0].discriminator}:{extent}" if rowset else extent,
+        boundary=rowset[0].boundary if rowset else None,
         extent_spans=region.spans,
         null_member_spans=null_members,
         reason=RootReason.REGION,
@@ -455,12 +455,7 @@ def _region_domain(
         return RegionDomain(region, DomainKind.BOUNDARY, label, carried)
     # beside a rowset the domain is the boundary again; otherwise it takes
     # every member of the region the scope's row stream holds
-    holders = rowset or [
-        b
-        for b in eligible
-        if b.derivation == Derivation.ROOT
-        and not _holds_a_materialized_aggregate(b, region, keyspace, environment)
-    ]
+    holders = rowset or [b for b in eligible if b.derivation == Derivation.ROOT]
     members = {
         address: node_id
         for b in (*sources, *holders)
@@ -589,7 +584,7 @@ def carry_region_spans(
     for bucket in domains:
         region = keyspace.region_of(bucket.extent_spans)
         assert region is not None, bucket.extent_spans
-        scope = _scope_and_phase(bucket.label)[0]
+        scope = bucket.scope
         solid = [
             b
             for b in buckets.values()
@@ -603,7 +598,7 @@ def carry_region_spans(
         for scan in buckets.values():
             if (
                 scan.reason is not RootReason.CONDITION
-                or _scope_and_phase(scan.label)[0] != scope
+                or scan.scope != scope
                 or all(keyspace.carried_on(m, region) for m in scan.primary_members)
             ):
                 continue
@@ -668,6 +663,7 @@ def split_carried_only_row_streams(
                 discriminator=(
                     f"{bucket.discriminator}:reads:{'|'.join(sorted(region.spans))}"
                 ),
+                boundary=bucket.boundary,
             )
             for idx in carried_only:
                 addr = bucket.primary_members[idx]
@@ -754,14 +750,14 @@ def feed_region_domains_to_present_scalars(
             continue
         region = keyspace.region_of(domain.extent_spans)
         assert region is not None, domain.extent_spans
-        scope = _scope_and_phase(domain.label)[0]
+        scope = domain.scope
         # a row stream that must never see an extension row (`solid_groups`)
         # keeps every aggregate it reads solid too
         solid = solid_groups(group_graph, attrs, region, keyspace, environment)
         for gid, a in attrs.items():
             if (
                 a.derivation in ROW_STREAM_DERIVATIONS
-                and _scope_and_phase(a.label)[0] == scope
+                and a.scope == scope
                 and a.primary_members
             ):
                 if not _reads_region_domain(
@@ -777,10 +773,7 @@ def feed_region_domains_to_present_scalars(
                     group_graph, group_edges, attrs, gid, domain, environment
                 )
             elif not (
-                _counts_the_region_in_condition(
-                    a, domain, region, keyspace, environment
-                )
-                or a.derivation == Derivation.AGGREGATE
+                a.derivation == Derivation.AGGREGATE
                 and a.label == domain.label
                 and evaluated_over_region(
                     a.primary_members,
@@ -817,7 +810,7 @@ def _counts_the_domain(
     if (
         a.derivation != Derivation.AGGREGATE
         or a.label == domain.label
-        or _scope_and_phase(a.label)[0] != _scope_and_phase(domain.label)[0]
+        or a.scope != domain.scope
         or not a.grain_components <= {ALL_ROWS_ADDRESS}
         or not aggregates_over_region(a.primary_members, region, keyspace, environment)
     ):
@@ -837,28 +830,6 @@ def _reads_only_the_domain(
         *(lineage_reads(m, environment) for m in a.primary_members)
     )
     return reads - {ALL_ROWS_ADDRESS} <= set(domain.primary_members)
-
-
-def _counts_the_region_in_condition(
-    a: GroupAttrs,
-    domain: GroupAttrs,
-    region: Region,
-    keyspace: Keyspace,
-    environment: BuildEnvironment,
-) -> bool:
-    """A WHERE's own aggregate of the domain's scope counting what the region
-    carries by something absent on it (`where count(customer_id) by status =
-    1`): the region's rows are its input beside the solid ones, as they are
-    the output spelling's, under the NULL group. One by what the region
-    carries is read off the domain (`city`)."""
-    return (
-        a.derivation == Derivation.AGGREGATE
-        and a.label != domain.label
-        and _scope_and_phase(a.label)
-        == (_scope_and_phase(domain.label)[0], "condition")
-        and not any(keyspace.carried_on(m, region) for m in a.primary_members)
-        and aggregates_over_region(a.primary_members, region, keyspace, environment)
-    )
 
 
 def _reads_region_domain(
@@ -929,7 +900,7 @@ def _detach_solid_roots(
     """Replace the solid roots `gid` reads with the domain, keeping one that
     supplies a read the domain does not hold: a condition phase's private scan
     holds columns the domain, taken from the row stream, never saw."""
-    scope = _scope_and_phase(domain.label)[0]
+    scope = domain.scope
     reads = frozenset().union(
         *(lineage_reads(m, environment) for m in attrs[gid].primary_members)
     )
@@ -937,7 +908,7 @@ def _detach_solid_roots(
         if (
             attrs[pred].derivation == Derivation.ROOT
             and not attrs[pred].extent_spans
-            and _scope_and_phase(attrs[pred].label)[0] == scope
+            and attrs[pred].scope == scope
             and edge_kind(group_edges, pred, gid) == EdgeKind.LINEAGE
             and reads & set(attrs[pred].members) <= set(domain.primary_members)
         ):
@@ -1040,4 +1011,4 @@ def _apart_by(
 ) -> frozenset[str]:
     """What the grouping keys present on `region` tell its rows apart by."""
     present = frozenset(g for g in grain if keyspace.defined_on(g, region))
-    return strict_fd_closure(environment, present) | present
+    return strict_fd_closure(environment, present)

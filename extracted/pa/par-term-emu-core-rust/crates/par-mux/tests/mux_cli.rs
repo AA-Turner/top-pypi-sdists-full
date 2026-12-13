@@ -35,16 +35,28 @@ struct Run {
 
 /// Run the par-mux binary with `args`, bounded by [`CLI_DEADLINE`].
 fn par_mux(args: &[&str]) -> Run {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_par-mux"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_par-mux"));
+    command
         .args(args)
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         // Hermetic against the operator's ambient mux env: the attach
         // ladder treats $PAR_MUX_SOCKET as an explicit target, so a caller
         // shell pointing at some daemon would flip every no-flag attach
         // case in this file.
-        .env_remove("PAR_MUX_SOCKET")
+        .env_remove("PAR_MUX_SOCKET");
+    run_par_mux(command)
+}
+
+/// Spawn a configured par-mux `Command` and collect its exit code and
+/// both streams, bounded by [`CLI_DEADLINE`].
+fn run_par_mux(mut command: Command) -> Run {
+    let args = command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    let mut child = command
+        .stdin(Stdio::null())
         .spawn()
         .expect("par-mux spawns");
     let mut out_pipe = child.stdout.take().expect("stdout piped");
@@ -75,6 +87,40 @@ fn par_mux(args: &[&str]) -> Run {
         code: status.code(),
         stdout: out.join().expect("stdout reader"),
         stderr: err.join().expect("stderr reader"),
+    }
+}
+
+/// [`run_par_mux`] with stderr in `log` and no pipes. A pipe's
+/// close-on-exec flag is set only after the pipe exists, so a process
+/// spawned from another thread in that window inherits it and keeps the
+/// reader waiting for an end of file that never comes. A log file is
+/// created with the flag already set.
+fn run_par_mux_logged(mut command: Command, log: &Path) -> Run {
+    let stderr = std::fs::File::create(log).expect("create the par-mux log");
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(stderr));
+    let mut child = command.spawn().expect("par-mux spawns");
+    let deadline = Instant::now() + CLI_DEADLINE;
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("poll par-mux") {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!(
+                "par-mux did not exit within {CLI_DEADLINE:?}; see {}",
+                log.display()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    Run {
+        code: status.code(),
+        stdout: String::new(),
+        stderr: std::fs::read_to_string(log).expect("read the par-mux log"),
     }
 }
 
@@ -198,6 +244,54 @@ fn send_keys_from_the_cli_drives_a_live_pane() {
     }
 }
 
+/// A fixture daemon's pane with no command runs the shell the fixture
+/// pins, not the developer's login shell: whatever that shell prints at
+/// startup lands in the pane and displaces the rows other tests wait for.
+/// macOS only, like the pin; `PAR_TEST_PANE_SHELL` replaces it.
+#[cfg(target_os = "macos")]
+#[ignore = "load-sensitive: PTY/timing suite; run via make test-rust-sensitive or checkall-ci"]
+#[test]
+fn a_fixture_pane_runs_the_pinned_shell() {
+    if std::env::var_os("PAR_TEST_PANE_SHELL").is_some() {
+        return;
+    }
+    let fixture = MuxFixture::new("pinnedshell");
+    let _daemon = daemon_with_session(&fixture, "pinnedshell");
+    let socket = fixture.socket();
+    let pane = pane_ids(&cmd_ok(socket, "list-panes"))
+        .first()
+        .expect("the session has a pane")
+        .clone();
+    // Keys written before the fresh pane's shell reads can be lost.
+    common::wait_daemon(
+        socket,
+        &format!("capture-pane -t {pane}"),
+        |screen: &str| !screen.trim().is_empty(),
+        Duration::from_secs(10),
+        "the fresh pane's shell prints its first prompt",
+    );
+    cmd_ok(
+        socket,
+        &format!("send-keys -t {pane} 'echo PINNED-SHELL-IS $0' Enter"),
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let screen = cmd_ok(socket, &format!("capture-pane -t {pane}"));
+        if screen
+            .lines()
+            .any(|l| l.trim() == "PINNED-SHELL-IS /bin/sh")
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the pane runs the developer's shell, not the pinned one; screen:\n{screen}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 #[test]
 fn a_multi_line_reply_prints_one_line_per_reply_line_without_framing() {
     let fixture = MuxFixture::new("clilist");
@@ -309,6 +403,50 @@ fn an_error_reply_exits_non_zero_with_the_message_on_stderr() {
     );
     assert!(run.stdout.is_empty(), "nothing on stdout: {:?}", run.stdout);
     assert!(!run.stderr.is_empty(), "the failure is reported on stderr");
+}
+
+/// One invocation carries one command. The wire is line-based, so a
+/// newline inside the command used to end it and start another: text
+/// forwarded through a `send-keys` payload could run `kill-server`. The
+/// client refuses it before anything reaches the daemon.
+#[ignore = "load-sensitive: PTY/timing suite; run via make test-rust-sensitive or checkall-ci"]
+#[test]
+fn a_newline_inside_a_command_is_refused_before_it_reaches_the_daemon() {
+    let fixture = MuxFixture::new("clinewline");
+    let _daemon = daemon_with_session(&fixture, "work");
+    let socket = fixture.socket();
+    for command in [
+        "list-sessions\nkill-server",
+        "list-sessions\r\nkill-server",
+        "send-keys -t %0 -l 'first line\nkill-session'",
+    ] {
+        let run = cmd(socket, command);
+        assert_eq!(run.code, Some(2), "{command:?}; stderr: {}", run.stderr);
+        assert!(run.stdout.is_empty(), "nothing ran: {:?}", run.stdout);
+        assert!(
+            run.stderr.contains("command contains a newline"),
+            "the refusal names the reason: {}",
+            run.stderr
+        );
+    }
+    assert!(
+        cmd_ok(socket, "list-sessions").contains("work"),
+        "the daemon and its session survived"
+    );
+
+    // The library client refuses the same input for every embedder.
+    let mut client = par_mux::mux::MuxClient::connect(socket).expect("connect");
+    let err = client
+        .send_checked("list-sessions\nkill-server")
+        .expect_err("a newline is refused");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    assert!(
+        client
+            .send_checked("list-sessions")
+            .expect("still usable")
+            .ok,
+        "the client stays in step with the daemon"
+    );
 }
 
 #[ignore = "load-sensitive: PTY/timing suite; run via make test-rust-sensitive or checkall-ci"]
@@ -435,6 +573,47 @@ fn a_pane_reaches_its_daemon_through_par_mux_bin() {
         );
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// A relative `--socket` is resolved against the working directory before
+/// the daemon seeds its panes, so `PAR_MUX_SOCKET` is always absolute and
+/// a pane started in another directory still reaches its own daemon. The
+/// variable used to carry the relative spelling verbatim.
+#[ignore = "load-sensitive: PTY/timing suite; run via make test-rust-sensitive or checkall-ci"]
+#[cfg(unix)]
+#[test]
+fn a_relative_socket_path_reaches_panes_as_an_absolute_path() {
+    let fixture = MuxFixture::new("clirelsock");
+    let elsewhere = fixture.dir().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("the pane's directory");
+    let child = Command::new(env!("CARGO_BIN_EXE_par-mux"))
+        .args(["--socket", "rel.sock", "--state-dir"])
+        .arg(fixture.state_dir())
+        .arg("--foreground")
+        .current_dir(fixture.dir())
+        .env_remove("PAR_MUX_ENV")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("daemon spawns");
+    let mut daemon = DaemonGuard::wrap(child);
+    let socket = fixture.dir().join("rel.sock");
+    wait_listening(&socket);
+
+    cmd_ok(
+        &socket,
+        &format!(
+            r#"new-session -s env -c '{}' -- sh -c 'case "$PAR_MUX_SOCKET" in /*) "$PAR_MUX_BIN" --socket "$PAR_MUX_SOCKET" --cmd version >/dev/null && echo SOCKET_OK ;; esac; sleep 30'"#,
+            elsewhere.display().to_string().replace('\'', r"'\''")
+        ),
+    );
+    let pane = pane_ids(&cmd_ok(&socket, "list-panes -t $0"))
+        .first()
+        .expect("the session has a pane")
+        .clone();
+    wait_line(&socket, &pane, "SOCKET_OK");
+    common::sigterm_clean(&mut daemon);
 }
 
 /// Wait until `pane`'s screen has a line equal to `want`.
@@ -1508,44 +1687,14 @@ fn gen_config_writes_effective_config_and_refuses_overwrite() {
 /// [`par_mux`] with extra environment entries for the child.
 fn par_mux_with(args: &[&str], env: &[(&str, &str)]) -> Run {
     let mut command = Command::new(env!("CARGO_BIN_EXE_par-mux"));
-    command.args(args).stdin(Stdio::null());
+    command
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     for (key, value) in env {
         command.env(key, value);
     }
-    let mut child = command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("par-mux spawns");
-    let mut out_pipe = child.stdout.take().expect("stdout piped");
-    let mut err_pipe = child.stderr.take().expect("stderr piped");
-    let out = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = out_pipe.read_to_string(&mut s);
-        s
-    });
-    let err = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = err_pipe.read_to_string(&mut s);
-        s
-    });
-    let deadline = Instant::now() + CLI_DEADLINE;
-    let status = loop {
-        if let Some(status) = child.try_wait().expect("poll par-mux") {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("par-mux {args:?} did not exit within {CLI_DEADLINE:?}");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    Run {
-        code: status.code(),
-        stdout: out.join().expect("stdout reader"),
-        stderr: err.join().expect("stderr reader"),
-    }
+    run_par_mux(command)
 }
 
 /// `--install-skill` writes the embedded agent skill under `--skills-dir`
@@ -1565,6 +1714,148 @@ fn install_skill_writes_the_bundled_skill_without_a_daemon() {
     assert_eq!(installed, include_str!("../skills/par-mux/SKILL.md"));
     assert!(run.stdout.contains(path.display().to_string().as_str()));
     assert!(installed.starts_with("---\nname: par-mux\n"));
+}
+
+/// A locally edited hook asset reads `v<N> modified`, not "v<N> -> v<N>
+/// outdated" (PM-068), and a same-named pi extension file without the par-mux
+/// marker is foreign to every path: status says so, install refuses and keeps
+/// the user's bytes, uninstall leaves it (PM-069).
+#[cfg(unix)]
+#[test]
+fn modified_assets_read_modified_and_unmarked_extensions_are_foreign() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let home = root.path().join("home");
+    let codex = home.join(".codex");
+    let ext_dir = home.join(".pi").join("agent").join("extensions");
+    std::fs::create_dir_all(&codex).expect("codex dir");
+    std::fs::create_dir_all(&ext_dir).expect("extensions dir");
+    let config = root.path().join("pmx").join("config.toml");
+    let env = [
+        ("HOME", home.to_str().expect("utf-8 home")),
+        ("PAR_MUX_CONFIG", config.to_str().expect("utf-8 config")),
+        ("XDG_CONFIG_HOME", ""),
+        ("CLAUDE_CONFIG_DIR", ""),
+        ("CODEX_HOME", ""),
+        ("PI_CODING_AGENT_DIR", ""),
+        ("PI_CONFIG_DIR", ""),
+    ];
+
+    let run = par_mux_with(&["--install-agent-hooks"], &env);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    let hook = root
+        .path()
+        .join("pmx")
+        .join("hooks")
+        .join("par-mux-codex-session-hook.sh");
+    let mut text = std::fs::read_to_string(&hook).expect("hook asset");
+    text.push_str("# tampered\n");
+    std::fs::write(&hook, text).expect("tamper");
+    let status = par_mux_with(&["--integration-status"], &env);
+    let line = status
+        .stdout
+        .lines()
+        .find(|line| line.starts_with("hook codex "))
+        .expect("a codex status line");
+    assert!(line.contains("modified"), "{line}");
+    assert!(
+        !line.contains("\u{2192}"),
+        "no contradictory v4 -> v4: {line}"
+    );
+
+    let user_file = ext_dir.join("par-mux-agent-state.ts");
+    std::fs::write(&user_file, "// my own pi extension\n").expect("user file");
+    let status = par_mux_with(&["--integration-status"], &env);
+    let line = status
+        .stdout
+        .lines()
+        .find(|line| line.starts_with("extension pi "))
+        .expect("a pi status line");
+    assert!(line.starts_with("extension pi absent foreign"), "{line}");
+    let run = par_mux_with(&["--uninstall-agent-extensions"], &env);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    assert!(user_file.is_file(), "uninstall leaves the user's file");
+    let run = par_mux_with(&["--install-agent-extensions"], &env);
+    assert_eq!(
+        run.code,
+        Some(1),
+        "install refuses; stdout {:?}",
+        run.stdout
+    );
+    assert!(
+        run.stderr.contains("not managed by par-mux"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(
+        std::fs::read_to_string(&user_file).expect("user file"),
+        "// my own pi extension\n",
+        "the user's bytes survive"
+    );
+}
+
+/// With `CLAUDE_CONFIG_DIR` set, the skill lands under it, beside the hooks
+/// the same variable redirects, and `--integration-status` reads the same
+/// place (PM-042).
+#[test]
+fn install_skill_follows_claude_config_dir() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let home = root.path().join("home");
+    let alt = root.path().join("claude-alt");
+    std::fs::create_dir_all(&home).expect("home");
+    std::fs::create_dir_all(&alt).expect("alt");
+    let config = root.path().join("pmx.toml");
+    let env = [
+        ("HOME", home.to_str().expect("utf-8 home")),
+        ("CLAUDE_CONFIG_DIR", alt.to_str().expect("utf-8 alt")),
+        ("PAR_MUX_CONFIG", config.to_str().expect("utf-8")),
+        ("XDG_CONFIG_HOME", ""),
+    ];
+
+    let run = par_mux_with(&["--install-skill"], &env);
+
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    let skill = alt.join("skills").join("par-mux").join("SKILL.md");
+    assert!(skill.is_file(), "stdout {:?}", run.stdout);
+    assert!(
+        !home.join(".claude").exists(),
+        "nothing under the default location"
+    );
+    let status = par_mux_with(&["--integration-status"], &env);
+    assert!(
+        status
+            .stdout
+            .lines()
+            .any(|line| line.starts_with("skill par-mux installed")),
+        "{}",
+        status.stdout
+    );
+}
+
+/// A failed skill install names the path it could not write, and a stray
+/// `--skills-dir` (no `--install-skill`) is refused instead of being ignored
+/// by whichever mode runs (PM-067).
+#[test]
+fn skill_install_errors_name_the_path_and_skills_dir_needs_install_skill() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let file = root.path().join("afile");
+    std::fs::write(&file, "x").expect("file");
+    let file_str = file.to_str().expect("utf-8 path");
+
+    let run = par_mux(&["--install-skill", "--skills-dir", file_str]);
+    assert_eq!(run.code, Some(1), "stdout {:?}", run.stdout);
+    assert!(
+        run.stderr.contains(file_str) && run.stderr.contains("cannot install skill into"),
+        "the error names the offending path: {}",
+        run.stderr
+    );
+
+    let run = par_mux(&["--integration-status", "--skills-dir", file_str]);
+    assert_eq!(run.code, Some(2), "stdout {:?}", run.stdout);
+    assert!(
+        run.stderr.contains("--skills-dir requires --install-skill"),
+        "{}",
+        run.stderr
+    );
 }
 
 /// `--agent-hooks-status` needs no daemon and prints exactly one line per
@@ -1616,7 +1907,8 @@ fn agent_hooks_status_prints_one_line_per_agent_without_a_daemon() {
 /// their config directories is created. Every env override the arms read is
 /// cleared so each resolves under the temp HOME. (claude/codex/grok/muse
 /// keep their missing-directory failure, so this asserts only the registry
-/// arms' lines.)
+/// arms' lines; the claude/codex/grok/muse skip is pinned by
+/// `absent_agents_are_skipped_and_only_real_failures_exit_nonzero`.)
 #[cfg(unix)]
 #[test]
 fn install_agent_hooks_skips_absent_droid_copilot_and_cursor() {
@@ -1662,6 +1954,145 @@ fn install_agent_hooks_skips_absent_droid_copilot_and_cursor() {
     }
 }
 
+/// An agent that is not installed is skipped for all of them, claude, codex,
+/// grok and muse included, and the pi/omp extensions likewise: the exit is
+/// 0 unless a PRESENT agent's install failed (PM-066). A malformed
+/// settings.json is still a failure, so the exit status keeps its meaning.
+#[cfg(unix)]
+#[test]
+fn absent_agents_are_skipped_and_only_real_failures_exit_nonzero() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let home = root.path().join("home");
+    std::fs::create_dir_all(&home).expect("home");
+    let home_str = home.to_str().expect("utf-8 home");
+    let config = root.path().join("pmx").join("config.toml");
+    let config_str = config.to_str().expect("utf-8 config");
+    let env = [
+        ("HOME", home_str),
+        ("PAR_MUX_CONFIG", config_str),
+        ("XDG_CONFIG_HOME", ""),
+        ("CLAUDE_CONFIG_DIR", ""),
+        ("CODEX_HOME", ""),
+        ("GROK_HOME", ""),
+        ("PI_CODING_AGENT_DIR", ""),
+        ("PI_CONFIG_DIR", ""),
+        ("COPILOT_HOME", ""),
+        ("CURSOR_CONFIG_DIR", ""),
+        ("QWEN_HOME", ""),
+        ("QODERCLI_CONFIG_DIR", ""),
+        ("KIMI_CODE_HOME", ""),
+    ];
+
+    let run = par_mux_with(&["--install-agent-hooks"], &env);
+    assert_eq!(
+        run.code,
+        Some(0),
+        "no agent installed is not a failure: stdout {:?} stderr {:?}",
+        run.stdout,
+        run.stderr
+    );
+    for agent in ["claude", "codex", "grok", "muse"] {
+        assert!(
+            run.stdout
+                .lines()
+                .any(|line| line.starts_with(&format!("par-mux: {agent} hook: skipped"))),
+            "{agent} must be skipped: stdout {:?}",
+            run.stdout
+        );
+    }
+    assert!(run.stderr.is_empty(), "stderr: {}", run.stderr);
+
+    let run = par_mux_with(&["--install-agent-extensions"], &env);
+    assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
+    for agent in ["pi", "omp"] {
+        assert!(
+            run.stdout
+                .lines()
+                .any(|line| line.starts_with(&format!("par-mux: {agent} extension: skipped"))),
+            "{agent} must be skipped: stdout {:?}",
+            run.stdout
+        );
+    }
+
+    // A present agent whose config is malformed still fails the run.
+    let claude_dir = home.join(".claude");
+    std::fs::create_dir_all(&claude_dir).expect("claude dir");
+    std::fs::write(claude_dir.join("settings.json"), "{ not json").expect("settings");
+    let run = par_mux_with(&["--install-agent-hooks"], &env);
+    assert_eq!(run.code, Some(1), "stdout {:?}", run.stdout);
+    assert!(
+        run.stderr.contains("par-mux: claude hook failed"),
+        "stderr: {}",
+        run.stderr
+    );
+}
+
+/// A settings or config file a dotfiles manager symlinks is written
+/// through the link — the link stays and its target gains the hooks — and
+/// the file that holds hook commands is never group- or world-writable.
+#[cfg(unix)]
+#[test]
+fn agent_hook_install_writes_through_symlinked_configs_without_widening_access() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = tempfile::tempdir().expect("temp dir");
+    let home = root.path().join("home");
+    let dots = root.path().join("dots");
+    let claude_dir = home.join(".claude");
+    let codex_dir = home.join(".codex");
+    for dir in [&claude_dir, &codex_dir, &dots] {
+        std::fs::create_dir_all(dir).expect("directory");
+    }
+    let claude_target = dots.join("settings.json");
+    let codex_target = dots.join("config.toml");
+    std::fs::write(&claude_target, "{}\n").unwrap();
+    std::fs::write(&codex_target, "model = \"x\"\n").unwrap();
+    let claude_link = claude_dir.join("settings.json");
+    let codex_link = codex_dir.join("config.toml");
+    std::os::unix::fs::symlink(&claude_target, &claude_link).unwrap();
+    std::os::unix::fs::symlink(&codex_target, &codex_link).unwrap();
+
+    let run = par_mux_with(
+        &["--install-agent-hooks"],
+        &[
+            ("HOME", home.to_str().expect("utf-8 home")),
+            ("CLAUDE_CONFIG_DIR", claude_dir.to_str().expect("utf-8 dir")),
+            ("CODEX_HOME", codex_dir.to_str().expect("utf-8 dir")),
+            (
+                "PAR_MUX_CONFIG",
+                root.path().join("pmx.toml").to_str().expect("utf-8"),
+            ),
+            ("XDG_CONFIG_HOME", ""),
+        ],
+    );
+    let report = format!("stdout {:?} stderr {:?}", run.stdout, run.stderr);
+    // The claude settings carry the hook commands; the codex config only
+    // turns its hooks feature on beside them.
+    for (link, target, marker) in [
+        (&claude_link, &claude_target, "par-mux"),
+        (&codex_link, &codex_target, "hooks = true"),
+    ] {
+        assert!(
+            std::fs::symlink_metadata(link)
+                .expect("the link exists")
+                .file_type()
+                .is_symlink(),
+            "the link stays a link: {report}"
+        );
+        let text = std::fs::read_to_string(target).expect("the target reads");
+        assert!(text.contains(marker), "the target gains the hooks: {text}");
+        let mode = std::fs::metadata(target)
+            .expect("the target exists")
+            .permissions()
+            .mode();
+        assert_eq!(
+            mode & 0o022,
+            0,
+            "never group- or world-writable: {:o}",
+            mode
+        );
+    }
+}
+
 /// Machine profiles: add/list/rename/disable/enable/remove against a temp
 /// config, and the credentials contract — the file holds only label,
 /// target, session, and enabled state.
@@ -1703,13 +2134,13 @@ fn machine_profiles_round_trip_through_the_config() {
     let run = par_mux_with(&["machine", "list"], &env);
     assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
     assert!(
-        run.stdout.contains("lab  main  enabled  lab"),
+        run.stdout.contains("lab  lab  main  enabled"),
         "{}",
         run.stdout
     );
     assert!(run
         .stdout
-        .contains("10.0.0.4  -  enabled  paul@10.0.0.4:2222"));
+        .contains("10.0.0.4  paul@10.0.0.4:2222  -  enabled"));
 
     let run = par_mux_with(&["machine", "disable", "lab"], &env);
     assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
@@ -1795,6 +2226,15 @@ fn plugin_install_previews_then_installs_with_trust() {
     assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
     assert!(run.stdout.contains("installed into"));
     assert!(state.join("par-mux").join("plugins").join("bell").exists());
+    // --trust pins the previewed manifest's digest, the value the daemon's
+    // loader re-checks before it runs the plugin (PM-051).
+    let records =
+        std::fs::read_to_string(state.join("par-mux").join("plugins").join("installed.json"))
+            .expect("installed.json");
+    assert!(
+        records.contains("\"manifest_sha256\"") && records.contains("\"name\": \"bell\""),
+        "the record pins the trusted manifest: {records}"
+    );
 
     let run = par_mux_with(&["--state-dir", &state_str, "plugin", "list"], &[]);
     assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
@@ -1881,6 +2321,75 @@ fn plugin_install_refuses_invalid_manifests() {
     );
     assert_eq!(run.code, Some(2), "stderr: {}", run.stderr);
     assert!(run.stderr.contains("carries no par-mux-plugin.toml"));
+}
+
+/// A plugin name is one directory name under `plugins/`. `..` once let an
+/// install write a plugin's files over the whole state directory, and
+/// removing it delete that directory. Install and remove both refuse
+/// such names before touching anything.
+#[test]
+fn a_plugin_name_must_stay_inside_the_plugins_directory() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let state = root.path().join("state");
+    let state_str = state.to_str().expect("utf-8").to_string();
+    // What an escaping install would write over, and remove delete.
+    let state_dir = state.join("par-mux");
+    std::fs::create_dir_all(state_dir.join("plugins")).unwrap();
+    std::fs::write(state_dir.join("daemon.state.json"), b"{\"planted\":false}").unwrap();
+    std::fs::write(state_dir.join("keep.txt"), b"keep").unwrap();
+
+    for name in ["..", ".", "...", ".hidden", "a..b", "a/b"] {
+        let source = root.path().join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(
+            source.join("par-mux-plugin.toml"),
+            format!(
+                "name = \"{name}\"\nversion = \"1\"\n[[hook]]\nevent = \"pane-exited\"\n\
+                 command = \"true\"\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(source.join("daemon.state.json"), b"{\"planted\":true}").unwrap();
+        let run = par_mux_with(
+            &[
+                "--state-dir",
+                &state_str,
+                "plugin",
+                "install",
+                source.to_str().unwrap(),
+                "--trust",
+            ],
+            &[],
+        );
+        assert_eq!(run.code, Some(2), "{name:?}; stderr: {}", run.stderr);
+        assert!(
+            run.stderr.contains("plugin names"),
+            "{name:?} is refused as a name: {}",
+            run.stderr
+        );
+        assert_eq!(
+            std::fs::read(state_dir.join("daemon.state.json")).unwrap(),
+            b"{\"planted\":false}",
+            "{name:?} must not write over the state directory"
+        );
+        assert_eq!(std::fs::read(state_dir.join("keep.txt")).unwrap(), b"keep");
+        std::fs::remove_dir_all(&source).unwrap();
+    }
+
+    // A record an older binary left behind does not let remove out of the
+    // directory either.
+    std::fs::write(
+        state_dir.join("plugins").join("installed.json"),
+        b"[{\"name\":\"..\",\"version\":\"1\",\"source\":\"x\",\"installed_unix_ms\":1}]",
+    )
+    .unwrap();
+    let run = par_mux_with(&["--state-dir", &state_str, "plugin", "remove", ".."], &[]);
+    assert_eq!(run.code, Some(2), "stderr: {}", run.stderr);
+    assert!(run.stderr.contains("plugin names"), "{}", run.stderr);
+    assert!(
+        state_dir.join("daemon.state.json").exists() && state_dir.join("keep.txt").exists(),
+        "the state directory is intact"
+    );
 }
 
 /// A user config with comments keeps every comment through machine edits.
@@ -2119,6 +2628,129 @@ fn the_default_start_daemonizes_and_exits_leaving_a_live_daemon() {
     assert_eq!(stop.code, Some(0), "stop: {:?}", stop.stderr);
 }
 
+/// PM-026: starts that race on a cold socket leave ONE daemon, and it
+/// stays stopped. Each racing start used to fork its own child; the
+/// losers then waited for the state claim and took it over once the
+/// winner was stopped, so a stopped daemon came back by itself.
+#[ignore = "load-sensitive: PTY/timing suite; run via make test-rust-sensitive or checkall-ci"]
+#[test]
+fn concurrent_cold_starts_leave_one_daemon_that_stays_stopped() {
+    const STARTERS: usize = 4;
+    let fixture = MuxFixture::new("clicold");
+    let socket = fixture.socket().to_path_buf();
+    let state_dir = fixture.state_dir();
+    let scratch = fixture.dir().to_path_buf();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(STARTERS));
+    let starters: Vec<_> = (0..STARTERS)
+        .map(|index| {
+            let (barrier, socket, state_dir, scratch) = (
+                barrier.clone(),
+                socket.clone(),
+                state_dir.clone(),
+                scratch.clone(),
+            );
+            std::thread::spawn(move || {
+                let mut command = Command::new(env!("CARGO_BIN_EXE_par-mux"));
+                command
+                    .arg("--socket")
+                    .arg(&socket)
+                    .arg("--state-dir")
+                    .arg(&state_dir)
+                    .args(["--keep-alive", "--no-attach"]);
+                pin_to_scratch(&mut command, &scratch);
+                let log = scratch.join(format!("starter-{index}.log"));
+                barrier.wait();
+                run_par_mux_logged(command, &log)
+            })
+        })
+        .collect();
+    let starts: Vec<Run> = starters
+        .into_iter()
+        .map(|starter| starter.join().expect("a starter thread ends"))
+        .collect();
+    let socket_arg = socket.to_str().expect("utf-8 socket path");
+    let serve = par_mux(&["--socket", socket_arg, "--cmd", "list-sessions"]);
+    let stop = par_mux(&["--socket", socket_arg, "--stop"]);
+    // A loser's takeover landed well inside this watch once the winner
+    // released the claim.
+    let settled = Instant::now() + Duration::from_secs(2);
+    let mut rebound = false;
+    while Instant::now() < settled && !rebound {
+        rebound = par_mux::mux::connect_local_stream(&socket).is_ok();
+        if !rebound {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+    // Leave no daemon behind for the next test. A takeover can chain once
+    // per extra start, so each stop is followed by a look for the next.
+    for _ in 0..=STARTERS {
+        if par_mux::mux::connect_local_stream(&socket).is_err() {
+            break;
+        }
+        let _ = par_mux(&["--socket", socket_arg, "--cmd", "kill-server"]);
+        std::thread::sleep(Duration::from_millis(500));
+    }
+
+    for run in &starts {
+        assert_eq!(run.code, Some(0), "a racing start: {}", run.stderr);
+    }
+    assert_eq!(serve.code, Some(0), "one daemon serves: {}", serve.stderr);
+    assert_eq!(stop.code, Some(0), "stop: {}", stop.stderr);
+    assert!(
+        !rebound,
+        "a stopped daemon came back: a losing start took the state over"
+    );
+}
+
+/// A regular file at the `--socket` path is never removed: the start
+/// refuses, names the path, and leaves the file exactly as it was. The
+/// check runs before anything is forked, so no daemon appears either.
+/// Unix only: a Windows socket path is a marker file, which is a regular
+/// file by design.
+#[cfg(unix)]
+#[test]
+fn a_regular_file_at_the_socket_path_is_refused_not_removed() {
+    let fixture = MuxFixture::new("clifilesock");
+    let file = fixture.dir().join("precious");
+    std::fs::write(&file, b"precious user data\n").expect("write the file");
+    let path = file.to_str().expect("utf-8 path");
+    let state_dir = fixture.state_dir();
+    // Pinned like a NAME-form start: with the pane marker still set, an
+    // unfixed binary would stop at the nested-daemon guard instead of
+    // showing what it does to the file.
+    let run = par_mux_in(
+        &[
+            "--socket",
+            path,
+            "--state-dir",
+            state_dir.to_str().expect("utf-8 state dir"),
+            "--no-attach",
+        ],
+        &fixture,
+    );
+    // Before any assertion: a start that removed the file left a daemon.
+    let _ = par_mux(&["--socket", path, "--stop"]);
+    assert_ne!(
+        run.code,
+        Some(0),
+        "the start must fail; stderr: {}",
+        run.stderr
+    );
+    assert!(
+        run.stderr.contains(path) && run.stderr.contains("refusing to remove it"),
+        "the refusal names the path and the reason: {}",
+        run.stderr
+    );
+    assert_eq!(
+        std::fs::read(&file).expect("the file survives"),
+        b"precious user data\n"
+    );
+    assert!(
+        par_mux::mux::connect_local_stream(&file).is_err(),
+        "no daemon owns the path"
+    );
+}
+
 /// `par-mux status`: the one-shot orientation block — stamp,
 /// workspaces, sessions, displayed session, pane count.
 #[test]
@@ -2172,25 +2804,122 @@ fn status_without_a_daemon_hints_and_exits_one() {
     );
 }
 
-/// The collision guard: a bare NAME that spells a command word is
-/// refused instead of silently starting a stray daemon.
+/// Pin everything a start would touch inside `scratch`: the default socket
+/// directory, the temp directory and the home directory, with no pane or
+/// desktop hand-off env.
+fn pin_to_scratch(command: &mut Command, scratch: &std::path::Path) {
+    let home = scratch.join("home");
+    std::fs::create_dir_all(&home).expect("scratch home");
+    command
+        .env_remove("PAR_MUX_SOCKET")
+        .env_remove("PAR_MUX_CONTROL_SOCKET")
+        // The pane env contract marks a nested daemon: a gate run from
+        // inside a par-mux pane must behave like CI.
+        .env_remove("PAR_MUX_ENV")
+        .env_remove("PAR_MUX_CONFIG")
+        .env("XDG_RUNTIME_DIR", scratch)
+        .env("TMPDIR", scratch)
+        .env("HOME", home)
+        .env("PAR_MUX_NO_APP_WRAPPER", "1")
+        .env("PAR_MUX_NO_LAUNCHD", "1");
+}
+
+/// [`par_mux`] with everything a NAME-form start would touch pinned inside
+/// `fixture`: the default socket directory, the temp directory and the home
+/// directory. A bare word that slips past the collision guard then starts
+/// its daemon there, never beside the developer's own.
+fn par_mux_in(args: &[&str], fixture: &MuxFixture) -> Run {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_par-mux"));
+    command
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    pin_to_scratch(&mut command, fixture.dir());
+    run_par_mux(command)
+}
+
+/// Where the daemon named `name` binds under [`par_mux_in`]:
+/// `par-mux-<name>.sock` in the fixture.
+fn named_socket(fixture: &MuxFixture, name: &str) -> std::path::PathBuf {
+    fixture.dir().join(format!("par-mux-{name}.sock"))
+}
+
+/// The collision guard: a bare NAME that spells a command word — a control
+/// command, or the tmux spelling of one — is refused with the par-mux
+/// spelling that does what the caller meant, instead of silently starting
+/// a stray daemon. The refusal names the explicit `start` form as the way
+/// to a daemon of that name.
 #[test]
 fn bare_name_matching_a_command_word_is_refused() {
-    // No --socket: the guard's escape hatch is an explicit socket, so the
-    // refusal path is the bare NAME form alone. The guard fires before
-    // anything binds.
-    let run = par_mux(&["list-sessions"]);
+    let fixture = MuxFixture::new("cliwords");
+    for (word, meant) in [
+        ("list", "par-mux ls"),
+        ("ls-sessions", "par-mux ls"),
+        ("list-sessions", "par-mux --cmd list-sessions …"),
+        ("list-panes", "par-mux --cmd list-panes …"),
+        ("list-windows", "par-mux --cmd list-windows …"),
+        ("kill-server", "par-mux --cmd kill-server …"),
+        ("attach-session", "par-mux attach"),
+    ] {
+        let run = par_mux_in(&[word], &fixture);
+        assert_eq!(
+            run.code,
+            Some(2),
+            "par-mux {word} must be refused; stderr: {}",
+            run.stderr
+        );
+        assert!(
+            run.stderr.contains(&format!("did you mean `{meant}`")),
+            "par-mux {word} must name the form meant: {}",
+            run.stderr
+        );
+        assert!(
+            run.stderr.contains(&format!("`par-mux start {word}`")),
+            "par-mux {word} must name the explicit form: {}",
+            run.stderr
+        );
+        assert!(
+            !named_socket(&fixture, word).exists(),
+            "par-mux {word} must start no daemon"
+        );
+    }
+}
+
+/// `par-mux start list`: the verb-first form is deliberate, so it starts
+/// the daemon named `list` that the bare form refuses.
+#[ignore = "load-sensitive: starts a daemon and waits on it; run via make test-rust-sensitive or checkall-ci"]
+#[test]
+fn start_before_a_command_word_starts_a_daemon_by_that_name() {
+    let fixture = MuxFixture::new("clistartlist");
+    let socket = named_socket(&fixture, "list");
+    let socket_arg = socket.to_str().expect("utf-8 socket path");
+    let state_dir = fixture.state_dir();
+    let start = par_mux_in(
+        &[
+            "start",
+            "list",
+            "--keep-alive",
+            "--state-dir",
+            state_dir.to_str().expect("utf-8 state dir"),
+        ],
+        &fixture,
+    );
+    // Both before any assertion, so a failed check leaves no daemon behind.
+    let served = par_mux(&["--socket", socket_arg, "--cmd", "version"]);
+    let stop = par_mux(&["--socket", socket_arg, "--stop"]);
     assert_eq!(
-        run.code,
-        Some(2),
-        "the guard refuses; stderr: {}",
-        run.stderr
+        start.code,
+        Some(0),
+        "the explicit form starts the daemon: {}",
+        start.stderr
     );
-    assert!(
-        run.stderr.contains("command word"),
-        "the refusal explains itself: {}",
-        run.stderr
+    assert_eq!(
+        served.code,
+        Some(0),
+        "the daemon named list answers on its socket: {}",
+        served.stderr
     );
+    assert_eq!(stop.code, Some(0), "stop: {}", stop.stderr);
 }
 
 /// The reserved name "server" is refused in every name position — bare,
@@ -2241,6 +2970,38 @@ fn cmd_without_a_daemon_hints_the_start_command() {
     );
 }
 
+/// `PAR_MUX_OTEL_ENABLED` is read by every invocation, although only the
+/// daemon acts on it. The spellings a person writes for "on" and "off"
+/// — `1`, `yes`, `on`, an empty value — used to fail the parse with
+/// exit 2, so a single exported variable broke every `par-mux --cmd`.
+#[test]
+fn the_otel_env_variable_takes_every_usual_spelling_of_on_and_off() {
+    let fixture = MuxFixture::new("cliotel");
+    let socket = fixture.socket().to_str().expect("utf-8 socket path");
+    for value in ["1", "yes", "on", "true", "0", "no", "off", "false", ""] {
+        let run = par_mux_with(
+            &["--socket", socket, "--cmd", "list-sessions"],
+            &[("PAR_MUX_OTEL_ENABLED", value)],
+        );
+        assert_eq!(
+            run.code,
+            Some(1),
+            "PAR_MUX_OTEL_ENABLED={value:?}: a missing daemon exits 1; stderr: {}",
+            run.stderr
+        );
+        assert!(
+            run.stderr.contains("no daemon running"),
+            "PAR_MUX_OTEL_ENABLED={value:?}: {}",
+            run.stderr
+        );
+    }
+    let run = par_mux_with(
+        &["--socket", socket, "--cmd", "list-sessions"],
+        &[("PAR_MUX_OTEL_ENABLED", "maybe")],
+    );
+    assert_eq!(run.code, Some(2), "an unknown spelling is a usage error");
+}
+
 /// `send-keys … --enter`: the one-shot type-and-run form.
 #[ignore = "load-sensitive: PTY/timing suite; run via make test-rust-sensitive or checkall-ci"]
 #[test]
@@ -2268,6 +3029,75 @@ fn send_keys_enter_flag_runs_the_line() {
         );
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// A grid request over the caps is refused and the daemon keeps serving:
+/// one oversized `new-session` used to abort it on allocation and take
+/// every session with it.
+#[ignore = "load-sensitive: PTY/timing suite; run via make test-rust-sensitive or checkall-ci"]
+#[test]
+fn an_oversized_grid_request_is_refused_and_the_daemon_keeps_serving() {
+    let fixture = MuxFixture::new("clihuge");
+    let _daemon = spawn_daemon(&fixture);
+    wait_listening(fixture.socket());
+    let socket = fixture.socket();
+    cmd_ok(socket, "new-session -s victim -- sleep 30");
+    let pane = pane_ids(&cmd_ok(socket, "list-panes -t $0"))
+        .first()
+        .expect("the victim session has a pane")
+        .clone();
+    for command in [
+        "new-session -s huge -x 65535 -y 65535".to_string(),
+        "new-session -s wide -x 1001".to_string(),
+        format!("resize-pane -t {pane} -x 65535 -y 65535"),
+    ] {
+        let run = cmd(socket, &command);
+        assert_eq!(run.code, Some(1), "{command}; stderr: {}", run.stderr);
+        assert!(
+            run.stderr.contains("exceeds"),
+            "{command} must name the cap: {}",
+            run.stderr
+        );
+    }
+    let sessions = cmd_ok(socket, "list-sessions");
+    assert!(
+        sessions.contains("victim"),
+        "the daemon still serves the earlier session: {sessions}"
+    );
+    assert!(
+        !sessions.contains("huge") && !sessions.contains("wide"),
+        "no oversized session exists: {sessions}"
+    );
+    assert_eq!(
+        cmd(socket, "new-session -s edge -x 1000 -y 500").code,
+        Some(0),
+        "the cap itself is accepted"
+    );
+}
+
+/// SIGUSR1, SIGUSR2 and SIGALRM kept their default disposition, so a
+/// stray one terminated the daemon outright: no final save, every pane
+/// killed, a stale socket left behind.
+#[ignore = "load-sensitive: PTY/timing suite; run via make test-rust-sensitive or checkall-ci"]
+#[cfg(unix)]
+#[test]
+fn the_daemon_survives_the_user_and_alarm_signals() {
+    use nix::sys::signal::{self, Signal};
+    use nix::unistd::Pid;
+    let fixture = MuxFixture::new("clisignals");
+    let mut daemon = spawn_daemon(&fixture);
+    wait_listening(fixture.socket());
+    let socket = fixture.socket();
+    cmd_ok(socket, "new-session -s keeper -- sleep 30");
+    for sent in [Signal::SIGUSR1, Signal::SIGUSR2, Signal::SIGALRM] {
+        signal::kill(Pid::from_raw(daemon.id() as i32), sent).expect("signal sends");
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(
+            cmd_ok(socket, "list-sessions").contains("keeper"),
+            "the daemon and its session survive {sent:?}"
+        );
+    }
+    common::sigterm_clean(&mut daemon);
 }
 
 /// The trailing start command runs in the created session's first pane

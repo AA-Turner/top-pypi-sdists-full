@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.syndication_connection_status import SyndicationConnectionStatus
+
+if TYPE_CHECKING:
+    from ..models.syndication_connection_public_fields import SyndicationConnectionPublicFields
+
 
 T = TypeVar("T", bound="SyndicationConnection")
 
@@ -22,7 +26,10 @@ class SyndicationConnection:
         channel (str):
         name (str): The customer's own name for it. ⛔ `name` on the wire, `label` on the model: `Field.label` is DRF's
             own attribute and shadowing it is silent at runtime.
-        target (str): The non-secret half — a handle, an instance, a board id.
+        target (str): The ONE identifying non-secret value — a handle, an instance, a board id. ⛔ Always a plain value,
+            never JSON: a channel with several public fields lists them all in `public_fields`.
+        public_fields (SyndicationConnectionPublicFields): Every non-secret connect field that has a value, keyed by the
+            channel's `connect_fields[].name` (e.g. Mastodon `instance` and `visibility`). Secrets never appear here.
         status (SyndicationConnectionStatus): ⛔⛔ `needs_reconnect` is NOT a failure — the credential lapsed and only the
             customer can fix it. `unverified` means we have not looked, which is a third fact and not a quiet green.
         account_ref (str): The account the VENDOR said this credential belongs to — discovered.
@@ -38,6 +45,7 @@ class SyndicationConnection:
     channel: str
     name: str
     target: str
+    public_fields: SyndicationConnectionPublicFields
     status: SyndicationConnectionStatus
     account_ref: str
     verify_error: str
@@ -55,6 +63,8 @@ class SyndicationConnection:
         name = self.name
 
         target = self.target
+
+        public_fields = self.public_fields.to_dict()
 
         status = self.status.value
 
@@ -86,6 +96,7 @@ class SyndicationConnection:
                 "channel": channel,
                 "name": name,
                 "target": target,
+                "public_fields": public_fields,
                 "status": status,
                 "account_ref": account_ref,
                 "verify_error": verify_error,
@@ -100,6 +111,8 @@ class SyndicationConnection:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.syndication_connection_public_fields import SyndicationConnectionPublicFields  # noqa: PLC0415
+
         d = dict(src_dict)
         id = UUID(d.pop("id"))
 
@@ -108,6 +121,8 @@ class SyndicationConnection:
         name = d.pop("name")
 
         target = d.pop("target")
+
+        public_fields = SyndicationConnectionPublicFields.from_dict(d.pop("public_fields"))
 
         status = SyndicationConnectionStatus(d.pop("status"))
 
@@ -154,6 +169,7 @@ class SyndicationConnection:
             channel=channel,
             name=name,
             target=target,
+            public_fields=public_fields,
             status=status,
             account_ref=account_ref,
             verify_error=verify_error,

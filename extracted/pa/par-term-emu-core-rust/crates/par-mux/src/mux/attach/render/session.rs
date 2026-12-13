@@ -8,7 +8,9 @@ use super::{
 };
 use crate::mux::attach::status::{Segment, StatusRow};
 use crate::mux::attach::tabs::TabStrip;
-use crate::mux::attach::targets::{active_window_row, cascade_landing, initial_attach_session};
+use crate::mux::attach::targets::{
+    active_window_row, cascade_landing, initial_attach_session, window_named, wire_target,
+};
 use crate::mux::attach::{layout, status};
 use par_term_emu_core::cursor::CursorStyle;
 use par_term_emu_core::tmux_control::TmuxNotification;
@@ -17,7 +19,8 @@ use ratatui::style::Color as RtColor;
 
 /// Resolve a render target to `(window, one-of-its-panes)`. Pane targets
 /// go through pane-info (its second field is the window); window/session
-/// targets through the targeted list queries; none = the target-less
+/// targets through the targeted list queries, a window NAME through the
+/// name lookup to its id; none = the target-less
 /// attach rule ([`initial_attach_session`]: create-or-single-session,
 /// refuse-on-many) resolved to its active window's marked pane.
 pub(super) fn resolve_window_and_pane(
@@ -35,13 +38,14 @@ pub(super) fn resolve_window_and_pane(
             Ok((window, pane))
         }
         Some(target) => {
+            let wire = wire_target(target)?;
             // A pane: pane-info's second field names the window. A
             // transport failure (a reply past the bound) says nothing
             // about the target's kind: falling through let the window
             // probe below adopt a live `%N` as a window id, which no
             // `%layout-change` can ever name.
             let reply = conn
-                .send_checked(&format!("pane-info -t {target}"))
+                .send_checked(&format!("pane-info -t {wire}"))
                 .map_err(|err| format!("pane-info failed: {err}"))?;
             if reply.ok {
                 if let Some(row) = reply
@@ -55,7 +59,7 @@ pub(super) fn resolve_window_and_pane(
             // A session: its active window. Probed BEFORE the window
             // branch — `list-panes -t` accepts session targets too (the
             // one-rule grammar), so it can no longer prove windowness.
-            if let Ok(reply) = conn.send_checked(&format!("list-windows -t {target}")) {
+            if let Ok(reply) = conn.send_checked(&format!("list-windows -t {wire}")) {
                 if reply.ok {
                     let window =
                         active_window_row(&reply.body).ok_or("the session has no windows")?;
@@ -63,11 +67,20 @@ pub(super) fn resolve_window_and_pane(
                     return Ok((window, pane));
                 }
             }
-            // A window: its marked pane.
-            if let Ok(reply) = conn.send_checked(&format!("list-panes -t {target}")) {
+            // A window: its marked pane. A NAME resolves to its window id
+            // first — the seed matches `%layout-change` lines against
+            // ids, so a name kept as the window token can never match one
+            // — and a name two windows hold is refused naming both. An
+            // id is its own token.
+            let window = if target.starts_with('@') {
+                target.to_string()
+            } else {
+                window_named(conn, target)?.unwrap_or(wire)
+            };
+            if let Ok(reply) = conn.send_checked(&format!("list-panes -t {window}")) {
                 if reply.ok {
-                    let pane = marked_pane_of(conn, target)?;
-                    return Ok((target.to_string(), pane));
+                    let pane = marked_pane_of(conn, &window)?;
+                    return Ok((window, pane));
                 }
             }
             Err(format!("no such target: {target}"))
@@ -225,6 +238,8 @@ impl WindowSession {
                 }
                 other => {
                     if self.handle_event(other) == super::EventOutcome::End {
+                        self.end_reason
+                            .get_or_insert(super::EndReason::SessionEnded);
                         self.pending_end = true;
                     }
                 }
@@ -327,7 +342,7 @@ impl WindowSession {
         self.git_poll_secs = chords.git_poll_secs;
         self.modals.popups = chords.popups.clone();
         // The border style first, the explicit `pane-borders` flag after
-        // it — the style implies a paint mode (herdr = per-pane boxes),
+        // it — the style implies a paint mode (`boxes` = per-pane boxes),
         // and the explicit config key still overrides for any glyph set.
         let known_style = self.set_border_lines(&chords.border_lines);
         // An explicit `pane-borders` key survives every reload; an absent
@@ -336,7 +351,7 @@ impl WindowSession {
         // decides.
         match file.client.pane_borders {
             Some(on) => self.set_pane_borders(on),
-            None => self.set_pane_borders(matches!(self.render_opts.glyphs, Glyphs::Herdr)),
+            None => self.set_pane_borders(matches!(self.render_opts.glyphs, Glyphs::Boxes)),
         }
         self.set_show_label_in_border(chords.show_label_in_border);
         self.set_pane_gaps(chords.pane_gaps);
@@ -350,6 +365,10 @@ impl WindowSession {
             crate::mux::config::parse_hex_color(&eff.border_active_color)
                 .map(|(r, g, b)| RtColor::Rgb(r, g, b)),
             crate::mux::config::parse_hex_color(&eff.border_color)
+                .map(|(r, g, b)| RtColor::Rgb(r, g, b)),
+        );
+        self.set_scrollbar_thumb_color(
+            crate::mux::config::parse_hex_color(&eff.scrollbar_thumb_color)
                 .map(|(r, g, b)| RtColor::Rgb(r, g, b)),
         );
         self.theme.theme = chords.theme.clone();
@@ -438,15 +457,17 @@ impl WindowSession {
             "double" => Glyphs::Double,
             "heavy" => Glyphs::Heavy,
             "ascii" => Glyphs::Ascii,
-            "herdr" => Glyphs::Herdr,
+            // `herdr` is the spelling configs written before the style was
+            // named `boxes`; it still loads.
+            "boxes" | "herdr" => Glyphs::Boxes,
             _ => return false,
         };
         self.set_glyphs(glyphs);
-        // The style owns the paint mode: herdr draws every pane its own
+        // The style owns the paint mode: `boxes` draws every pane its own
         // complete box, the rest the shared dividers. Applied before the
         // config's explicit `pane-borders` at the init/reload sites, so
         // that key still overrides for any glyph set.
-        self.set_pane_borders(matches!(glyphs, Glyphs::Herdr));
+        self.set_pane_borders(matches!(glyphs, Glyphs::Boxes));
         true
     }
 
@@ -538,6 +559,13 @@ impl WindowSession {
         self.render_opts.border_active = active;
         self.render_opts.border_plain = plain;
         self.renderer.set_border_colors(active, plain);
+    }
+
+    /// The session's scrollbar thumb color (config `scrollbar-thumb-color`,
+    /// `#rrggbb` hex; `None` keeps the default shade).
+    pub(super) fn set_scrollbar_thumb_color(&mut self, color: Option<RtColor>) {
+        self.render_opts.scrollbar_thumb = color;
+        self.renderer.set_scrollbar_thumb_color(color);
     }
 
     /// The session's label-in-border mode (config `show-label-in-border`):
@@ -697,6 +725,12 @@ impl WindowSession {
             .map_err(|err| err.to_string())?;
         self.zoomed = layout_event.2.contains('Z');
         self.renderer.apply_layout(layout);
+        // `pane` is the resolver's choice: the targeted pane, or the
+        // daemon's `*`-marked one for a window or session target. Without
+        // this the renderer falls back to the first pane in layout order.
+        if let Some(id) = pane.strip_prefix('%').and_then(|n| n.parse::<u32>().ok()) {
+            self.renderer.focus(id);
+        }
         // A panel up at launch (`sidebar-on-launch`) needs its sections
         // for the first frame.
         if self.sidebar.is_on() {

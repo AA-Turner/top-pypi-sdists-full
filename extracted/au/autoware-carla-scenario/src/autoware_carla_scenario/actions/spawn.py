@@ -40,6 +40,7 @@ import logging
 import math
 from typing import TYPE_CHECKING, Callable, Optional, Sequence, Union
 
+from ..enum_settings import bool_setting
 from ..conditions.base import BaseCondition
 from ..conditions.entity_existence import ReferencePoses
 from ..constants import EGO_ROLE_NAME
@@ -61,6 +62,7 @@ from ..trajectory.model import (
 )
 from ..route.active import lane_place
 from ..trajectory.resolve import resolve_along_lane, resolve_position, road_height
+from ..utils.clearance import HIDDEN_BELOW_M
 from .base import BaseAction, TickTiming
 
 if TYPE_CHECKING:
@@ -122,7 +124,9 @@ _ENTRY_GAP_M = 2.0
 _ENTERED: dict[int, tuple[int, float]] = {}
 #: How deep (m) under the map a hidden entity is parked (``HIDDEN_DEPTH_M``):
 #: an entity of a scenario that declares no spawn for it
-#: (:meth:`SpawnAction.declare_spawn`) is brought in this far above it.
+#: (:meth:`SpawnAction.declare_spawn`) is brought in this far above where it
+#: waits -- only while it is parked there (below ``HIDDEN_BELOW_M``), never
+#: from where it stands in the scene (#3456).
 _PARKED_DEPTH_M: float = 500.0
 #: Where an entity was brought in, by ``(world id, role name)``: the frame and
 #: the CARLA pose it was put at.  A client sees an actor's new transform only
@@ -262,13 +266,19 @@ class SpawnAction(BaseAction):
             from the next tick on), where it was put; while it is not in the
             scene (not spawned yet, gone, or spawned hidden and parked under
             the map, and not brought in on this frame) the place cannot be
-            resolved (said): an entity is brought in where it was declared,
-            a prop is not added.  An entity's
+            resolved (said): an entity is brought in where it was declared
+            (on a repeating spawn's later fire, one in the scene is left
+            where it stands), a prop is not added.  An entity's
             ``None`` (or a Lanelet2 pose on lanelet 0 or less, what a card
             leaves empty): where it was declared to spawn
             (:meth:`declare_spawn`), through the same clearance check --
             or, in a scenario that declares none, right above where it
-            waits under the map.  A prop needs one.
+            waits under the map; one in the scene already (not parked
+            under the map, or brought in on this frame) is left where it
+            stands (said once a run per action, as a warning unless this
+            action brought it in: a repeating spawn's later fires, which
+            leave it there with a declared spawn too, #3491).  A
+            prop needs one.
         shift_max: How far (m) on along its lane (a Lanelet2 place, or a
             route pose on a lane counted from an anchor) it may be
             put instead, at the nearest place clear of road users, when its
@@ -318,6 +328,10 @@ class SpawnAction(BaseAction):
     _declared_given: bool
     _declared: Optional[TrajectoryVertex]
     _declared_lane: Optional[Lanelet2Pose]
+    # Whether it was said this run that the entity stands in the scene already.
+    _said_in_scene: bool
+    # The actor ids this action brought in this run.
+    _brought: set[int]
 
     def __init__(
         self,
@@ -437,7 +451,7 @@ class SpawnAction(BaseAction):
         # As given: a run may slow the entry behind a slower road user.
         self._given_speed = self._speed
         self._blueprint = blueprint
-        self._on_ground = on_ground
+        self._on_ground = bool_setting("on_ground", on_ground)
         self._ahead = 0.0
         self._length = float(length)
         self._width = float(width)
@@ -447,6 +461,8 @@ class SpawnAction(BaseAction):
         self._declared_given = False
         self._declared = None
         self._declared_lane = None
+        self._said_in_scene = False
+        self._brought = set()
 
     @property
     def entity_name(self) -> str:
@@ -458,7 +474,9 @@ class SpawnAction(BaseAction):
     ) -> None:
         """Say where the entity was declared to spawn: the CARLA *pose* it is
         brought in at with no place of its own (or one that cannot be
-        resolved), through the clearance check its own place would go
+        resolved) -- on a later fire of a repeating spawn, only once it is
+        parked under the map again (one in the scene is left where it
+        stands) -- through the clearance check its own place would go
         through, shifted along *lane* (its Lanelet2 spawn) within
         *shift_max* where that is taken.  ``None``: it has no such place (a
         spawn on lanelet 0 or less), and with no place of its own it is not
@@ -479,6 +497,8 @@ class SpawnAction(BaseAction):
         self._speed = self._given_speed
         self._ahead = 0.0
         self._spawned = []
+        self._said_in_scene = False
+        self._brought = set()
 
     def take_spawns(self) -> list[tuple[str, int]]:
         """The ``(role, actor id)`` brought in since the last call, for the log."""
@@ -533,13 +553,26 @@ class SpawnAction(BaseAction):
             2.0 * float(extent.x),
             2.0 * float(extent.y),
             walker=_is_walker(found),
+            found=found,
         )
         if place is None:
             if self._declared_given:
+                # A repeating spawn's later fire on the entity it brought in,
+                # in the scene since: left where it stands (#3491).
+                if int(found.id) in self._brought:
+                    standing = found.get_transform()
+                    z = float(standing.location.z)
+                    if not self._parked(world, z):
+                        self._say_in_scene(int(found.id), z)
                 return False
             # Not declared (a hand-written scenario's): right above where
-            # it waits under the map.
+            # it waits under the map -- if it waits there.  One in the scene
+            # (never hidden, or brought in already: a repeating spawn's
+            # second fire) was lifted 500 m and fell (#3456).
             standing = found.get_transform()
+            if not self._parked(world, float(standing.location.z)):
+                self._say_in_scene(int(found.id), float(standing.location.z))
+                return False
             place = (
                 standing.location.x,
                 standing.location.y,
@@ -548,6 +581,43 @@ class SpawnAction(BaseAction):
             )
         self._enter(world, found, place)
         return True
+
+    def _say_in_scene(self, actor_id: int, z: float) -> None:
+        """Say, once a run, that the entity stands in the scene at height
+        *z* and is left there: a warning, unless this action brought it in
+        (a repeating spawn firing again, the normal case: debug)."""
+        if self._said_in_scene:
+            return
+        self._said_in_scene = True
+        why = "it has no place of its own"
+        if self._has_own_place():
+            why = "its own place could not be resolved or was taken"
+        level = logging.DEBUG if actor_id in self._brought else logging.WARNING
+        logger.log(
+            level,
+            "%s: '%s' is not brought in: it stands in the scene already "
+            "(z=%.1f), not parked under the map, and %s; left where it stands",
+            self.label,
+            self._entity_name,
+            z,
+            why,
+        )
+
+    def _parked(self, world: "carla.World", z: float) -> bool:
+        """Whether the entity's actor, standing at height *z*, is parked
+        under the map: below ``HIDDEN_BELOW_M`` -- the one definition every
+        reader of the world shares (#2191) -- and not brought in on this
+        frame, which the world shows only from the next tick on."""
+        if z >= HIDDEN_BELOW_M:
+            return False
+        frame = _frame(world)
+        if frame < 0:
+            return True
+        key = (_world_id(world), self._entity_name)
+        if key not in _BROUGHT_IN:
+            return True
+        put_frame, _put_pose = _BROUGHT_IN[key]
+        return put_frame != frame
 
     def _bring_in_pending(
         self, world: "carla.World", entity: "Union[VehicleEntity, PedestrianEntity]"
@@ -604,6 +674,7 @@ class SpawnAction(BaseAction):
         width: float,
         *,
         walker: bool,
+        found: Optional["carla.Actor"] = None,
     ) -> Optional[tuple[float, float, float, float]]:
         """Where to put a road user *length* x *width* (the action's own
         ``length`` / ``width`` where given) entering at the speed given,
@@ -611,7 +682,10 @@ class SpawnAction(BaseAction):
         when a spawn was declared for it -- where it was declared to spawn;
         ``None`` when there is neither (said where a declared spawn was
         expected) or it is taken beyond *shift_max*.  *actor_id* is its
-        actor's (``-1``: none yet)."""
+        actor's (``-1``: none yet); *found* its actor where it has one: once
+        this action brought it in this run, it goes back where it was
+        declared only while it is parked under the map again -- a repeating
+        spawn's later fire leaves it where it stands in the scene (#3491)."""
         # At the speed given, each time it is brought in: an earlier fire of a
         # repeating spawn may have slowed it behind a road user (#2597).
         self._speed = self._given_speed
@@ -625,6 +699,12 @@ class SpawnAction(BaseAction):
         place = self._place(world, actor_id, half_length, half_width)
         if place is not None or not self._declared_given:
             return place
+        if found is not None:
+            actor: "carla.Actor" = found
+            if int(actor.id) in self._brought and not self._parked(
+                world, float(actor.get_transform().location.z)
+            ):
+                return None
         # Where it was declared to spawn (#2014).
         declared = self._declared
         if declared is None:
@@ -664,6 +744,7 @@ class SpawnAction(BaseAction):
         # where it is put only from the next tick on.
         note_brought_in(world, self._entity_name, CarlaWorldPose(x, y, put_z, yaw=yaw))
         self._spawned.append((self._entity_name, int(found.id)))
+        self._brought.add(int(found.id))
         logger.info(
             "%s: '%s' spawned at (%.1f, %.1f) at %.1f m/s",
             self.label,

@@ -94,6 +94,8 @@ class DeliveryWaiter:
         self._holder: str | None = None
         #: The full count's tallies, kept across counts so each op file is parsed once.
         self._tallies: dict = {}
+        #: Queue dir -> `updated_at` of its progress record when this wait began (or last moved).
+        self._record_at: dict[str, float | None] = {}
 
     # -- the wait ----------------------------------------------------------------------------
     def wait(self) -> WaitResult:
@@ -113,9 +115,12 @@ class DeliveryWaiter:
         self.holding = queues_holding(self.queues, self.run_ref, min_epoch=self.min_epoch)
         if not self.holding:
             return self._settle(self._count())
+        initial = read_records(self.queues, self.run_ref)
+        self._record_at = {str(q.dir): initial.worker_updated_at.get(str(q.dir)) for q in self.holding}
         self._delivered_at_start: int | None = None
         moved_at = said_at = marked_at = self.clock()
         counted_at: float | None = None
+        last_full: RunView | None = None
         last_seen = (None, None)
         while True:
             now = self.clock()
@@ -133,6 +138,7 @@ class DeliveryWaiter:
             if doubt and (counted_at is None or now - counted_at >= every):
                 counted_at = now
                 full = self._count()
+                last_full = full
                 if full.pending + full.best_effort == 0:
                     return self._settle(full)
             ended = self._stop_rule(view, now, moved_at)
@@ -148,7 +154,13 @@ class DeliveryWaiter:
                 return self._result(ended, _with_counts_of(view, full) if view.updated_at is not None else full)
             if now - self.started >= PROGRESS_EVERY_SECONDS and now - said_at >= PROGRESS_EVERY_SECONDS:
                 said_at = now
-                self.on_progress(self.line.render(view, is_server_storing=self._is_server_storing(view)))
+                # Overlay the folders' counts when the records lag them so the line never says "0 write(s) left".
+                shown = (
+                    _with_counts_of(view, last_full)
+                    if last_full is not None and (in_line == 0 or self._is_stale(view))
+                    else view
+                )
+                self.on_progress(self.line.render(shown, is_server_storing=self._is_server_storing(view)))
                 self._poll()
             if now - marked_at >= _MARK_EVERY_SECONDS:
                 marked_at = now
@@ -240,7 +252,7 @@ class DeliveryWaiter:
             worker_holder,
         )
 
-        for queue in self.holding:
+        for queue in list(self.holding):
             key = str(queue.dir)
             if not _lease_is_free(queue):
                 if live_worker_has(PROGRESS_FEATURE, key) is False:
@@ -254,6 +266,7 @@ class DeliveryWaiter:
                 else:
                     self._old_since.pop(key, None)
                 self._seen_alive[key] = True
+                self._kicks[key] = 0
                 continue
             if self._seen_alive.pop(key, False) and not view.workers.get(key, (None, True))[1]:
                 # Its lease is free and its record never said it exited: it died.
@@ -262,12 +275,20 @@ class DeliveryWaiter:
                 self._deaths += 1
                 if self._deaths >= CRASH_RESTARTS:
                     return WaitOutcome.WORKER_CRASH_LOOP
+            record_at = view.worker_updated_at.get(key)
+            if record_at is not None and record_at != self._record_at.get(key):
+                # A worker ran and wrote a fresh record between polls.
+                self._record_at[key] = record_at
+                self._kicks[key] = 0
             if now - self._kicked_at.get(key, float("-inf")) >= _KICK_EVERY_SECONDS:
                 self._kicked_at[key] = now
                 self._kick(queue)
                 self._kicks[key] = self._kicks.get(key, 0) + 1
-                if (self._kicks[key] > NO_SENDER_KICKS and not any(self._seen_alive.values()) and not view.workers
-                        and not is_drain_promised(queue.dir)):
+                if self._kicks[key] > NO_SENDER_KICKS and not is_drain_promised(queue.dir):
+                    still = count_run([queue], self.run_ref, self._tallies, min_epoch=self.min_epoch)
+                    if still.pending + still.best_effort == 0:
+                        self.holding.remove(queue)
+                        continue
                     return WaitOutcome.NO_SENDER
         return None
 

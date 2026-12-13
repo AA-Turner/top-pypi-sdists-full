@@ -48,6 +48,10 @@ class DomainNameserverResync:
             nothing moved, no fee was accepted, and staff were alerted; `registry_waiting` the registrar was sent the change
             and has not confirmed it (a timeout, a 5xx or an unknown outcome): nothing was refused, and it is retried.
         last_trigger (DomainNameserverResyncLastTrigger):
+        rechecking (bool | Unset): P6e-067 — `true` when this read found a wait (`zone_not_answering`, `deferred`,
+            `registry_waiting`) stamped more than an hour ago and handed it back to the domain's durable resync (at most
+            once per five minutes), so the screen shows "checking again" and polls instead of presenting a stale result as
+            current.
         started (bool | Unset): Present on the `POST` response only.
     """
 
@@ -61,6 +65,7 @@ class DomainNameserverResync:
     last_synced_at: datetime.datetime | None
     last_outcome: DomainNameserverResyncLastOutcome
     last_trigger: DomainNameserverResyncLastTrigger
+    rechecking: bool | Unset = UNSET
     started: bool | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
@@ -94,6 +99,8 @@ class DomainNameserverResync:
 
         last_trigger = self.last_trigger.value
 
+        rechecking = self.rechecking
+
         started = self.started
 
         field_dict: dict[str, Any] = {}
@@ -112,6 +119,8 @@ class DomainNameserverResync:
                 "last_trigger": last_trigger,
             }
         )
+        if rechecking is not UNSET:
+            field_dict["rechecking"] = rechecking
         if started is not UNSET:
             field_dict["started"] = started
 
@@ -168,6 +177,8 @@ class DomainNameserverResync:
 
         last_trigger = DomainNameserverResyncLastTrigger(d.pop("last_trigger"))
 
+        rechecking = d.pop("rechecking", UNSET)
+
         started = d.pop("started", UNSET)
 
         domain_nameserver_resync = cls(
@@ -181,6 +192,7 @@ class DomainNameserverResync:
             last_synced_at=last_synced_at,
             last_outcome=last_outcome,
             last_trigger=last_trigger,
+            rechecking=rechecking,
             started=started,
         )
 

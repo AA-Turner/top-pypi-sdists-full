@@ -36,6 +36,14 @@ class PostLeadStoreShareOutboundBodyRowsItem:
             (`held_no_language_copy`).
         copy_variant (str | Unset): Optional, `zh_launch` rows: "1".."4" picks the mail's wording. Missing, unknown or
             untranslated falls back to "1" in the lead's language.
+        legal_form (str | Unset): Optional, `zh_launch` rows (ZH LAUNCHLEGAL1): the lead's legal form: `entity`,
+            `individual` or blank. Stored for the record; never a refusal reason.
+        owner_override (str | Unset): Optional, `zh_launch` GB seed CLAIM rows:
+            `owner_override:gb_seed_claim_personal_2026-12-11T21:16Z` releases a UK personal address under the owner's
+            21:16Z ruling. Any other non-blank value is not the override.
+        address_source (str | Unset): Optional, `zh_launch` rows (ZH LAUNCHLEGAL1): where the address was found:
+            `published_on_site`, `role_address`, `person_on_own_domain`, `free_mail` or `other`. In CA/AU/NZ (published-
+            address law) any value other than the first two stops the send `address_not_published`.
         job_title (str | Unset):
         job_url (str | Unset): https only.
         job_ref (str | Unset):
@@ -55,6 +63,9 @@ class PostLeadStoreShareOutboundBodyRowsItem:
     country: str | Unset = UNSET
     language: str | Unset = UNSET
     copy_variant: str | Unset = UNSET
+    legal_form: str | Unset = UNSET
+    owner_override: str | Unset = UNSET
+    address_source: str | Unset = UNSET
     job_title: str | Unset = UNSET
     job_url: str | Unset = UNSET
     job_ref: str | Unset = UNSET
@@ -78,6 +89,12 @@ class PostLeadStoreShareOutboundBodyRowsItem:
         language = self.language
 
         copy_variant = self.copy_variant
+
+        legal_form = self.legal_form
+
+        owner_override = self.owner_override
+
+        address_source = self.address_source
 
         job_title = self.job_title
 
@@ -113,6 +130,12 @@ class PostLeadStoreShareOutboundBodyRowsItem:
             field_dict["language"] = language
         if copy_variant is not UNSET:
             field_dict["copy_variant"] = copy_variant
+        if legal_form is not UNSET:
+            field_dict["legal_form"] = legal_form
+        if owner_override is not UNSET:
+            field_dict["owner_override"] = owner_override
+        if address_source is not UNSET:
+            field_dict["address_source"] = address_source
         if job_title is not UNSET:
             field_dict["job_title"] = job_title
         if job_url is not UNSET:
@@ -149,6 +172,12 @@ class PostLeadStoreShareOutboundBodyRowsItem:
 
         copy_variant = d.pop("copy_variant", UNSET)
 
+        legal_form = d.pop("legal_form", UNSET)
+
+        owner_override = d.pop("owner_override", UNSET)
+
+        address_source = d.pop("address_source", UNSET)
+
         job_title = d.pop("job_title", UNSET)
 
         job_url = d.pop("job_url", UNSET)
@@ -175,6 +204,9 @@ class PostLeadStoreShareOutboundBodyRowsItem:
             country=country,
             language=language,
             copy_variant=copy_variant,
+            legal_form=legal_form,
+            owner_override=owner_override,
+            address_source=address_source,
             job_title=job_title,
             job_url=job_url,
             job_ref=job_ref,

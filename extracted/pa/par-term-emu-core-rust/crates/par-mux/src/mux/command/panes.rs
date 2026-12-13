@@ -89,6 +89,9 @@ pub(super) fn parse_client_snapshot(a: &Args<'_>) -> Result<MuxCommand, String> 
 }
 
 pub(super) fn parse_kill_pane(a: &Args<'_>) -> Result<MuxCommand, String> {
+    // tmux's `-a` kills every OTHER pane: dropping it would kill the target.
+    let a = a.with_value_flags(&["-t"]);
+    reject_leftovers(&a, &[])?;
     Ok(MuxCommand::KillPane {
         pane: a.pane("-t")?,
     })
@@ -192,6 +195,13 @@ pub(super) fn parse_split_geometry(a: &Args<'_>) -> Result<(SplitDirection, u32)
 /// `split-window`'s value-taking flags.
 const SPLIT_WINDOW_VALUE_FLAGS: &[&str] = &["-t", "-c", "-p"];
 
+/// The valueless `split-window` flags: the ones this parser reads, plus
+/// tmux's `-d`/`-P`/`-Z`, which a tmux-shaped sender passes and which are
+/// harmless to ignore (the reply is always the new pane id). Any other flag
+/// word is refused, so a value-taking one (`-x 0`) never turns its value
+/// into the start command.
+const SPLIT_WINDOW_BARE_FLAGS: &[&str] = &["-h", "-v", "-b", "-d", "-P", "-Z"];
+
 pub(super) fn parse_split_window(a: &Args<'_>) -> Result<MuxCommand, String> {
     // The trailing start command (R4): tmux's positional form. The
     // geometry flags are valueless, `-t`/`-c`/`-p` take values. tmux's
@@ -201,6 +211,7 @@ pub(super) fn parse_split_window(a: &Args<'_>) -> Result<MuxCommand, String> {
         SPLIT_WINDOW_VALUE_FLAGS,
         &[("-l", ""), ("-e", ""), ("-F", "")],
     )?;
+    reject_leftovers(&a, SPLIT_WINDOW_BARE_FLAGS)?;
     let target = a.any_target("-t", "pane")?;
     let (direction, percent) = parse_split_geometry(&a)?;
     Ok(MuxCommand::SplitWindow {
@@ -213,8 +224,14 @@ pub(super) fn parse_split_window(a: &Args<'_>) -> Result<MuxCommand, String> {
     })
 }
 
+/// tmux's valueless `select-pane` flags, tolerated and ignored (par-term's
+/// prefix chords send the direction ones); every other flag is refused.
+const SELECT_PANE_IGNORED_FLAGS: &[&str] =
+    &["-L", "-R", "-U", "-D", "-l", "-Z", "-e", "-d", "-m", "-M"];
+
 pub(super) fn parse_select_pane(a: &Args<'_>) -> Result<MuxCommand, String> {
-    let a = a.with_value_flags(&["-t", "-T"]);
+    let a = a.with_value_flags(&["-t", "-T", "-b"]);
+    reject_leftovers(&a, SELECT_PANE_IGNORED_FLAGS)?;
     let pane = a.pane("-t")?;
     // `-T` carries the user title. Unlike a NAME flag, an explicitly empty
     // value is meaningful — `-T ''` is the clear operation — so the value
@@ -229,7 +246,31 @@ pub(super) fn parse_select_pane(a: &Args<'_>) -> Result<MuxCommand, String> {
     } else {
         None
     };
-    Ok(MuxCommand::SelectPane { pane, title })
+    // `-b` carries the pane's own border color on the same terms: an
+    // explicitly empty value clears it, anything else must be `#rrggbb`
+    // (stored lower-case, the spelling `#{pane_border_color}` reports).
+    let border_color = if a.has_flag("-b") {
+        match a.quoted_flag_allowing_empty("-b")? {
+            Some(value) if value.is_empty() => Some(String::new()),
+            Some(value) => match crate::mux::config::parse_hex_color(&value) {
+                Some((r, g, b)) => Some(format!("#{r:02x}{g:02x}{b:02x}")),
+                None => {
+                    return Err(format!(
+                        "{}: -b expects #rrggbb (or '' to clear), got {value:?}",
+                        a.name
+                    ));
+                }
+            },
+            None => return Err(format!("{}: -b requires a value", a.name)),
+        }
+    } else {
+        None
+    };
+    Ok(MuxCommand::SelectPane {
+        pane,
+        title,
+        border_color,
+    })
 }
 
 pub(super) fn parse_pane_title(a: &Args<'_>) -> Result<MuxCommand, String> {
@@ -245,7 +286,8 @@ pub(super) fn parse_pane_info(a: &Args<'_>) -> Result<MuxCommand, String> {
     })
 }
 
-pub(super) fn parse_pane_exited_replay(_a: &Args<'_>) -> Result<MuxCommand, String> {
+pub(super) fn parse_pane_exited_replay(a: &Args<'_>) -> Result<MuxCommand, String> {
+    reject_leftovers(a, &[])?;
     Ok(MuxCommand::PaneExitedReplay)
 }
 
@@ -282,8 +324,8 @@ pub(super) fn parse_resize_pane(a: &Args<'_>) -> Result<MuxCommand, String> {
         });
     }
     // The absolute form: -x COLS and/or -y ROWS, at least one.
-    let cols = a.size("-x")?;
-    let rows = a.size("-y")?;
+    let cols = a.size("-x", MAX_CLIENT_COLS)?;
+    let rows = a.size("-y", MAX_CLIENT_ROWS)?;
     // tmux takes one direction flag; the first of the four wins.
     let direction_flag = [
         ("-L", ResizeDirection::Left),
@@ -302,15 +344,33 @@ pub(super) fn parse_resize_pane(a: &Args<'_>) -> Result<MuxCommand, String> {
         let Some((flag_name, direction)) = direction_flag else {
             return Err("resize-pane requires one of -L -R -U -D, or -x/-y".to_string());
         };
-        // The cell count is the flag's value when present and
-        // numeric; tmux's default adjustment is 5 cells.
-        let cells = a
-            .flag(flag_name)
-            .and_then(|raw| raw.parse::<u32>().ok())
-            .unwrap_or(5);
+        let cells = resize_cells(&a, flag_name)?;
         ResizeAdjustment::Relative { direction, cells }
     };
     Ok(MuxCommand::ResizePane { pane, adjustment })
+}
+
+/// The cell count after a `-L/-R/-U/-D` flag: tmux's default of 5 when the
+/// flag is last or the next word is another flag (`-t`, `-Z`), otherwise a
+/// positive integer. Any other word (`abc`, `1.5`, `-5`, `0`) is refused
+/// rather than read as "no count".
+fn resize_cells(a: &Args<'_>, flag_name: &str) -> Result<u32, String> {
+    let Some(raw) = a.flag(flag_name) else {
+        return Ok(5);
+    };
+    let flag_like = raw.len() > 1
+        && raw.starts_with('-')
+        && !raw[1..].starts_with(|c: char| c.is_ascii_digit());
+    if flag_like {
+        return Ok(5);
+    }
+    match raw.parse::<u32>() {
+        Ok(cells) if cells >= 1 => Ok(cells),
+        _ => Err(format!(
+            "{}: {flag_name} expects a positive cell count, got {raw}",
+            a.name
+        )),
+    }
 }
 
 pub(super) fn parse_swap_pane(a: &Args<'_>) -> Result<MuxCommand, String> {
@@ -345,7 +405,7 @@ pub(super) fn parse_select_layout(a: &Args<'_>) -> Result<MuxCommand, String> {
 pub(super) fn parse_break_pane(a: &Args<'_>) -> Result<MuxCommand, String> {
     Ok(MuxCommand::BreakPane {
         source: a.pane("-s")?,
-        name: a.quoted_flag("-n")?,
+        name: quoted_name_flag(a, "-n")?,
     })
 }
 

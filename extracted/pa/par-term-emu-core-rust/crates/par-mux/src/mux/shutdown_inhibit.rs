@@ -26,15 +26,12 @@ use crate::mux::tree::MuxTree;
 /// The tree plus the persist worker's inbox: what a save request needs.
 pub struct SaveOnShutdown {
     tree: Arc<Mutex<MuxTree>>,
-    persist_tx: std::sync::mpsc::Sender<(SaveOrigin, PersistState)>,
+    persist_tx: crate::mux::server::PersistTx,
 }
 
 impl SaveOnShutdown {
     /// Bundle the tree handle and the persist worker's inbox.
-    pub fn new(
-        tree: Arc<Mutex<MuxTree>>,
-        persist_tx: std::sync::mpsc::Sender<(SaveOrigin, PersistState)>,
-    ) -> Self {
+    pub fn new(tree: Arc<Mutex<MuxTree>>, persist_tx: crate::mux::server::PersistTx) -> Self {
         Self { tree, persist_tx }
     }
 
@@ -42,7 +39,13 @@ impl SaveOnShutdown {
     /// same shape every dispatch save takes, off the inhibitor's thread.
     fn request(&self) {
         let capture = self.tree.lock().collect_persist_capture();
-        let state = capture.capture();
+        let state = match capture.try_capture() {
+            Ok(state) => state,
+            Err(err) => {
+                log::warn!("par-mux: shutdown save skipped: {err}");
+                return;
+            }
+        };
         if let Err(err) = self.persist_tx.send((SaveOrigin::Shutdown, state)) {
             log::warn!("par-mux: shutdown save request could not reach the persist worker: {err}");
         }

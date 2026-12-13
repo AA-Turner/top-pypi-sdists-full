@@ -112,6 +112,9 @@ class SemiJoinFilter:
     feeder: str
     # (probe rendered in the hosting CTE, member exposed by ``feeder``)
     keys: list[tuple[BuildConcept, BuildConcept]]
+    # The feeder itself, where it is no CTE of the query: rendered in place,
+    # its outputs the members in key order.
+    source: CTE | None = None
 
     @property
     def identity(self) -> tuple[str, tuple[tuple[str, str], ...]]:
@@ -303,15 +306,29 @@ def collapsed_filters(cte: CTE) -> frozenset[str]:
 
 
 @dataclass(frozen=True)
+class InputRestriction:
+    """A source inner-joined to an input provider (or to another restriction
+    of it) on ``keys`` (the outer source's concept, this one's): only an outer
+    row with a partner among the rows of ``datasource`` that pass
+    ``condition`` and ``restrictions`` reaches a row the query keeps."""
+
+    datasource: BuildDatasource
+    keys: tuple[tuple[BuildConcept, BuildConcept], ...]
+    condition: BoolExpr | None = None
+    restrictions: tuple[InputRestriction, ...] = ()
+
+
+@dataclass(frozen=True)
 class InputProvider:
     """Where a source's unpinned column inputs come from (see
     ``trilogy.core.address_inputs``): the distinct values of ``columns``
     (input column, the provider's concept) over the rows of ``datasource``
-    that pass ``condition``."""
+    that pass ``condition`` and have a partner in each of ``restrictions``."""
 
     datasource: BuildDatasource
     columns: tuple[tuple[str, BuildConcept], ...]
     condition: BoolExpr | None = None
+    restrictions: tuple[InputRestriction, ...] = ()
 
 
 @dataclass
@@ -560,8 +577,9 @@ class CTE:
         self.output_columns = unique(
             self.output_columns + other.output_columns, "address"
         )
-        self.joins = coalesce_duplicate_joins(
-            unique(self.joins + other.joins, "unique_id")
+        self.joins = _fold_rejoined_base(
+            coalesce_duplicate_joins(unique(self.joins + other.joins, "unique_id")),
+            self.base_name,
         )
         self.rollup_concepts = unique(
             self.rollup_concepts + other.rollup_concepts, "address"
@@ -965,6 +983,7 @@ class CTE:
         aggregated |= {
             c.address for c in self.output_columns if self.filter_collapses_to_grain(c)
         }
+        aggregated |= self.rowset_aggregates()
         # so is an atom reading a value computed here off one
         # (`count(id) by city / count(id)` over a re-summed count)
         aggregated |= {
@@ -1064,6 +1083,18 @@ class CTE:
             bindings.add(binding)
             keys.append(c)
         return keys
+
+    def rowset_aggregates(self) -> set[str]:
+        """Rowset outputs rendering an aggregate this grouped CTE computes."""
+        if not self.group_to_grain:
+            return set()
+        rollup = {c.address for c in self.rollup_concepts}
+        return {
+            c.address
+            for c in self.output_columns
+            if c.derivation == Derivation.ROWSET
+            and self._has_local_aggregate(c, rollup)
+        }
 
     def _has_local_aggregate(self, c: BuildConcept, rollup_addresses: set[str]) -> bool:
 
@@ -1578,6 +1609,10 @@ class Join(Generic[NodeT]):
     # drops none of their rows whatever its type (`join_resolution._narrow_covered`)
     matched_left: bool = False
     matched_right: bool = False
+    # planning only: (sub, sup) source identifiers, every row of `sub` having
+    # a `sup` partner on the keys this join pairs them on
+    # (`join_resolution.narrow_covered_joins`)
+    covers: frozenset[tuple[str, str]] = frozenset()
 
     def __post_init__(self):
         key = _node_key(self.right)
@@ -2967,6 +3002,43 @@ def _absorb_mirrored(existing: Join, join: Join) -> bool:
         by_norm[_pair_norm(existing_right, addition)] = addition
     _absorb_join(existing, join)
     return True
+
+
+def _fold_rejoined_base(
+    joins: list[Join | UnnestJoin], base: str
+) -> list[Join | UnnestJoin]:
+    """Two merged copies of one CTE can start from different parents, so the
+    other copy INNER joins this one's base (`FROM a JOIN b` beside `FROM b JOIN
+    a`). Rendered, the base is aliased twice; each pair belongs on the join
+    that brings its other side in."""
+    out: list[Join | UnnestJoin] = []
+    for join in joins:
+        if not (
+            isinstance(join, Join)
+            and join.right.name == base
+            and join.join_type == JoinType.INNER
+            and join.condition is None
+            and not join.modifiers
+            and not join.guard
+            and join.pairs
+            and all(_fold_pair(join, pair, joins) for pair in join.pairs)
+        ):
+            out.append(join)
+    return out
+
+
+def _fold_pair(join: Join, pair: ConceptPair, joins: list[Join | UnnestJoin]) -> bool:
+    for other in joins:
+        if (
+            isinstance(other, Join)
+            and other.right.name == pair.node.name
+            and other.join_type == JoinType.INNER
+            and other.condition is None
+        ):
+            return _absorb_mirrored(
+                other, Join(right=join.right, join_type=JoinType.INNER, pairs=[pair])
+            )
+    return False
 
 
 def _absorb_join(existing: Join, join: Join) -> None:

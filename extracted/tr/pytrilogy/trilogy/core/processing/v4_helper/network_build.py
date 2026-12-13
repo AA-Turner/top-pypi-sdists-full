@@ -29,6 +29,8 @@ from trilogy.core.enums import (
 from trilogy.core.graph_models import (
     ReferenceGraph,
     datasource_has_filter_sensitive_aggregate,
+    is_concept_node,
+    node_address,
 )
 from trilogy.core.models.build import (
     BuildAggregateWrapper,
@@ -55,6 +57,9 @@ from trilogy.core.processing.aggregate_rollup import (
 from trilogy.core.processing.condition_utility import (
     condition_implies,
 )
+from trilogy.core.processing.functional_dependency import (
+    origin_relation_stored,
+)
 from trilogy.core.processing.join_key_groups import is_join_key_group
 from trilogy.core.processing.node_generators.common import (
     relevant_authored_join_pairs,
@@ -65,9 +70,6 @@ from trilogy.core.processing.node_generators.presence_probe import (
     probe_member_address,
 )
 from trilogy.core.processing.scan_partials import scan_partial_addresses
-from trilogy.core.processing.v4_helper.functional_dependency import (
-    origin_relation_stored,
-)
 from trilogy.core.processing.v4_helper.network_coalescing import (
     axis_families,
     downgrade_axis_bindings,
@@ -85,7 +87,6 @@ from trilogy.core.processing.v4_helper.network_model import (
     SourceCandidate,
     SourceNetwork,
     datasource_identifiers,
-    node_address,
 )
 from trilogy.core.processing.v4_helper.projection import (
     inline_scalar,
@@ -130,7 +131,7 @@ def _emitted_addresses(graph: ReferenceGraph, node: str) -> set[str]:
     return {
         node_address(neighbor)
         for neighbor in graph.neighbors(node)
-        if neighbor.startswith("c~")
+        if is_concept_node(neighbor)
     }
 
 

@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 from apm_cli.core.remediation import AGENT_SOURCE_SYMLINKED
 from apm_cli.install.cache_pin import MARKER_FILENAME
 from apm_cli.models.dependency.subsets import skill_subset_filter_tokens
+from apm_cli.security.gate import is_vcs_metadata_name
 from apm_cli.utils.diagnostics import printable_ascii_text
 from apm_cli.utils.path_security import (
     PathTraversalError,
@@ -177,9 +178,7 @@ class DeployableSourcePlan:
             nonlocal discovery_complete
             if safe(path, on_symlink) and path.is_file():
                 relative = portable_relpath(path, source_root)
-                if native_plugin_root is not None and (
-                    relative == MARKER_FILENAME or ".git" in Path(relative).parts
-                ):
+                if _never_deployed(relative, native=native_plugin_root is not None):
                     return
                 paths.add(relative)
                 if skill_member:
@@ -262,7 +261,7 @@ class DeployableSourcePlan:
                             "a live loader cannot honor partial source exclusions."
                         )
                     add_file(path)
-                directories[:] = [name for name in directories if name != ".git"]
+                directories[:] = [name for name in directories if not is_vcs_metadata_name(name)]
 
         if canvas_approved and "canvas" in target_primitives:
             from apm_cli.integration.canvas_integrator import CanvasIntegrator
@@ -271,7 +270,7 @@ class DeployableSourcePlan:
                 add_tree(bundle)
 
         if "skills" in target_primitives:
-            from apm_cli.integration.skill_integrator import native_skill_name
+            from apm_cli.integration.skill_bundle_routes import promoted_skill_name
             from apm_cli.models.apm_package import PackageType
 
             is_marketplace_plugin = (
@@ -282,7 +281,7 @@ class DeployableSourcePlan:
                 discovery_complete = False
             source_skill = source_root / "SKILL.md"
             has_root_skill = safe(source_skill) and source_skill.is_file()
-            if has_root_skill and native_skill_name(package_info.install_path.name) not in (
+            if has_root_skill and promoted_skill_name(package_info.install_path.name) not in (
                 shadowed_skills
             ):
                 skill_source_roots.add(".")
@@ -314,25 +313,13 @@ class DeployableSourcePlan:
                     for name in (
                         sorted(selected) if selected is not None else sorted(plugin_sources)
                     )
-                    if name in plugin_sources and name not in shadowed_skills
+                    if name in plugin_sources
+                    and promoted_skill_name(plugin_sources[name].name) not in shadowed_skills
                 ]
             else:
-                candidates = []
-                for skills_root in (
-                    source_root / "skills",
-                    source_root / ".apm" / "skills",
-                ):
-                    if not source_directory(skills_root) or (
-                        has_root_skill
-                        and selected is None
-                        and skills_root == source_root / "skills"
-                    ):
-                        continue
-                    candidates.extend(
-                        [skills_root / name for name in sorted(selected)]
-                        if selected is not None
-                        else skills_root.iterdir()
-                    )
+                candidates = _bundle_skill_candidates(
+                    package_info, source_root, selected, has_root_skill, source_directory
+                )
 
             for skill_dir in _unshadowed(candidates, shadowed_skills):
                 if not (
@@ -350,7 +337,7 @@ class DeployableSourcePlan:
                         continue
                     add_file(path, skill_member=True)
             if selected is not None and not set(selected).issubset(
-                Path(root).name for root in skill_source_roots
+                {Path(root).name for root in skill_source_roots} | skill_source_roots
             ):
                 discovery_complete = False
 
@@ -406,6 +393,54 @@ class DeployableSourcePlan:
         return ignored
 
 
+def _never_deployed(relative: str, *, native: bool) -> bool:
+    """Version-control metadata at any depth, and a native plugin's cache pin marker."""
+    if any(is_vcs_metadata_name(part) for part in Path(relative).parts):
+        return True
+    return native and relative == MARKER_FILENAME
+
+
 def _unshadowed(candidates: list[Path], shadowed: frozenset[str]) -> list[Path]:
     """*candidates* without the skills the project ships itself (#5962)."""
-    return [path for path in candidates if path.name not in shadowed]
+    from apm_cli.integration.skill_bundle_routes import promoted_skill_name
+
+    return [path for path in candidates if promoted_skill_name(path.name) not in shadowed]
+
+
+def _bundle_skill_candidates(
+    package_info: Any,
+    source_root: Path,
+    selected: set[str] | None,
+    has_root_skill: bool,
+    source_directory: Callable[[Path], bool],
+) -> list[Path]:
+    """Skill folders a non-plugin package may deploy, before shadowing and safety checks.
+
+    A skill bundle without ``apm.yml`` uses the skill discovery owner (#5990);
+    otherwise APM's ``skills/<name>/`` and ``.apm/skills/<name>/`` layout.
+    """
+    from apm_cli.integration.skill_discovery import package_skills, walks_package
+    from apm_cli.models.apm_package import PackageType
+
+    if getattr(package_info, "package_type", None) is PackageType.SKILL_BUNDLE and (
+        walks_package(source_root)
+    ):
+        source_directory(
+            source_root / "skills"
+        )  # a linked or non-directory skills/ stays a witness
+        return [
+            source_root / skill.subpath
+            for skill in package_skills(source_root, package_info).resolve(selected)
+        ]
+    candidates: list[Path] = []
+    for skills_root in (source_root / "skills", source_root / ".apm" / "skills"):
+        if not source_directory(skills_root) or (
+            has_root_skill and selected is None and skills_root == source_root / "skills"
+        ):
+            continue
+        candidates.extend(
+            [skills_root / name for name in sorted(selected)]
+            if selected is not None
+            else skills_root.iterdir()
+        )
+    return candidates

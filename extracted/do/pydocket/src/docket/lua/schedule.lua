@@ -44,6 +44,7 @@ local function_name = nil
 local args_data = nil
 local kwargs_data = nil
 local generation_index = nil
+local attempt = 1
 
 for i = message_start, #ARGV, 2 do
     local field_name = ARGV[i]
@@ -58,6 +59,8 @@ for i = message_start, #ARGV, 2 do
         args_data = field_value
     elseif field_name == 'kwargs' then
         kwargs_data = field_value
+    elseif field_name == 'attempt' then
+        attempt = field_value
     elseif field_name == 'generation' then
         generation_index = #message
     end
@@ -89,6 +92,7 @@ if reschedule_message_id ~= '' then
             'when', when_timestamp,
             'known', when_timestamp,
             'stream_id', new_message_id,
+            'attempt', attempt,
             'function', function_name,
             'args', args_data,
             'kwargs', kwargs_data
@@ -101,6 +105,7 @@ if reschedule_message_id ~= '' then
             'state', 'scheduled',
             'when', when_timestamp,
             'known', when_timestamp,
+            'attempt', attempt,
             'function', function_name,
             'args', args_data,
             'kwargs', kwargs_data
@@ -130,6 +135,9 @@ if replace then
 
     if existing_message_id then
         redis.call('XDEL', stream_key, existing_message_id)
+        -- A future replacement gets no stream_id when it comes due.
+        -- Keeping the old ID would make requeue.lua refuse its delivery.
+        redis.call('HDEL', runs_key, 'stream_id')
     end
 
     redis.call('ZREM', queue_key, task_key)
@@ -231,6 +239,15 @@ if previous_state == 'completed' or previous_state == 'failed' or previous_state
     end
 end
 
+-- A Perpetual schedules its own successor before it publishes completion.
+-- Its generation tells terminal.lua whose completion the key still expects.
+-- An outside replace has no expected generation.
+if replace and expected_generation > 0 then
+    redis.call('HSET', runs_key, 'perpetual_from', expected_generation)
+elseif previous_state then
+    redis.call('HDEL', runs_key, 'perpetual_from')
+end
+
 -- Increment generation counter
 local new_gen = redis.call('HINCRBY', runs_key, 'generation', 1)
 if generation_index then
@@ -239,7 +256,7 @@ end
 
 -- A new run starts without the previous run's ending, so a reused key
 -- never shows the old worker, error, completion time, or result.
-redis.call('HDEL', runs_key, 'worker', 'started_at', 'completed_at', 'error', 'result_key')
+redis.call('HDEL', runs_key, 'worker', 'started_at', 'completed_at', 'error', 'error_type', 'result_key')
 
 if is_immediate then
     -- Add to stream for immediate execution
@@ -251,6 +268,7 @@ if is_immediate then
         'when', when_timestamp,
         'known', when_timestamp,
         'stream_id', message_id,
+        'attempt', attempt,
         'function', function_name,
         'args', args_data,
         'kwargs', kwargs_data
@@ -267,6 +285,7 @@ else
         'state', 'scheduled',
         'when', when_timestamp,
         'known', when_timestamp,
+        'attempt', attempt,
         'function', function_name,
         'args', args_data,
         'kwargs', kwargs_data

@@ -113,10 +113,20 @@ pub enum PersistError {
     Io(std::io::Error),
     /// Encoding the state failed.
     Serialize(serde_json::Error),
-    /// A layout name outside `[A-Za-z0-9._-]+` (or `.`/`..`).
+    /// A layout name outside `[A-Za-z0-9._-]{1,200}`, or one starting with
+    /// `.` or `-`.
     InvalidLayoutName {
         /// The rejected name.
         name: String,
+    },
+    /// Capturing a pane's bounded scrollback could not reserve its buffers.
+    /// The capture is abandoned whole, so nothing reaches the state file and
+    /// the previous good state stays as it was.
+    CaptureAlloc {
+        /// The pane whose capture failed.
+        pane: u32,
+        /// The refused reservation.
+        source: std::collections::TryReserveError,
     },
 }
 
@@ -132,10 +142,15 @@ impl std::fmt::Display for PersistError {
             PersistError::Mux(err) => write!(f, "restore failed: {err}"),
             PersistError::Io(err) => write!(f, "state file I/O failed: {err}"),
             PersistError::Serialize(err) => write!(f, "state encoding failed: {err}"),
+            PersistError::CaptureAlloc { pane, source } => write!(
+                f,
+                "state capture abandoned: pane {pane}'s bounded scrollback could not be \
+                 reserved ({source}); the previous saved state is kept"
+            ),
             PersistError::InvalidLayoutName { name } => {
                 write!(
                     f,
-                    "invalid layout name {name:?} (allowed: A-Z a-z 0-9 . _ -)"
+                    "invalid layout name {name:?} (allowed: A-Z a-z 0-9 . _ -, up to 200 characters, not starting with . or -)"
                 )
             }
         }
@@ -376,6 +391,14 @@ pub struct PersistPane {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub user_title: Option<String>,
+    /// The pane's own border color (`select-pane -b`), `#rrggbb`, when
+    /// set. Skipped when absent and defaulted on load, on the same terms
+    /// as `user_title`.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub border_color: Option<String>,
     /// Agent session identity, when a hook claimed this pane (Phase 6,
     /// task 6.1). Skipped when absent so a non-agent pane serializes
     /// byte-identically to the pre-change format.

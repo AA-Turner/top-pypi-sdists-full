@@ -20,6 +20,10 @@ use crate::tool_search::ToolSearchAdmission;
 #[derive(Debug, Clone, Deserialize)]
 pub struct DeploymentWire {
     pub provider: String,
+    /// The upstream whose content filter judges this rung's requests: the
+    /// provider kind, or the connection for a generic OpenAI-compatible wire
+    /// (python `native_content_filter.rung_upstream`). Required on every wire.
+    pub upstream: String,
     pub deployment_id: String,
     /// Canonical identity of this actual stage, not the requested root model.
     #[serde(default)]
@@ -60,8 +64,15 @@ pub struct DeploymentWire {
     pub timeout_seconds: f64,
     /// Structured payload the data plane serializes itself; null for
     /// body-signing dialects, whose route entry carries `upstream_body`.
+    /// Shared: rungs whose admission built one payload object point at one
+    /// parsed copy (see `upstream_payload_from`).
     #[serde(default)]
-    pub upstream_payload: Value,
+    pub upstream_payload: Arc<Value>,
+    /// The earlier route index whose `upstream_payload` this rung sends. The
+    /// control plane writes a payload several rungs share once, on its first
+    /// rung; `Admission::share_payloads` resolves the rest after parsing.
+    #[serde(default)]
+    pub upstream_payload_from: Option<usize>,
     /// Exact pre-serialized body for body-signing dialects (Bedrock SigV4).
     /// When present it is sent verbatim: the signature covers these exact
     /// bytes, so re-serializing a structured payload here could invalidate

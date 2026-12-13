@@ -285,6 +285,7 @@ pub(super) fn wire(deployment_id: &str, url: &str, throttle_redial_budget: u32) 
     DeploymentWire {
         native_tool_translation: Default::default(),
         provider: "openai".to_string(),
+        upstream: "openai".to_string(),
         deployment_id: deployment_id.to_string(),
         exact_model_id: "fixture-model".into(),
         dialect: "openai_compatible".to_string(),
@@ -297,12 +298,11 @@ pub(super) fn wire(deployment_id: &str, url: &str, throttle_redial_budget: u32) 
         automatic_cache: false,
         automatic_cache_written_tokens: None,
         timeout_seconds: 10.0,
-        upstream_payload: json!({
-            "model": "gpt-test",
-            "messages": [{"role": "user", "content": "hi"}],
-            "stream": true,
-        }),
+        upstream_payload: std::sync::Arc::new(json!({
+            "model": "gpt-test", "messages": [{"role": "user", "content": "hi"}], "stream": true,
+        })),
         upstream_body: None,
+        upstream_payload_from: None,
         fireworks_reasoning_route_sha256: None,
         hunyuan_reasoning_route_sha256: None,
         reasoning_output_exposed: false,
@@ -348,13 +348,13 @@ pub(super) fn responses_wire(deployment_id: &str, url: &str, encrypted: &[&str])
         native_tool_translation: Default::default(),
         dialect: "openai_responses".to_string(),
         url: url.replace("/v1/chat/completions", "/v1/responses"),
-        upstream_payload: json!({
+        upstream_payload: std::sync::Arc::new(json!({
             "model": "gpt-test",
             "input": input,
             "store": false,
             "stream": true,
             "include": ["reasoning.encrypted_content"],
-        }),
+        })),
         ..wire(deployment_id, url, 0)
     }
 }
@@ -966,8 +966,7 @@ fn a_failover_only_rung_is_skipped_for_failures_its_set_does_not_name() {
 fn a_first_dial_reserved_on_a_failover_only_rung_fails_closed() {
     block_on(async {
         let harness = Harness::new();
-        // A control plane that violates the contract by answering the rule
-        // rung for the first dial.
+        // A control plane that violates the contract by answering the rule rung for the first dial.
         harness
             .configure(json!({"rules": [null, ["refusal:cyber_policy"]], "first_depth": 1}))
             .await;

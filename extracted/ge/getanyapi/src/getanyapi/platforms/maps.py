@@ -171,7 +171,7 @@ class MapsReviewsInput(TypedDict, total=False):
     limit: NotRequired[int]
     """Maximum number of results to return (1-100, default 100). Range: 1 to 100."""
     placeId: Required[str]
-    """The Google Maps place ID to fetch reviews for (e.g. ChIJj61dQgK6j4AR4GeTYWZsKWw)."""
+    """Google Maps place ID (e.g. ChIJN1t_tDeuEmsRUsoyG83frY4) or decimal CID as a string (e.g. 10281119596374313554). Fewer sources support CIDs, so some filters and output fields may be unavailable."""
     postedLimit: NotRequired[Literal["24h", "week", "month", "year"]]
     """Only return reviews posted within this window: 24h (past 24 hours), week (past 7 days), month (past month), or year (past year). Omit for no recency filter."""
     preferLatencyUnderMs: NotRequired[int]
@@ -797,7 +797,7 @@ class MapsReviewsItem(BaseModel):
     place_id: str | None = Field(
         default=None,
         alias="placeId",
-        description="Google Maps place id the review belongs to. Echoes the requested placeId; a lane that does not repeat it per review omits it.",
+        description="Google Maps place ID for the reviewed business, when available. If you send a decimal CID, this can be the corresponding Google place ID rather than the CID.",
     )
     published_ago: str | None = Field(
         default=None,

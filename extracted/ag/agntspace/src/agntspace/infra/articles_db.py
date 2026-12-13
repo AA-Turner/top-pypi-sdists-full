@@ -635,6 +635,38 @@ async def sql_list_articles(
     return {"articles": items, "total": total, "has_more": safe_offset + len(items) < total}
 
 
+async def sql_slug_titles(db: aiosqlite.Connection | None) -> list[tuple[str, str]] | None:
+    """Every article's ``(slug, title)``, two short columns ordered by slug.
+    ``None`` (caller falls back) when there is no db or the read fails."""
+    if db is None:
+        return None
+    try:
+        cur = await db.execute("SELECT slug, title FROM articles ORDER BY slug, path")
+        rows = await cur.fetchall()
+        await cur.close()
+    except Exception:
+        log.debug("sql_slug_titles failed (non-fatal; caller falls back)", exc_info=True)
+        return None
+    return [(str(r[0] or ""), str(r[1] or "")) for r in rows]
+
+
+async def sql_category_counts(db: aiosqlite.Connection | None) -> dict[str, int] | None:
+    """Article count per frontmatter ``category``, one ``GROUP BY`` over
+    articles.db. ``None`` (caller falls back) when there is no db or the
+    read fails. An empty category is returned under ``""``; the caller names it.
+    """
+    if db is None:
+        return None
+    try:
+        cur = await db.execute("SELECT category, count(*) FROM articles GROUP BY category")
+        rows = await cur.fetchall()
+        await cur.close()
+    except Exception:
+        log.debug("sql_category_counts failed (non-fatal; caller falls back)", exc_info=True)
+        return None
+    return {str(r[0] or ""): int(r[1]) for r in rows}
+
+
 async def sql_recent(
     db: aiosqlite.Connection | None, *, limit: int = 20, offset: int = 0,
 ) -> dict | None:

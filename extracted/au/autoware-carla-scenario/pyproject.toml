@@ -1,6 +1,6 @@
 [project]
 name = "autoware-carla-scenario"
-version = "31.10.33"
+version = "31.13.0"
 description = "CARLA scenario testing framework for Autoware"
 readme = "README.md"
 license = "Apache-2.0"
@@ -85,10 +85,10 @@ t4 = [
     "mcap>=1.2,<2",
     "mcap-ros2-support>=0.5,<0.8",
 ]
-hils = ["hilspy>=0.16,<0.18"]
+hils = ["hilspy>=0.18,<0.19"]
 hils-setup = [
     "autoware-carla-scenario[hils]",
-    "hilspy>=0.17,<0.18",
+    "hilspy>=0.18,<0.19",
     "ansible-runner>=2.4",
     "ansible-core>=2.15",
 ]

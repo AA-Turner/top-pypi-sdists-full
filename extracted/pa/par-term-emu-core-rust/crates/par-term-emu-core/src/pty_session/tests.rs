@@ -2433,7 +2433,8 @@ fn input_queue_latches_tty_errors_sticky() {
         Arc::new(Mutex::new(Box::new(AlwaysFail))),
         Arc::clone(&session.terminal),
         Arc::clone(&session.recording_flag),
-    );
+    )
+    .expect("the drain thread starts");
 
     let _ = queue.write(b"first");
     // One drain iteration later the latch is set for certain.
@@ -2451,4 +2452,178 @@ fn input_queue_latches_tty_errors_sticky() {
         queue.write(b"third").is_err(),
         "writes after shutdown must fail"
     );
+}
+
+/// A startup failure after the child exists must roll the session back to
+/// its never-started shape and reap the child (no leaked process, no
+/// half-installed workers), and the same session must spawn cleanly again.
+#[cfg(unix)]
+fn assert_rolled_back(session: &PtySession, label: &str) {
+    assert!(!session.is_running(), "{label}: running must be false");
+    assert!(session.child.is_none(), "{label}: child handle leaked");
+    assert!(session.pty_master.is_none(), "{label}: master leaked");
+    assert!(session.writer.is_none(), "{label}: writer leaked");
+    assert!(session.input_queue.is_none(), "{label}: input queue leaked");
+    assert!(
+        session.reader_thread.is_none(),
+        "{label}: reader thread leaked"
+    );
+    assert!(session.child_pid.is_none(), "{label}: pid retained");
+    let pid = test_seam::last_child_pid().expect("a child was spawned before the failure");
+    // SAFETY: signal 0 only probes for existence.
+    let alive = unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
+    assert!(!alive, "{label}: child {pid} still exists after rollback");
+}
+
+#[cfg(unix)]
+fn assert_respawn_works(session: &mut PtySession) {
+    session
+        .spawn("/usr/bin/true", &[])
+        .expect("the session spawns again after a rolled-back failure");
+    let _ = session.wait();
+}
+
+#[cfg(unix)]
+#[test]
+fn input_writer_thread_failure_fails_spawn_and_rolls_back() {
+    let mut session = new_test_session(80, 24, 100);
+    test_seam::fail_next("pty-input-writer");
+    let err = session
+        .spawn("/bin/sleep", &["30"])
+        .expect_err("a dead input writer must fail spawn, not report Ok");
+    assert!(
+        err.to_string().contains("pty-input-writer"),
+        "error names the failed worker: {err}"
+    );
+    assert_rolled_back(&session, "input writer");
+    assert_respawn_works(&mut session);
+}
+
+#[cfg(unix)]
+#[test]
+fn reader_thread_failure_fails_spawn_and_rolls_back() {
+    let mut session = new_test_session(80, 24, 100);
+    test_seam::fail_next("pty-reader");
+    let err = session
+        .spawn("/bin/sleep", &["30"])
+        .expect_err("a reader start failure must fail spawn, not panic");
+    assert!(
+        err.to_string().contains("pty-reader"),
+        "error names the failed worker: {err}"
+    );
+    assert_rolled_back(&session, "reader");
+    assert_respawn_works(&mut session);
+}
+
+#[cfg(unix)]
+#[test]
+fn writer_handle_failure_reaps_the_spawned_child() {
+    let mut session = new_test_session(80, 24, 100);
+    test_seam::fail_next("take-writer");
+    session
+        .spawn("/bin/sleep", &["30"])
+        .expect_err("a writer handle failure must fail spawn");
+    assert_rolled_back(&session, "take_writer");
+    assert_respawn_works(&mut session);
+}
+
+/// The exit callback is how a consumer that reaps on a schedule reaps at
+/// once: it fires when the PTY reader reaches EOF, the first and usual
+/// sign that the child is gone. A consumer without one is unaffected (every
+/// other test in this file runs without it).
+#[cfg(unix)]
+#[test]
+fn the_exit_callback_fires_when_the_reader_sees_eof() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut session = new_test_session(80, 24, 1000);
+    session.set_exit_callback(Arc::new(move || {
+        let _ = tx.send(());
+    }));
+    session.spawn("/bin/echo", &["bye"]).expect("spawn");
+
+    rx.recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the reader's EOF ran the exit callback");
+}
+
+/// The ConPTY reader never sees EOF after an exit, so there the callback
+/// fires when a liveness poll is what observes it (`try_wait`, `wait` and
+/// `kill` share that path). The poll is the only thing this test asks of
+/// the session, so the callback it sees came from it or from the reader.
+#[test]
+fn the_exit_callback_fires_when_the_exit_is_observed() {
+    let fired = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut session = new_test_session(80, 24, 1000);
+    let counter = Arc::clone(&fired);
+    session.set_exit_callback(Arc::new(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    }));
+    #[cfg(unix)]
+    session.spawn("/bin/echo", &["bye"]).expect("spawn");
+    #[cfg(windows)]
+    session
+        .spawn("cmd.exe", &["/C", "echo bye"])
+        .expect("spawn");
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while session.poll_running() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the child never exited"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    assert!(
+        fired.load(Ordering::SeqCst) >= 1,
+        "observing the exit ran the exit callback"
+    );
+    session.kill().expect("kill after the exit is a no-op");
+    assert!(
+        fired.load(Ordering::SeqCst) >= 2,
+        "a kill that also observes the exit runs the callback again"
+    );
+}
+
+/// The reader's EOF flag alone does not call a child dead at once. The
+/// child's exit status can lag its last closed descriptor by a moment, and
+/// a reaper woken by the exit callback asks at once: recording the death
+/// then loses the code for good. While the OS still has no status and the
+/// grace has not passed, the pane is alive, and a reaper that keeps asking
+/// finds the status within that grace. A child that closed its tty and
+/// lives is dead to its pane once the grace has passed, as it was on the
+/// next pass of a periodic reaper.
+#[cfg(unix)]
+#[test]
+fn a_fresh_eof_flag_does_not_call_a_live_child_dead_until_the_grace_passes() {
+    let mut session = new_test_session(80, 24, 1000);
+    session.spawn("/bin/sleep", &["30"]).expect("spawn");
+    // What the reader does at EOF, in its order, while the child is still
+    // tearing down.
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    session.exit_seen_at.store(now_ms, Ordering::SeqCst);
+    session.running.store(false, Ordering::SeqCst);
+
+    assert!(
+        session.exit_status_pending(),
+        "the end of the output is seen and the status is not there to read yet"
+    );
+    assert!(
+        session.poll_running(),
+        "not dead while the OS has no status to record"
+    );
+
+    std::thread::sleep(EXIT_STATUS_GRACE + std::time::Duration::from_millis(100));
+
+    assert!(
+        !session.exit_status_pending(),
+        "the grace has passed: no longer a pending exit"
+    );
+    assert!(
+        !session.poll_running(),
+        "a child whose output ended this long ago is dead to its pane"
+    );
+    let _ = session.kill();
 }

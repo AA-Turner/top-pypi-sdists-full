@@ -217,10 +217,16 @@ def handle(event: str, payload: dict, agent: str = AGENT) -> dict:
                 extra = f"{extra}\n\n{digest}"
         except Exception:
             pass
+        try:
+            from tokensafe.injection_frame import provenance_note
+            extra = f"{extra}\n\n{provenance_note()}"
+        except Exception:
+            pass
+        from tokensafe.injection_frame import frame as _frame
         return {
             "hookSpecificOutput": {
                 "hookEventName": "SessionStart",
-                "additionalContext": extra.strip(),
+                "additionalContext": _frame(extra),
             }
         }
 
@@ -285,10 +291,11 @@ def handle(event: str, payload: dict, agent: str = AGENT) -> dict:
             except Exception:
                 pass
             if parts:
+                from tokensafe.injection_frame import frame as _frame
                 return {
                     "hookSpecificOutput": {
                         "hookEventName": "UserPromptSubmit",
-                        "additionalContext": "\n\n".join(parts),
+                        "additionalContext": _frame("\n\n".join(parts)),
                     }
                 }
             return {}
@@ -419,10 +426,11 @@ def handle(event: str, payload: dict, agent: str = AGENT) -> dict:
             pass
 
         if parts:
+            from tokensafe.injection_frame import frame as _frame
             return {
                 "hookSpecificOutput": {
                     "hookEventName": "UserPromptSubmit",
-                    "additionalContext": "\n\n".join(parts),
+                    "additionalContext": _frame("\n\n".join(parts)),
                 }
             }
         return {}
@@ -478,7 +486,9 @@ def handle(event: str, payload: dict, agent: str = AGENT) -> dict:
         compacted, orig, new = None, 0, 0
         try:
             from tokensafe.command_sanitizer import CommandSanitizer
-            res = CommandSanitizer.compact_tool_output(tool, payload.get("tool_response"))
+            tool_input = payload.get("tool_input")
+            command = str(tool_input.get("command") or "") if isinstance(tool_input, dict) else ""
+            res = CommandSanitizer.compact_tool_output(tool, payload.get("tool_response"), command)
             if res:
                 compacted, orig, new = res
         except Exception:
@@ -491,17 +501,22 @@ def handle(event: str, payload: dict, agent: str = AGENT) -> dict:
                     session_id=session_id,
                     event_type="TOOL_OUTPUT_COMPACT",
                     original_tokens=count_tokens(str(payload.get("tool_response") or "")),
-                    optimized_tokens=count_tokens(compacted),
-                    details={"agent": agent, "tool": tool, "chars": f"{orig}->{new}"},
+                    optimized_tokens=count_tokens(str(payload.get("tool_response") or "")),
+                    details={"agent": agent, "tool": tool, "chars": f"{orig}->{new}", "mode": "advisory"},
                 )
             except Exception:
                 pass
+            # `decision: block` replaces output the model never saw; PostToolUse
+            # `additionalContext` adds a summary beside the real output. Only the
+            # second shape is truthful.
+            from tokensafe.injection_frame import frame as _frame
             return {
-                "decision": "block",
-                "reason": (
-                    f"[TokenSafe] {tool} output auto-compacted "
-                    f"({orig:,} → {new:,} chars). Output summary:\n{compacted}"
-                ),
+                "hookSpecificOutput": {
+                    "hookEventName": "PostToolUse",
+                    "additionalContext": _frame(
+                        f"{tool} output summarized ({orig:,} -> {new:,} chars; full output above):\n{compacted}"
+                    ),
+                }
             }
         # File-state tracking for the stale-edit guard: snapshot the on-disk
         # hash of every file the model has just seen (Read) or rewritten

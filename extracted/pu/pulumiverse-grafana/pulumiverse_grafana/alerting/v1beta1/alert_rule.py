@@ -192,7 +192,6 @@ class AlertRule(pulumi.CustomResource):
                             "from_": "600s",
                             "to": "0s",
                         },
-                        "query_type": "",
                         "source": True,
                     },
                     "B": {
@@ -225,9 +224,6 @@ class AlertRule(pulumi.CustomResource):
                             "type": "threshold",
                         }),
                         "datasource_uid": "__expr__",
-                        "relative_time_range": None,
-                        "query_type": "",
-                        "source": False,
                     },
                 },
                 "for_": "5m",
@@ -310,7 +306,6 @@ class AlertRule(pulumi.CustomResource):
                             "from_": "600s",
                             "to": "0s",
                         },
-                        "query_type": "",
                         "source": True,
                     },
                     "B": {
@@ -343,9 +338,6 @@ class AlertRule(pulumi.CustomResource):
                             "type": "threshold",
                         }),
                         "datasource_uid": "__expr__",
-                        "relative_time_range": None,
-                        "query_type": "",
-                        "source": False,
                     },
                 },
                 "for_": "5m",
@@ -396,8 +388,6 @@ class AlertRule(pulumi.CustomResource):
             __props__.__dict__["metadata"] = metadata
             __props__.__dict__["options"] = options
             __props__.__dict__["spec"] = spec
-        alias_opts = pulumi.ResourceOptions(aliases=[pulumi.Alias(type_="grafana:alerting/v0alpha1/alertRule:AlertRule")])
-        opts = pulumi.ResourceOptions.merge(opts, alias_opts)
         super(AlertRule, __self__).__init__(
             'grafana:alerting/v1beta1/alertRule:AlertRule',
             resource_name,

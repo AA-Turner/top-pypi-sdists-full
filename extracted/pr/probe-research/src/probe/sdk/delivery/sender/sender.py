@@ -12,59 +12,34 @@ from contextvars import ContextVar
 from typing import Any
 
 from ... import errors
+from ...artifact.kept_coordinates import note_kept_coordinates
 from ..ops.ignored_points import warn_ignored_points
 from ..ops.ops import SentWrite
 from ..sink import HeldClient, SinkKind
 from ..transport.transport import use_idempotency_key
+from .call_writes import CallWrites, WriteOutcome, count_call_write, get_call_writes, track_call_writes
 from .policy import SendPolicy
 from .resend_rule import is_resend_safe, mint_sent_write, to_fallback
 
 
-class QueuedWrites:
-    """What the outbox did with the writes of one `queue_only()` block, read by the block's own caller: no
-    client-wide counter another thread moves meanwhile (review of #6881 L2)."""
-
-    def __init__(self) -> None:
-        self.n_landed = 0
-        self.n_dropped = 0
-
-    @property
-    def is_all_landed(self) -> bool:
-        """Whether a write landed in the outbox and none was dropped (nothing reached it: not landed)."""
-        return self.n_landed > 0 and self.n_dropped == 0
-
-
-#: Set inside `queue_only()`: this thread's writes are queued, never sent (a sync client's included).
-_queue_only: ContextVar[QueuedWrites | None] = ContextVar("probe_queue_only", default=None)
+#: `CallWrites` under the name `queue_only()` gave it (one release).
+QueuedWrites = CallWrites
 
 
 @contextmanager
-def queue_only() -> Iterator[QueuedWrites]:
+def queue_only() -> Iterator[CallWrites]:
     """Writes in this block are journal appends only, never a network call: for a caller that
     holds a lock a close waits on (the run-open snapshot's gate). A write the outbox refuses is
     dropped and counted, as any refused write is. Yields what landed and what was dropped."""
-    queued = QueuedWrites()
-    token = _queue_only.set(queued)
-    try:
-        yield queued
-    finally:
-        _queue_only.reset(token)
+    with track_call_writes() as call:
+        call.is_queue_only = True
+        yield call
 
 
 def is_queue_only() -> bool:
     """Whether this thread is inside `queue_only()`."""
-    return _queue_only.get() is not None
-
-
-def count_queued_write(is_landed: bool) -> None:
-    """Count one outbox append on the enclosing `queue_only()` block, if any (`QueuedSink.enqueue`)."""
-    queued = _queue_only.get()
-    if queued is None:
-        return
-    if is_landed:
-        queued.n_landed += 1
-    else:
-        queued.n_dropped += 1
+    call = get_call_writes()
+    return call is not None and call.is_queue_only
 
 
 #: True inside `as_command_writes()`: this thread's queued writes are a CLI command's own.
@@ -85,6 +60,14 @@ def as_command_writes() -> Iterator[None]:
 def is_command_write() -> bool:
     """Whether this thread is inside `as_command_writes()`."""
     return _is_command_write.get()
+
+
+def warn_about_answer(method: str, path: str, body: Any, answer: object) -> None:
+    """Say what a sent write's answer kept off it, once each: points whose steps were already written, a file kept
+    under its first coordinate. Every send in this process calls it (`Sender.land`, the send around the queue, review
+    I3 of #7054). Never raises."""
+    warn_ignored_points(method, path, answer)
+    note_kept_coordinates(None, body, answer, path=path)
 
 
 class Sender:
@@ -121,6 +104,7 @@ class Sender:
 
             with use_idempotency_key(sent.key) if sent is not None else nullcontext():
                 resp = client.transport.request(method, path, json_body=gate_write_body(client, method, path, body))
+            count_call_write(WriteOutcome.SENT)
             # A 2xx with a non-JSON body raises ValueError, not RosError (`Transport.delete`
             # defends the same: "an ingress/CDN HTML interstitial in front of the API").
             # On the door every write uses, it took down the training loop instead of spooling.
@@ -130,7 +114,7 @@ class Sender:
                 answer = resp.json()
             except ValueError:
                 return None
-            warn_ignored_points(method, path, answer)
+            warn_about_answer(method, path, body, answer)
             return answer
         except errors.RosError as exc:
             if isinstance(exc, errors.TeamWriteSlowedError):

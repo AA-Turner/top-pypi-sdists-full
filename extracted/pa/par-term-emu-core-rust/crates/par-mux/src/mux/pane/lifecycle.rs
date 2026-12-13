@@ -9,7 +9,96 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 /// Default scrollback retained per pane.
-const DEFAULT_SCROLLBACK: usize = 10_000;
+pub const DEFAULT_SCROLLBACK: usize = 10_000;
+
+/// Default daemon-wide scrollback budget, in cells reserved at pane spawn.
+/// Zero means unlimited: the budget is opt-in, so a default daemon keeps
+/// every pane at its full depth. One full-depth 80-column pane reserves
+/// 800 000 cells, and a flooded pane costs about 117 bytes a cell (measured
+/// 2026-12-09: 94 MB for a 10 000-line, 80-column pane).
+/// cap: Scrollback cells the daemon reserves across all live panes before new panes shrink (0 = no budget).
+pub const DEFAULT_SCROLLBACK_BUDGET_CELLS: usize = 0;
+
+/// The fewest scrollback lines a pane gets once the budget is spent.
+const MIN_BUDGET_SCROLLBACK: usize = 200;
+
+/// The daemon-wide scrollback budget: every live pane holds a reservation
+/// of `lines x cols` cells, taken at spawn and returned when the pane is
+/// dropped. A pane spawned after the budget is spent gets the remainder, no
+/// fewer than 200 lines, so a flood of panes costs a
+/// bounded amount of memory instead of aborting the daemon on allocation.
+#[derive(Debug)]
+pub struct ScrollbackBudget {
+    total_cells: usize,
+    used_cells: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl ScrollbackBudget {
+    /// A budget of `total_cells`; 0 means unlimited.
+    #[must_use]
+    pub fn new(total_cells: usize) -> Self {
+        Self {
+            total_cells,
+            used_cells: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        }
+    }
+
+    /// Reserve scrollback for a pane `cols` wide that wants `want` lines.
+    fn reserve(&self, cols: usize, want: usize) -> ScrollbackGrant {
+        use std::sync::atomic::Ordering;
+        let cols = cols.max(1);
+        let mut lines = want;
+        if self.total_cells > 0 {
+            let remaining = self
+                .total_cells
+                .saturating_sub(self.used_cells.load(Ordering::Relaxed));
+            lines = want.min((remaining / cols).max(MIN_BUDGET_SCROLLBACK.min(want)));
+        }
+        let cells = lines.saturating_mul(cols);
+        self.used_cells.fetch_add(cells, Ordering::Relaxed);
+        ScrollbackGrant {
+            lines,
+            held: Some((Arc::clone(&self.used_cells), cells)),
+        }
+    }
+
+    /// Cells currently reserved by live panes.
+    #[must_use]
+    pub fn used_cells(&self) -> usize {
+        self.used_cells.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// One pane's scrollback allowance: the line count its grid keeps and, when
+/// a budget issued it, the reservation returned on drop.
+#[derive(Debug)]
+pub struct ScrollbackGrant {
+    lines: usize,
+    held: Option<(Arc<std::sync::atomic::AtomicUsize>, usize)>,
+}
+
+impl ScrollbackGrant {
+    /// The scrollback lines this pane's grid keeps.
+    #[must_use]
+    pub fn lines(&self) -> usize {
+        self.lines
+    }
+
+    /// Whether a budget issued this grant (a factory with no budget leaves
+    /// the pane's depth to whatever a restored snapshot carries).
+    #[must_use]
+    pub fn is_budgeted(&self) -> bool {
+        self.held.is_some()
+    }
+}
+
+impl Drop for ScrollbackGrant {
+    fn drop(&mut self) {
+        if let Some((used, cells)) = self.held.take() {
+            used.fetch_sub(cells, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
 
 impl MuxPane {
     /// The command this pane was spawned with, if any — what a restore
@@ -47,6 +136,15 @@ impl MuxPane {
         self.spawn_cwd = cwd.map(std::path::Path::to_path_buf);
     }
 
+    /// The scrollback depth the daemon's budget granted this pane, or `None`
+    /// when no budget issued it. A restore re-applies it after adopting a
+    /// saved snapshot so a restore cannot step outside the budget.
+    pub(crate) fn budgeted_scrollback(&self) -> Option<usize> {
+        self._scrollback_grant
+            .is_budgeted()
+            .then(|| self._scrollback_grant.lines())
+    }
+
     /// Whether the pane's child process is still running.
     pub fn is_running(&self) -> bool {
         self.session.is_running()
@@ -58,6 +156,13 @@ impl MuxPane {
     /// pane in the tree forever; see [`PtySession::poll_running`].
     pub fn poll_running(&mut self) -> bool {
         self.session.poll_running()
+    }
+
+    /// Whether the pane's output has ended and the child's exit status is
+    /// not readable yet: the reaper asks again shortly
+    /// ([`par_term_emu_core::pty_session::PtySession::exit_status_pending`]).
+    pub fn exit_status_pending(&mut self) -> bool {
+        self.session.exit_status_pending()
     }
 
     /// Whether a liveness pass has observed this pane's process dead.
@@ -76,6 +181,14 @@ impl MuxPane {
     pub fn mark_dead(&mut self) {
         let code = self.session.try_wait().ok().flatten();
         self.mark_dead_with_code(code);
+    }
+
+    /// Clear the held-dead flag on a process-free fixture pane, so a test
+    /// about report handling can report on a pane the dead-pane factory
+    /// made (hook reports refuse a dead pane).
+    #[cfg(test)]
+    pub(crate) fn revive_for_test(&mut self) {
+        self.dead = false;
     }
 
     /// Record a death with an already-known exit code, without asking the
@@ -233,12 +346,18 @@ pub struct ShellPaneFactory {
     /// user's shell. Tests pin a quiet child (`sleep`) so the spawned
     /// shell's own startup output cannot race synthetic pane writes.
     pub default_command: Option<String>,
+    /// Scrollback lines each new pane asks for; [`DEFAULT_SCROLLBACK`] when
+    /// `None` (`[daemon] scrollback-lines`).
+    pub scrollback_lines: Option<usize>,
+    /// The daemon-wide scrollback budget new panes draw from; `None` leaves
+    /// every pane at its full request (`[daemon] scrollback-budget-cells`).
+    pub scrollback_budget: Option<Arc<ScrollbackBudget>>,
 }
 
 impl ShellPaneFactory {
     /// A PTY session carrying the spawn's cwd and env contract — the shared
     /// front half of every spawn path (shell command, structured argv,
-    /// default shell).
+    /// default shell), with the scrollback allowance it was built under.
     fn configured_session(
         &self,
         id: PaneId,
@@ -246,8 +365,20 @@ impl ShellPaneFactory {
         rows: u16,
         context: &SpawnContext<'_>,
         pane_socket: Option<&str>,
-    ) -> PtySession {
-        let mut session = PtySession::new(cols as usize, rows as usize, DEFAULT_SCROLLBACK);
+    ) -> (PtySession, ScrollbackGrant) {
+        let want = self.scrollback_lines.unwrap_or(DEFAULT_SCROLLBACK);
+        let grant = match &self.scrollback_budget {
+            Some(budget) => budget.reserve(cols as usize, want),
+            None => ScrollbackGrant {
+                lines: want,
+                held: None,
+            },
+        };
+        let mut session = PtySession::new(cols as usize, rows as usize, grant.lines());
+        // A pane's exit is an event for the daemon, not something its
+        // cadence worker finds on a later pass: the callback wakes that
+        // worker, which reaps the pane at once (IMP-004).
+        session.set_exit_callback(Arc::new(crate::mux::server::note_pane_exit));
         if self.xterm_resize_reflow {
             session.set_xterm_resize(true);
         }
@@ -332,7 +463,7 @@ impl ShellPaneFactory {
         if let Some(OutputSink(sink)) = context.output {
             session.set_output_callback_with_damage(Arc::clone(sink));
         }
-        session
+        (session, grant)
     }
 
     /// Bind this pane's hook-only endpoint (ENH-039) when endpoint mode is
@@ -359,6 +490,7 @@ impl ShellPaneFactory {
     fn finish_pane(
         id: PaneId,
         session: PtySession,
+        grant: ScrollbackGrant,
         spawn_command: Option<String>,
         pane_endpoint: Option<crate::mux::server::PaneEndpoint>,
     ) -> MuxPane {
@@ -370,12 +502,29 @@ impl ShellPaneFactory {
         // read only passes for a spec-named file under a temp root, and
         // the rendering client's delete re-checks the same gate.
         session.terminal().write().set_retain_kitty_temp_files(true);
+        // Windows: the reader never reports the exit, so a wait on the
+        // process does. A pane never spawned has no process to wait on.
+        #[cfg(windows)]
+        let exit_wait = match session.child_process_handle() {
+            None => None,
+            Some(handle) => crate::mux::pane::exit_wait::ExitWait::new(
+                handle,
+                Arc::new(crate::mux::server::note_pane_exit),
+            )
+            .or_else(|| {
+                log::warn!("par-mux: no exit wait for {id}; the reaper's backstop finds its exit");
+                None
+            }),
+        };
         MuxPane {
             id,
+            #[cfg(windows)]
+            exit_wait,
             session,
             spawn_command,
             spawn_cwd: None,
             user_title: None,
+            border_color: None,
             restore_start_command: false,
             dead: false,
             exit_code: None,
@@ -392,6 +541,7 @@ impl ShellPaneFactory {
             snapshot_cache: Arc::new(Mutex::new(None)),
             agent_env: Arc::new(Mutex::new(None)),
             pane_endpoint,
+            _scrollback_grant: grant,
         }
     }
 }
@@ -407,7 +557,8 @@ impl PaneFactory for ShellPaneFactory {
     ) -> Result<MuxPane, MuxError> {
         let endpoint = self.bind_pane_endpoint(id);
         let pane_socket = endpoint.as_ref().map(|e| e.socket_path_string());
-        let mut session = self.configured_session(id, cols, rows, context, pane_socket.as_deref());
+        let (mut session, grant) =
+            self.configured_session(id, cols, rows, context, pane_socket.as_deref());
 
         match command.or(self.default_command.as_deref()) {
             Some(cmd) => {
@@ -427,6 +578,7 @@ impl PaneFactory for ShellPaneFactory {
         let mut created = Self::finish_pane(
             id,
             session,
+            grant,
             command
                 .or(self.default_command.as_deref())
                 .map(str::to_string),
@@ -450,8 +602,9 @@ impl PaneFactory for ShellPaneFactory {
         // Never spawned: no process, no reader, and no hook-only endpoint
         // (a dead pane has no child to hand one to; `respawn-pane` goes
         // through `create_pane`, which binds it).
-        let session = self.configured_session(id, cols, rows, &SpawnContext::default(), None);
-        let mut pane = Self::finish_pane(id, session, command.map(str::to_string), None);
+        let (session, grant) =
+            self.configured_session(id, cols, rows, &SpawnContext::default(), None);
+        let mut pane = Self::finish_pane(id, session, grant, command.map(str::to_string), None);
         pane.mark_dead_with_code(exit_code);
         Ok(pane)
     }
@@ -476,11 +629,13 @@ impl PaneFactory for ShellPaneFactory {
         }
         let endpoint = self.bind_pane_endpoint(id);
         let pane_socket = endpoint.as_ref().map(|e| e.socket_path_string());
-        let mut session = self.configured_session(id, cols, rows, context, pane_socket.as_deref());
+        let (mut session, grant) =
+            self.configured_session(id, cols, rows, context, pane_socket.as_deref());
         crate::mux::win_resume::spawn_resume_argv(&mut session, argv)?;
         Ok(Self::finish_pane(
             id,
             session,
+            grant,
             Some(crate::mux::agent_resume::render_argv(argv)),
             endpoint,
         ))
@@ -860,5 +1015,83 @@ mod tests {
         assert!(pane.persistence_cwd().is_none(), "no OSC 7, no live child");
         assert!(pane.snapshot_capture_parts().probe_cwd().is_none());
         assert!(pane.kill().is_ok(), "killing a held pane signals nothing");
+    }
+
+    /// A flood of panes stays inside the budget: the first panes keep their
+    /// full request, later ones shrink to what is left (never below the
+    /// floor), and the reserved total never exceeds the budget by more than
+    /// the floor's worth for the panes that hit it.
+    #[test]
+    fn the_budget_shrinks_later_panes_and_releases_on_drop() {
+        let budget = ScrollbackBudget::new(10_000 * 80 * 2);
+        let first = budget.reserve(80, 10_000);
+        let second = budget.reserve(80, 10_000);
+        assert_eq!(first.lines(), 10_000, "within budget: the full request");
+        assert_eq!(second.lines(), 10_000, "the second still fits");
+        assert_eq!(budget.used_cells(), 10_000 * 80 * 2);
+        let third = budget.reserve(80, 10_000);
+        assert_eq!(
+            third.lines(),
+            MIN_BUDGET_SCROLLBACK,
+            "a spent budget leaves the floor, not zero and not the full request"
+        );
+        drop(first);
+        let fourth = budget.reserve(80, 10_000);
+        assert_eq!(
+            fourth.lines(),
+            10_000 - MIN_BUDGET_SCROLLBACK,
+            "a dropped pane returns its reservation: what is left is the dropped share minus the floor's"
+        );
+        drop((second, third, fourth));
+        assert_eq!(budget.used_cells(), 0, "every reservation came back");
+    }
+
+    /// Control: a zero budget is unlimited, and a request under the floor is
+    /// granted as asked.
+    #[test]
+    fn a_zero_budget_is_unlimited_and_a_small_request_is_kept() {
+        let unlimited = ScrollbackBudget::new(0);
+        let grants: Vec<_> = (0..50).map(|_| unlimited.reserve(80, 10_000)).collect();
+        assert!(grants.iter().all(|g| g.lines() == 10_000));
+        let tight = ScrollbackBudget::new(1);
+        assert_eq!(
+            tight.reserve(80, 50).lines(),
+            50,
+            "never grant more than asked"
+        );
+    }
+
+    /// Panes spawned by a factory under a budget report the grant on their
+    /// grid and hand it back when they are dropped.
+    #[test]
+    fn a_factory_pane_draws_its_scrollback_from_the_budget() {
+        let budget = Arc::new(ScrollbackBudget::new(80 * 1_500));
+        let factory = ShellPaneFactory {
+            scrollback_lines: Some(1_000),
+            scrollback_budget: Some(Arc::clone(&budget)),
+            default_command: Some("sleep 30".to_string()),
+            ..Default::default()
+        };
+        let first = factory
+            .create_pane(PaneId(30), 80, 24, None, &SpawnContext::default())
+            .expect("first pane");
+        let second = factory
+            .create_pane(PaneId(31), 80, 24, None, &SpawnContext::default())
+            .expect("second pane");
+        let depth = |pane: &MuxPane| pane.terminal().read().grid().max_scrollback();
+        assert_eq!(depth(&first), 1_000, "the first pane keeps its request");
+        assert_eq!(
+            depth(&second),
+            500,
+            "the second pane gets the 500 lines left of a 1 500-line budget"
+        );
+        assert_eq!(budget.used_cells(), (1_000 + depth(&second)) * 80);
+        drop(first);
+        drop(second);
+        assert_eq!(
+            budget.used_cells(),
+            0,
+            "dropping the panes returns the budget"
+        );
     }
 }

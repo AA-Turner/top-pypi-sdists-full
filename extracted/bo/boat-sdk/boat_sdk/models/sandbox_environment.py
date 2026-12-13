@@ -48,7 +48,7 @@ class SandboxEnvironment(BaseModel):
     credential_profile_id: Optional[StrictStr] = Field(default=None, description="The AI credential profile the environment's sandboxes get. Null means the sandbox owner's default profile.", alias="credentialProfileId")
     proxy_ai_credentials: Optional[StrictBool] = Field(default=None, description="Only with `safeForThirdParties` true. The sandboxes still get AI credentials, as AI credentials proxy placeholders. Real keys never enter them.", alias="proxyAiCredentials")
     access: Optional[ResourceAccess] = None
-    network: Optional[EnvironmentNetworkPolicy] = Field(default=None, description="The outbound network policy of the latest version, or null when it sets none. A new sandbox in this environment gets it, unless the request sets a policy of its own. See https://docs.boat.dev/network-policy.")
+    network: Optional[EnvironmentNetworkPolicy] = Field(default=None, description="The network policy of the latest version, or null when it sets none. A new sandbox in this environment gets it, unless the request sets a policy of its own. See https://docs.boat.dev/network-policy.")
     env_contents: StrictStr = Field(description="The latest version's .env-style content. Treat as sensitive.", alias="envContents")
     secret_files: List[SecretFile] = Field(alias="secretFiles")
     selected_repositories: Optional[List[SelectedRepository]] = Field(default=None, description="Repositories attached to the latest version, with base branch and setup script.", alias="selectedRepositories")

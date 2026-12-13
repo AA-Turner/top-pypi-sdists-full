@@ -585,8 +585,6 @@ class Report(pulumi.CustomResource):
             __props__.__dict__["recipients"] = recipients
             __props__.__dict__["reply_to"] = reply_to
             __props__.__dict__["schedule"] = schedule
-        alias_opts = pulumi.ResourceOptions(aliases=[pulumi.Alias(type_="grafana:index/report:Report")])
-        opts = pulumi.ResourceOptions.merge(opts, alias_opts)
         super(Report, __self__).__init__(
             'grafana:enterprise/report:Report',
             resource_name,

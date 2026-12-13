@@ -4,7 +4,7 @@ import ast
 from dataclasses import dataclass
 import re
 from types import MappingProxyType
-from typing import TYPE_CHECKING, ClassVar, override
+from typing import TYPE_CHECKING, ClassVar, Literal, override
 
 from sarj_python_lint.rule_base import (
     Diagnostic,
@@ -23,6 +23,8 @@ from sarj_python_lint.rules._paths import is_test_path, is_test_support_path
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
+
+    from pydantic import NonNegativeInt
 
     from sarj_python_lint._file_context import PythonFileContext
     from sarj_python_lint.rules._ast_index import NodeIndex
@@ -198,7 +200,7 @@ class PreferModuleLevelConstant(Rule):
 @dataclass(frozen=True, slots=True)
 class _Candidate:
     kind: str
-    size: int
+    size: NonNegativeInt
 
 
 @dataclass(frozen=True, slots=True)
@@ -339,7 +341,10 @@ def _has_loop_ancestor(node: ast.AST, parents: dict[int, ast.AST]) -> bool:
     return False
 
 
-def _display_candidate(kind: str, node: ast.expr, size: int) -> _Candidate | None:
+type _DisplayKind = Literal["dict", "list", "set"]
+
+
+def _display_candidate(kind: _DisplayKind, node: ast.expr, size: int) -> _Candidate | None:
     match node:
         case ast.List(elts=elts) | ast.Set(elts=elts):
             entries: list[ast.expr | None] = [*elts]

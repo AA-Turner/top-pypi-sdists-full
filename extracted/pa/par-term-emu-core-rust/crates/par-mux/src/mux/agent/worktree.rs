@@ -60,9 +60,7 @@ fn one_line(text: &str) -> String {
 /// Run git in `dir` with `args`; stdout on success, git's diagnostic
 /// (stderr, else stdout, else the status) as one line on failure.
 fn run(dir: &Path, args: &[&std::ffi::OsStr]) -> Result<String, String> {
-    let output = git(dir)
-        .args(args)
-        .output()
+    let output = crate::mux::subprocess::output(git(dir).args(args))
         .map_err(|err| format!("cannot run git: {err}"))?;
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
@@ -243,6 +241,28 @@ pub(crate) fn is_dirty(checkout: &Path) -> Result<bool, String> {
         ],
     )
     .map(|out| !out.trim().is_empty())
+}
+
+/// Roll back a newly added checkout without force, pruning, or a direct filesystem fallback.
+pub(crate) fn rollback_add(repo: &Path, checkout: &Path) -> Result<(), String> {
+    let status = run_str(
+        checkout,
+        &[
+            "--no-optional-locks",
+            "-c",
+            "core.fsmonitor=false",
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--ignored",
+            "--ignore-submodules=none",
+        ],
+    )?;
+    if !status.is_empty() {
+        return Err("checkout contains local changes or ignored files".into());
+    }
+    let os = std::ffi::OsStr::new;
+    run(repo, &[os("worktree"), os("remove"), checkout.as_os_str()]).map(|_| ())
 }
 
 /// Whether the repo's `worktree list` still registers `checkout`. An

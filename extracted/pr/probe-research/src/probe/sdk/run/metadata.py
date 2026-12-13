@@ -39,8 +39,10 @@ class MetadataMixin:
         to EVERY point in the block, so a per-sample one shreds the block into
         one-point series, see :meth:`log`); ``labels`` are unbounded per-sample
         drill-down ids (POINT identity only). Nested units merge with
-        the child winning per key; a key may not end up in both maps
-        (``ValueError``, mirroring the server's 422). The context is contextvar-
+        the child winning per key; a key in both maps stays a coord and a
+        different label value is sent as ``<key>.label``. Maps past Probe's limits
+        are stored in a short form, never refused, with one warning (DESIGN.md
+        in ``sdk/run/context``). The context is contextvar-
         scoped: thread- and asyncio-task-local, restored on exit, and folded into
         payloads at call time so spooled writes replay with the coordinate that
         was ambient when the value was produced."""

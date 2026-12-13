@@ -13,7 +13,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from muxtower.errors import Conflict, ConflictCode, Invalid, NotFound, Unavailable
 from muxtower.infra.audit import AuditLog
 from muxtower.mcp.caller import CALLER
+from muxtower.mcp.sender import caller_label, head
 from muxtower.mcp.tool import Tool
+from muxtower.runtimes.models import DEFAULT_RUNTIME
 from muxtower.sessions.archiving import Archiver
 from muxtower.sessions.directory import SessionDirectory
 from muxtower.sessions.endable import where_it_runs
@@ -42,7 +44,7 @@ class StartArgs(BaseModel):
     cwd: str | None = Field(default=None, description="folder on that machine; default: its default folder (my_team)")
     prompt: str | None = Field(default=None, description="its first message")
     name: str | None = None
-    runtime: str = Field(default="claude-code", description="claude-code, codex, …")
+    runtime: str = Field(default=DEFAULT_RUNTIME, description="claude-code, codex, …")
     account_id: str | None = Field(default=None, description="CLI account ID on the selected machine")
     machine: str | None = Field(default=None, description="a machine list_sessions shows (@name); default: yours")
     resume: str | None = Field(
@@ -134,6 +136,9 @@ class SessionTools:
         session that start made. Once a session exists the call never fails: what could not be done after
         (its name, role, project) is said in the answer instead."""
         key = self.key_of(args)
+        if args.prompt:  # an agent's first words to it: headed with who sent them, as send_message heads its own
+            label = caller_label(CALLER.get(), self.directory, self.teams)
+            args = args.model_copy(update={"prompt": head(args.prompt, label)})
         with self._lock:
             now = self.clock()
             self._started = {k: v for k, v in self._started.items() if now - v[0] < SAME_START_SECONDS}
@@ -314,7 +319,16 @@ class SessionTools:
     def archive_session(self, args: ArchiveArgs) -> str:
         assert self.archiver is not None
         session = self.directory.get(args.session_id)
-        if not self.archiver.archive(args.session_id):
+        ended = self.archiver.archive(args.session_id)
+        if session.id != args.session_id and session.archived_at:  # the Remote Control session of an archived one
+            of = f"the Remote Control session of {session.id}, which is archived already (kept to read under Archived)"
+            if not ended:
+                return (
+                    f"Hidden {args.session_id} in muxtower, not archived: it was {of}, and Remote Control says it "
+                    "still runs somewhere muxtower cannot end."
+                )
+            return f"Archived {args.session_id}: it was {of}."
+        if not ended:
             return (
                 f"Hidden {session.id} in muxtower, not archived: it runs in {where_it_runs(session)}, which muxtower "
                 f"cannot end, so it goes on there. To end it, do so in {where_it_runs(session)}."

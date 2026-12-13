@@ -23,7 +23,7 @@ pub(super) fn parse_new_window(a: &Args<'_>) -> Result<MuxCommand, String> {
     // text after the flags.
     let (command, a) = a.start_command(NEW_WINDOW_VALUE_FLAGS, NEW_WINDOW_REJECT_FLAGS)?;
     let target = a.any_target_opt("-t", "session")?;
-    let name = a.quoted_flag("-n")?;
+    let name = quoted_name_flag(&a, "-n")?;
     let start_dir = a.quoted_flag("-c")?;
     Ok(MuxCommand::NewWindow {
         target,
@@ -40,6 +40,9 @@ pub(super) fn parse_select_window(a: &Args<'_>) -> Result<MuxCommand, String> {
 }
 
 pub(super) fn parse_kill_window(a: &Args<'_>) -> Result<MuxCommand, String> {
+    // tmux's `-a` kills every OTHER window: dropping it would kill the target.
+    let a = a.with_value_flags(&["-t"]);
+    reject_leftovers(&a, &[])?;
     Ok(MuxCommand::KillWindow {
         window: a.window("-t")?,
     })
@@ -69,6 +72,7 @@ pub(super) fn parse_rename_window(a: &Args<'_>) -> Result<MuxCommand, String> {
     if name.is_empty() {
         return Err("rename-window requires a new name".to_string());
     }
+    refuse_id_lookalike(a.name, &name)?;
     Ok(MuxCommand::RenameWindow { window, name })
 }
 

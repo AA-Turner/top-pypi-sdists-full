@@ -17,6 +17,7 @@ from trilogy.core.processing.nodes import StrategyNode
 
 from .constants import GROUPING_DERIVATIONS, DepthLabel
 from .edges import EdgeMap
+from .labels import Labelled
 
 
 def nulls_grouping_keys(mode: AggregateGroupingMode | None) -> bool:
@@ -120,19 +121,13 @@ class ExtentOwnership:
     stamped with the spans (`StrategyNode.region_spans`), and the holder and
     every group built from a node reading it extend the span with those rows;
     every other group joins on solid keys. A completion's rows are a complete
-    source's: whatever pads it holds every member, so no group holds it but a
-    lookup FINAL joins onto such rows.
+    source's: whatever pads it holds every member, so no group holds it.
     """
 
     # each group holding a region's rows (its domain, or the source padding
     # it) -> the spans it holds them on: a leaf, extended by what is built
     # from its node and held everywhere else (`SpanScope.held`)
     holders: dict[str, frozenset[str]] = field(default_factory=dict)
-    # each lookup -> the completion-kept spans FINAL joins it onto rows
-    # already holding every member of: no row of them is its to make
-    # (`SpanScope.unextended`), so it does not complete its partial source
-    # against the complete one
-    lookups: dict[str, frozenset[str]] = field(default_factory=dict)
 
     @property
     def held_spans(self) -> frozenset[str]:
@@ -204,7 +199,7 @@ class _HeldKeys:
 
 
 @dataclass
-class GroupAttrs(_HeldKeys):
+class GroupAttrs(_HeldKeys, Labelled):
     """Strongly-typed per-group state. Lives in a side dict
     (``dict[str, GroupAttrs]``) keyed by group id rather than on the
     nx.DiGraph node attributes: the graph stays as topology + edge metadata
@@ -218,6 +213,8 @@ class GroupAttrs(_HeldKeys):
     derivation: Derivation | None = None
     grain_components: frozenset[str] = frozenset()
     label: str = ""
+    # See `GroupBucket.boundary`.
+    boundary: str | None = None
     primary_members: tuple[str, ...] = ()
     # See `GroupBucket.carried_spans`.
     carried_spans: tuple[str, ...] = ()
@@ -305,6 +302,7 @@ class GroupAttrs(_HeldKeys):
             derivation=bucket.derivation,
             grain_components=bucket.grain_components,
             label=bucket.label,
+            boundary=bucket.boundary,
             primary_members=tuple(bucket.primary_members),
             carried_spans=tuple(bucket.carried_spans),
             member_depths=dict(bucket.member_depths),
@@ -346,7 +344,7 @@ class GroupAttrs(_HeldKeys):
 
 
 @dataclass
-class ConceptAttrs:
+class ConceptAttrs(Labelled):
     """Strongly-typed per-concept-node state. Like `GroupAttrs`, lives in a
     side dict (``dict[str, ConceptAttrs]``) keyed by concept-graph node id
     rather than on the nx.DiGraph node attributes: the graph stays as
@@ -368,7 +366,8 @@ class ConceptAttrs:
     # mode, which `partition_aggregates` splits buckets on (one CTE cannot
     # carry both a flat GROUP BY and a GROUP BY ROLLUP).
     grouping_mode: AggregateGroupingMode | None = None
-    rowset_name: str | None = None
+    # the rowset boundary this node is planned inside (`_node_boundary`)
+    boundary: str | None = None
     aggregate_input_grain: frozenset[str] = frozenset()
     # True for a COUNT whose argument's value IS the key carrying the
     # aggregate's residual input grain (count of a key, or of a FILTER over a
@@ -498,7 +497,7 @@ class BuildInfo:
 
 
 @dataclass
-class GroupBucket(_HeldKeys):
+class GroupBucket(_HeldKeys, Labelled):
     """In-flight working state for one group while we're assembling
     `group_graph`. Once all groups are populated, fields are unpacked onto the
     final nx node as attributes.
@@ -529,6 +528,8 @@ class GroupBucket(_HeldKeys):
     # split, which can land two co-grain buckets with disjoint upstream
     # sources. Empty string for rules that don't need it.
     discriminator: str = ""
+    # The rowset a ROWSET bucket is the boundary of; None for any other.
+    boundary: str | None = None
     # Grain to normalize this aggregate's inputs to before aggregating.
     aggregate_input_grain: frozenset[str] = frozenset()
     # Rowsets an aggregate's arguments read from: the rows it is computed over.

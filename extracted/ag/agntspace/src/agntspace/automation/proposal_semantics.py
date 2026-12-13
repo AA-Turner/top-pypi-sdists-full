@@ -25,8 +25,10 @@ answer everywhere.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote
 
 from agntspace.automation.remediation import (
     _VALID_KINDS,
@@ -37,6 +39,13 @@ from agntspace.automation.remediation import (
 )
 
 log = logging.getLogger(__name__)
+
+# A remedy link is an in-app address ("/llm", "/settings#settings-computer")
+# or an https page. The host part is always literal: a `{placeholder}` can
+# only fill a path, query or fragment, so a value from a proposal can never
+# send the user to another site.
+_HREF_SHAPE = re.compile(r"^(?:/(?!/)|https://[A-Za-z0-9.-]+/)")  # arch:deterministic — URL shape validation, structural
+_PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")  # arch:deterministic — template slot syntax, structural
 
 _SKILL = "proposal-semantics"
 
@@ -266,12 +275,15 @@ class ProposalSemanticsCatalog:
                     continue
             else:
                 action = ""
+            href, href_label = _parse_href(item, rkind, kind)
             out.append(
                 Remedy(
                     kind=rkind,
                     label=label,
                     detail=_collapse(item.get("detail")),
                     action=action,
+                    href=href,
+                    href_label=href_label,
                 )
             )
         return tuple(out)
@@ -313,6 +325,103 @@ class ProposalSemanticsCatalog:
         return self._kinds.get(str(kind))
 
 
+def _parse_href(item: dict, rkind: str, kind: str) -> tuple[str, str]:
+    """A remedy's optional link: ``(href, href_label)``, or two empty strings.
+
+    Only a ``manual`` step carries one: it is the user's move, and the link
+    is where they make it. ``auto`` steps are buttons already and ``code``
+    steps have nowhere in the app to go. A link without its button text, or
+    with a shape that could leave the app's host, is dropped (the step still
+    renders as text), because a button with no words or a link the user
+    cannot predict is worse than none.
+    """
+    href = str(item.get("href") or "").strip()
+    href_label = _collapse(item.get("href_label"))
+    if not href:
+        return "", ""
+    if rkind != "manual":
+        log.warning(
+            "proposal-semantics: kind %r puts a link on a %r remedy; only manual "
+            "steps carry one — dropping the link",
+            kind,
+            rkind,
+        )
+        return "", ""
+    if not href_label or not _HREF_SHAPE.match(href):
+        log.warning(
+            "proposal-semantics: kind %r has a remedy link %r with no href_label or "
+            "an unsupported shape — dropping the link",
+            kind,
+            href,
+        )
+        return "", ""
+    return href, href_label
+
+
+def _row_values(row: dict[str, Any]) -> dict[str, str]:
+    """The values a remedy link may name: the proposal's own payload fields.
+
+    A capability proposal nests the detector's fields one level down
+    (``row.payload.payload``); other loaders put them on ``row.payload``.
+    Both are read, the detector's own level winning. Only scalar values
+    count — a list or a mapping is never a URL segment.
+    """
+    values: dict[str, str] = {}
+    outer = row.get("payload")
+    layers: list[Any] = [outer]
+    if isinstance(outer, dict):
+        layers.append(outer.get("payload"))
+    for layer in layers:
+        if not isinstance(layer, dict):
+            continue
+        for key, value in layer.items():
+            if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+                continue
+            text = str(value).strip()
+            if text:
+                values[str(key)] = text
+    return values
+
+
+def _resolve_href(template: str, values: dict[str, str]) -> str:
+    """Fill ``{name}`` slots from the row, or return "" if any slot is empty.
+
+    A half-filled link (``/settings#`` or ``github.com//blob``) opens the
+    wrong place, so a missing value drops the button rather than rendering
+    it. Values are percent-encoded with ``/`` kept, so ``owner/repo`` and a
+    file path stay readable in a path.
+    """
+    missing = False
+
+    def fill(match: re.Match[str]) -> str:
+        nonlocal missing
+        value = values.get(match.group(1), "")
+        if not value:
+            missing = True
+            return ""
+        return quote(value, safe="/")
+
+    resolved = _PLACEHOLDER.sub(fill, template)
+    return "" if missing else resolved
+
+
+def _resolve_remedy_links(remedies: list[dict[str, Any]], row: dict[str, Any]) -> None:
+    """Resolve every remedy link of one row in place; drop the unresolvable."""
+    values: dict[str, str] | None = None
+    for remedy in remedies:
+        template = remedy.get("href")
+        if not template or not _PLACEHOLDER.search(template):
+            continue
+        if values is None:
+            values = _row_values(row)
+        resolved = _resolve_href(template, values)
+        if resolved:
+            remedy["href"] = resolved
+        else:
+            remedy.pop("href", None)
+            remedy.pop("href_label", None)
+
+
 def annotate_proposal_semantics(
     rows: list[dict[str, Any]],
     catalog: ProposalSemanticsCatalog | None,
@@ -344,6 +453,9 @@ def annotate_proposal_semantics(
             semantics["approve"] = {**semantics["approve"], "offered": False, "effect": ""}
         if "reject_url" in row and not row.get("reject_url"):
             semantics["reject"] = {**semantics["reject"], "offered": False, "effect": ""}
+        # `as_dict` builds fresh remedy dicts per call, so filling one row's
+        # link never leaks into the next row of the same kind.
+        _resolve_remedy_links(semantics["remedies"], row)
         # Where each `code` remedy came from, so `POST /api/coding-prompt`
         # can rebuild it from this catalog and this row's own payload.
         ref = {"source": "proposal", "id": found.kind, "proposal_id": str(row.get("id") or "")}

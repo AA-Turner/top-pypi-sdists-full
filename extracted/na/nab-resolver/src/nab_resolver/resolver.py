@@ -5,13 +5,10 @@ non-chronological backjumping.  PubGrub was designed by Natalie Weizenbaum
 for Dart's pub, adapting CDCL (conflict-driven clause learning) from SAT
 solving to version resolution.
 
-The phase functions live in :mod:`nab_resolver.propagate`,
-:mod:`nab_resolver.conflict`, :mod:`nab_resolver.decide`, and
-:mod:`nab_resolver.incompat_index`.  ``Resolver`` is a thin coordinator that
-holds shared state and delegates to those modules.  State attributes are
-named without leading underscores so the phase modules can read and mutate
-them directly; the supported public API is ``__init__``, ``resolve``,
-``solve``, ``try_resolve_preferred``, and ``stats``.
+The :mod:`nab_resolver._search` package owns the search phases. ``Resolver``
+holds their shared state and coordinates each round. Integrations use
+``resolve``, ``solve``, ``try_resolve_preferred``, and ``stats``.
+Subclasses can provide their own round budget through ``iter_rounds``.
 
 Specification: https://github.com/dart-lang/pub/blob/master/doc/solver.md
 Original blog post: https://nex3.medium.com/pubgrub-2fb6470504f
@@ -23,25 +20,26 @@ from __future__ import annotations
 __lazy_modules__ = (
     "collections",
     "collections.abc",
-    "nab_resolver",
-    "nab_resolver.decision_queue",
+    "nab_resolver._search",
+    "nab_resolver._search.decision_queue",
+    "nab_resolver._search.partial_solution",
+    "nab_resolver._search.solution",
     "nab_resolver.errors",
-    "nab_resolver.partial_solution",
-    "nab_resolver.result",
     "nab_resolver.root",
 )
 
 from collections import defaultdict, deque
-from collections.abc import Callable, Mapping, Sequence
-from typing import Any, Final, Generic, Protocol
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Final, Generic, Protocol, TypeVar
 
-from . import conflict, decide, incompat_index, propagate
 from ._compat import override
-from .decision_queue import DecisionQueue
-from .errors import ResolutionError, ResolutionLimitError
-from .partial_solution import PartialSolution
+from ._search import conflict, decide, incompat_index, propagate
+from ._search.decision_queue import DecisionQueue
+from ._search.deferred import DeferredChoices
+from ._search.partial_solution import PartialSolution
+from ._search.solution import build_solution_data
+from .errors import ResolutionLimitError
 from .ranges import Range
-from .result import build_solution_data
 from .root import ROOT
 from .types import (
     Incompatibility,
@@ -57,21 +55,20 @@ from .types import (
     VersionType,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Hashable
+
+    from ._search.partial_solution import Assignment
+    from .types import DecisionPriority
+
 __all__ = [
     "DEFAULT_MAX_ITERATIONS",
     "BaseProvider",
-    "Incompatibility",
-    "IncompatibilityCause",
-    "IncompatibilityState",
-    "ResolutionError",
     "Resolver",
     "ResolverObserver",
     "ResolverProvider",
     "ResolverStats",
-    "RootRequirement",
-    "SetRelation",
     "Solution",
-    "Term",
 ]
 
 DEFAULT_MAX_ITERATIONS = 200_000
@@ -156,7 +153,8 @@ class ResolverProvider(Protocol[PackageType, VersionType]):
     Providers whose readiness depends on selected candidates may implement
     ``receive_decision_scan_hint(positive_ranges, decisions)``. This optional
     callback receives current snapshots before ``begin_decision_scan`` and the
-    readiness checks, including after backtracking.
+    readiness checks, including after backtracking. The maps contain provider
+    package keys.
 
     Modeled after pubgrub-rs v0.3+ ``DependencyProvider``:
     https://docs.rs/pubgrub/latest/pubgrub/trait.DependencyProvider.html
@@ -235,10 +233,11 @@ class ResolverProvider(Protocol[PackageType, VersionType]):
         version_range: RangeProtocol[VersionType],
         conflict_counts: Mapping[PackageType, int],
         culprit_counts: Mapping[PackageType, int] | None = None,
-    ) -> Any:
+    ) -> DecisionPriority:
         """Return a sort key for deciding which package to resolve next.
 
-        Lower values resolve first.  ``conflict_counts`` tracks how often a
+        Lower values resolve first. Keys from one provider must be mutually
+        comparable. ``conflict_counts`` tracks how often a
         decision on this package was discarded; ``culprit_counts`` tracks how
         often this package was decided earlier and caused another's decision
         to be discarded.
@@ -266,11 +265,11 @@ class ResolverProvider(Protocol[PackageType, VersionType]):
     ) -> None:
         """Accept a snapshot of positive ranges and decisions.
 
-        Called before ``choose_version`` so providers can forward-check the
-        candidate's dependencies against accumulated constraints.
-        ``decisions`` is the subset with concrete versions (not derivations);
-        decision-based reasoning is safer because decisions cannot be undone
-        in isolation.  Default is a no-op.
+        Called before choosing a version. With deferred availability, the
+        provider receives the snapshot before its generation is read.
+        Both maps contain provider package keys. ``decisions`` gives the chosen
+        versions. Backtracking a decision also undoes its derivations, so
+        providers can use decisions to explain why a candidate is blocked.
         """
         ...
 
@@ -340,7 +339,7 @@ class ResolverProvider(Protocol[PackageType, VersionType]):
 
 
 class BaseProvider(Generic[PackageType, VersionType]):
-    """Defaults for the six provider methods a synchronous provider does not need.
+    """Defaults for optional provider behavior.
 
     Supplies ``begin_decision_scan``, ``is_ready``,
     ``receive_partial_solution_hint``, ``consume_pending_clauses``,
@@ -432,6 +431,7 @@ _STAT_FIELDS: Final = (
     "package_conflict_counts",
     "package_culprit_counts",
 )
+_StatsKey = TypeVar("_StatsKey", bound="Hashable")
 
 
 class ResolverStats(Generic[PackageType]):
@@ -497,6 +497,24 @@ class ResolverStats(Generic[PackageType]):
             package_culprit_counts = defaultdict(int)
         self.package_conflict_counts = package_conflict_counts
         self.package_culprit_counts = package_culprit_counts
+
+    def accumulate_into(
+        self: ResolverStats[_StatsKey], total: ResolverStats[Hashable]
+    ) -> None:
+        """Add this resolve's counters to a total that can mix package key types."""
+        total.rounds += self.rounds
+        total.decisions += self.decisions
+        total.conflicts += self.conflicts
+        total.derivations += self.derivations
+        total.backjumps += self.backjumps
+        total.restarts += self.restarts
+        total.targeted_backtracks += self.targeted_backtracks
+        total.incompatibilities_learned += self.incompatibilities_learned
+
+        for package, count in self.package_conflict_counts.items():
+            total.package_conflict_counts[package] += count
+        for package, count in self.package_culprit_counts.items():
+            total.package_culprit_counts[package] += count
 
     @override
     def __eq__(self, other: object) -> bool:
@@ -637,6 +655,12 @@ class Resolver(Generic[PackageType, VersionType]):
         range_type: type[RangeFactory[VersionType]] = Range,
         root_version: Any = 1,
         format_range: Callable[[RangeProtocol[VersionType]], str] = str,
+        *,
+        availability_generation: Callable[[], int] | None = None,
+        availability_support: Callable[
+            [PackageType, Mapping[PackageType, VersionType]], Iterable[PackageType]
+        ]
+        | None = None,
     ) -> None:
         """Create a resolver with the given provider and optional observer.
 
@@ -647,6 +671,21 @@ class Resolver(Generic[PackageType, VersionType]):
         :class:`packaging.ranges.VersionRange` requires a parseable
         version string or :class:`~packaging.version.Version` here.
 
+        ``availability_generation`` defers failed queries when candidate
+        availability depends on current decisions.
+        Its monotonically increasing result invalidates deferred queries when
+        provider operations reveal candidates; reading it must not change
+        availability. Missing packages are retried
+        after other decisions, and an exhausted sweep records absence guarded
+        by all current decisions. The provider must ensure such an absence
+        remains true whenever those decisions and requirements hold, regardless
+        of later cache population. Availability must not change asynchronously
+        between the final generation check and clause recording. Omitting this
+        callback keeps the static candidate-universe contract.
+        With deferred availability, ``availability_support`` may return a
+        subset of the current decisions whose versions suffice to rule out
+        the unavailable package.
+
         ``format_range`` renders a constraint in a failure report.  It travels
         with ``range_type``: the default ``str`` reads well for
         :class:`~nab_resolver.ranges.Range`, while a range type whose ``str``
@@ -654,6 +693,12 @@ class Resolver(Generic[PackageType, VersionType]):
         """
         self.provider = provider
         self.preferred_trial_consumed = False
+        self.availability_support = availability_support
+        self.deferred = (
+            None
+            if availability_generation is None
+            else DeferredChoices[PackageType](availability_generation)
+        )
 
         # Recording the provider rather than a flag keeps the answer tied to
         # the object it was asked about, so a provider swapped into
@@ -671,16 +716,16 @@ class Resolver(Generic[PackageType, VersionType]):
         # The widest value the type expresses is the identity a caller folds
         # with, but a term needs a top its own difference agrees with, since
         # conflict resolution relies on ``x.is_subset((x - y) | y)``.
-        self.fold_identity: RangeProtocol[Any] = range_type.full()
-        self.term_top: RangeProtocol[Any] = ~range_type.empty()
+        self.fold_identity: RangeProtocol[VersionType] = range_type.full()
+        self.term_top: RangeProtocol[VersionType] = ~range_type.empty()
         self._term_top_differs = self.fold_identity != self.term_top
 
         # as_term_range's answer per supplied range object, keyed by id() with
         # term_range_keepalive holding the keys alive. Uncapped, unlike
         # propagate's token memo: the keys are clause and decision ranges rather
         # than every propagation probe.
-        self.term_range_by_id: dict[int, RangeProtocol[Any]] = {}
-        self.term_range_keepalive: list[RangeProtocol[Any]] = []
+        self.term_range_by_id: dict[int, RangeProtocol[VersionType]] = {}
+        self.term_range_keepalive: list[RangeProtocol[VersionType]] = []
 
         # Root clauses include the virtual package and its own version type.
         self.incompatibilities: list[Incompatibility[Any, Any]] = []
@@ -691,7 +736,9 @@ class Resolver(Generic[PackageType, VersionType]):
         # Per clause, the trail entry whose package contradicted one of its
         # terms, that entry's trail index, and the contradiction epoch it was
         # read in.  Unit propagation skips the clause while the entry stands.
-        self.clause_contradicted_by: list[Any] = []
+        self.clause_contradicted_by: list[
+            tuple[Assignment[object, Hashable], int, int] | None
+        ] = []
         self.unchecked_provider_clauses: deque[int] = deque()
 
         # Keyed by (package, dep_package, dep_constraint, dep_positive); used
@@ -701,7 +748,7 @@ class Resolver(Generic[PackageType, VersionType]):
         ] = {}
 
         # Dependency clauses survive backtracking and restarts.
-        self.recorded_dependencies: dict[
+        self._recorded_dependencies: dict[
             tuple[PackageType, VersionType],
             _RecordedDependencies[PackageType, VersionType],
         ] = {}
@@ -740,16 +787,18 @@ class Resolver(Generic[PackageType, VersionType]):
         # rather than bound structures. The counter never rewinds, so clearing
         # this table alone only strands relation_cache entries; it can never
         # point a live one at a different range.
-        self.range_tokens: dict[RangeProtocol[Any], int] = {}
+        self.range_tokens: dict[RangeProtocol[VersionType], int] = {}
         self.next_range_token = 0
 
         # range_token_by_id is keyed by id(), and interned_ranges keeps those
         # objects alive so an address is never reused under a live entry, which
         # is why the two are wiped together.
         self.range_token_by_id: dict[int, int] = {}
-        self.interned_ranges: list[RangeProtocol[Any]] = []
+        self.interned_ranges: list[RangeProtocol[VersionType]] = []
 
-    def as_term_range(self, range_: RangeProtocol[Any]) -> RangeProtocol[VersionType]:
+    def as_term_range(
+        self, range_: RangeProtocol[VersionType]
+    ) -> RangeProtocol[VersionType]:
         """Return the term constraint to record for a supplied range.
 
         Ranges admitting all of ``full()`` are narrowed to the term top while
@@ -785,6 +834,17 @@ class Resolver(Generic[PackageType, VersionType]):
         """
         return self.solve(requirements, constraints).pins
 
+    def refresh_provider_hint(self) -> ResolverProvider[PackageType, VersionType]:
+        """Send the provider its current package snapshots when it reads them."""
+        provider = self.provider
+
+        # The inherited no-op cannot read either snapshot.
+        if provider is not self._hint_ignoring_provider:
+            provider.receive_partial_solution_hint(
+                self.solution.positive_ranges(), self.solution.decisions()
+            )
+        return provider
+
     def solve(
         self,
         requirements: Mapping[PackageType, RangeProtocol[VersionType]]
@@ -807,7 +867,8 @@ class Resolver(Generic[PackageType, VersionType]):
         ``~range_type.empty()``, which may be strictly narrower; see
         :class:`~nab_resolver.types.RangeProtocol`.
 
-        Raises ``ResolutionError`` if no solution exists.
+        Raises ``ResolutionError`` if resolution fails.
+        A limit does not prove unsatisfiability.
         """
         if self.preferred_trial_consumed:
             message = (
@@ -822,9 +883,9 @@ class Resolver(Generic[PackageType, VersionType]):
         restart_threshold = self._RESTART_THRESHOLD
         restarts_remaining = self._MAX_RESTARTS
 
-        changed_package: Any = ROOT
+        changed_package: object = ROOT
 
-        for _ in range(self.max_iterations):
+        for _ in self.iter_rounds():
             self.stats.rounds += 1
 
             # Phase 1: Unit propagation.
@@ -843,16 +904,41 @@ class Resolver(Generic[PackageType, VersionType]):
                 continue
 
             # Phase 3: Decision making.
-            next_package = decide.choose_package_to_decide(self)
+            deferred = self.deferred
+            hinted_provider = (
+                self.refresh_provider_hint()
+                if deferred is not None and self.solution.undecided_packages()
+                else None
+            )
+
+            if deferred is not None:
+                deferred.refresh(self.stats.derivations, self.stats.decisions)
+            next_package = decide.choose_package_to_decide(
+                self, None if deferred is None else deferred.packages.keys()
+            )
             if next_package is None:
-                # All packages decided; the spec requires filtering out
-                # any unreachable extras before returning.
+                if deferred is not None and deferred.packages:
+                    deferred.refresh(self.stats.derivations, self.stats.decisions)
+                    if not deferred.packages:
+                        continue
+
+                    changed_package = next(iter(deferred.packages))
+                    decide.record_contextual_no_versions(self, changed_package)
+                    deferred.clear()
+                    continue
+
                 return self._build_result()
 
-            changed_package = self._decide_next(next_package)
+            changed_package = self._decide_next(
+                next_package, hinted_provider=hinted_provider
+            )
 
         exceeded_message = f"Resolution exceeded {self.max_iterations} iterations"
         raise ResolutionLimitError(exceeded_message)
+
+    def iter_rounds(self) -> Iterable[int]:
+        """Yield at most ``max_iterations`` rounds for this solve."""
+        return range(self.max_iterations)
 
     def try_resolve_preferred(
         self,
@@ -1045,11 +1131,7 @@ class Resolver(Generic[PackageType, VersionType]):
             if constraint is not None:
                 final_range = final_range & constraint
 
-            if self.provider is not self._hint_ignoring_provider:
-                self.provider.receive_partial_solution_hint(
-                    self.solution.positive_ranges(), self.solution.decisions()
-                )
-
+            self.refresh_provider_hint()
             if self.provider.choose_version(package, final_range) != chosen:
                 return False
             if list(self.provider.consume_force_backtrack_targets()):
@@ -1063,13 +1145,15 @@ class Resolver(Generic[PackageType, VersionType]):
         conflicting_incompatibility: Incompatibility[Any, Any],
         restart_threshold: int,
         restarts_remaining: int,
-    ) -> tuple[Any, int, int]:
+    ) -> tuple[object, int, int]:
         """Run conflict resolution, targeted backtrack, and restart phases."""
+        if self.deferred is not None:
+            self.deferred.clear()
         self.stats.conflicts += 1
         self.observer.on_conflict(conflicting_incompatibility)
         learned = conflict.conflict_resolution(self, conflicting_incompatibility)
         # Re-propagate from the learned clause's first package.
-        changed_package: Any = learned.terms[0].package
+        changed_package: object = learned.terms[0].package
 
         triggering = conflict.maybe_targeted_backtrack(self)
         if triggering is not None:
@@ -1082,9 +1166,16 @@ class Resolver(Generic[PackageType, VersionType]):
             changed_package = ROOT
         return changed_package, restart_threshold, restarts_remaining
 
-    def _decide_next(self, next_package: PackageType) -> PackageType:
+    def _decide_next(
+        self,
+        next_package: PackageType,
+        *,
+        hinted_provider: ResolverProvider[PackageType, VersionType] | None = None,
+    ) -> PackageType:
         """Run the decision phase for ``next_package``. Return next changed package."""
-        chosen_version = decide.choose_version(self, next_package)
+        chosen_version = decide.choose_version(
+            self, next_package, hinted_provider=hinted_provider
+        )
         had_pending = decide.absorb_pending_clauses(self)
 
         # Provider-driven force back-track. When the provider returns
@@ -1095,6 +1186,8 @@ class Resolver(Generic[PackageType, VersionType]):
             self.priority_epoch += 1
             triggering = conflict.force_targeted_backtrack(self, force_targets)
             if triggering is not None:
+                if self.deferred is not None:
+                    self.deferred.clear()
                 return triggering
 
         if chosen_version is None:
@@ -1125,7 +1218,7 @@ class Resolver(Generic[PackageType, VersionType]):
         widened = self.provider.widen_decision(package, version)
         parent_range = exact_range if widened is None else self.as_term_range(widened)
         record_key = (package, version)
-        prior = self.recorded_dependencies.get(record_key)
+        prior = self._recorded_dependencies.get(record_key)
         if prior is not None and (
             prior.parent_range is parent_range or prior.parent_range == parent_range
         ):
@@ -1169,7 +1262,7 @@ class Resolver(Generic[PackageType, VersionType]):
             decide.absorb_redundant_requirement(
                 self, dependency_package, dependency_range, incompatibility
             )
-        self.recorded_dependencies[record_key] = record
+        self._recorded_dependencies[record_key] = record
 
     def _build_result(self) -> Solution[PackageType, VersionType]:
         """Build the final result, including only reachable packages.
@@ -1179,9 +1272,8 @@ class Resolver(Generic[PackageType, VersionType]):
         """
         pins, edges, roots = build_solution_data(
             self.solution.decisions(),
-            self.incompatibilities,
+            self.root_package_order,
             self.provider.get_dependencies,
-            root_sentinel=ROOT,
         )
         return Solution(pins=pins, edges=edges, roots=roots)
 
@@ -1190,12 +1282,14 @@ class Resolver(Generic[PackageType, VersionType]):
         constraints: Mapping[PackageType, RangeProtocol[VersionType]] | None,
     ) -> None:
         """Reset solver state for a new resolution."""
+        if self.deferred is not None:
+            self.deferred.clear()
         self.incompatibilities.clear()
         self.package_to_incompatibilities.clear()
         self.clause_contradicted_by.clear()
         self.unchecked_provider_clauses.clear()
         self.dependency_index.clear()
-        self.recorded_dependencies.clear()
+        self._recorded_dependencies.clear()
         self.solution = PartialSolution(range_type=self.range_type)
         self.stats = ResolverStats()
 

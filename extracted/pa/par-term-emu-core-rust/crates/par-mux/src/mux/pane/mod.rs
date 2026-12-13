@@ -9,6 +9,8 @@
 //! the historical `crate::mux::pane::` path is re-exported below.
 
 mod error;
+#[cfg(windows)]
+mod exit_wait;
 mod lifecycle;
 mod output;
 mod snapshot;
@@ -18,12 +20,15 @@ use crate::mux::ids::PaneId;
 pub use error::MuxError;
 #[cfg(test)]
 pub(crate) use lifecycle::test_support;
-pub use lifecycle::{AgentPaneFactory, PaneFactory, ShellPaneFactory, SpawnContext};
+pub use lifecycle::{
+    AgentPaneFactory, PaneFactory, ScrollbackBudget, ShellPaneFactory, SpawnContext,
+    DEFAULT_SCROLLBACK, DEFAULT_SCROLLBACK_BUDGET_CELLS,
+};
 pub use output::OutputSink;
 use par_term_emu_core::pty_session::PtySession;
 use parking_lot::Mutex;
 use snapshot::SnapshotCacheEntry;
-pub(crate) use snapshot::{process_cwd, snapshot_from_parts, PaneSnapshotParts};
+pub(crate) use snapshot::{capped_snapshot_from_parts, process_cwd, PaneSnapshotParts};
 pub(crate) use state::{now_epoch_ms, AgentEnvSnapshot};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -35,6 +40,13 @@ use std::sync::Arc;
 /// without changing this struct.
 pub struct MuxPane {
     id: PaneId,
+    /// Windows: the threadpool wait that reports the session's exit, which
+    /// the ConPTY reader never does. Declared before `session` so it is
+    /// released first: the wait needs its handle of the process open until
+    /// it is unregistered.
+    #[cfg(windows)]
+    #[expect(dead_code, reason = "held only for its Drop (releasing the wait)")]
+    exit_wait: Option<exit_wait::ExitWait>,
     session: PtySession,
     /// The command this pane's process was spawned with (`None` = default
     /// shell), recorded at spawn so a save/restore cycle (par-mux.md D3.5)
@@ -54,6 +66,11 @@ pub struct MuxPane {
     /// [`MuxPane::effective_title`] falls back to the terminal's live OSC
     /// title instead.
     user_title: Option<String>,
+    /// The pane's own border color (`select-pane -b`), `#rrggbb`: the
+    /// render-mode client paints this pane's border in it whatever the
+    /// client's border colors are. `None` = the client's colors. Persisted;
+    /// carried across a respawn like the user title.
+    border_color: Option<String>,
     /// The pane was created with `--restore start-command`: a restore
     /// re-runs its start command instead of an agent resume invocation,
     /// handing the hook-reported session id to the command as
@@ -131,4 +148,8 @@ pub struct MuxPane {
     /// `Drop` side effect only — nothing reads the value.
     #[expect(dead_code, reason = "held only for its Drop (endpoint teardown)")]
     pub(crate) pane_endpoint: Option<crate::mux::server::PaneEndpoint>,
+    /// This pane's slice of the daemon-wide scrollback budget, returned
+    /// when the pane drops (a kill, a respawn's replaced pane, a removed
+    /// window). Held for its `Drop` only.
+    pub(crate) _scrollback_grant: lifecycle::ScrollbackGrant,
 }

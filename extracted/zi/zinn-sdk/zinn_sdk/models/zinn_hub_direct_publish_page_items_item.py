@@ -8,6 +8,8 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.zinn_hub_direct_publish_page_items_item_metrics import ZinnHubDirectPublishPageItemsItemMetrics
     from ..models.zinn_hub_direct_publish_page_items_item_price import ZinnHubDirectPublishPageItemsItemPrice
@@ -36,6 +38,8 @@ class ZinnHubDirectPublishPageItemsItem:
             dofollow (bool):
             active (bool):
             updated_at (datetime.datetime):
+            links_per_post (int | None | Unset): Links allowed in one post; null = not stated.
+            mixed_targets (bool | None | Unset): Links may point at different sites; null = not stated.
     """
 
     publisher_uid: UUID
@@ -51,6 +55,8 @@ class ZinnHubDirectPublishPageItemsItem:
     dofollow: bool
     active: bool
     updated_at: datetime.datetime
+    links_per_post: int | None | Unset = UNSET
+    mixed_targets: bool | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -84,6 +90,18 @@ class ZinnHubDirectPublishPageItemsItem:
 
         updated_at = self.updated_at.isoformat()
 
+        links_per_post: int | None | Unset
+        if isinstance(self.links_per_post, Unset):
+            links_per_post = UNSET
+        else:
+            links_per_post = self.links_per_post
+
+        mixed_targets: bool | None | Unset
+        if isinstance(self.mixed_targets, Unset):
+            mixed_targets = UNSET
+        else:
+            mixed_targets = self.mixed_targets
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -103,6 +121,10 @@ class ZinnHubDirectPublishPageItemsItem:
                 "updated_at": updated_at,
             }
         )
+        if links_per_post is not UNSET:
+            field_dict["links_per_post"] = links_per_post
+        if mixed_targets is not UNSET:
+            field_dict["mixed_targets"] = mixed_targets
 
         return field_dict
 
@@ -151,6 +173,24 @@ class ZinnHubDirectPublishPageItemsItem:
 
         updated_at = datetime.datetime.fromisoformat(d.pop("updated_at"))
 
+        def _parse_links_per_post(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        links_per_post = _parse_links_per_post(d.pop("links_per_post", UNSET))
+
+        def _parse_mixed_targets(data: object) -> bool | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(bool | None | Unset, data)
+
+        mixed_targets = _parse_mixed_targets(d.pop("mixed_targets", UNSET))
+
         zinn_hub_direct_publish_page_items_item = cls(
             publisher_uid=publisher_uid,
             listing_label=listing_label,
@@ -165,6 +205,8 @@ class ZinnHubDirectPublishPageItemsItem:
             dofollow=dofollow,
             active=active,
             updated_at=updated_at,
+            links_per_post=links_per_post,
+            mixed_targets=mixed_targets,
         )
 
         zinn_hub_direct_publish_page_items_item.additional_properties = d

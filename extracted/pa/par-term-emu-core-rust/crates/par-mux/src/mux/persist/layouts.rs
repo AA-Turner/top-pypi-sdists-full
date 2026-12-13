@@ -20,13 +20,18 @@ pub fn layouts_dir() -> PathBuf {
     layouts_dir_in(&platform_state_dir())
 }
 
-/// Whether `name` is a safe layout file stem: non-empty, only
-/// `[A-Za-z0-9._-]`, and not `.` or `..`.
+/// The longest layout name: the file stem plus `.json` or `.panes` must fit
+/// a 255-byte file name.
+const MAX_LAYOUT_NAME: usize = 200;
+
+/// Whether `name` is a safe layout file stem: 1 to 200
+/// characters of `[A-Za-z0-9._-]` that do not start with `.` (a hidden
+/// file) or `-` (a flag word the verbs cannot take as a name).
 #[must_use]
 pub fn valid_layout_name(name: &str) -> bool {
     !name.is_empty()
-        && name != "."
-        && name != ".."
+        && name.len() <= MAX_LAYOUT_NAME
+        && !name.starts_with(['.', '-'])
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
@@ -56,7 +61,7 @@ pub fn layout_file_in(base: &Path, name: &str) -> Result<PathBuf, PersistError> 
 /// caller holding the tree lock should capture under it and call
 /// [`save_layout_state_in`] after dropping it.
 pub fn save_layout_in(base: &Path, tree: &MuxTree, name: &str) -> Result<PathBuf, PersistError> {
-    save_layout_state_in(base, &tree.to_persist_state(), name)
+    save_layout_state_in(base, &tree.try_to_persist_state()?, name)
 }
 
 /// Write an already-captured `state` as layout `name` under an explicit
@@ -83,6 +88,42 @@ pub fn save_layout_state_in(
     save_layout_state_in_dir(&layouts_dir_in(base), state, name)
 }
 
+/// Refuse a decoded layout whose tree names a pane its window does not
+/// carry, or lists one pane twice. Restore trusts these references: a
+/// dangling leaf panicked it mid-swap, after the live tree's panes were
+/// already replaced. This runs before anything is spawned or killed, and a
+/// failure reads as a corrupt layout file.
+fn check_layout_references(state: &PersistState) -> Result<(), PersistError> {
+    for window in state.sessions.iter().flat_map(|s| &s.windows) {
+        let mut seen = std::collections::HashSet::new();
+        if !window.panes.iter().all(|pane| seen.insert(pane.id)) {
+            return Err(corrupt_layout(format!(
+                "window {} lists a pane twice",
+                window.id
+            )));
+        }
+        for leaf in window.layout.pane_ids() {
+            if !seen.contains(&leaf.0) {
+                return Err(corrupt_layout(format!(
+                    "window {} lays out pane {} that it does not carry",
+                    window.id, leaf.0
+                )));
+            }
+        }
+        if !seen.is_empty() && !seen.contains(&window.active_pane) {
+            return Err(corrupt_layout(format!(
+                "window {} names an active pane it does not carry",
+                window.id
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn corrupt_layout(reason: String) -> PersistError {
+    PersistError::Serialize(<serde_json::Error as serde::de::Error>::custom(reason))
+}
+
 /// Read layout `name` from an explicit layouts directory; unlike
 /// [`load_or_quarantine`](super::load_or_quarantine), a bad file is reported and left in place: it is
 /// not the daemon's boot state.
@@ -96,6 +137,7 @@ pub fn load_layout_in_dir(dir: &Path, name: &str) -> Result<PersistState, Persis
             supported: FORMAT_VERSION,
         });
     }
+    check_layout_references(&state)?;
     // Layouts save through the same write path as the boot state, so their
     // env and grids ride the sidecar stores beside the layout file.
     super::env_store::attach_env_sidecars(&mut state, &target);
@@ -141,9 +183,20 @@ pub fn list_layouts_in(base: &Path) -> Vec<String> {
 }
 
 /// Delete layout `name` from an explicit layouts directory; a missing
-/// layout is the I/O not-found error.
+/// layout is the I/O not-found error. The layout's sidecar grid and env
+/// directories go with it: they hold the captured screen content.
 pub fn kill_layout_in_dir(dir: &Path, name: &str) -> Result<(), PersistError> {
-    fs::remove_file(layout_file_in_dir(dir, name)?)?;
+    let target = layout_file_in_dir(dir, name)?;
+    fs::remove_file(&target)?;
+    for sidecar in [
+        super::grid_store::grid_store_dir(&target),
+        super::env_store::env_store_dir(&target),
+    ] {
+        match fs::remove_dir_all(&sidecar) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err.into()),
+            _ => {}
+        }
+    }
     Ok(())
 }
 

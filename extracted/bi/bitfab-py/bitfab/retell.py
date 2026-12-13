@@ -17,11 +17,13 @@ This API may change before it is stable.
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import inspect
 import json
 import os
 import re
+import time
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -89,6 +91,18 @@ _TRANSFER_TOOL_TYPES = frozenset({"transfer_call", "bridge_transfer"})
 MOCKED_WITH_OTHER_ARGUMENTS_KEY = "retell.mocked_with_other_arguments"
 CALL_ENDED_KEY = "retell.call_ended"
 KNOWLEDGE_BASE_SPAN = "knowledge_base"
+SIMULATED_CALLER_KEY = "retell.simulated_caller"
+SIMULATION_STOPPED_KEY = "retell.simulation_stopped"
+SIMULATION_METRIC = "The caller and the agent spoke to each other."
+SIMULATION_POLL_SECONDS = 2.0
+SIMULATION_TIMEOUT_SECONDS = 30 * 60
+_UNFINISHED_RUN_STATUSES = frozenset({"pending", "in_progress"})
+_SIMULATED_CALLER_RULES = """How to play the caller:
+- Want what the recorded caller wanted, and talk the way they talked.
+- Start with the caller's first recorded line, word for word. After that, answer what the agent says now, which may differ from the recording. When a recorded line still answers it, say that line.
+- Only give facts the recorded caller gave. When the agent asks for something the recording does not answer, say you don't know or would rather not say. Never make up a name, a date, a number, or a symptom. You may make a small choice, such as accepting an offered time, when it fits what the caller wanted.
+- Say only the words the caller says aloud.
+- Once you have what you called for, or it is clear the agent cannot help, say goodbye. After you have said goodbye, the call is over for you: answer anything else with only "Bye." and never start the call again."""
 DEFAULT_TIME_ZONE = "America/Los_Angeles"
 CALENDAR_DAYS = 14
 _ZONE_VARIABLE = re.compile(
@@ -1060,15 +1074,81 @@ def call_record(call: Any) -> dict[str, Any]:
     return {"input": call_input, "output": output}
 
 
+def _spoken_by(role: str, messages: list[dict[str, Any]]) -> list[str]:
+    return [
+        m["content"]
+        for m in messages
+        if m.get("role") == role
+        and isinstance(m.get("content"), str)
+        and m["content"].strip()
+    ]
+
+
+def simulated_caller_prompt(state: Mapping[str, Any]) -> str:
+    """What Retell's simulated caller is told, built from a whole-call state.
+
+    It holds what was said aloud on the recorded call, by the caller and the
+    agent, and how to play the caller. Tool calls are left out, since the
+    caller never heard them. A call recorded before agent replies were kept
+    shows only the greeting and the caller's lines.
+    """
+    lines = [f"Agent: {text}" for text in _spoken_by("agent", state["opening"])]
+    for caller_turn in state["caller_turns"]:
+        said = _spoken_by("user", caller_turn["messages"])
+        lines.extend(f"Caller: {text}" for text in said)
+        lines.extend(f"Agent: {text}" for text in caller_turn.get("replies") or [])
+    return "\n\n".join(
+        [
+            "You are playing the caller from a real, recorded phone call, calling "
+            "the same voice agent again. This is everything that was said on the "
+            "recorded call:",
+            "\n".join(lines),
+            _SIMULATED_CALLER_RULES,
+        ]
+    )
+
+
+def without_restarted_call(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The conversation up to where the simulated caller starts it over.
+
+    An agent that never hangs up leaves Retell's simulated caller talking
+    after goodbye, and it can begin the call again with its first line until
+    Retell stops the run.
+    """
+    first_line: Any = None
+    said_something_else = False
+    for index, message in enumerate(messages):
+        if message["role"] != "user":
+            continue
+        if first_line is None:
+            first_line = message.get("content")
+        elif message.get("content") != first_line:
+            said_something_else = True
+        elif said_something_else:
+            return messages[:index]
+    return messages
+
+
+def _without_replies(state: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **state,
+        "caller_turns": [
+            {name: value for name, value in turn.items() if name != "replies"}
+            for turn in state["caller_turns"]
+        ],
+    }
+
+
 def whole_call_state(call: Any) -> dict[str, Any]:
     """What a whole-call replay needs to run the call again from its start.
 
     ``opening`` is the conversation before the caller first spoke (tool calls
     before the session, then the greeting and any node moves), sent as
     recorded. ``caller_turns`` holds, for each turn :func:`call_to_turns`
-    finds, the caller lines recorded since the agent last acted (``messages``)
-    and when the last of them finished (``timestamp``, in milliseconds, when
-    Retell gives the call's start time). The agent id and version, the
+    finds, the caller lines recorded since the agent last acted (``messages``),
+    when the last of them finished (``timestamp``, in milliseconds, when
+    Retell gives the call's start time), and what the agent said back
+    (``replies``, when it said anything). The agent id and version, the
     dynamic variables the call started with, every tool result the call
     recorded, and the variables the finished call collected
     (``collected_dynamic_variables``, when Retell gives them) come with them.
@@ -1088,7 +1168,7 @@ def whole_call_state(call: Any) -> dict[str, Any]:
     ]
     caller_turns: list[dict[str, Any]] = []
     heard_through = -1
-    for _start, _end, caller_index in bounds:
+    for start, end, caller_index in bounds:
         caller_turn: dict[str, Any] = {
             "messages": [
                 m
@@ -1099,6 +1179,9 @@ def whole_call_state(call: Any) -> dict[str, Any]:
         spoke_at = _spoke_at(data, entries[caller_index])
         if spoke_at is not None:
             caller_turn["timestamp"] = spoke_at
+        replies = _spoken_by("agent", messages[start:end])
+        if replies:
+            caller_turn["replies"] = replies
         caller_turns.append(caller_turn)
         heard_through = caller_index
     state: dict[str, Any] = {
@@ -1385,9 +1468,46 @@ class _AgentSettings(NamedTuple):
     other_zones: list[str]
     response_variables: dict[str, dict[str, str]]
     argument_variables: dict[str, dict[str, str]]
+    response_engine: dict[str, Any] | None = None
+    uses_mcp: bool = False
 
 
 _UNREAD_AGENT = _AgentSettings(DEFAULT_TIME_ZONE, [], {}, {})
+
+
+def _uses_mcp(value: Any) -> bool:
+    if isinstance(value, Mapping):
+        return (
+            bool(value.get("mcps"))
+            or value.get("type") == "mcp"
+            or any(_uses_mcp(v) for v in value.values())
+        )
+    return isinstance(value, list) and any(_uses_mcp(v) for v in value)
+
+
+def _simulated_engine(engine: Mapping[str, Any]) -> dict[str, Any] | None:
+    id_field = {
+        "retell-llm": "llm_id",
+        "conversation-flow": "conversation_flow_id",
+    }.get(str(engine.get("type")))
+    if id_field is None:
+        return None
+    fields = ("type", id_field, "version")
+    return {f: engine[f] for f in fields if engine.get(f) is not None}
+
+
+def _replayed_call_output(
+    conversation: list[dict[str, Any]], call_ended: bool
+) -> dict[str, Any]:
+    output: dict[str, Any] = {
+        "messages": conversation,
+        "tool_calls": _recorded_tool_results(conversation),
+        "call_ended": call_ended,
+    }
+    final_node = _where_the_agent_was(conversation).get("current_node_id")
+    if final_node:
+        output["final_node_id"] = final_node
+    return output
 
 
 def _mocked_results(
@@ -1607,6 +1727,8 @@ class BitfabRetellIntegration:
     def _record_whole_call_state(self, data: dict[str, Any]) -> None:
         state = whole_call_state(data)
         if serialized_bytes(state) > HISTORY_BUDGET_BYTES:
+            state = _without_replies(state)
+        if serialized_bytes(state) > HISTORY_BUDGET_BYTES:
             warn_once(
                 f"retell-whole-call-too-large:{self._trace_function_key}",
                 f'A Retell call recorded under "{self.call_trace_function_key}" is '
@@ -1734,16 +1856,19 @@ class BitfabRetellIntegration:
         return self._retell_client
 
     async def _agent_settings(
-        self, agent_id: str, version: int | str | None
+        self,
+        agent_id: str,
+        version: int | str | None,
+        *,
+        reread_unread: bool = False,
     ) -> _AgentSettings:
         cache_key = (agent_id, None if version is None else str(version))
         cached = self._settings_by_agent.get(cache_key)
-        if cached is not None:
+        if cached is not None and not (reread_unread and cached is _UNREAD_AGENT):
             return cached
         try:
             retell = self._retell()
-            numbered = isinstance(version, int) and not isinstance(version, bool)
-            versioned = {"version": version} if numbered else {}
+            versioned = {} if version is None else {"version": version}
             agent = _as_dict(
                 await _settled(retell.agent.retrieve(agent_id, **versioned))
             )
@@ -1770,6 +1895,8 @@ class BitfabRetellIntegration:
                 sorted(set(_ZONE_VARIABLE.findall(text))),
                 _response_variables_by_tool(readable),
                 argument_variables_by_tool(readable),
+                _simulated_engine(engine),
+                _uses_mcp(readable),
             )
         except Exception as error:
             warn_once(
@@ -2044,6 +2171,8 @@ class BitfabRetellIntegration:
         *,
         agent_version: int | str | None = None,
         agent_id: str | None = None,
+        simulated_caller: bool = False,
+        simulated_caller_model: str | None = None,
     ) -> Callable[[Any], Awaitable[dict[str, Any]]]:
         """Build the function that replays a whole recorded call, turn by turn.
 
@@ -2067,7 +2196,8 @@ class BitfabRetellIntegration:
         ``retell.unplayed_turns`` metadata counts the caller turns left
         unsent. When the recorded call ended and the replay did not, it stops
         once the recorded caller turns run out. The caller's words never
-        change to fit what the replay said.
+        change to fit what the replay said, unless ``simulated_caller`` is
+        set.
 
         Each turn is a ``turn <n>`` span under the root with its tool calls
         and knowledge base passages beneath it. The replay trace has the call
@@ -2084,13 +2214,39 @@ class BitfabRetellIntegration:
                 Omitted, the call runs at the version that took it.
             agent_id: The agent to run, as for :meth:`run_turn`. Omitted, the
                 call runs on the agent that took it.
+            simulated_caller: Have Retell's simulation testing play the
+                caller, so the caller answers what the replayed agent says
+                instead of repeating the recorded lines. The simulated caller
+                is given everything said on the recorded call, starts with
+                the caller's first recorded line, and says it doesn't know
+                when asked for something the recording has no answer for. The
+                call starts from the agent's own greeting, runs until the
+                agent ends or transfers it or Retell stops it for going in
+                circles (``retell.simulation_stopped`` metadata), and is
+                marked with ``retell.simulated_caller`` metadata. Tool calls
+                are still answered from the recording. Retell always runs MCP
+                tools for real in a simulation, so an agent that has any is
+                refused unless tools are left unmocked. Retell bills the
+                simulated caller's turns to your account.
+            simulated_caller_model: The model that plays the caller, one of
+                the models Retell offers, such as ``"gpt-4.1"``. Omitted,
+                Retell picks it. Only with ``simulated_caller=True``.
 
         Returns:
             An async function taking the recorded whole-call input and
             returning ``messages`` (the whole replayed conversation),
             ``tool_calls`` (each tool call with its result), ``call_ended``,
             and ``final_node_id`` when the replay ended on a node.
+
+        Raises:
+            ValueError: When ``simulated_caller_model`` is given without
+                ``simulated_caller=True``.
         """
+        if simulated_caller_model is not None and not simulated_caller:
+            raise ValueError(
+                "run_call() takes simulated_caller_model only with "
+                "simulated_caller=True."
+            )
         integration = self
         key = self.call_trace_function_key
 
@@ -2104,6 +2260,10 @@ class BitfabRetellIntegration:
             played = 0
             call_ended = False
             _label_replay_call_trace(state, target, version)
+            if simulated_caller:
+                return await integration._replay_with_simulated_caller(
+                    state, target, version, simulated_caller_model
+                )
             try:
                 for caller_turn in caller_turns:
                     if call_ended:
@@ -2123,15 +2283,7 @@ class BitfabRetellIntegration:
                 if played < len(caller_turns):
                     metadata["retell.unplayed_turns"] = len(caller_turns) - played
                 get_current_trace().set_metadata(metadata)
-            output: dict[str, Any] = {
-                "messages": conversation,
-                "tool_calls": _recorded_tool_results(conversation),
-                "call_ended": call_ended,
-            }
-            final_node = _where_the_agent_was(conversation).get("current_node_id")
-            if final_node:
-                output["final_node_id"] = final_node
-            return output
+            return _replayed_call_output(conversation, call_ended)
 
         replay_call.__name__ = "run_call"
         replay_call._bitfab_trace_function_key = key  # type: ignore[attr-defined]
@@ -2166,6 +2318,24 @@ class BitfabRetellIntegration:
         caller_words = " ".join(
             str(m.get("content") or "") for m in caller_turn.get("messages") or []
         )
+        placeholders, other_arguments = self._record_replayed_call_turn(
+            index, caller_words, produced, answer, recorded_tools
+        )
+        return {
+            "replied": _playground_messages(produced),
+            "call_ended": bool(answer.get("call_ended")),
+            "placeholders": placeholders,
+            "other_arguments": other_arguments,
+        }
+
+    def _record_replayed_call_turn(
+        self,
+        index: int,
+        caller_words: str,
+        produced: list[dict[str, Any]],
+        answer: Mapping[str, Any],
+        recorded_tools: list[dict[str, Any]],
+    ) -> tuple[set[str], list[str]]:
         key = self.call_trace_function_key
         recorded: list[tuple[set[str], list[str]]] = []
 
@@ -2186,10 +2356,147 @@ class BitfabRetellIntegration:
 
         with _span_mocks_off():
             replayed_turn(caller_words)
-        placeholders, other_arguments = recorded[0]
-        return {
-            "replied": _playground_messages(produced),
-            "call_ended": bool(answer.get("call_ended")),
-            "placeholders": placeholders,
-            "other_arguments": other_arguments,
+        return recorded[0]
+
+    async def _replay_with_simulated_caller(
+        self,
+        state: dict[str, Any],
+        target: str,
+        version: int | str | None,
+        caller_model: str | None,
+    ) -> dict[str, Any]:
+        trace = get_current_trace()
+        trace.set_metadata({SIMULATED_CALLER_KEY: True})
+        run = await self._simulated_run(state, target, version, caller_model)
+        snapshot = _as_dict(run.get("transcript_snapshot") or {})
+        explanation = str(run.get("result_explanation") or "no reason given")
+        failed = run.get("status") == "error"
+        stopped_in_a_loop = failed and "loop" in explanation.lower()
+        entries, messages = _call_messages(
+            {"transcript_with_tool_calls": snapshot.get("transcript")}
+        )
+        if stopped_in_a_loop:
+            messages = without_restarted_call(messages)
+            entries = entries[: len(messages)]
+        call_ended = bool(snapshot.get("callEnded")) or _ended_the_call(messages)
+        recorded_tools = state.get("tool_results") or []
+        other_arguments: set[str] = set()
+        placeholders: set[str] = set()
+        played = 0
+        heard_through = -1
+        try:
+            for start, end, caller_index in _turn_bounds(messages, True):
+                caller_lines = messages[heard_through + 1 : caller_index + 1]
+                turn_placeholders, turn_arguments = self._record_replayed_call_turn(
+                    played,
+                    " ".join(_spoken_by("user", caller_lines)),
+                    entries[start:end],
+                    {},
+                    recorded_tools,
+                )
+                placeholders |= turn_placeholders
+                other_arguments |= set(turn_arguments)
+                heard_through = caller_index
+                played += 1
+        finally:
+            metadata = _replay_metadata(other_arguments, placeholders, call_ended)
+            metadata["retell.turn_count"] = played
+            if stopped_in_a_loop:
+                metadata[SIMULATION_STOPPED_KEY] = explanation
+            trace.set_metadata(metadata)
+        if failed and not stopped_in_a_loop:
+            raise RuntimeError(f"Retell's simulation failed: {explanation}")
+        if played == 0:
+            raise RuntimeError(
+                "Retell's simulation ended before the simulated caller spoke: "
+                f"{explanation}"
+            )
+        return _replayed_call_output(messages, call_ended)
+
+    async def _simulated_run(
+        self,
+        state: dict[str, Any],
+        target: str,
+        version: int | str | None,
+        caller_model: str | None,
+    ) -> dict[str, Any]:
+        caller_turns = state.get("caller_turns") or []
+        if not any(_spoken_by("user", t["messages"]) for t in caller_turns):
+            raise ValueError(
+                "The recorded caller never spoke, so there is no caller to simulate."
+            )
+        settings = await self._agent_settings(target, version, reread_unread=True)
+        if settings.response_engine is None:
+            raise RuntimeError(
+                f"Retell cannot simulate a call to agent {target}: it needs an "
+                "agent Bitfab can read that runs on a Retell LLM or a "
+                "conversation flow."
+            )
+        mock_tools = self._mock_tools()
+        if settings.uses_mcp and mock_tools is not False:
+            raise RuntimeError(
+                f"The Retell agent {target} has MCP tools, which Retell's "
+                "simulation always runs for real, so Bitfab cannot answer them "
+                "from the recording. Replay without simulated_caller, or pass "
+                "mock_tools_on_replay=False to run every tool for real."
+            )
+        first_turn: dict[str, Any] = {
+            "messages": state.get("opening") or [],
+            "dynamic_variables": state.get("dynamic_variables") or {},
+            "timestamp": caller_turns[0].get("timestamp"),
         }
+        test_case: dict[str, Any] = {
+            "name": f"Bitfab replay of {state.get('call_id') or 'a call'}",
+            "response_engine": settings.response_engine,
+            "user_prompt": simulated_caller_prompt(state),
+            "metrics": [SIMULATION_METRIC],
+            "dynamic_variables": self._replayed_variables(first_turn, settings),
+            "tool_mocks": tool_mocks_for(_mocked_results(state, settings), mock_tools),
+        }
+        if caller_model is not None:
+            test_case["llm_model"] = caller_model
+        tests = self._retell().tests
+        created = _as_dict(
+            await _settled(tests.create_test_case_definition(**test_case))
+        )
+        test_case_id = created["test_case_definition_id"]
+        if created.get("llm_model"):
+            get_current_trace().set_metadata(
+                {"retell.simulated_caller_model": str(created["llm_model"])}
+            )
+        try:
+            batch = _as_dict(
+                await _settled(
+                    tests.create_batch_test(
+                        test_case_definition_ids=[test_case_id],
+                        response_engine=settings.response_engine,
+                    )
+                )
+            )
+            return await self._finished_run(tests, batch["test_case_batch_job_id"])
+        finally:
+            await self._delete_test_case(tests, test_case_id)
+
+    async def _finished_run(self, tests: Any, batch_id: str) -> dict[str, Any]:
+        deadline = time.monotonic() + SIMULATION_TIMEOUT_SECONDS
+        while time.monotonic() < deadline:
+            listed = _as_dict(await _settled(tests.list_test_runs(batch_id)))
+            for run in _readable_entries(listed.get("items") or []):
+                if run.get("status") not in _UNFINISHED_RUN_STATUSES:
+                    return run
+            await asyncio.sleep(SIMULATION_POLL_SECONDS)
+        raise RuntimeError(
+            f"Retell's simulation {batch_id} did not finish within "
+            f"{SIMULATION_TIMEOUT_SECONDS // 60} minutes."
+        )
+
+    async def _delete_test_case(self, tests: Any, test_case_id: str) -> None:
+        try:
+            await _settled(tests.delete_test_case_definition(test_case_id))
+        except Exception as error:
+            warn_once(
+                f"retell-simulation-cleanup:{self._trace_function_key}",
+                f"Bitfab could not delete the test case {test_case_id} it made in "
+                f"Retell for a simulated call ({error}). It is safe to delete by "
+                "hand.",
+            )

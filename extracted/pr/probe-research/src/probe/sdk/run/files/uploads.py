@@ -20,6 +20,7 @@ from ...artifact.storage_handlers import multipart as _multipart
 from ...artifact.storage_handlers import r2 as _upload_many
 from ...artifact.filetype import kind_to_send, name_with_extension
 from ...artifact.hashing import fingerprint, local_file_uri, reference_fields
+from ...artifact.kept_coordinates import get_journal_dir, note_kept_coordinates
 from ....models import (
     ArtifactCreate,
     UploadRequest)
@@ -517,7 +518,9 @@ class UploadsMixin:
         )
         presign: Any = None
         try:
-            presign = self._presign_citing_span(req.model_dump(mode="json", exclude_none=True), span_id)
+            sent = req.model_dump(mode="json", exclude_none=True)
+            presign = self._presign_citing_span(sent, span_id)
+            note_kept_coordinates(get_journal_dir(self._client), sent, presign, run=str(self.id))
             if not presign.get("have"):
                 # Stream the file (model weights fit here); never read it whole into
                 # memory. size_bytes is the fingerprinted length the presign signed.

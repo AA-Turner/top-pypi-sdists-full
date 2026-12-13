@@ -75,8 +75,8 @@ pub struct ClientSection {
     #[serde(default, rename = "kill-pane", skip_serializing_if = "Option::is_none")]
     pub kill_pane: Option<String>,
     /// The break-pane chord (`!`): the key matched after the prefix that
-    /// breaks the focused pane out into a new window of its session and
-    /// lands on it.
+    /// promotes the focused pane to a new tab of its session and lands on
+    /// it (render mode names the tab after the pane, or asks for a name).
     #[serde(
         default,
         rename = "break-pane",
@@ -197,14 +197,31 @@ pub struct ClientSection {
     )]
     pub rename_pane: Option<String>,
     /// The border-style chord: the key matched after the prefix that
-    /// cycles the divider/border glyph set (unicode → double → heavy →
-    /// ascii).
+    /// cycles the divider/border glyph set (boxes → unicode → double →
+    /// heavy → ascii).
     #[serde(
         default,
         rename = "border-cycle",
         skip_serializing_if = "Option::is_none"
     )]
     pub border_cycle: Option<String>,
+    /// The border-color chord: the key matched after the prefix that
+    /// cycles the border colors through the named presets and writes
+    /// the pair to this file (render mode).
+    #[serde(
+        default,
+        rename = "border-color-cycle",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub border_color_cycle: Option<String>,
+    /// The pane-color chord: the key matched after the prefix that picks
+    /// the focused pane's own border color (render mode).
+    #[serde(
+        default,
+        rename = "pane-color",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub pane_color: Option<String>,
     /// The pane-labels chord: the key matched after the prefix that
     /// toggles each pane's title embedded in its border (render mode).
     #[serde(
@@ -334,7 +351,7 @@ pub struct ClientSection {
         skip_serializing_if = "Option::is_none"
     )]
     pub sound_mute: Option<Vec<String>>,
-    /// The divider/border line style: `herdr` (default), `unicode`,
+    /// The divider/border line style: `boxes` (default), `unicode`,
     /// `double`, `heavy`, or `ascii`. An unknown value warns and uses
     /// the default.
     #[serde(
@@ -343,7 +360,7 @@ pub struct ClientSection {
         skip_serializing_if = "Option::is_none"
     )]
     pub border_lines: Option<String>,
-    /// Per-pane border boxes in render mode (herdr's look): each pane
+    /// Per-pane border boxes in render mode: each pane
     /// renders its own complete ring, focused accent vs dim, content
     /// inset by the border cells. Default off — the shared-divider look.
     #[serde(
@@ -360,7 +377,7 @@ pub struct ClientSection {
         skip_serializing_if = "Option::is_none"
     )]
     pub show_label_in_border: Option<bool>,
-    /// Visible gap bands between panes in render mode (herdr's look):
+    /// Visible gap bands between panes in render mode:
     /// each pane's rect insets by this many cells per side and the band
     /// fills with the theme background. Default 0.
     #[serde(default, rename = "pane-gaps", skip_serializing_if = "Option::is_none")]
@@ -511,6 +528,18 @@ pub struct ClientSection {
         skip_serializing_if = "Option::is_none"
     )]
     pub border_color: Option<String>,
+    /// The scrollbar thumb color, `#rrggbb` hex: every scrollbar the
+    /// render-mode TUI paints — the side panel's area thumbs, the modal
+    /// panels' overflow thumbs, and the pane gutter's scroll indicator.
+    /// Empty = the accent at reduced intensity (dim), a shade apart
+    /// from the border, which is the accent bold.
+    /// Config-file only.
+    #[serde(
+        default,
+        rename = "scrollbar-thumb-color",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scrollbar_thumb_color: Option<String>,
     /// The render-mode color theme (herdr's presets): `default` (the
     /// built-in look), `auto` (follow the host's light/dark appearance
     /// through `theme-dark` / `theme-light`), or a preset name — see

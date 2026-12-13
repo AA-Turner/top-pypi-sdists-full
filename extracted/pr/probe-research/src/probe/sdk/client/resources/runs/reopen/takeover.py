@@ -238,8 +238,9 @@ class TakeoverMixin:
             f"run {data.get('slug') or run_id} is {status!r} and will not be "
             f"reopened by attach (ended {data.get('ended_at')!r}). Something "
             "chose that ending. If PROBE_RUN_ID is left over from an earlier "
-            "job, clear it; to deliberately continue this run, reopen it "
-            "explicitly with `probe run reopen`."
+            "job, clear it; to deliberately continue this run, resume it from "
+            "a checkpoint with `probe run resume` or reopen it via "
+            "`Client.reopen_run(...)`."
         )
         is_queue_guess = status == "completed" and not data.get("attached_at")
         if status not in self._REOPENABLE_ON_ATTACH and not self._ended_by_preemption(data) and not is_queue_guess:

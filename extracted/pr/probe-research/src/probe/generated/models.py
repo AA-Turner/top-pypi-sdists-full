@@ -3958,6 +3958,16 @@ class ItemTagsOut(BaseModel):
     updated_at: AwareDatetime | None = Field(None, title='Updated At')
 
 
+class KeptCoordinate(BaseModel):
+    """
+    The coordinate a file keeps when a write sent another one: the first one wins and the write is stored
+    anyway (`ArtifactCoordinate`, closing leftovers item 2). The SDK warns once with it.
+    """
+
+    coords: dict[str, Any] | None = Field(None, title='Coords')
+    labels: dict[str, Any] | None = Field(None, title='Labels')
+
+
 class KeyDropCreate(BaseModel):
     """
     The CLI's request: its one-time public key, and two display-only claims for the page.
@@ -4668,6 +4678,7 @@ class MultipartCreate(BaseModel):
 class MultipartUploadOut(BaseModel):
     artifact_id: UUID = Field(..., title='Artifact Id')
     have: bool = Field(..., title='Have')
+    kept_coordinate: KeptCoordinate | None = None
     part_count: int | None = Field(None, title='Part Count')
     part_size: int | None = Field(None, title='Part Size')
     part_url_batch: int | None = Field(100, title='Part Url Batch')
@@ -10375,6 +10386,7 @@ class UploadManyItem(BaseModel):
     artifact_id: UUID | None = Field(None, title='Artifact Id')
     detail: Any | None = Field(None, title='Detail')
     have: bool | None = Field(False, title='Have')
+    kept_coordinate: KeptCoordinate | None = None
     key: str | None = Field(None, title='Key')
     status: int = Field(..., title='Status')
     upload_headers: dict[str, str] | None = Field(None, title='Upload Headers')
@@ -10420,6 +10432,7 @@ class UploadRequest(BaseModel):
 class UploadResponse(BaseModel):
     artifact_id: UUID = Field(..., title='Artifact Id')
     have: bool = Field(..., title='Have')
+    kept_coordinate: KeptCoordinate | None = None
     key: str | None = Field(None, title='Key')
     upload_headers: dict[str, str] | None = Field(None, title='Upload Headers')
     upload_url: str | None = Field(None, title='Upload Url')
@@ -11258,6 +11271,42 @@ class AgentTriggerOut(BaseModel):
     options: list[AgentTriggerOptionOut] = Field(..., title='Options')
     placeholders: list[AgentPlaceholderOut] = Field(..., title='Placeholders')
     signals: list[SignalModel] = Field(..., title='Signals')
+
+
+class ArtifactCreated(BaseModel):
+    """
+    The pointer row's answer: the row, plus the coordinate it kept when this write's differs.
+    """
+
+    content_hash: str | None = Field(None, title='Content Hash')
+    content_type: str | None = Field(None, title='Content Type')
+    created_at: AwareDatetime = Field(..., title='Created At')
+    credential_findings: list[str] | None = Field(None, title='Credential Findings')
+    customer_id: str = Field(..., title='Customer Id')
+    dims_hash: str | None = Field(None, title='Dims Hash')
+    display_name: str | None = Field(None, title='Display Name')
+    experiment_id: UUID | None = Field(None, title='Experiment Id')
+    file_path: str | None = Field(None, title='File Path')
+    id: UUID = Field(..., title='Id')
+    is_reference: bool = Field(..., title='Is Reference')
+    kept_coordinate: KeptCoordinate | None = None
+    kind: str = Field(..., title='Kind')
+    meta: dict[str, Any] | None = Field(None, title='Meta')
+    name: str = Field(..., title='Name')
+    paper_id: UUID | None = Field(None, title='Paper Id')
+    path: str | None = Field('', title='Path')
+    project_id: UUID | None = Field(None, title='Project Id')
+    redacted_at: AwareDatetime | None = Field(None, title='Redacted At')
+    redacted_spans: int | None = Field(None, title='Redacted Spans')
+    run_id: UUID | None = Field(None, title='Run Id')
+    shared_folder_id: UUID | None = Field(None, title='Shared Folder Id')
+    size_bytes: int | None = Field(None, title='Size Bytes')
+    source_level: str | None = Field(None, title='Source Level')
+    span_id: UUID | None = Field(None, title='Span Id')
+    status: str | None = Field('complete', title='Status')
+    step_index: int | None = Field(None, title='Step Index')
+    uri: str | None = Field(None, title='Uri')
+    workspace_id: UUID | None = Field(None, title='Workspace Id')
 
 
 class ArtifactDetailOut(BaseModel):

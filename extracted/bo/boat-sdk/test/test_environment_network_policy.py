@@ -42,6 +42,9 @@ class TestEnvironmentNetworkPolicy(unittest.TestCase):
                 inbound = 'open',
                 inbound_allow = [
                     ''
+                    ],
+                https_allow = [
+                    ''
                     ]
             )
         else:

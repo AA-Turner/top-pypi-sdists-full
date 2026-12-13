@@ -17,7 +17,6 @@ holds aggregate numbers only: no item text, no explanations and no reviewer name
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -26,9 +25,10 @@ from .priming_proof import (CROSS_VALIDATION_SET_VERSION, DEFAULT_FOLD_COUNT, _a
                             _ranked_candidates_by_label, agreement_metrics, cross_validation_fingerprint,
                             reviewed_reference_item_without_the_editor_note, run_priming_proof,
                             teaching_examples_from_reviews, verify_cross_validation_set)
+from .editorial_model_context import effective_rubric
+from .reference_neighbours import agreement_with_editors
 from .section_teaching_selection import request_fits_engine_budget, select_bounded_teaching
-from .site_classifier_set import definition_with_classifiers
-from .site_cyclotron import (SECTION_FIT_POSITIVE_LABEL, build_site_cyclotron, enabled_sections_in_order,
+from .site_cyclotron import (SECTION_FIT_POSITIVE_LABEL, build_site_cyclotron, enabled_sections_in_order, plan_for_one_classifier,
                              is_section_selector_classifier_id, section_fit_classifier_id)
 from .site_sweep import SECTION_DOES_NOT_FIT_LABEL, _human_section_references, human_labels_for_section
 
@@ -110,12 +110,6 @@ def freeze_section_folds(labeled_references: Sequence[tuple[Mapping[str, Any], s
     return cross_validation_set
 
 
-def plan_for_one_classifier(plan, classifier_id: str):
-    specification = next(spec for spec in plan.definition.classifiers if spec.id == classifier_id)
-    return replace(plan, definition=definition_with_classifiers(plan.definition, [specification]),
-                   seed_rubrics={key: value for key, value in plan.seed_rubrics.items() if key == classifier_id})
-
-
 def bounded_fold_teaching_examples(fold: Mapping[str, Any], section_of_item: Mapping[str, str], classifier_plan) -> list[Any]:
     """The priming examples a fold teaches with: the fold's teaching pool narrowed by the rule the live cyclotron is taught with.
 
@@ -124,7 +118,7 @@ def bounded_fold_teaching_examples(fold: Mapping[str, Any], section_of_item: Map
     pool_items = list(fold["teachingPool"])
     specification = classifier_plan.definition.classifiers[0]
     values = [item["values"] for item in (*pool_items, *fold["items"])]
-    fits_request = request_fits_engine_budget(specification, classifier_plan.seed_rubrics.get(specification.id, ""),
+    fits_request = request_fits_engine_budget(specification, effective_rubric(specification.id, classifier_plan.seed_rubrics.get(specification.id, "")),
                                               max(values, key=lambda each: len(json.dumps(each, ensure_ascii=False))))
 
     def fits(prefix) -> bool:
@@ -234,8 +228,13 @@ def run_section_proof(placed_references: Sequence[tuple[Mapping[str, Any], str]]
                       steering_config: Mapping[str, Any], *, model, proof_id: str, publication: str,
                       model_identity: str | None = None, fold_count: int = DEFAULT_FOLD_COUNT,
                       dry_run: bool = False, ran_at: str | None = None, selector_only: bool = False,
-                      on_classifier: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
+                      on_classifier: Callable[[dict[str, Any]], None] | None = None,
+                      neighbours: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None) -> dict[str, Any]:
     """Prove the selector and every fit classifier by cross-validation, or only report which are provable when dry_run.
+
+    ``neighbours`` (``reference_neighbours``) makes the selector's report carry ``neighbourAgreement``: how often the similarity-weighted majority Section of each placed
+    Reference's closest editor-filed neighbours (itself left out) matched the editor, overall and at the cut the automatic Section gates on. It is measured beside the
+    selector's own held-out decisions and does not change them.
 
     ``selector_only`` proves the selector alone: the automatic Section learns its threshold from the selector's held-out decisions, and the fit classifiers' proofs
     cost a model call per held-out Reference for each Section.
@@ -243,7 +242,7 @@ def run_section_proof(placed_references: Sequence[tuple[Mapping[str, Any], str]]
     ran_at = ran_at or _now()
     ordered_sections = enabled_sections_in_order(sections)
     enabled_section_ids = [str(section["id"]) for section in ordered_sections]
-    plan = build_site_cyclotron(steering_config, sections)
+    plan = build_site_cyclotron(steering_config, sections, include_fit=not selector_only)
     placed_by_section = {section_id: sum(1 for _reference, placed in placed_references if placed == section_id)
                          for section_id in enabled_section_ids}
     section_id_by_fit_classifier = {section_fit_classifier_id(identifier): identifier for identifier in enabled_section_ids}
@@ -265,7 +264,8 @@ def run_section_proof(placed_references: Sequence[tuple[Mapping[str, Any], str]]
             classifier_report = {**skeleton, "status": "provable", "reason": None}
         else:
             classifier_report = _proven_report(skeleton, is_selector, labeled, plan, specification, model, proof_id,
-                                               publication, enabled_section_ids, fold_count, ran_at, placed_references)
+                                               publication, enabled_section_ids, fold_count, ran_at, placed_references,
+                                               neighbours=neighbours if is_selector else None)
         classifier_reports.append(classifier_report)
         if on_classifier:
             on_classifier(classifier_report)
@@ -311,7 +311,7 @@ def run_section_proof(placed_references: Sequence[tuple[Mapping[str, Any], str]]
 
 def _proven_report(skeleton: dict[str, Any], is_selector: bool, labeled, plan, specification, model, proof_id: str,
                    publication: str, enabled_section_ids: Sequence[str], fold_count: int, ran_at: str,
-                   placed_references: Sequence[tuple[Mapping[str, Any], str]]) -> dict[str, Any]:
+                   placed_references: Sequence[tuple[Mapping[str, Any], str]], neighbours=None) -> dict[str, Any]:
     classifier_plan = plan_for_one_classifier(plan, specification.id)
     effective_fold_count = max(2, min(fold_count, len(labeled) // 2))
     cross_validation_set = freeze_section_folds(labeled, plan=classifier_plan, proof_id=f"{proof_id}/{specification.id}",
@@ -340,6 +340,8 @@ def _proven_report(skeleton: dict[str, Any], is_selector: bool, labeled, plan, s
         **({"calibration": {"schema": SECTION_CALIBRATION_SCHEMA, "arm": "withTeaching",
                             "pairs": sorted([round(confidence, 6), agreed] for confidence, agreed in calibration)}}
            if is_selector and calibration else {}),
+        **({"neighbourAgreement": agreement_with_editors([(neighbours(reference), section_id) for reference, section_id in placed_references])}
+           if neighbours is not None else {}),
     }
 
 
@@ -358,6 +360,7 @@ def references_prove_site_sections(flags: list[str]) -> None:
     """
     from .graphql_authoring import create_authoring_client
     from .newsroom_sections import load_newsroom_section_seeds
+    from .reference_neighbours import remote_section_neighbours
     from .options import parse_options
     from .relevance_cyclotron import decision_model_from_environment, decision_model_identity
     from .site_sweep import default_sections_path
@@ -407,7 +410,8 @@ def references_prove_site_sections(flags: list[str]) -> None:
                                model=decision_model_from_environment(plan) if apply else None,
                                proof_id=options["proof-id"], publication=steering_config["publication"]["name"],
                                model_identity=decision_model_identity(plan) if apply else None,
-                               fold_count=fold_count, dry_run=not apply, selector_only=derived, on_classifier=print_classifier)
+                               fold_count=fold_count, dry_run=not apply, selector_only=derived, on_classifier=print_classifier,
+                               neighbours=remote_section_neighbours(client) if apply else None)
     if not apply:
         print(f"references\tprove-site-sections\tdry-run\tplaced\t{report['labels']['humanPlacedReferences']}")
         return

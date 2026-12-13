@@ -945,6 +945,11 @@ class TestNode(unittest.TestCase):
         doc = JustHTML('<p><a href="">guide</a>(/guide)</p><p><a>guide</a>: /guide</p><p><a>guide</a></p>')
         assert doc.to_markdown() == "\\[guide\\](/guide)\n\n\\[guide\\]: /guide\n\n\\[guide\\]"
 
+    def test_to_markdown_keeps_exclamation_marks_literal_before_links(self):
+        for punctuation in ("!", "&#33;", "!<span></span>"):
+            doc = JustHTML(f'<p>Read on{punctuation}<a href="/guide">guide</a></p>', fragment=True)
+            assert doc.to_markdown() == r"Read on\![guide](/guide)"
+
     def test_to_markdown_link_destination_wrapped_when_parentheses(self):
         doc = JustHTML("<p><a href='https://e.com/a(b)c'>x</a></p>")
         assert doc.to_markdown() == "[x](<https://e.com/a(b)c>)"
@@ -953,6 +958,11 @@ class TestNode(unittest.TestCase):
         # Whitespace in href should not be able to break Markdown formatting.
         doc = JustHTML("<p><a href='https://e.com/a b'>x</a></p>")
         assert doc.to_markdown() == "[x](<https://e.com/a%20b>)"
+
+    def test_to_markdown_link_destination_replaces_lone_surrogates(self):
+        doc = JustHTML('<p><a href="/caf\ud800 notes">notes</a></p>', fragment=True)
+        assert doc.to_markdown() == "[notes](</caf%EF%BF%BD%20notes>)"
+        assert _markdown_link_destination("/caf\ud800") == "/caf\ufffd"
 
     def test_to_markdown_in_link_br_and_paragraph_spacing(self):
         a = Node("a", attrs={"href": "https://e.com"})

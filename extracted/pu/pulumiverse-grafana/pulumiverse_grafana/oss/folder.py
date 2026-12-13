@@ -222,6 +222,8 @@ class Folder(pulumi.CustomResource):
                  uid: pulumi.Input[Optional[_builtins.str]] = None,
                  __props__=None):
         """
+        To set the owning team without changing folder permissions, use the oss.FolderOwner resource.
+
         * [Official documentation](https://grafana.com/docs/grafana/latest/dashboards/manage-dashboards/)
         * [HTTP API](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/folder/)
 
@@ -267,6 +269,8 @@ class Folder(pulumi.CustomResource):
                  args: FolderArgs,
                  opts: Optional[pulumi.ResourceOptions] = None):
         """
+        To set the owning team without changing folder permissions, use the oss.FolderOwner resource.
+
         * [Official documentation](https://grafana.com/docs/grafana/latest/dashboards/manage-dashboards/)
         * [HTTP API](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/folder/)
 
@@ -334,8 +338,6 @@ class Folder(pulumi.CustomResource):
             __props__.__dict__["title"] = title
             __props__.__dict__["uid"] = uid
             __props__.__dict__["url"] = None
-        alias_opts = pulumi.ResourceOptions(aliases=[pulumi.Alias(type_="grafana:index/folder:Folder")])
-        opts = pulumi.ResourceOptions.merge(opts, alias_opts)
         super(Folder, __self__).__init__(
             'grafana:oss/folder:Folder',
             resource_name,

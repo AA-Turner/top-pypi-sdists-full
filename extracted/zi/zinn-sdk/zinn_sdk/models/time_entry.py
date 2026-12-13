@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -10,6 +10,10 @@ from attrs import define as _attrs_define
 from ..models.time_entry_rate_kind import TimeEntryRateKind
 from ..models.time_entry_rate_scope import TimeEntryRateScope
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.time_entry_proof import TimeEntryProof
+
 
 T = TypeVar("T", bound="TimeEntry")
 
@@ -27,6 +31,8 @@ class TimeEntry:
         billable (bool):
         created_at (datetime.datetime):
         user_id (None | Unset | UUID):
+        user_name (None | str | Unset): The team member who logged it (name, or e-mail when no name is set).
+        proofs (list[TimeEntryProof] | Unset):
         project_name (str | Unset):
         task_id (None | Unset | UUID):
         task_name (str | Unset):
@@ -56,6 +62,8 @@ class TimeEntry:
     billable: bool
     created_at: datetime.datetime
     user_id: None | Unset | UUID = UNSET
+    user_name: None | str | Unset = UNSET
+    proofs: list[TimeEntryProof] | Unset = UNSET
     project_name: str | Unset = UNSET
     task_id: None | Unset | UUID = UNSET
     task_name: str | Unset = UNSET
@@ -93,6 +101,19 @@ class TimeEntry:
             user_id = str(self.user_id)
         else:
             user_id = self.user_id
+
+        user_name: None | str | Unset
+        if isinstance(self.user_name, Unset):
+            user_name = UNSET
+        else:
+            user_name = self.user_name
+
+        proofs: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.proofs, Unset):
+            proofs = []
+            for proofs_item_data in self.proofs:
+                proofs_item = proofs_item_data.to_dict()
+                proofs.append(proofs_item)
 
         project_name = self.project_name
 
@@ -181,6 +202,10 @@ class TimeEntry:
         )
         if user_id is not UNSET:
             field_dict["user_id"] = user_id
+        if user_name is not UNSET:
+            field_dict["user_name"] = user_name
+        if proofs is not UNSET:
+            field_dict["proofs"] = proofs
         if project_name is not UNSET:
             field_dict["project_name"] = project_name
         if task_id is not UNSET:
@@ -214,6 +239,8 @@ class TimeEntry:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.time_entry_proof import TimeEntryProof  # noqa: PLC0415
+
         d = dict(src_dict)
         id = UUID(d.pop("id"))
 
@@ -245,6 +272,24 @@ class TimeEntry:
             return cast(None | Unset | UUID, data)
 
         user_id = _parse_user_id(d.pop("user_id", UNSET))
+
+        def _parse_user_name(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        user_name = _parse_user_name(d.pop("user_name", UNSET))
+
+        _proofs = d.pop("proofs", UNSET)
+        proofs: list[TimeEntryProof] | Unset = UNSET
+        if _proofs is not UNSET:
+            proofs = []
+            for proofs_item_data in _proofs:
+                proofs_item = TimeEntryProof.from_dict(proofs_item_data)
+
+                proofs.append(proofs_item)
 
         project_name = d.pop("project_name", UNSET)
 
@@ -381,6 +426,8 @@ class TimeEntry:
             billable=billable,
             created_at=created_at,
             user_id=user_id,
+            user_name=user_name,
+            proofs=proofs,
             project_name=project_name,
             task_id=task_id,
             task_name=task_name,

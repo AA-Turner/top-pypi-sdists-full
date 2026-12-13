@@ -123,7 +123,11 @@ def _add_list_args(p: ArgumentParser) -> None:
 
 
 def _add_filter_args(p: ArgumentParser) -> None:
-    p.add_argument("--status", help="Filter by status (ok, error, incomplete, in_progress)")
+    p.add_argument(
+        "--status",
+        help="Filter by outcome (ok, error, unknown), lifecycle (open, closed), or activity (in_progress, stale)",
+    )
+    p.add_argument("--fresh-since", help="RFC3339 cutoff for fresh activity on open traces (default: 15 minutes ago)")
     p.add_argument(
         "-q",
         "--query",
@@ -357,6 +361,7 @@ def _filter_body(args: Any, body: dict[str, Any]) -> dict[str, Any]:
         body["max_window"] = True
     for attr, key in [
         ("status", "status"),
+        ("fresh_since", "fresh_since"),
         ("q", "q"),
         ("model", "model"),
         ("deployment_id", "deployment_id"),
@@ -545,6 +550,10 @@ def tree_records(tree: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, A
     trace = {
         "trace_id": tree.get("trace_id"),
         "status": tree.get("status"),
+        "outcome": tree.get("outcome"),
+        "lifecycle": tree.get("lifecycle"),
+        "canonical_arrived_at": tree.get("canonical_arrived_at"),
+        "last_span_arrived_at": tree.get("last_span_arrived_at"),
         "duration_ns": tree.get("duration_ns"),
         "total_tokens": tree.get("total_tokens"),
         "program_id": tree.get("program_id") or None,
@@ -803,8 +812,8 @@ def handle_unshare(client: api_client.ApiClient, args: Any) -> Any:
 
 
 def handle_follow(client: api_client.ApiClient, args: Any) -> Any:
-    """Tail a trace's spans as they land, exiting when it reaches a terminal
-    status on a read that caught up (the last page's caught_up), so a span
+    """Tail a trace's spans as they land, exiting when its producer closes it
+    on a read that caught up (the last page's caught_up), so a span
     serve admitted past the read's frontier is not left behind. The first poll
     walks the trace's pages; every later poll asks only for the spans serve
     admitted after the last poll's changes_token, so a poll never re-reads what
@@ -855,8 +864,10 @@ def handle_follow(client: api_client.ApiClient, args: Any) -> Any:
                 else:
                     print(json.dumps(s, separators=(",", ":")), flush=True)
             status = str(trace.get("status") or "")
-            if status and status != "in_progress" and caught_up:
-                settled = True  # terminal: ok / error / incomplete
+            lifecycle = trace.get("lifecycle")
+            closed = lifecycle == "closed" if lifecycle else bool(status and status != "in_progress")
+            if closed and caught_up:
+                settled = True
                 break
             if timeout > 0 and (time.monotonic() - started) >= timeout:
                 raise api_client.CliError(f"traces follow: {trace_id} still in progress after {timeout:g}s")

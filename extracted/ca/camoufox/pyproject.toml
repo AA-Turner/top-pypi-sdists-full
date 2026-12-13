@@ -1,61 +1,30 @@
+# `camoufox`, Camoucat's name before the rename: installs the latest `camoucat`
+# and warns that the name changed. Published by hand, not with every release
+# (ci/README.md, "The camoufox packages").
+
 [build-system]
-requires = ["poetry-core>=1.0.0"]
+requires = ["poetry-core>=2.0.0"]
 build-backend = "poetry.core.masonry.api"
 
-[tool.poetry]
+[project]
 name = "camoufox"
-version = "0.5.9"
-description = "Wrapper around Playwright to help launch Camoufox"
-authors = ["daijro <daijro.dev@gmail.com>"]
+version = "0.5.11"
+description = "Camoufox is now Camoucat: install camoucat instead"
+authors = [{ name = "daijro", email = "daijro.dev@gmail.com" }]
 license = "MIT"
-repository = "https://github.com/daijro/camoufox"
-homepage = "https://camoufox.com/python"
+license-files = ["camoufox/LICENSE"]
 readme = "README.md"
-keywords = [
-    "client",
-    "fingerprint",
-    "browser",
-    "scraping",
-    "injector",
-    "firefox",
-    "playwright",
-]
-classifiers = [
-    "Topic :: Internet :: WWW/HTTP",
-    "Topic :: Internet :: WWW/HTTP :: Browsers",
-    "Topic :: Software Development :: Libraries :: Python Modules",
-]
+requires-python = ">=3.11"
+classifiers = ["Development Status :: 7 - Inactive"]
+dependencies = ["camoucat>=0.5.10"]
 
-[tool.poetry.dependencies]
-python = "^3.10"
-rich-click = "*"
-rich = "*"
-requests = "*"
-orjson = "*"
-fpgen = "^1.3.0"
-# Keep a ceiling. 1.61 added Juggler params the protocol schema had to learn
-# (viewport isMobile/screenSize, webp screenshots, webSocketFrame timestamps)
-# and every Playwright minor is free to change Juggler again, while
-# camoufox.server imports playwright._impl._driver -- a private API with no
-# compat guarantee. Bump deliberately, with a run of `make -C browser tests`.
-playwright = "<1.63"
-pyyaml = "*"
-platformdirs = "*"
-numpy = "*"
-ua_parser = "*"
-typing_extensions = "*"
-screeninfo = "*"
-language-tags = "*"
-pysocks = "*"
-inquirer = "*"
-maxminddb = {version = "*", optional = true}
+[project.optional-dependencies]
+geoip = ["camoucat[geoip]>=0.5.10"]
 
-[tool.poetry.extras]
-geoip = ["maxminddb"]
+[project.scripts]
+camoufox = "camoucore.camoufox.__main__:cli"
 
-[tool.poetry.scripts]
-camoufox = "camoufox.__main__:cli"
-
-[tool.pytest.ini_options]
-# Test the in-tree package, whatever camoufox is installed.
-pythonpath = ["src"]
+[project.urls]
+Homepage = "https://camoufox.com/python"
+Repository = "https://github.com/daijro/camoucat"
+Replacement = "https://pypi.org/project/camoucat/"

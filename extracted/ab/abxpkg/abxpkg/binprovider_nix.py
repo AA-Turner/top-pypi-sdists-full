@@ -9,7 +9,12 @@ import tempfile
 
 from pathlib import Path
 
-from pydantic import Field, model_validator, computed_field
+from pydantic import (
+    Field,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 from typing import ClassVar, NamedTuple, Self
 
 from .base_types import (
@@ -41,12 +46,20 @@ DEFAULT_NIX_PROFILE = Path("~/.nix-profile").expanduser()
 DEFAULT_NIX_BIN_DIR = Path("/nix/var/nix/profiles/default/bin")
 NIXPKGS_SOURCE = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.xz"
 NIX_INSTALLER_VERSION = "3.21.8"
+NIX_SINGLE_USER_INSTALLER_VERSION = "2.36.0"
 
 
 class NixInstallerArtifact(NamedTuple):
     name: str
     url: str
     sha256: str
+
+
+NIX_SINGLE_USER_INSTALLER_ARTIFACT = NixInstallerArtifact(
+    "nix-single-user-install",
+    f"https://releases.nixos.org/nix/nix-{NIX_SINGLE_USER_INSTALLER_VERSION}/install",
+    "8388dfd4d3c3a0c2dc79f764d453eafcc244255f47c93c1958f4775af22f0353",
+)
 
 
 NIX_INSTALLER_ARTIFACTS: dict[tuple[str, str], tuple[str, str]] = {
@@ -115,7 +128,8 @@ class NixProvider(BinProvider):
 
     install_root: Path | None = Field(
         default_factory=lambda: (
-            abxpkg_install_root_default("nix") or DEFAULT_NIX_PROFILE
+            abxpkg_install_root_default("nix", resolve_symlinks=False)
+            or DEFAULT_NIX_PROFILE
         ),
         validation_alias="nix_profile",
     )
@@ -145,18 +159,34 @@ class NixProvider(BinProvider):
         return bool(
             bin_abspath(
                 self.INSTALLER_BIN,
-                PATH=f"{DEFAULT_NIX_BIN_DIR}:{DEFAULT_ENV_PATH}",
+                PATH=f"{DEFAULT_NIX_BIN_DIR}:{self._user_nix_bin_dir()}:{DEFAULT_ENV_PATH}",
             )
             or bin_abspath(self.INSTALLER_BIN),
         )
 
+    @field_validator("install_root", "bin_dir")
+    @classmethod
+    def normalize_managed_path(cls, value: Path | None) -> Path | None:
+        # Nix replaces the profile link on each update. Its store generation
+        # is not the managed profile path.
+        return value.expanduser().absolute() if value is not None else None
+
+    def _mutation_lock_root(self) -> Path | None:
+        # Every generation of one profile must use the same existing lock.
+        return self.install_root
+
     @model_validator(mode="after")
     def detect_euid_to_use(self) -> Self:
-        """Fill in the active Nix profile bin dir from the resolved install_root."""
-        install_root = self.install_root
-        assert install_root is not None
+        """Derive the bin directory from the stable profile path."""
+        profile = self.install_root
+        assert profile is not None
+        self.install_root = profile.parent.resolve() / profile.name
         if self.bin_dir is None:
-            self.bin_dir = install_root / "bin"
+            self.bin_dir = self.install_root / "bin"
+        elif self.bin_dir.parent == profile:
+            self.bin_dir = self.install_root / self.bin_dir.name
+        else:
+            self.bin_dir = self.bin_dir.resolve()
 
         return self
 
@@ -178,6 +208,9 @@ class NixProvider(BinProvider):
             return None
         return install_root.parent / f".{install_root.name}.derived.env"
 
+    def _user_nix_bin_dir(self) -> Path:
+        return Path(self.get_pw_record(self.EUID).pw_dir) / ".nix-profile" / "bin"
+
     def INSTALLER_BINARY(self, no_cache: bool = False, *, install: bool = False):
         if not no_cache and self._INSTALLER_BINARY and self._INSTALLER_BINARY.is_valid:
             return self._INSTALLER_BINARY
@@ -185,6 +218,7 @@ class NixProvider(BinProvider):
         env_provider = EnvProvider()
         env_provider.PATH = env_provider._merge_PATH(
             DEFAULT_NIX_BIN_DIR,
+            self._user_nix_bin_dir(),
             PATH=env_provider.PATH,
         )
         env_var = f"{self.INSTALLER_BIN.upper()}_BINARY"
@@ -209,10 +243,43 @@ class NixProvider(BinProvider):
                 self.__class__.__name__,
                 self.INSTALLER_BIN,
             )
-        installer_path = self.download_nix_installer()
+        # Without a service manager the Determinate installer can succeed
+        # with a root-owned store but no daemon to serve unprivileged clients.
+        single_user = (
+            platform.system() == "Linux"
+            and self.EUID != 0
+            and not Path("/run/systemd/system").is_dir()
+        )
+        if single_user and (
+            os.path.lexists("/nix")
+            or any(
+                os.environ.get(name)
+                for name in (
+                    "NIX_REMOTE",
+                    "NIX_STORE_DIR",
+                    "NIX_STATE_DIR",
+                    "NIX_CONF_DIR",
+                    "NIX_USER_CONF_FILES",
+                )
+            )
+            or any(
+                line.partition("#")[0].partition("=")[0].strip() == "store"
+                for line in os.environ.get("NIX_CONFIG", "").splitlines()
+            )
+        ):
+            raise RuntimeError(
+                "Cannot bootstrap single-user Nix over an existing or configured "
+                "store; point NIX_BINARY at your working Nix installation.",
+            )
+        installer_path = self.download_nix_installer(single_user=single_user)
         proc = self.exec(
             bin_name=installer_path,
-            cmd=self.nix_installer_install_command(),
+            cmd=(
+                ("--no-daemon", "--yes", "--no-channel-add", "--no-modify-profile")
+                if single_user
+                else self.nix_installer_install_command()
+            ),
+            env={**os.environ, "NIX_BECOME": "sudo -n"} if single_user else None,
             timeout=self.install_timeout,
         )
         if proc.returncode != 0:
@@ -224,7 +291,7 @@ class NixProvider(BinProvider):
 
         raise RuntimeError(
             "NixProvider managed bootstrap completed but did not produce "
-            f"{DEFAULT_NIX_BIN_DIR / self.INSTALLER_BIN}",
+            f"{(self._user_nix_bin_dir() if single_user else DEFAULT_NIX_BIN_DIR) / self.INSTALLER_BIN}",
         )
 
     def _cache_installer_binary(self, loaded: ShallowBinary) -> ShallowBinary:
@@ -255,11 +322,18 @@ class NixProvider(BinProvider):
         )
 
     @mutation_locked
-    def download_nix_installer(self) -> Path:
-        artifact = nix_installer_artifact()
+    def download_nix_installer(self, *, single_user: bool = False) -> Path:
+        artifact = (
+            NIX_SINGLE_USER_INSTALLER_ARTIFACT
+            if single_user
+            else nix_installer_artifact()
+        )
+        version = (
+            NIX_SINGLE_USER_INSTALLER_VERSION if single_user else NIX_INSTALLER_VERSION
+        )
         install_root = self.install_root
         assert install_root is not None
-        cache_dir = install_root.parent / "nix-installer" / f"v{NIX_INSTALLER_VERSION}"
+        cache_dir = install_root.parent / "nix-installer" / f"v{version}"
         cache_dir.mkdir(parents=True, exist_ok=True)
         installer_path = cache_dir / artifact.name
 
@@ -288,7 +362,7 @@ class NixProvider(BinProvider):
         try:
             request = urllib.request.Request(
                 artifact.url,
-                headers={"User-Agent": f"abxpkg nix bootstrap/{NIX_INSTALLER_VERSION}"},
+                headers={"User-Agent": f"abxpkg nix bootstrap/{version}"},
             )
             with (
                 os.fdopen(temp_fd, "wb") as installer_file,

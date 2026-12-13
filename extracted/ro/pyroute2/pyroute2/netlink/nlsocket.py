@@ -105,11 +105,13 @@ from pyroute2.netlink import (
     NLM_F_ATOMIC,
     NLM_F_CREATE,
     NLM_F_DUMP,
+    NLM_F_DUMP_INTR,
     NLM_F_ECHO,
     NLM_F_EXCL,
     NLM_F_REPLACE,
     NLM_F_REQUEST,
     NLM_F_ROOT,
+    NLMSG_ERROR,
     SOL_NETLINK,
 )
 from pyroute2.netlink.core import (
@@ -119,7 +121,11 @@ from pyroute2.netlink.core import (
     CoreSocketSpec,
     SyncAPI,
 )
-from pyroute2.netlink.exceptions import ChaoticException, NetlinkError
+from pyroute2.netlink.exceptions import (
+    ChaoticException,
+    NetlinkDumpInterrupted,
+    NetlinkError,
+)
 from pyroute2.netlink.marshal import Marshal
 from pyroute2.netlink.rt_files import NlProtosFile
 from pyroute2.requests.main import RequestFilter
@@ -382,7 +388,18 @@ class AsyncNetlinkSocket(AsyncCoreSocket):
 
     def enqueue(self, data, addr):
         # calculate msg_seq
-        tag = struct.unpack_from('I', data, 8)[0]
+        length, msg_type, _, tag = struct.unpack_from('IHHI', data)
+        if (
+            tag != 0
+            and tag not in self.msg_queue.queues
+            and msg_type == NLMSG_ERROR
+            and length == len(data) >= 20
+            and struct.unpack_from('i', data, 16)[0] == 0
+        ):
+            # a late ACK for a request that is already finished,
+            # nobody is waiting for it, so don't let it pile up
+            # in the default queue
+            return
         return self.msg_queue.put_nowait(tag, data)
 
     def compile(self):
@@ -667,6 +684,8 @@ class NetlinkRequest:
                     and not self.match_one_message(self.dump_filter, msg)
                 ):
                     continue
+                if msg['header']['flags'] & NLM_F_DUMP_INTR:
+                    raise NetlinkDumpInterrupted()
                 for cr in self.sock.callbacks:
                     try:
                         if cr[0](msg):

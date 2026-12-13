@@ -14,6 +14,7 @@ from typing import Any, Callable
 from . import request_meter
 from .content_item_lifecycle import HEAD_STAGE_KEY_FIELD
 from .item_language import with_item_language
+from .reference_feed_keys import without_null_index_keys
 from .env import graphql_endpoint, graphql_timeout_seconds, site_tenant_id
 from .guest_auth import refuse_guest_auth
 from .graphql_http import CREDENTIAL_REJECTION_STATUS_CODES, graphql_request_headers
@@ -76,11 +77,12 @@ REFERENCE_FIELDS = (
     f"{VERSION_FIELDS} id tenantId corpusId externalItemId title authors sourceUri storagePath mediaType byteSize sha256 "
     "sourcePublishedAt sourceUpdatedAt retrievedAt inboundCitationCount outboundCitationCount "
     "importRunId importedAt createdAt curationStatus "
-    "curationStatusKey curationStatusUpdatedAt curationStatusUpdatedBy curationStatusReason curationReasonCode curationActorKind curationSectionId curationSectionUpdatedAt curationSectionUpdatedBy curationSectionActorKind curationSectionReason curationSectionDecisionRelationId curationShareable curationDelegation curationDecisionRelationId starRating starRatedAt starRatedBy newsroomFeedKey reviewedFeedKey "
-    "discoveredByMonitorId discoveryDetails discoveryRule feedStateKey feedArrivalAt predictedAcceptProbability predictionDecidedAt predictionSortKey starFeedKey captureState captureReason contentNeededKey medium evidenceLevel playlistUrl mediumFeedKey thumbnailPath publicFeedKey publicOrderKey cardImage cardSummary cardSiteName cardPageTitle topicScopeKey updatedAt"
+    "curationStatusKey curationStatusUpdatedAt curationStatusUpdatedBy curationStatusReason curationReasonCode curationActorKind curationSectionId curationSectionUpdatedAt curationSectionUpdatedBy curationSectionActorKind curationSectionReason curationSectionDecisionRelationId curationShareable curationDelegation curationDecisionRelationId curationNeighbours starRating starRatedAt starRatedBy newsroomFeedKey reviewedFeedKey "
+    "discoveredByMonitorId discoveryDetails discoveryRule feedStateKey feedArrivalAt predictedAcceptProbability predictionDecidedAt predictionSortKey starFeedKey captureState captureReason contentNeededKey medium evidenceLevel playlistUrl mediumFeedKey thumbnailPath publicFeedKey publicOrderKey cardImage cardSummary cardSiteName cardPageTitle topicScopeKey topicDate updatedAt"
 )
 # What the topic scope index projects (amplify/data/schema.ts, PPY-bbb4d0): a scope read asks for these and nothing else, so it reads index pages and no table rows.
-TOPIC_SCOPE_FIELDS = "id lineageId versionNumber contentHash topicScopeKey sourcePublishedAt"
+TOPIC_SCOPE_FIELDS = "id lineageId versionNumber contentHash topicScopeKey sourcePublishedAt"   # the earlier index (sort sourcePublishedAt); removed once the readers have moved
+TOPIC_DATE_FIELDS = "id lineageId versionNumber contentHash topicScopeKey topicDate sourcePublishedAt"
 REFERENCE_ATTACHMENT_FIELDS = (
     "id referenceId referenceLineageId referenceVersionNumber referenceVersionKey role sortKey storagePath "
     "sourceUri filename mediaType byteSize sha256 etag importRunId importedAt metadata"
@@ -538,7 +540,8 @@ ITEM_LANGUAGE_ROW_FIELDS = "id tenantId lineageId versionNumber versionState typ
 LIST_STORY_ROW_FIELDS = ("id tenantId lineageId versionNumber versionState type stage status section slug title headline deck language languageGroupId sourceLineageId "
                          "starRating starRevision starRatedBy updatedAt publishedAt")
 LIST_REFERENCE_ROW_FIELDS = ("id tenantId lineageId versionNumber versionState corpusId title sourceUri medium curationStatus curationSectionId starRating starRatedBy "
-                             "feedArrivalAt createdAt predictedAcceptProbability predictionDecidedAt sourcePublishedAt captureState cardSummary updatedAt")
+                             "feedArrivalAt createdAt predictedAcceptProbability predictionDecidedAt sourcePublishedAt captureState cardSummary updatedAt "
+                             "curationStatusUpdatedBy curationStatusUpdatedAt curationActorKind curationDelegation")
 
 INDEX_DEFINITIONS: dict[str, dict[str, str]] = {
     # A signed-in person's identity by their token's subject, to read their own profile's display name (signed_in_person.py). Global, never tenant-scoped.
@@ -549,6 +552,9 @@ INDEX_DEFINITIONS: dict[str, dict[str, str]] = {
     # The published head rows with what the rating agent judges, whether a person rated them and whether stars were suggested (src/papyrus_content/rating_agent.py). Same partition as itemsByHeadStage.
     "itemsByHeadStageForRating": {"field": "listItemsByHeadStageAndUpdatedAt", "partitionKey": "headStageKey",
                                   "fields": "id tenantId lineageId versionState stage status type section title headline deck bodyMarkus sourceLineageId languageGroupId starRating starRatedBy starSuggestion updatedAt"},
+    # The published head rows with who rated each and when, for the quality decision to learn from a site's person ratings (src/papyrus_content/story_quality_cyclotron.py). Same partition as itemsByHeadStage.
+    "itemsByHeadStageForQuality": {"field": "listItemsByHeadStageAndUpdatedAt", "partitionKey": "headStageKey",
+                                   "fields": "id tenantId lineageId versionState stage status type section title headline deck bodyMarkus sourceLineageId languageGroupId starRating starRatedBy starRatedAt updatedAt"},
     # The rows of one old stage partition with what `stories backfill-head-index` needs to pick each lineage's head (the WithKey form once the site has it).
     "itemHeadFieldsByStage": {"field": "listItemsByStageAndUpdatedAt", "partitionKey": "stage", "fields": HEAD_INDEX_ROW_FIELDS},
     "itemHeadFieldsWithKeyByStage": {"field": "listItemsByStageAndUpdatedAt", "partitionKey": "stage", "fields": f"{HEAD_INDEX_ROW_FIELDS} headStageKey"},
@@ -607,7 +613,7 @@ INDEX_DEFINITIONS: dict[str, dict[str, str]] = {
         "field": "listItemsByLineageAndVersion",
         "partitionKey": "lineageId",
         "partitionType": "ID",
-        "fields": "id lineageId versionNumber versionState stage status title headline versionCreatedAt updatedAt",
+        "fields": "id lineageId versionNumber versionState stage status title headline starRating versionCreatedAt updatedAt",
     },
     "itemScheduleByLineage": {
         "field": "listItemsByLineageAndVersion",
@@ -690,6 +696,12 @@ INDEX_DEFINITIONS: dict[str, dict[str, str]] = {
         "partitionKey": "topicScopeKey",
         "sortKey": "sourcePublishedAt",
         "fields": TOPIC_SCOPE_FIELDS,
+    },
+    "referencesByTopicScopeAndTopicDate": {
+        "field": "listReferencesByTopicScopeAndTopicDate",
+        "partitionKey": "topicScopeKey",
+        "sortKey": "topicDate",
+        "fields": TOPIC_DATE_FIELDS,
     },
     "referencesByContentNeededAndArrival": {
         "field": "listReferencesByContentNeededAndArrival",
@@ -970,13 +982,14 @@ MUTATIONS = {model: _model_mutations(model) for model in LIST_DEFINITIONS}
 # Reference, Item and NewsroomSection fields newer than some deployed sites (Stories got the same three star fields a Reference has; a section got coreConcepts). One router serves sites on different versions, so a site whose
 # schema does not have these yet is read without them instead of failing every Reference read.
 TOPIC_SCOPE_KEY_FIELD = "topicScopeKey"
+TOPIC_DATE_FIELD = "topicDate"
 PUBLIC_REFERENCE_FIELDS = ("publicFeedKey", "publicOrderKey", "cardImage", "cardSummary", "cardSiteName", "cardPageTitle")   # the public-blocks attributes (docs/plans/public-blocks-from-indexes.md)
-NEWER_REFERENCE_FIELDS = ("starRating", "starRatedAt", "starRatedBy", "starFeedKey", "captureState", "coreConcepts", "medium", "evidenceLevel", "playlistUrl", "mediumFeedKey", "captureReason", "contentNeededKey", "thumbnailPath", TOPIC_SCOPE_KEY_FIELD, *PUBLIC_REFERENCE_FIELDS)
+NEWER_REFERENCE_FIELDS = ("curationNeighbours", "starRating", "starRatedAt", "starRatedBy", "starFeedKey", "captureState", "coreConcepts", "medium", "evidenceLevel", "playlistUrl", "mediumFeedKey", "captureReason", "contentNeededKey", "thumbnailPath", TOPIC_SCOPE_KEY_FIELD, TOPIC_DATE_FIELD, *PUBLIC_REFERENCE_FIELDS)
 _UNDEFINED_NEWER_FIELD = re.compile(r"FieldUndefined: Field '(?:" + "|".join(NEWER_REFERENCE_FIELDS) + r")' in type")
 _NEWER_FIELD_SELECTION = re.compile(r"(?<![$\w])(?:" + "|".join(NEWER_REFERENCE_FIELDS) + r")\b\s*")
-# The medium fields are derived from the address and rebuilt by `papyrus references backfill-medium`, so a write that names them to a site whose data API does
+# The medium fields are derived from the address and rebuilt by `papyrus references backfill-medium` (a vote's neighbourhood, `curationNeighbours`, is as new), so a write that names them to a site whose data API does
 # not have them yet is sent again without them (one router serves sites on different versions) instead of failing the Reference write.
-MEDIUM_REFERENCE_FIELDS = ("medium", "evidenceLevel", "playlistUrl", "mediumFeedKey", "captureReason", "contentNeededKey", "thumbnailPath", TOPIC_SCOPE_KEY_FIELD, *PUBLIC_REFERENCE_FIELDS)
+MEDIUM_REFERENCE_FIELDS = ("curationNeighbours", "medium", "evidenceLevel", "playlistUrl", "mediumFeedKey", "captureReason", "contentNeededKey", "thumbnailPath", TOPIC_SCOPE_KEY_FIELD, TOPIC_DATE_FIELD, *PUBLIC_REFERENCE_FIELDS)
 _UNDEFINED_MEDIUM_INPUT = re.compile(r"field name '(?:" + "|".join(MEDIUM_REFERENCE_FIELDS) + r")'")
 
 
@@ -1537,6 +1550,38 @@ class PapyrusGraphQLAuthoringClient:
                 break
         return items
 
+    def reference_null_typed_fields(self, index_name: str, key_value: str, fields: tuple[str, ...]) -> dict[str, list[str]]:
+        """``{row id: [the named fields stored as the NULL type]}`` for one partition of a Reference index. A stored NULL reads back as null, exactly like an
+        absent attribute, so this asks DynamoDB which rows hold one (a filter on the attribute's type: it reads the partition, like ``list_by_index``, and returns
+        only those rows). One pass finds the rows with any NULL-typed field; one more pass for each field that reads null on one of them says which fields."""
+        candidates = self._null_typed_rows(index_name, key_value, fields)
+        found: dict[str, list[str]] = {}
+        for name in sorted({name for names in candidates.values() for name in names}):
+            for row_id in self._null_typed_rows(index_name, key_value, (name,)):
+                found.setdefault(row_id, []).append(name)
+        return found
+
+    def _null_typed_rows(self, index_name: str, key_value: str, fields: tuple[str, ...]) -> dict[str, list[str]]:
+        """The rows of one Reference index partition where any of ``fields`` is stored as the NULL type, with the fields that read null on each."""
+        index_name, key_value = tenant_scoped_index(self.tenant_id, index_name, key_value)
+        definition = INDEX_DEFINITIONS[index_name]
+        operation = definition["field"][0].upper() + definition["field"][1:]
+        query = (f"query {operation}NullTyped(${definition['partitionKey']}: {definition.get('partitionType', 'String')}!, $filter: ModelReferenceFilterInput, "
+                 f"$limit: Int, $nextToken: String) {{ {definition['field']}({definition['partitionKey']}: ${definition['partitionKey']}, filter: $filter, limit: $limit, "
+                 f"nextToken: $nextToken) {{ items {{ id {' '.join(fields)} }} nextToken }} }}")
+        null_filter = {"or": [{name: {"attributeType": "_null"}} for name in fields]}
+        found: dict[str, list[str]] = {}
+        next_token = None
+        while True:
+            result = self.graphql(query, {definition["partitionKey"]: key_value, "filter": null_filter, "limit": 100, "nextToken": next_token})
+            connection = result.get(definition["field"]) or {}
+            for entry in connection.get("items") or []:
+                if entry:
+                    found[entry["id"]] = [name for name in fields if entry.get(name) is None]
+            next_token = connection.get("nextToken")
+            if not next_token:
+                return found
+
     def iterate_newest_first(self, index_name: str, key_value: str, *, page_size: int = 50, sort_before: str | None = None):
         """Rows of an index by its sort key, newest first, one page at a time; stop reading and no further page is fetched. ``sort_before`` starts below that sort value."""
         index_name, key_value = tenant_scoped_index(self.tenant_id, index_name, key_value)
@@ -1672,13 +1717,15 @@ class PapyrusGraphQLAuthoringClient:
         if self.get_record(model_name, record_id) is None:
             raise TenantError(f"{model_name} {record_id} does not exist in tenant {self.tenant_id}.")
 
-    def _prepared_payload(self, model_name: str, input_payload: dict[str, Any]) -> dict[str, Any]:
+    def _prepared_payload(self, model_name: str, input_payload: dict[str, Any], *, creating: bool = False) -> dict[str, Any]:
         if model_name == "Item" and HEAD_STAGE_KEY_FIELD in input_payload and not self.has_head_stage_key():
             input_payload = {key: value for key, value in input_payload.items() if key != HEAD_STAGE_KEY_FIELD}
         stamped = tenant_stamped_payload(model_name, self.tenant_id, input_payload)
         if self.tenant_id and model_name in TENANT_FIELD_MODELS:
             stamped = tenant_field_stamped_payload(model_name, self.tenant_id, stamped)
-        return strip_unsupported_payload_fields(model_name, add_operational_index_fields(model_name, stamped))
+        prepared = strip_unsupported_payload_fields(model_name, add_operational_index_fields(model_name, stamped))
+        # A new Reference never carries an explicit null on an index key attribute: AppSync stores it as the NULL type, which is not a missing attribute.
+        return without_null_index_keys(prepared) if creating and model_name == "Reference" else prepared
 
     def primary_language(self) -> str:
         """The site's primary language (its editorial check settings' ``languages.primary``), read once per client. Every Item a writer creates
@@ -1703,7 +1750,7 @@ class PapyrusGraphQLAuthoringClient:
             raise ValueError(f"Unsupported model for create: {model_name}")
         if model_name == "Item":
             input_payload = with_item_language(input_payload, self._language_source(input_payload, None), self.primary_language())
-        prepared = self._prepared_payload(model_name, input_payload)
+        prepared = self._prepared_payload(model_name, input_payload, creating=True)
         self.graphql(MUTATIONS[model_name]["create"], {"input": prepared})
 
     def create_record_if_absent(self, model_name: str, input_payload: dict[str, Any]) -> bool:
@@ -1711,7 +1758,7 @@ class PapyrusGraphQLAuthoringClient:
         was already taken, so another writer got there first; any other failure raises."""
         if model_name not in MUTATIONS:
             raise ValueError(f"Unsupported model for create: {model_name}")
-        prepared = self._prepared_payload(model_name, input_payload)
+        prepared = self._prepared_payload(model_name, input_payload, creating=True)
         try:
             self.graphql(MUTATIONS[model_name]["create"], {"input": prepared})
         except Exception as error:   # noqa: BLE001 - only a failed condition is an answer; anything else is the caller's to see
@@ -1724,7 +1771,8 @@ class PapyrusGraphQLAuthoringClient:
         prepared = self._prepared_payload(model_name, input_payload)
         current = self.get_record(model_name, prepared["id"])
         if model_name == "Item":
-            prepared = self._prepared_payload(model_name, with_item_language(input_payload, self._language_source(input_payload, current), self.primary_language()))
+            input_payload = with_item_language(input_payload, self._language_source(input_payload, current), self.primary_language())
+        prepared = self._prepared_payload(model_name, input_payload, creating=not current)
         mutation = MUTATIONS[model_name]["update" if current else "create"]
         self.graphql(mutation, {"input": prepared})
         return "updated" if current else "created"

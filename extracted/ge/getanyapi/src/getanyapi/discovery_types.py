@@ -7,6 +7,31 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class RateOffer(BaseModel):
+    """The per-unit USD price at each value of one input field, and how units are billed."""
+
+    model_config = ConfigDict(
+        extra="ignore", strict=True, populate_by_name=True, allow_inf_nan=False
+    )
+
+    field: str
+    per_unit_usd: dict[str, Annotated[float, Field(ge=0)]] = Field(alias="perUnitUsd")
+    billed_unit: str = Field(alias="billedUnit")
+    billed_per_unit: int = Field(alias="billedPerUnit", ge=0)
+    added_billed_units: int = Field(alias="addedBilledUnits", ge=0)
+
+
+class FilePrice(BaseModel):
+    """An alternative file charge; the call pays the lower of this and the offer's maximum."""
+
+    model_config = ConfigDict(
+        extra="ignore", strict=True, populate_by_name=True, allow_inf_nan=False
+    )
+
+    base_usd: float = Field(alias="baseUsd", ge=0)
+    per_gb_usd: float = Field(alias="perGbUsd", ge=0)
+
+
 class FlatPricingOffer(BaseModel):
     """A fixed, per-request discovery offer."""
 
@@ -20,6 +45,7 @@ class FlatPricingOffer(BaseModel):
     max_usd: float = Field(alias="maxUsd", ge=0)
     #: The same maximum quoted per 1,000 requests, read from the gateway as published.
     max_per1k_usd: float = Field(alias="maxPer1kUsd", ge=0)
+    file_price: FilePrice | None = Field(default=None, alias="filePrice")
 
 
 class LinearPricingOffer(BaseModel):
@@ -37,6 +63,8 @@ class LinearPricingOffer(BaseModel):
     max_usd: float = Field(alias="maxUsd", ge=0)
     #: The same maximum quoted per 1,000 requests, read from the gateway as published.
     max_per1k_usd: float = Field(alias="maxPer1kUsd", ge=0)
+    rates: RateOffer | None = None
+    file_price: FilePrice | None = Field(default=None, alias="filePrice")
 
 
 PricingOffer = Annotated[

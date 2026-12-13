@@ -30,7 +30,7 @@ from typing import Any, cast
 
 from trilogy.constants import MagicConstants, logger
 from trilogy.core import graph as nx
-from trilogy.core.constants import ALL_ROWS_ADDRESS, rowset_alias_prefix
+from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import (
     ComparisonOperator,
     Derivation,
@@ -57,11 +57,12 @@ from trilogy.core.models.build import (
     BuildGrain,
     BuildNumberingWindowItem,
     BuildOrderItem,
-    BuildRowsetItem,
     BuildWhereClause,
     LooseBuildConceptList,
     generate_concept_name,
     get_concept_arguments,
+    handle_content,
+    rowset_of,
 )
 from trilogy.core.models.build_environment import BuildEnvironment, SpanScope
 from trilogy.core.models.core import arg_to_datatype, holds_unique_elements
@@ -77,16 +78,34 @@ from trilogy.core.processing.aggregate_rollup import (
     sourced_function_arguments,
 )
 from trilogy.core.processing.condition_utility import (
-    combine_condition_atoms,
+    args_holding_on_absent,
     condition_implies,
     decompose_condition,
     gather_non_null_proofs,
+    membership_set_addresses,
+    non_null_proofs,
+    where_of,
 )
-from trilogy.core.processing.discovery_utility import raise_if_disconnected_for
-from trilogy.core.processing.grain_utility import non_null_proofs
+from trilogy.core.processing.discovery_utility import (
+    at_own_grain,
+    body_minted,
+    check_if_group_required,
+    raise_if_disconnected_for,
+)
+from trilogy.core.processing.functional_dependency import (
+    build_fd_closure,
+    build_fd_determines,
+    build_fd_determines_all,
+    strict_fd_closure,
+    strict_fd_determines,
+    strict_fd_determines_all,
+)
+from trilogy.core.processing.grain_utility import grain_claim_unheld
+from trilogy.core.processing.join_key_groups import (
+    axis_scalar_reads,
+)
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.node_generators.presence_probe import (
-    axis_scalar_reads,
     is_presence_probe,
 )
 from trilogy.core.processing.nodes import (
@@ -105,13 +124,14 @@ from trilogy.core.processing.nodes.base_node import (
     readable_outputs,
     region_reads,
 )
+from trilogy.core.processing.nodes.group_node import set_feeder
+from trilogy.core.processing.nodes.select_node_v2 import row_chain
 from trilogy.core.processing.scan_partials import scan_partial_addresses
 from trilogy.utility import UniqueList, assume_unique, unique
 
 from .concept_graph import (
     _function_of,
     _relation_mates,
-    _scope_and_phase,
     _statement_scoped_relation_members,
     renamed_coalescing_relation,
     through_renames,
@@ -119,12 +139,13 @@ from .concept_graph import (
 from .condition_injection import (
     ConditionSources,
     condition_row_args,
+    has_existence_args,
     inject_condition_at_node,
 )
 from .condition_placement import (
     accumulated_atoms_above,
-    args_holding_on_absent,
     feeder_conditions_implied,
+    planning_a_set,
 )
 from .constants import (
     AGGREGATING_DERIVATIONS,
@@ -149,14 +170,6 @@ from .edges import (
 )
 from .extent_ownership import takes_a_value_on_padding
 from .final_cover import elect_cover, output_covers, record_twin_reuse
-from .functional_dependency import (
-    build_fd_closure,
-    build_fd_determines,
-    build_fd_determines_all,
-    strict_fd_closure,
-    strict_fd_determines,
-    strict_fd_determines_all,
-)
 from .group_graph import (
     GroupedRowMemo,
     read_row_parents,
@@ -239,6 +252,50 @@ class RootRequest:
         ):
             return False
         return not _strict_leaf_subset_binds(node, set(self.outputs))
+
+
+def _holder_read(
+    request: RootRequest,
+    outputs: list[BuildConcept],
+    parents: list[StrategyNode],
+    root_requests: dict[str, RootRequest],
+    built: dict[str, StrategyNode],
+    environment: BuildEnvironment,
+) -> StrategyNode | None:
+    """A ROOT asking again what the holder of a span it reads answered, under
+    a row WHERE: the holder's rows, filtered off the parent rendering the
+    WHERE's arguments. Sourced afresh it would re-scan the holder's tables
+    for the holder's own rows."""
+    reads = request.scope.reads
+    conditions = request.conditions
+    if not reads or conditions is None or has_existence_args(conditions.conditional):
+        return None
+    for other, asked in root_requests.items():
+        held = built[other].region_spans & reads
+        if not held or asked != dc_replace(
+            request,
+            conditions=None,
+            scope=dc_replace(request.scope, reads=reads - held),
+        ):
+            continue
+        needed = request.outputs | {c.address for c in condition_row_args(conditions)}
+        for parent in parents:
+            if any(n.origin_group == other for n in row_chain(parent)) and (
+                needed <= {c.address for c in parent.usable_outputs}
+            ):
+                return SelectNode(
+                    input_concepts=list(parent.usable_outputs),
+                    output_concepts=outputs,
+                    environment=environment,
+                    parents=[parent],
+                    partial_concepts=[
+                        c
+                        for c in parent.partial_concepts
+                        if c.address in request.outputs
+                    ],
+                    conditions=conditions.conditional,
+                )
+    return None
 
 
 @contextmanager
@@ -351,16 +408,6 @@ def _projection_over(
     return projected
 
 
-def _wrap_atoms(atoms: list[BoolExpr]) -> BuildWhereClause | None:
-    """AND-combine a list of condition atoms into a single BuildWhereClause."""
-    if not atoms:
-        return None
-    combined = combine_condition_atoms(atoms)
-    if combined is None:
-        return None
-    return BuildWhereClause(conditional=combined)
-
-
 def _root_atoms_satisfiable_from(
     atoms: list[BoolExpr],
     concepts: list[BuildConcept],
@@ -433,7 +480,7 @@ def _lineage_existence_arg_groups(
         if concept is None or concept.address in visited:
             continue
         visited.add(concept.address)
-        if isinstance(concept.lineage, BuildRowsetItem):
+        if rowset_of(concept) is not None:
             continue
         if isinstance(concept.lineage, BuildFilterItem):
             out.extend(concept.lineage.where.existence_arguments or ())
@@ -554,9 +601,7 @@ class _CleanFeederCache:
         if not search:
             return None
         if kept:
-            search = [_at_own_grain(concept) for concept in search]
-        from .condition_placement import planning_a_set
-
+            search = [at_own_grain(concept) for concept in search]
         with planning_a_set():
             info = search_concepts(
                 mandatory_list=search,
@@ -573,7 +618,7 @@ class _CleanFeederCache:
         if node is not None and kept:
             # planned under the WHERE, it carries the WHERE's columns too:
             # none is a column of the set
-            return _feeder_at_set_grain(node, group)
+            return set_feeder(node, group)
         if node is not None and len(group) > 1:
             # Side-channel-only: slice to the subselect's columns so a shared
             # extra output can't promote the feeder to a row-join candidate
@@ -584,18 +629,6 @@ class _CleanFeederCache:
             if sliced and len(sliced) < len(node.output_concepts):
                 node.set_output_concepts(sliced)
         return node
-
-
-def _at_own_grain(concept: BuildConcept) -> BuildConcept:
-    """A filter claims the grain of the select it was built in; planned
-    standalone under the WHERE it is a set of its content's values, and at the
-    select's grain the search pairs it with rows a summary does not hold."""
-    if not isinstance(concept.lineage, BuildFilterItem):
-        return concept
-    content = concept.lineage.content
-    if not isinstance(content, BuildConcept):
-        return concept
-    return concept.with_grain(BuildGrain(components={content.address}))
 
 
 def _covering_built_node(
@@ -618,28 +651,6 @@ def _covering_built_node(
         if addresses <= {o.address for o in source_node.output_concepts}:
             return source_node
     return None
-
-
-def _feeder_at_set_grain(
-    feeder: StrategyNode, group: tuple[BuildConcept, ...]
-) -> StrategyNode:
-    """Project a provider down to a semijoin RHS: the subselect's columns
-    only, one row per set value. The slice keeps a shared extra output from
-    promoting the feeder to a row-join candidate; the group dedups a provider
-    built at a finer grain than the set. `GroupNode` elides itself when the
-    provider is already at the set's grain."""
-    addresses = {concept.address for concept in group}
-    members = [o for o in feeder.output_concepts if o.address in addresses]
-    return GroupNode(
-        output_concepts=members,
-        input_concepts=members,
-        environment=feeder.environment,
-        parents=[feeder],
-        partial_concepts=[c for c in feeder.partial_concepts if c.address in addresses],
-        nullable_concepts=[
-            c for c in feeder.nullable_concepts if c.address in addresses
-        ],
-    )
 
 
 def _existence_parents_for(
@@ -696,7 +707,7 @@ def _existence_parents_for(
                 continue
         # one slice per membership: each projects only its own set's columns
         feeder = _deep_copy_node(source_node) if is_cyclic else source_node.copy()
-        existence_parents.append(_feeder_at_set_grain(feeder, group))
+        existence_parents.append(set_feeder(feeder, group))
     return existence_parents
 
 
@@ -720,9 +731,17 @@ def _node_existence_arg_groups(node: StrategyNode) -> list[tuple[BuildConcept, .
     )
 
 
-def _iter_strategy_nodes(root: StrategyNode) -> Iterator[StrategyNode]:
-    """`root` and every node above it, each visited once. Lazy, so an `any()`
-    over it stops at the first match instead of walking the whole tree."""
+def _parents(node: StrategyNode) -> list[StrategyNode]:
+    return node.parents
+
+
+def _iter_strategy_nodes(
+    root: StrategyNode,
+    parents_of: Callable[[StrategyNode], list[StrategyNode]] = _parents,
+) -> Iterator[StrategyNode]:
+    """`root` and every node above it through `parents_of`, each visited once.
+    Lazy, so an `any()` over it stops at the first match instead of walking
+    the whole tree."""
     seen: set[int] = set()
     stack = [root]
     while stack:
@@ -731,7 +750,7 @@ def _iter_strategy_nodes(root: StrategyNode) -> Iterator[StrategyNode]:
             continue
         seen.add(id(node))
         yield node
-        stack.extend(node.parents)
+        stack.extend(parents_of(node))
 
 
 def _strategy_nodes(root: StrategyNode) -> list[StrategyNode]:
@@ -753,23 +772,6 @@ def _nodes_to_boundaries(root: StrategyNode) -> list[StrategyNode]:
         if not node.region_boundary:
             stack.extend(node.parents)
     return out
-
-
-def _feeds_only_aggregates(
-    group_graph: nx.DiGraph, attrs: dict[str, GroupAttrs], gid: str
-) -> bool:
-    successors = list(group_graph.successors(gid))
-    return bool(successors) and all(
-        attrs[succ].derivation == Derivation.AGGREGATE for succ in successors
-    )
-
-
-def _arm_local(readers: "_Plan", gid: str, arms_delivered: bool) -> bool:
-    """Whether a ROOT's scan may read a coalescing axis off one arm: its rows
-    feed only aggregates in the plan before any fold."""
-    return arms_delivered or _feeds_only_aggregates(
-        readers.group_graph, readers.attrs, gid
-    )
 
 
 def _leaf_datasources(node: StrategyNode) -> dict[str, BuildDatasource]:
@@ -985,8 +987,6 @@ class _PlannedReads:
     history: V4History
     # a ROOT's scan verdict: the search behind it is asked once per plan
     scans: dict[str, bool]
-    # the plan before any fold, which a ROOT's build reads its readers off
-    readers: _Plan
     arms_delivered: bool
     mandatory_list: list[BuildConcept]
 
@@ -1018,8 +1018,7 @@ class _PlannedReads:
     def _scan_groups(self, gid: str) -> bool:
         """Whether a ROOT's scan dedups its rows (`scan_regroups`)."""
         if gid not in self.scans:
-            arm_local = _arm_local(self.readers, gid, self.arms_delivered)
-            self.scans[gid] = self._scan(self.attrs[gid], arm_local)
+            self.scans[gid] = self._scan(self.attrs[gid], self.arms_delivered)
         return self.scans[gid]
 
     def _scan(self, group: GroupAttrs, arm_local: bool) -> bool:
@@ -1029,16 +1028,12 @@ class _PlannedReads:
                 environment=self.environment,
                 graph=self.g,
                 history=self.history,
-                conditions=_wrap_atoms(group.condition_atoms),
+                conditions=where_of(group.condition_atoms),
                 arm_local=arm_local,
             )
         )
 
     def regroups(self, outputs: list[BuildConcept], gids: list[str]) -> bool:
-        from trilogy.core.processing.v4_node_generators.basic import (  # cycle
-            grain_claim_unheld,
-        )
-
         if len(gids) != 1:
             return False
         environment = self.environment
@@ -1466,32 +1461,13 @@ def _drops_relation_side(
     side's rows."""
     if (
         attrs[pgid].derivation != Derivation.ROWSET
-        or _scope_and_phase(attrs[other_pgid].label)[1] != "condition"
+        or not attrs[other_pgid].is_condition
     ):
         return False
-    names = {
-        c.lineage.rowset.name
-        for c in node.output_concepts
-        if isinstance(c.lineage, BuildRowsetItem)
-    }
-    keys = {
-        addr
-        for addr in environment.all_scoped_join_group_members()
-        if (c := environment.concepts.get(addr)) is not None
-        and isinstance(c.lineage, BuildRowsetItem)
-        and c.lineage.rowset.name in names
-    }
+    names = environment.rowsets_of(c.address for c in node.output_concepts)
+    keys = environment.rowset_relation_keys(names)
     return bool(keys) and not _held_keys(environment, keys) & {
         c.address for c in other.output_concepts
-    }
-
-
-def _rowsets_at(environment: BuildEnvironment, addresses: Iterable[str]) -> set[str]:
-    return {
-        c.lineage.rowset.name
-        for a in addresses
-        if (c := environment.concepts.get(a)) is not None
-        and isinstance(c.lineage, BuildRowsetItem)
     }
 
 
@@ -1623,11 +1599,9 @@ def _parent_nodes_for(
         )
         asked = root_requests.get(pgid)
         # a reader none of whose values exists on a region the parent pads
-        # reads a slice that pads none of it, whatever it prunes
-        keyspace = environment.span_scope.keyspace
-        absent = absent_spans(consumer, keyspace) | _absent_witness_spans(
-            consumer, keyspace
-        )
+        # through a witness's own `~` reads a slice that pads none of it,
+        # whatever it prunes
+        absent = _absent_witness_spans(consumer, environment.span_scope.keyspace)
         solid = (
             asked is not None
             and bool(absent - asked.scope.declined)
@@ -1641,7 +1615,7 @@ def _parent_nodes_for(
         # asked for, so a slice of just the asked-for columns is the parent's
         # own request: it prunes nothing (`_strict_leaf_subset_binds` counts
         # binders, not join paths).
-        conditions = _wrap_atoms(attrs[pgid].condition_atoms)
+        conditions = where_of(attrs[pgid].condition_atoms)
         preexisting = asked.preexisting if asked else None
         # a slice is the parent's rows narrowed, so it is sourced under the
         # parent's own scope (under the consumer's, a span a region domain owns
@@ -1679,18 +1653,6 @@ def _parent_nodes_for(
                 staged_conditions=staged_conditions,
                 arm_local=arm_local,
             )
-            if sliced is None:
-                sliced = plan_source(
-                    SourceRequest(
-                        outputs=outputs,
-                        environment=environment,
-                        graph=graph,
-                        history=history,
-                        conditions=conditions,
-                        complete_partials=complete_partials,
-                        arm_local=arm_local,
-                    )
-                )
         if sliced is None:
             return node.copy()
         # weighed with its membership feeders wired, as `node` was: unwired,
@@ -2130,9 +2092,9 @@ def _elide_single_parent_passthrough(node: StrategyNode) -> StrategyNode:
     collapsed.partial_concepts = collapsed.derive_partials(list(node.partial_concepts))
     collapsed.nullable_concepts = list(node.nullable_concepts)
     collapsed.rollup_concepts = list(node.rollup_concepts)
-    # the region contract rides the projection (a rowset boundary that is a
-    # region's domain), not only what it projects from
-    collapsed.region_spans = parent.region_spans | node.region_spans
+    # the region contract is the projection's (a rowset boundary that is a
+    # region's domain), not what it projects from
+    collapsed.region_spans = node.region_spans
     # so does the group tag: the collapsed node is published as the group's
     if collapsed.origin_group is None:
         collapsed.origin_group = node.origin_group
@@ -3026,11 +2988,10 @@ def _mangled_rowset_content_addresses(environment: BuildEnvironment) -> set[str]
         *environment.concepts.values(),
         *environment.alias_origin_lookup.values(),
     ]:
-        lineage = concept.lineage
-        if isinstance(lineage, BuildRowsetItem) and lineage.content.name.startswith(
-            rowset_alias_prefix(lineage.rowset.name)
-        ):
-            out.add(lineage.content.address)
+        content = handle_content(concept)
+        name = rowset_of(concept)
+        if content is not None and name is not None and body_minted(content, name):
+            out.add(content.address)
     return out
 
 
@@ -3465,11 +3426,7 @@ def _carry_join_keys(
         if not available:
             continue
         parent_outputs = {concept.address for concept in parent.output_concepts}
-        parent_rowsets = {
-            concept.lineage.rowset.name
-            for concept in parent.output_concepts
-            if isinstance(concept.lineage, BuildRowsetItem)
-        }
+        parent_rowsets = environment.rowsets_of(parent_outputs)
         existence = {concept.address for concept in parent.existence_concepts}
         carried: list[BuildConcept] = []
         input_candidates: list[BuildConcept] = []
@@ -3485,8 +3442,8 @@ def _carry_join_keys(
             # would render the mate's value under the handle's address.
             if (
                 parent_rowsets
-                and isinstance(concept.lineage, BuildRowsetItem)
-                and concept.lineage.rowset.name not in parent_rowsets
+                and (name := rowset_of(concept))
+                and name not in parent_rowsets
             ):
                 continue
             if not renders_at(parent, concept, available):
@@ -3578,21 +3535,6 @@ def _subtree_restrictions(node: StrategyNode) -> tuple[list[BoolExpr], bool]:
     return conditions, opaque
 
 
-def _iter_row_nodes(root: StrategyNode) -> Iterator[StrategyNode]:
-    """`root` and every node its rows come from: a membership's set feeders are
-    read by subselect, so a filter under one restricts the set, not these rows
-    (`Filters.set_gate_restricts_no_row`)."""
-    seen: set[int] = set()
-    stack = [root]
-    while stack:
-        node = stack.pop()
-        if id(node) in seen:
-            continue
-        seen.add(id(node))
-        yield node
-        stack.extend(_row_source_parents(node))
-
-
 def _restrictions_survive(node: StrategyNode, siblings: list[StrategyNode]) -> bool:
     """Every row restriction `node` applies, a sibling applies too, so
     dropping it from the merge removes no rows."""
@@ -3601,10 +3543,12 @@ def _restrictions_survive(node: StrategyNode, siblings: list[StrategyNode]) -> b
         return False
     if not conditions:
         return True
+    # a filter under a set feeder restricts the set, not the sibling's rows
+    # (`Filters.set_gate_restricts_no_row`)
     sibling_conditions = [
         current.conditions
         for sibling in siblings
-        for current in _iter_row_nodes(sibling)
+        for current in _iter_strategy_nodes(sibling, _row_source_parents)
         if current.conditions is not None
     ]
     return all(
@@ -3764,12 +3708,6 @@ def _fold_covered_contributors(
         if absorbed is not None:
             absorbed.setdefault(id(parents[stand_in]), []).append(parent)
     return [p for idx, p in enumerate(parents) if idx not in dropped]
-
-
-def _visible_addresses(node: StrategyNode) -> set[str]:
-    return {
-        o.address for o in node.output_concepts if o.address not in node.hidden_concepts
-    }
 
 
 def _padding_path(stream: StrategyNode) -> list[StrategyNode]:
@@ -3954,9 +3892,7 @@ def _raise_if_rowset_islanded(
     if len(row_bearing) < 2:
         return
     if not any(
-        isinstance(o.lineage, BuildRowsetItem)
-        for p in row_bearing
-        for o in p.output_concepts
+        rowset_of(o) is not None for p in row_bearing for o in p.output_concepts
     ):
         return
     mangled_contents = _mangled_rowset_content_addresses(environment)
@@ -3992,22 +3928,16 @@ def _raise_if_rowset_islanded(
         # needs the bridge rowset's (ws, nxt) pairs as a merge contributor,
         # which synthesis does not build; the merge would silently cross-join
         # ON 1=1. Detect the bridge and raise the typed error instead.
-        def _rowset_of(addr: str) -> str | None:
-            concept = environment.concepts.get(addr)
-            if concept is not None and isinstance(concept.lineage, BuildRowsetItem):
-                return concept.lineage.rowset.name
-            return None
-
         exposed_rowsets = {
             name
             for p in row_bearing
             for o in p.output_concepts
-            if (name := _rowset_of(o.address)) is not None
+            if (name := environment.rowset_of(o.address)) is not None
         }
         rowsets_by_component: dict[int, set[str]] = defaultdict(set)
         for idx, comp in enumerate(component):
             for addr in keys[idx]:
-                name = _rowset_of(addr)
+                name = environment.rowset_of(addr)
                 if name is not None and name not in exposed_rowsets:
                     rowsets_by_component[comp].add(name)
         bridge_counts: Counter[str] = Counter()
@@ -4033,9 +3963,10 @@ def _pads_keys(node: StrategyNode, group: GroupAttrs) -> bool:
 
 def _slice_scope(parent: SpanScope, absent: frozenset[str]) -> SpanScope:
     """The scope a reader's slice of a ROOT parent is sourced under: the
-    parent's, less the spans none of the reader's values exists on
-    (`absent_spans`). Any other span the reader may not extend it reads as
-    the parent padded it: that padding is absence the reader's merge sheds."""
+    parent's, less the `~` a witness binds on a region none of the reader's
+    values exists on (`_absent_witness_spans`). Any other span the reader may
+    not extend it reads as the parent padded it: that padding is absence the
+    reader's merge sheds."""
     return dc_replace(parent, unextended=parent.unextended | absent)
 
 
@@ -4060,13 +3991,14 @@ def _group_span_scope(
     gid: str,
     attrs: dict[str, GroupAttrs],
     parent_reads: frozenset[str],
+    group_graph: nx.DiGraph,
 ) -> SpanScope:
     """The scope a group builds under. A region domain is the FINAL's own
     rows and reads every holder, as its every reader sees it there; any other
     group holds every holder's span neither it nor a parent it is built from
     holds the rows of (`parent_reads`), and extends the ones it reads only
     where a merge joins their rows (`SpanScope.reads`). A lookup makes no row
-    of the completions FINAL joins it onto."""
+    of the completions FINAL joins it onto (`_lookup_spans`)."""
     group = attrs[gid]
     if group.extent_spans:
         return scope
@@ -4074,11 +4006,28 @@ def _group_span_scope(
     return dc_replace(
         scope,
         held=scope.held | (ownership.held_spans - own - parent_reads),
-        reads=(ownership.held_spans & parent_reads) - own,
+        reads=(ownership.held_spans & parent_reads),
         unextended=scope.unextended
         | absent_spans(group, scope.keyspace)
-        | ownership.lookups.get(gid, frozenset()),
+        | _lookup_spans(group_graph, group, gid, scope.keyspace),
     )
+
+
+def _lookup_spans(
+    group_graph: nx.DiGraph, group: GroupAttrs, gid: str, keyspace: Keyspace
+) -> frozenset[str]:
+    """The completion-kept spans a lookup (a ROOT group only FINAL reads)
+    carries. FINAL joins its partial source onto rows that already hold every
+    member, so the lookup does not complete the source against the complete
+    one itself (`customers LEFT JOIN notes`)."""
+    kept = keyspace.completion_kept_spans
+    if (
+        not kept
+        or group.derivation != Derivation.ROOT
+        or not set(group_graph.successors(gid)) <= {FINAL_NODE_ID}
+    ):
+        return frozenset()
+    return kept & set(group.members)
 
 
 def absent_spans(group: GroupAttrs, keyspace: Keyspace) -> frozenset[str]:
@@ -4087,16 +4036,11 @@ def absent_spans(group: GroupAttrs, keyspace: Keyspace) -> frozenset[str]:
     are NULL on every key it groups by, so grouping them makes one NULL group
     of every extension member's values, which a reader pairing back on the key
     null-safely reads as theirs. Such a group pads none of them, whoever owns
-    the extent. Its slice of a padding ROOT also leaves out the `~` the
+    the extent. Its slice of a padding ROOT leaves out only the `~` the
     regions' witnesses bind (`_absent_witness_spans`)."""
     if group.derivation != Derivation.GROUP_TO or not group.primary_members:
         return frozenset()
-    return (
-        frozenset().union(
-            *(r.spans | r.live_completes for r in _absent_regions(group, keyspace))
-        )
-        & keyspace.in_play_spans
-    )
+    return frozenset().union(*(r.spans for r in _absent_regions(group, keyspace)))
 
 
 def _absent_regions(group: GroupAttrs, keyspace: Keyspace) -> list[Region]:
@@ -4366,10 +4310,7 @@ def _gate_sides(
 
 def _gates_alone(group: GroupAttrs) -> bool:
     """A WHERE aggregate's own group: its rows are every row's groups."""
-    return (
-        _scope_and_phase(group.label)[1] == "condition"
-        and group.derivation in GROUPING_DERIVATIONS
-    )
+    return group.is_condition and group.derivation in GROUPING_DERIVATIONS
 
 
 def _row_grain(concepts: Iterable[BuildConcept]) -> frozenset[str]:
@@ -4591,7 +4532,7 @@ def _reads_a_set(group: GroupAttrs, environment: BuildEnvironment) -> bool:
     (`Filters.held_lookup_beside_a_set`)."""
     return any(
         isinstance(lineage := environment.concepts[m].lineage, BuildFilterItem)
-        and any(lineage.where.existence_arguments or ())
+        and membership_set_addresses(lineage.where)
         for m in group.primary_members
     )
 
@@ -6637,8 +6578,6 @@ def _final_dedup_targets(
     environment: BuildEnvironment,
 ) -> list[BuildConcept] | None:
     """The outputs the FINAL dedup projects `node` to; None when it keeps it."""
-    from trilogy.core.processing.discovery_utility import check_if_group_required
-
     if not final_contract.deduplicate_to_grain:
         return None
     contract_outputs = [
@@ -6910,7 +6849,7 @@ def _group_applies_conditions(
     best redundant; for a ROLLUP contributor it is destructive: the feeder
     re-join pairs on grouping keys the ROLLUP NULLs at subtotal rows, so the
     subtotal/total rows drop."""
-    held = _wrap_atoms(
+    held = where_of(
         _atoms_at(attrs, gid)
         + accumulated_atoms_above(group_graph, attrs, gid)
         + _atoms_of_groups_aggregated(group_graph, attrs, gid, environment)
@@ -6942,9 +6881,9 @@ def _atoms_of_groups_aggregated(
         reach = set(a.output_concepts) | strict_fd_closure(
             environment, a.grain_components
         )
-        if set(group.input_concepts) <= reach and _rowsets_at(
-            environment, group.input_concepts
-        ) <= _rowsets_at(environment, a.output_concepts):
+        if set(group.input_concepts) <= reach and environment.rowsets_of(
+            group.input_concepts
+        ) <= environment.rowsets_of(a.output_concepts):
             atoms.extend(x for x in a.condition_atoms if x not in atoms)
     return atoms
 
@@ -7155,7 +7094,7 @@ def _resourced_root_contributor(
         )
         request = RootRequest(
             frozenset(c.address for c in projected),
-            _wrap_atoms(satisfiable),
+            where_of(satisfiable),
             environment.span_scope,
             preexisting=root_request.preexisting,
         )
@@ -7201,6 +7140,55 @@ def _resourced_root_contributor(
             dedup_orthogonal=grouping_sibling,
         )
     return node, wrapped
+
+
+def _resourced_root_bridge(
+    gid: str,
+    node: StrategyNode,
+    keys: frozenset[str],
+    filter_only: set[str],
+    attrs: dict[str, GroupAttrs],
+    environment: BuildEnvironment,
+    root_request: RootRequest | None,
+    graph: ReferenceGraph,
+    history: V4History,
+    arms_delivered: bool,
+) -> StrategyNode:
+    """A ROOT bridge supplies only the keys it pairs on. Where one unfiltered
+    scan of its own binds them (`species, tree_form` off the species lookup,
+    not the trees joined to it), it is re-sourced and deduplicated to them as
+    a ROOT contributor is, so the FINAL joins the lookup instead of
+    regrouping the row stream. A re-source reading more (a join, a WHERE)
+    builds a second copy of rows the bridge's own node already shares. A
+    bridge holding an argument of the FINAL's WHERE stays whole: the WHERE
+    reads it there."""
+    if (
+        root_request is None
+        or attrs[gid].derivation != Derivation.ROOT
+        or attrs[gid].extent_spans
+        or filter_only & {o.address for o in node.output_concepts}
+    ):
+        return node
+    source, wraps = _resourced_root_contributor(
+        gid,
+        node,
+        _concepts_at(environment, keys),
+        keys,
+        attrs,
+        environment,
+        root_request,
+        graph,
+        history,
+        arms_delivered,
+        False,
+    )
+    leaves = set(_leaf_datasources(source))
+    lookup = (
+        len(leaves) == 1
+        and leaves < set(_leaf_datasources(node))
+        and source.conditions is None
+    )
+    return wraps[0] if lookup and len(wraps) == 1 else node
 
 
 def _assemble_sole_contributor(
@@ -7564,7 +7552,7 @@ def _gate_key_row_stream(
     Else the scan holding a property key the sides' grain determines
     (`count_distinct(tag) by tree_form` beside rows keyed by `species`)."""
     hosts = sorted(
-        (attrs[gid].derivation != Derivation.BASIC, gid.startswith("grp:[@"), gid)
+        (attrs[gid].derivation != Derivation.BASIC, attrs[gid].is_condition, gid)
         for gid in candidates
         if attrs[gid].derivation in (Derivation.BASIC, Derivation.ROOT)
         and address in attrs[gid].output_concepts
@@ -7690,7 +7678,7 @@ def _assemble_final_node(
     # A cross-arm post-merge filter (e.g. `cnt_00 <= cnt_99`) that no pre-final
     # group could host was deferred onto FINAL by `_inject_conditions`; apply it
     # as a WHERE over the assembled merge, where both columns coexist.
-    final_conditions = _wrap_atoms(attrs[FINAL_NODE_ID].condition_atoms)
+    final_conditions = where_of(attrs[FINAL_NODE_ID].condition_atoms)
     final_contract = _required_final_contract(attrs)
     mandatory_addresses = {c.address for c in mandatory_list}
     # Row-args a FINAL-deferred filter needs that aren't user outputs (a global
@@ -7998,17 +7986,41 @@ def _assemble_final_node(
         )
     unbridged = len(parents)
     looked_up = [gid for gid in bridges if plan.carry_demands.get(gid)]
+    bridge_sides = {
+        gid: _resourced_root_bridge(
+            gid,
+            _planned_side(built, gid),
+            plan.keys_for(gid) | plan.carry_demands.get(gid, frozenset()),
+            filter_only_addrs,
+            attrs,
+            environment,
+            root_requests.get(gid),
+            graph,
+            history,
+            arms_delivered,
+        )
+        for gid in bridges
+    }
+    for gid in bridges:
+        if bridge_sides[gid] is not built[gid]:
+            origin[id(bridge_sides[gid])] = gid
+            narrowed[id(bridge_sides[gid])] = frozenset(
+                o.address for o in bridge_sides[gid].usable_outputs
+            )
+    bridge_sides.update(
+        (gid, node) for gid, node in built.items() if gid not in bridge_sides
+    )
     parents = _join_elected_bridges(
         parents,
-        [(_planned_side(built, gid), plan.keys_for(gid)) for gid in bridges],
+        [(bridge_sides[gid], plan.keys_for(gid)) for gid in bridges],
         environment,
         frozenset(
-            id(_planned_side(built, gid))
+            id(_planned_side(bridge_sides, gid))
             for gid in bridged.keying | _sole_partners(plan, contributing)
         ),
     )
     # a bridge over grouped rows takes the keys widening could not as a lookup
-    widened = {id(_planned_side(built, gid)) for gid in looked_up}
+    widened = {id(bridge_sides[gid]) for gid in looked_up}
     parents = (
         parents[:unbridged]
         + [p for p in parents[unbridged:] if id(p) not in widened]
@@ -8193,7 +8205,7 @@ def _assemble_final_node(
     # merge must know them so its join typing never null-extends the branch
     # that carries one; a row-preserving join there resurrects rows the
     # request WHERE rejected.
-    applied_atoms = _wrap_atoms(
+    applied_atoms = where_of(
         [atom for group in attrs.values() for atom in group.condition_atoms]
     )
     merged = MergeNode(
@@ -8581,8 +8593,8 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
         return None
     primary_addrs = set(a.primary_members)
     outputs, atoms = _group_outputs_and_atoms(attrs, gid, outputs, environment)
-    injected = _wrap_atoms(atoms)
-    preexisting = _wrap_atoms(accumulated_atoms_above(group_graph, attrs, gid))
+    injected = where_of(atoms)
+    preexisting = where_of(accumulated_atoms_above(group_graph, attrs, gid))
     needed = _group_needed(
         group_graph, group_edges, attrs, gid, outputs, injected, environment
     ) | {c.address for c in ctx.passthroughs.get(gid, ())}
@@ -8654,7 +8666,7 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
         # knows a grouping parent's atoms as FINAL's does
         # (`Filters.window_reads_gated_rows`).
         keyspace = environment.span_scope.keyspace
-        applied_atoms = _wrap_atoms(
+        applied_atoms = where_of(
             [
                 atom
                 for parent in parent_builds
@@ -8954,7 +8966,7 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
     # aggregates) asks the same question when the WHERE placed on each is
     # the same; the second reads the first's answer.
     unfolded = ctx.readers
-    arm_local = _arm_local(unfolded, gid, arms_delivered)
+    arm_local = arms_delivered
     request = (
         RootRequest(
             frozenset(c.address for c in outputs),
@@ -8976,8 +8988,17 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
         ),
         None,
     )
+    held_read = (
+        _holder_read(request, outputs, parents, root_requests, built, environment)
+        if twin is None and request is not None and not a.extent_spans
+        else None
+    )
     node: StrategyNode | None
-    if twin is not None:
+    if held_read is not None:
+        node = held_read
+        node.origin_group = gid
+        logger.info(f"[v4] built {gid} reads the holder's rows")
+    elif twin is not None:
         node = built[twin].copy()
         node.origin_group = gid
         logger.info(f"[v4] built {gid} reads {twin}: the same ROOT request")
@@ -9085,7 +9106,7 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
     elif held := _held_by(attrs, gid):
         # a lone source holds its region's rows as a domain does: its readers
         # read them off it (`_parent_reads`)
-        node.region_spans = node.region_spans | held
+        node.region_spans = held
     # Elide here, not only in the tree pass: consumers take their own copy
     # of this node, so a passthrough left standing becomes the SHARED
     # parent two single-column consumers each regroup over, and the merge
@@ -9100,7 +9121,7 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
         built,
         feeder_cache,
         preferred=existence_predecessors(group_graph, group_edges, gid),
-        select_phase=_scope_and_phase(a.label)[1] == "blank",
+        select_phase=not a.is_condition,
     )
     return node
 
@@ -9330,7 +9351,7 @@ def _group_demand(
     outputs = _concepts_at(environment, _select_addresses(attrs[gid]))
     outputs, atoms = _group_outputs_and_atoms(attrs, gid, outputs, environment)
     return _group_needed(
-        group_graph, group_edges, attrs, gid, outputs, _wrap_atoms(atoms), environment
+        group_graph, group_edges, attrs, gid, outputs, where_of(atoms), environment
     )
 
 
@@ -9343,7 +9364,6 @@ def _inlined_groups(
     mandatory_list: list[BuildConcept],
     g: ReferenceGraph,
     history: V4History,
-    readers: "_Plan",
     arms_delivered: bool,
 ) -> "_FoldPlan":
     """The inline fold, decided before anything is built. Each group is
@@ -9363,7 +9383,6 @@ def _inlined_groups(
         g,
         history,
         {},
-        readers,
         arms_delivered,
         mandatory_list,
     )
@@ -9426,7 +9445,6 @@ def build_strategy_node(
         mandatory_list,
         g,
         history,
-        readers,
         arms_delivered,
     )
     ownership = attrs[FINAL_NODE_ID].extent_ownership or ExtentOwnership()
@@ -9516,6 +9534,7 @@ def build_strategy_node(
                 gid,
                 attrs,
                 _parent_reads(group_graph, built, gid),
+                group_graph,
             ),
         ):
             node = _build_group(gid, ctx)

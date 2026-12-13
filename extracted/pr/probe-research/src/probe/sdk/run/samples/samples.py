@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from ....foundation.safe_warn import safe_warn as _diagnostics
+from ...delivery.sender import track_call_writes
 from ...routes import WriteOp, path_for
 from ..losses import LossKind
 from .attempts import AttemptBeats
@@ -34,7 +35,6 @@ from .wire import (  # PASS_MARK_ENV, read_env_pass_mark: `samples.read_env_pass
     BatchList,
     ItemTooLarge,
     cut_activity,
-    count_lost_writes, count_dropped_writes,
     cut_tail,
     find_final_seal,
     fit_part,
@@ -974,8 +974,9 @@ class RunSamples:
         return is_taken
 
     def _write_op(self, lists: dict[str, list], *, plan: dict | None = None, should_ack: bool = False) -> bool:
-        """Journal (or send) one op; False when the client lost it (its `lost_writes` moved: a drop, a refused append).
-        Another thread's loss may read as this one's (only a resend); a later 4xx dead letter reads as taken."""
+        """Journal (or send) one op; False when this op was lost (dropped, or refused before queueing): read off this
+        call's own writes, so a dead letter a delivery poll finds meanwhile or another thread's drop is not this op's
+        (review of #7035). A later 4xx dead letter reads as taken."""
         run = self._run
         body = run._stamp_writer({"producer": self.producer, **lists})
         # Required by the batch, and never a fence there: an epoch this handle does not know is 1.
@@ -986,12 +987,12 @@ class RunSamples:
         if should_ack:  # sent now: True only on the server's answer (a failed send is journaled, a 4xx raises)
             return run._client.write("POST", path_for(WriteOp.SAMPLES, run.id), body, strict=False, sync=True,
                                      raise_permanent=True) is not None
-        lost, dropped = count_lost_writes(run._client), count_dropped_writes(run._client)
-        run._client.write("POST", path_for(WriteOp.SAMPLES, run.id), body, strict=False)
-        is_taken = count_lost_writes(run._client) == lost
+        with track_call_writes() as call:
+            run._client.write("POST", path_for(WriteOp.SAMPLES, run.id), body, strict=False)
+        is_taken = not call.is_lost
         parts = 0 if is_taken else len(lists.get(BatchList.SAMPLES) or ())
         run.losses.add(LossKind.SAMPLES, parts, "the outbox could not take their write")  # as parts, never a write too
-        run.losses.mark_drops_counted(min(1, count_dropped_writes(run._client) - dropped) if parts else 0)  # this op
+        run.losses.mark_drops_counted(min(1, call.n_dropped) if parts else 0)  # this op
         return is_taken
 
 

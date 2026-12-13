@@ -18,6 +18,8 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::sync::Arc;
 
 pub use interprocess::local_socket::Stream as LocalStream;
 
@@ -168,7 +170,7 @@ pub fn accept_connection(listener: &LocalListener) -> io::Result<(LocalStream, C
         loop {
             let stream = listener.accept()?;
             if peer_is_current_user(&stream) {
-                return Ok((stream, ConnectionAbort));
+                return Ok((stream, ConnectionAbort::none()));
             }
             log::warn!("par-mux: refused a socket connection from another user");
             // Bound the spin of a repeated offender; the sleep is inside the
@@ -327,30 +329,61 @@ fn token_user_buffer(token: windows_sys::Win32::Foundation::HANDLE) -> Option<Ve
 
 /// What an evictor needs to tear this connection down (ENH-012).
 ///
-/// Unix: the connection's threads run with send/recv timeouts, so setting
-/// the eviction flag is enough — they wake on their next poll and exit. This
-/// type is a no-op placeholder so callers share one shape.
+/// The caller raises the connection's eviction flag;
+/// [`ConnectionAbort::cancel_blocked_io`] delivers it to threads that no
+/// longer poll for it. An idle connection's threads park until something
+/// happens — the writer on its queue, the reader (Unix) in `poll(2)` on its
+/// socket — so each needs its own wake: the writer's signal channel, and the
+/// reader's wake pipe.
 ///
 /// Windows: named pipes reject I/O timeouts (interprocess 2.4 implements
 /// both setters as `Err(Unsupported)` stubs), so a flagged thread parked in
-/// `ReadFile`/`WriteFile` never wakes. [`ConnectionAbort::cancel_blocked_io`]
-/// aborts those calls through `CancelIoEx` on a duplicated pipe handle.
-/// Dropping every server-side handle — this duplicate included — is what
-/// the client observes as the disconnect, so the abort handle must not
-/// outlive the connection's registry entry.
+/// `ReadFile`/`WriteFile` never wakes. `cancel_blocked_io` also aborts those
+/// calls through `CancelIoEx` on a duplicated pipe handle. Dropping every
+/// server-side handle — this duplicate included — is what the client
+/// observes as the disconnect, so the abort handle must not outlive the
+/// connection's registry entry.
 #[cfg(unix)]
-pub struct ConnectionAbort;
+pub struct ConnectionAbort {
+    /// The writer's wake: it parks on its queue and on this signal together.
+    evict: Option<crossbeam_channel::Sender<()>>,
+    /// The reader's wake: it parks in `poll(2)` on its socket and on this pipe.
+    reader: Option<Arc<crate::mux::server::wake::WakePipe>>,
+}
 
 #[cfg(unix)]
 impl ConnectionAbort {
-    /// Synthetic registry entries (tests) have no connection to abort.
-    #[cfg(test)]
+    /// No wake routes: the handle the accept path hands out before the
+    /// connection has created any, and synthetic registry entries (tests).
     pub fn none() -> Self {
-        ConnectionAbort
+        Self {
+            evict: None,
+            reader: None,
+        }
     }
 
-    /// Unix sockets wake the flagged threads on their own timeouts.
-    pub fn cancel_blocked_io(&self) {}
+    /// The routes a live connection creates.
+    pub(crate) fn with_wakes(
+        self,
+        evict: crossbeam_channel::Sender<()>,
+        reader: Option<Arc<crate::mux::server::wake::WakePipe>>,
+    ) -> Self {
+        Self {
+            evict: Some(evict),
+            reader,
+        }
+    }
+
+    /// Wake both of the connection's parked threads so they see the flag.
+    /// Never blocks: a signal already waiting says the same thing.
+    pub fn cancel_blocked_io(&self) {
+        if let Some(evict) = &self.evict {
+            let _ = evict.try_send(());
+        }
+        if let Some(reader) = &self.reader {
+            reader.wake();
+        }
+    }
 }
 
 /// The Windows half of [`ConnectionAbort`]: holds a duplicate of the served
@@ -364,6 +397,9 @@ impl ConnectionAbort {
 /// reject I/O timeouts), per the contract documented on the unix twin.
 pub struct ConnectionAbort {
     handle: Option<std::os::windows::io::OwnedHandle>,
+    /// The writer's wake: it parks on its queue and on this signal together,
+    /// since a pipe write that is not blocked never wakes it for the flag.
+    evict: Option<crossbeam_channel::Sender<()>>,
 }
 
 #[cfg(windows)]
@@ -395,13 +431,25 @@ impl ConnectionAbort {
     pub(crate) fn new(handle: std::os::windows::io::OwnedHandle) -> Self {
         Self {
             handle: Some(handle),
+            evict: None,
         }
     }
 
-    /// Synthetic registry entries (tests) have no connection to abort.
+    /// No wake routes: synthetic registry entries (tests).
     #[cfg(test)]
     pub fn none() -> Self {
-        Self { handle: None }
+        Self {
+            handle: None,
+            evict: None,
+        }
+    }
+
+    /// Give the connection's writer its wake.
+    pub(crate) fn with_evict(self, evict: crossbeam_channel::Sender<()>) -> Self {
+        Self {
+            evict: Some(evict),
+            ..self
+        }
     }
 
     /// Abort this connection's blocked `ReadFile`/`WriteFile` calls so its
@@ -417,6 +465,9 @@ impl ConnectionAbort {
     pub fn cancel_blocked_io(&self) {
         use std::os::windows::io::{AsHandle as _, AsRawHandle as _};
 
+        if let Some(evict) = &self.evict {
+            let _ = evict.try_send(());
+        }
         let Some(handle) = &self.handle else {
             return;
         };
@@ -718,12 +769,10 @@ pub fn prepare_socket_path(path: &Path) -> io::Result<()> {
         return Ok(());
     }
 
-    // Unix: a non-socket file cannot be a live server's endpoint, so reclaim
-    // it outright. Without this, a stray regular file at the path surfaces as
-    // an uncategorized ENOTSOCK connect error and bricks the path forever —
-    // macOS observed 2026-09-21, and the error-kind lists cannot express it.
-    // (Windows joins this check below — for a bare name the marker lives in
-    // the temp dir, so its reclaim happens at the tail's marker path.)
+    // Unix: only a socket file can be a server's own leftover. Anything
+    // else at the path — a regular file, a directory — belongs to someone
+    // else and is refused by name, never removed: a swapped --socket
+    // argument once cost the file it pointed at.
     #[cfg(unix)]
     {
         use std::os::unix::fs::FileTypeExt;
@@ -731,7 +780,7 @@ pub fn prepare_socket_path(path: &Path) -> io::Result<()> {
             .map(|meta| meta.file_type().is_socket())
             .unwrap_or(false);
         if !is_socket {
-            return remove_remnant(path);
+            return refuse_non_socket_path(path);
         }
     }
 
@@ -916,6 +965,56 @@ fn connect_windows_bounded(path: &Path, deadline: std::time::Instant) -> io::Res
             Err(err) => return Err(err),
         }
     }
+}
+
+/// Refuse a socket path the daemon could never bind: one longer than
+/// `sun_path` holds, or one that something other than a socket occupies.
+///
+/// Only a socket file can be a server's own leftover, so a regular file or
+/// a directory at the path is never removed — not by
+/// [`prepare_socket_path`], which reports this error, and a daemon start
+/// checks before it forks. An over-long path is refused here too, because
+/// the forked daemon would only fail to bind and the parent would wait out
+/// its readiness deadline. `Ok` when nothing is there or a socket is.
+pub fn refuse_non_socket_path(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::FileTypeExt;
+        // SAFETY: an all-zero sockaddr_un is a valid value; only its
+        // sun_path capacity is read.
+        let capacity = unsafe { std::mem::zeroed::<libc::sockaddr_un>() }
+            .sun_path
+            .len();
+        let bytes = path.as_os_str().as_bytes().len();
+        if bytes >= capacity {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "socket path {} is {bytes} bytes; the limit is {} — pass a shorter --socket",
+                    path.display(),
+                    capacity - 1
+                ),
+            ));
+        }
+        let meta = match std::fs::metadata(path) {
+            Ok(meta) => meta,
+            Err(_) => return Ok(()),
+        };
+        if !meta.file_type().is_socket() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!(
+                    "{} exists and is not a socket; refusing to remove it — move it aside, or \
+                     pass another --socket",
+                    path.display()
+                ),
+            ));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
 }
 
 /// Remove the remnant at `path`, tolerating a concurrent removal.
@@ -1431,14 +1530,58 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
-    fn prepare_reclaims_a_path_that_is_not_a_socket() {
-        // A leftover regular file (a crashed write, a stale marker) must be
-        // reclaimable too, or one junk file bricks the default path forever.
+    fn prepare_refuses_a_path_that_is_not_a_socket() {
+        // Only a socket can be this daemon's leftover. A regular file at
+        // the path belongs to someone else — a swapped --socket argument
+        // once cost the file it pointed at — so it is refused by name and
+        // left exactly as it was.
         let socket = temp_socket("junk");
         std::fs::write(socket.path(), b"not a socket").expect("write junk file");
-        prepare_socket_path(socket.path()).expect("a non-socket file is reclaimable");
-        let _listener = bind_local_listener(socket.path()).expect("rebind after reclaim");
+        let err = prepare_socket_path(socket.path()).expect_err("a non-socket file is refused");
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(
+            err.to_string().contains(socket.path().to_str().unwrap())
+                && err.to_string().contains("refusing to remove it"),
+            "the refusal names the path and the reason: {err}"
+        );
+        assert_eq!(
+            std::fs::read(socket.path()).expect("the file survives"),
+            b"not a socket"
+        );
+
+        // A directory at the path is refused the same way.
+        let socket = temp_socket("junk-dir");
+        std::fs::create_dir(socket.path()).expect("create directory");
+        let err = prepare_socket_path(socket.path()).expect_err("a directory is refused");
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(socket.path().is_dir(), "the directory survives");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_over_long_socket_path_is_refused_up_front() {
+        let long = Path::new("/tmp").join("x".repeat(200)).join("d.sock");
+        let err = refuse_non_socket_path(&long).expect_err("too long for sun_path");
+        let message = err.to_string();
+        assert!(message.contains("bytes; the limit is"), "{message}");
+        refuse_non_socket_path(Path::new("/tmp/short.sock")).expect("a short path passes");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_socket_path_blocker_is_only_a_non_socket() {
+        let socket = temp_socket("blocker-absent");
+        refuse_non_socket_path(socket.path()).expect("an absent path blocks nothing");
+
+        let socket = temp_socket("blocker-regular");
+        std::fs::write(socket.path(), b"data").expect("write regular file");
+        assert!(refuse_non_socket_path(socket.path()).is_err());
+
+        let socket = temp_socket("blocker-socket");
+        let _listener = bind_local_listener(socket.path()).expect("bind succeeds");
+        refuse_non_socket_path(socket.path()).expect("a socket is no blocker");
     }
 
     #[test]

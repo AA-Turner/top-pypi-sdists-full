@@ -441,10 +441,11 @@ export const api = {
   /** @param {{ session_id: string, key: string, version: string, download?: boolean }} opts @returns {string} */
   originalUrl: ({ session_id, key, version, download }) =>
     url(`/api/originals/content${qs({ session_id, key, version, download: download ? 1 : '' })}`),
-  // A version against the file now: { path, diff, binary, truncated }.
-  /** @param {{ session_id: string, key: string, version: string }} opts */
-  originalDiff: ({ session_id, key, version }) =>
-    request(`/api/originals/diff${qs({ session_id, key, version })}`).then(_json),
+  // A version against the file now — or against the later version `end`:
+  // { path, diff, binary, truncated }.
+  /** @param {{ session_id: string, key: string, version: string, end?: string }} opts */
+  originalDiff: ({ session_id, key, version, end }) =>
+    request(`/api/originals/diff${qs({ session_id, key, version, end: end ?? '' })}`).then(_json),
   // The lines each span changed — from version `start` to version `end`, or
   // to the file now: { counts: [{ added, removed } | null], uncounted }.
   /** @param {{ session_id: string, spans: { key: string, start: string, end: string | null }[] }} body */
@@ -629,6 +630,9 @@ export const api = {
   // no extensions (404). Every change waits for the server's restart.
   listExtensions: () =>
     request('/api/extensions').then((res) => (res.status === 404 ? null : _json(res))),
+  // [{ id, source, description: { en, zh, … } }]: lovia-extensions' catalog,
+  // as the server last fetched it; [] when it can't be reached.
+  officialExtensions: () => request('/api/extensions/official').then(_json),
   // { source }: what the installer would be given — shown before installing.
   /** @param {string} source */
   resolveExtension: (source) =>
@@ -650,6 +654,12 @@ export const api = {
   /** @param {string} id */
   removeExtension: async (id) => {
     const res = await request(`/api/extensions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (!res.ok) throw await apiError(res);
+  },
+  // The server stops as on Ctrl+C and starts again from its own command
+  // line: read the list until nothing in it waits.
+  restartExtensions: async () => {
+    const res = await request('/api/extensions/restart', { method: 'POST' });
     if (!res.ok) throw await apiError(res);
   },
   // Settings → MCP. `document` is the pasted mcpServers JSON (parsed); env

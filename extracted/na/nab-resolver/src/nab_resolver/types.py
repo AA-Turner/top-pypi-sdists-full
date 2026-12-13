@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from typing_extensions import Self
 
 __all__ = [
+    "DecisionPriority",
     "Incompatibility",
     "IncompatibilityCause",
     "IncompatibilityState",
@@ -40,6 +41,15 @@ __all__ = [
 
 PackageType = TypeVar("PackageType")
 VersionType = TypeVar("VersionType", bound=Hashable)
+
+
+class DecisionPriority(Protocol):
+    """A provider's priority key, ordered against keys from the same provider."""
+
+    def __lt__(self, other: Self, /) -> bool:
+        """Return whether this key precedes another key."""
+        ...
+
 
 # Contravariant so packaging.ranges.VersionRange (accepts Version | str)
 # can satisfy RangeProtocol[Version].
@@ -439,6 +449,9 @@ class IncompatibilityCause(enum.Enum):
     See: https://github.com/dart-lang/pub/blob/master/doc/solver.md#conflict-resolution
     """
 
+    CONTEXTUAL_NO_VERSIONS = enum.auto()
+    """No version is available under the other positive terms in this clause."""
+
 
 class Incompatibility(Generic[PackageType, VersionType]):
     """A set of terms that cannot all be true simultaneously.
@@ -496,8 +509,10 @@ class Incompatibility(Generic[PackageType, VersionType]):
         self.origin = origin
         self.dependency_range = dependency_range
 
-    def walk(self) -> Iterator[Incompatibility[PackageType, VersionType]]:
-        """Visit each derivation node once, with left causes before right causes."""
+    def walk(
+        self, *, left_first: bool = True
+    ) -> Iterator[Incompatibility[PackageType, VersionType]]:
+        """Visit each derivation node once in the chosen cause order."""
         pending: list[Incompatibility[PackageType, VersionType]] = [self]
         seen: set[int] = set()
         while pending:
@@ -507,10 +522,15 @@ class Incompatibility(Generic[PackageType, VersionType]):
             seen.add(id(node))
             yield node
 
-            if node.cause_right is not None:
-                pending.append(node.cause_right)
-            if node.cause_left is not None:
-                pending.append(node.cause_left)
+            first, second = (
+                (node.cause_left, node.cause_right)
+                if left_first
+                else (node.cause_right, node.cause_left)
+            )
+            if second is not None:
+                pending.append(second)
+            if first is not None:
+                pending.append(first)
 
     @override
     def __repr__(self) -> str:

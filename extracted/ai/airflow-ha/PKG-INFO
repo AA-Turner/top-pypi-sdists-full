@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: airflow-ha
-Version: 1.6.9
+Version: 1.7.0
 Summary: High Availability (HA) DAG Utility
 Project-URL: Repository, https://github.com/airflow-laminar/airflow-ha
 Project-URL: Homepage, https://github.com/airflow-laminar/airflow-ha
@@ -18,7 +18,7 @@ Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 Requires-Python: >=3.11
-Requires-Dist: airflow-pydantic<1.9,>=1.6
+Requires-Dist: airflow-pydantic<1.9,>=1.8
 Provides-Extra: airflow
 Requires-Dist: apache-airflow-providers-ssh; extra == 'airflow'
 Requires-Dist: apache-airflow-providers-standard; extra == 'airflow'
@@ -60,6 +60,8 @@ Monitor health with Apache Airflow and branch to stop or retrigger a DAG.
 Health and recovery are separate: a failed result can retrigger the DAG while
 its current run follows a failure branch. Time limits stop monitoring, and
 `maxretrigger` bounds recovery attempts while preserving the health result.
+`maxfailures` stops a chain after repeated failures within `failurewindow`, and
+failures during a host's `downtime` windows neither count nor alert.
 
 ## Documentation
 

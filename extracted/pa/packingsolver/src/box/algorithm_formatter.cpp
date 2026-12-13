@@ -227,7 +227,7 @@ void AlgorithmFormatter::update_solution(
         const Solution& solution,
         const std::string& s)
 {
-    mutex_.lock();
+    std::lock_guard<std::mutex> lock(mutex_);
     output_.time = parameters_.timer.elapsed_time();
     int new_best = output_.solution_pool.add(solution, s);
     if (new_best == 1) {
@@ -239,14 +239,13 @@ void AlgorithmFormatter::update_solution(
         if (output_.is_proven_optimal())
             end_ = true;
     }
-    mutex_.unlock();
 }
 
 void AlgorithmFormatter::update_solution_leftovers(
         const Solution& solution,
         const std::string& s)
 {
-    mutex_.lock();
+    std::lock_guard<std::mutex> lock(mutex_);
     output_.time = parameters_.timer.elapsed_time();
     const Solution& solution_best = output_.solution_pool.best();
     bool updated = false;
@@ -265,28 +264,30 @@ void AlgorithmFormatter::update_solution_leftovers(
         if (output_.is_proven_optimal())
             end_ = true;
     }
-    mutex_.unlock();
 }
 
-void AlgorithmFormatter::update_is_proven_infeasible()
+void AlgorithmFormatter::update_is_proven_infeasible(
+        const std::string& s)
 {
-    mutex_.lock();
+    std::lock_guard<std::mutex> lock(mutex_);
     if (!output_.is_proven_infeasible) {
         output_.is_proven_infeasible = true;
+        output_.is_proven_infeasible_label = s;
         if (parameters_.write_json_output)
             output_.json["IntermediaryOutputs"].push_back(output_.to_json());
         parameters_.new_solution_callback(output_);
         end_ = true;
     }
-    mutex_.unlock();
 }
 
 void AlgorithmFormatter::update_knapsack_bound(
-        Profit profit)
+        Profit profit,
+        const std::string& s)
 {
-    mutex_.lock();
+    std::lock_guard<std::mutex> lock(mutex_);
     if (profit < output_.knapsack_bound) {
         output_.knapsack_bound = profit;
+        output_.knapsack_bound_label = s;
         if (parameters_.write_json_output)
             output_.json["IntermediaryOutputs"].push_back(output_.to_json());
         parameters_.new_solution_callback(output_);
@@ -294,21 +295,25 @@ void AlgorithmFormatter::update_knapsack_bound(
         if (output_.is_proven_optimal())
             end_ = true;
     }
-    mutex_.unlock();
 }
 
 void AlgorithmFormatter::update_bin_packing_bound(
-        BinPos number_of_bins)
+        BinPos number_of_bins,
+        const std::string& s)
 {
-    mutex_.lock();
+    std::lock_guard<std::mutex> lock(mutex_);
     if (number_of_bins > output_.bin_packing_bound) {
         output_.bin_packing_bound = number_of_bins;
+        output_.bin_packing_bound_label = s;
         // A proven bound above the number of bins actually available means
         // no feasible solution exists. Set before the JSON push/callback/
         // 'is_proven_optimal' check below so they see the complete,
         // up-to-date state in a single update instead of a separate one.
-        if (output_.bin_packing_bound > instance_.number_of_bins())
+        if (output_.bin_packing_bound > instance_.number_of_bins()) {
+            if (!output_.is_proven_infeasible)
+                output_.is_proven_infeasible_label = s;
             output_.is_proven_infeasible = true;
+        }
         if (parameters_.write_json_output)
             output_.json["IntermediaryOutputs"].push_back(output_.to_json());
         parameters_.new_solution_callback(output_);
@@ -316,15 +321,16 @@ void AlgorithmFormatter::update_bin_packing_bound(
         if (output_.is_proven_optimal())
             end_ = true;
     }
-    mutex_.unlock();
 }
 
 void AlgorithmFormatter::update_cutting_cost_bound(
-        Profit cutting_cost)
+        Profit cutting_cost,
+        const std::string& s)
 {
-    mutex_.lock();
+    std::lock_guard<std::mutex> lock(mutex_);
     if (cutting_cost > output_.cutting_cost_bound) {
         output_.cutting_cost_bound = cutting_cost;
+        output_.cutting_cost_bound_label = s;
         if (parameters_.write_json_output)
             output_.json["IntermediaryOutputs"].push_back(output_.to_json());
         parameters_.new_solution_callback(output_);
@@ -332,15 +338,16 @@ void AlgorithmFormatter::update_cutting_cost_bound(
         if (output_.is_proven_optimal())
             end_ = true;
     }
-    mutex_.unlock();
 }
 
 void AlgorithmFormatter::update_variable_sized_bin_packing_bound(
-        Profit cost)
+        Profit cost,
+        const std::string& s)
 {
-    mutex_.lock();
+    std::lock_guard<std::mutex> lock(mutex_);
     if (cost > output_.variable_sized_bin_packing_bound) {
         output_.variable_sized_bin_packing_bound = cost;
+        output_.variable_sized_bin_packing_bound_label = s;
         if (parameters_.write_json_output)
             output_.json["IntermediaryOutputs"].push_back(output_.to_json());
         parameters_.new_solution_callback(output_);
@@ -348,15 +355,16 @@ void AlgorithmFormatter::update_variable_sized_bin_packing_bound(
         if (output_.is_proven_optimal())
             end_ = true;
     }
-    mutex_.unlock();
 }
 
 void AlgorithmFormatter::update_open_dimension_x_bound(
-        Length x)
+        Length x,
+        const std::string& s)
 {
-    mutex_.lock();
+    std::lock_guard<std::mutex> lock(mutex_);
     if (x > output_.open_dimension_x_bound) {
         output_.open_dimension_x_bound = x;
+        output_.open_dimension_x_bound_label = s;
         if (parameters_.write_json_output)
             output_.json["IntermediaryOutputs"].push_back(output_.to_json());
         parameters_.new_solution_callback(output_);
@@ -364,15 +372,16 @@ void AlgorithmFormatter::update_open_dimension_x_bound(
         if (output_.is_proven_optimal())
             end_ = true;
     }
-    mutex_.unlock();
 }
 
 void AlgorithmFormatter::update_open_dimension_y_bound(
-        Length y)
+        Length y,
+        const std::string& s)
 {
-    mutex_.lock();
+    std::lock_guard<std::mutex> lock(mutex_);
     if (y > output_.open_dimension_y_bound) {
         output_.open_dimension_y_bound = y;
+        output_.open_dimension_y_bound_label = s;
         if (parameters_.write_json_output)
             output_.json["IntermediaryOutputs"].push_back(output_.to_json());
         parameters_.new_solution_callback(output_);
@@ -380,15 +389,16 @@ void AlgorithmFormatter::update_open_dimension_y_bound(
         if (output_.is_proven_optimal())
             end_ = true;
     }
-    mutex_.unlock();
 }
 
 void AlgorithmFormatter::update_open_dimension_z_bound(
-        Length z)
+        Length z,
+        const std::string& s)
 {
-    mutex_.lock();
+    std::lock_guard<std::mutex> lock(mutex_);
     if (z > output_.open_dimension_z_bound) {
         output_.open_dimension_z_bound = z;
+        output_.open_dimension_z_bound_label = s;
         if (parameters_.write_json_output)
             output_.json["IntermediaryOutputs"].push_back(output_.to_json());
         parameters_.new_solution_callback(output_);
@@ -396,32 +406,42 @@ void AlgorithmFormatter::update_open_dimension_z_bound(
         if (output_.is_proven_optimal())
             end_ = true;
     }
-    mutex_.unlock();
 }
 
 void AlgorithmFormatter::update_bounds(
-        const Output& output)
+        const Output& output,
+        const std::string& s)
 {
     if (output.is_proven_infeasible)
-        update_is_proven_infeasible();
+        update_is_proven_infeasible(prefix_label(s, output.is_proven_infeasible_label));
     switch (instance_.objective()) {
     case Objective::Knapsack:
-        update_knapsack_bound(output.knapsack_bound);
+        update_knapsack_bound(output.knapsack_bound, prefix_label(s, output.knapsack_bound_label));
         break;
     case Objective::BinPacking:
-        update_bin_packing_bound(output.bin_packing_bound);
+        update_bin_packing_bound(
+                output.bin_packing_bound,
+                prefix_label(s, output.bin_packing_bound_label));
         break;
     case Objective::VariableSizedBinPacking: case Objective::VariableSizedBinPackingWithLeftovers:
-        update_variable_sized_bin_packing_bound(output.variable_sized_bin_packing_bound);
+        update_variable_sized_bin_packing_bound(
+                output.variable_sized_bin_packing_bound,
+                prefix_label(s, output.variable_sized_bin_packing_bound_label));
         break;
     case Objective::OpenDimensionX:
-        update_open_dimension_x_bound(output.open_dimension_x_bound);
+        update_open_dimension_x_bound(
+                output.open_dimension_x_bound,
+                prefix_label(s, output.open_dimension_x_bound_label));
         break;
     case Objective::OpenDimensionY:
-        update_open_dimension_y_bound(output.open_dimension_y_bound);
+        update_open_dimension_y_bound(
+                output.open_dimension_y_bound,
+                prefix_label(s, output.open_dimension_y_bound_label));
         break;
     case Objective::OpenDimensionZ:
-        update_open_dimension_z_bound(output.open_dimension_z_bound);
+        update_open_dimension_z_bound(
+                output.open_dimension_z_bound,
+                prefix_label(s, output.open_dimension_z_bound_label));
         break;
     default:
         break;

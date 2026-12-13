@@ -946,15 +946,3 @@ def split_unsupported(given: Any) -> tuple[dict[str, str], list[str]]:
         else:
             left_out.append(str(name))
     return kept, left_out
-
-
-def count_lost_writes(client: Any) -> int:
-    """The writes this client lost so far (`lost_writes`); 0 for a client that does not count them."""
-    count = getattr(client, "lost_writes", 0)
-    return count if isinstance(count, int) else 0
-
-
-def count_dropped_writes(client: Any) -> int:
-    """The writes this client dropped before its outbox so far (`dropped_writes`); 0 for one that does not count."""
-    count = getattr(client, "dropped_writes", 0)
-    return count if isinstance(count, int) else 0

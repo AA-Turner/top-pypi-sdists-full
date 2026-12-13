@@ -19,6 +19,8 @@
 #include "algorithms/column_generation.hpp"
 #include "algorithms/thread_pool.hpp"
 
+#include <atomic>
+#include <memory>
 
 
 using namespace packingsolver;
@@ -80,7 +82,7 @@ void optimize_trivial_bound(
         // triggered (see 'Resource'), so add back the worst case - every
         // such resource triggering at once - to keep the bound valid.
         bound += negative_penalty_sum(instance);
-        algorithm_formatter.update_knapsack_bound(bound);
+        algorithm_formatter.update_knapsack_bound(bound, "trivial");
         return;
     }
 
@@ -105,7 +107,7 @@ void optimize_trivial_bound(
             bound += bins_used;
             remaining_item_area -= bins_used * bin_type.area();
         }
-        algorithm_formatter.update_bin_packing_bound(bound);
+        algorithm_formatter.update_bin_packing_bound(bound, "trivial");
         return;
     }
 
@@ -147,9 +149,9 @@ void optimize_trivial_bound(
     }
 
     if (instance.objective() == Objective::OpenDimensionX) {
-        algorithm_formatter.update_open_dimension_x_bound(bound);
+        algorithm_formatter.update_open_dimension_x_bound(bound, "trivial");
     } else {
-        algorithm_formatter.update_open_dimension_y_bound(bound);
+        algorithm_formatter.update_open_dimension_y_bound(bound, "trivial");
     }
 }
 
@@ -210,12 +212,14 @@ void optimize_onedimensional_bound(
     // The one-dimensional instance is a relaxation: if it is infeasible, so
     // is the instance.
     if (onedim_output.is_proven_infeasible)
-        algorithm_formatter.update_is_proven_infeasible();
+        algorithm_formatter.update_is_proven_infeasible(
+                prefix_label("1D", onedim_output.is_proven_infeasible_label));
 
     switch (instance.objective()) {
     case Objective::BinPacking: {
         algorithm_formatter.update_bin_packing_bound(
-                onedim_output.bin_packing_bound);
+                onedim_output.bin_packing_bound,
+                prefix_label("1D", onedim_output.bin_packing_bound_label));
         break;
     } case Objective::Knapsack: {
         // The 1D relaxation this bound comes from doesn't carry over
@@ -224,11 +228,13 @@ void optimize_onedimensional_bound(
         // so add back the worst case - every such resource triggering at
         // once - to keep the bound valid.
         algorithm_formatter.update_knapsack_bound(
-                onedim_output.knapsack_bound + negative_penalty_sum(instance));
+                onedim_output.knapsack_bound + negative_penalty_sum(instance),
+                prefix_label("1D", onedim_output.knapsack_bound_label));
         break;
     } case Objective::VariableSizedBinPacking: case Objective::VariableSizedBinPackingWithLeftovers: {
         algorithm_formatter.update_variable_sized_bin_packing_bound(
-                onedim_output.variable_sized_bin_packing_bound);
+                onedim_output.variable_sized_bin_packing_bound,
+                prefix_label("1D", onedim_output.variable_sized_bin_packing_bound_label));
         break;
     } case Objective::BinPackingWithLeftovers: case Objective::Feasibility: {
         // No bound for these objectives; only the infeasibility above.
@@ -289,10 +295,12 @@ void optimize_dual_feasible_functions(
                 const rectangle::Output& dff_output)
         {
             if (dff_output.is_proven_infeasible) {
-                algorithm_formatter.update_is_proven_infeasible();
+                algorithm_formatter.update_is_proven_infeasible(
+                        prefix_label("DFF", dff_output.is_proven_infeasible_label));
             } else {
                 algorithm_formatter.update_bin_packing_bound(
-                        dff_output.bin_packing_bound);
+                        dff_output.bin_packing_bound,
+                        prefix_label("DFF", dff_output.bin_packing_bound_label));
             }
         };
     rectangle::dual_feasible_functions(rectangle_instance, dff_parameters);
@@ -315,7 +323,7 @@ void optimize_tree_search(
             const rectangleguillotine::Output& ts_output)
     {
         algorithm_formatter.update_solution(ts_output.solution_pool.best(), "TS " + ts_output.solution_pool.best_label());
-        algorithm_formatter.update_bounds(ts_output);
+        algorithm_formatter.update_bounds(ts_output, "TS");
     };
     tree_search(instance, ts_parameters);
 }
@@ -347,6 +355,7 @@ void optimize_tree_search_hypergraph_infinite_copies(
     TreeSearchHypergraphInfiniteCopiesParameters tsh_ic_parameters;
     tsh_ic_parameters.verbosity_level = 0;
     tsh_ic_parameters.timer = parameters.timer;
+    tsh_ic_parameters.timer.add_end_boolean(&algorithm_formatter.end_boolean());
     if (parameters.optimization_mode != OptimizationMode::Anytime
             && parameters.optimization_mode != OptimizationMode::Exact) {
         tsh_ic_parameters.maximum_array_size
@@ -358,7 +367,7 @@ void optimize_tree_search_hypergraph_infinite_copies(
         algorithm_formatter.update_solution(
                 ps_output.solution_pool.best(),
                 "TSHIC");
-        algorithm_formatter.update_bounds(ps_output);
+        algorithm_formatter.update_bounds(ps_output, "TSHIC");
     };
     tree_search_hypergraph_infinite_copies(instance, tsh_ic_parameters);
 }
@@ -382,7 +391,7 @@ void optimize_benders_decomposition(
         std::stringstream ss;
         ss << "BD " << psbd_output.number_of_iterations;
         algorithm_formatter.update_solution(psbd_output.solution_pool.best(), ss.str());
-        algorithm_formatter.update_bounds(psbd_output);
+        algorithm_formatter.update_bounds(psbd_output, "BD");
     };
     benders_decomposition(instance, bd_parameters);
 }
@@ -395,6 +404,7 @@ void optimize_tree_search_hypergraph(
     TreeSearchHypergraphParameters tsh_parameters;
     tsh_parameters.verbosity_level = 0;
     tsh_parameters.timer = parameters.timer;
+    tsh_parameters.timer.add_end_boolean(&algorithm_formatter.end_boolean());
     tsh_parameters.linear_programming_solver_name = parameters.linear_programming_solver_name;
     tsh_parameters.start_at_knapsack_goal = parameters.tree_search_hypergraph_start_at_knapsack_goal;
     if (parameters.optimization_mode != OptimizationMode::Anytime
@@ -414,7 +424,7 @@ void optimize_tree_search_hypergraph(
         algorithm_formatter.update_solution(
                 ps_output.solution_pool.best(),
                 "TSH " + ps_output.solution_pool.best_label());
-        algorithm_formatter.update_bounds(ps_output);
+        algorithm_formatter.update_bounds(ps_output, "TSH");
     };
     tree_search_hypergraph(instance, tsh_parameters);
 }
@@ -440,11 +450,17 @@ void optimize_column_generation_strips(
                 pscg_output.solution_pool.best(),
                 "CGS " + pscg_output.solution_pool.best_label());
         if (instance.objective() == Objective::Knapsack) {
-            algorithm_formatter.update_knapsack_bound(ps_output.knapsack_bound);
+            algorithm_formatter.update_knapsack_bound(
+                    ps_output.knapsack_bound,
+                    prefix_label("CGS", ps_output.knapsack_bound_label));
         } else if (instance.objective() == Objective::OpenDimensionX) {
-            algorithm_formatter.update_open_dimension_x_bound(ps_output.open_dimension_x_bound);
+            algorithm_formatter.update_open_dimension_x_bound(
+                    ps_output.open_dimension_x_bound,
+                    prefix_label("CGS", ps_output.open_dimension_x_bound_label));
         } else if (instance.objective() == Objective::OpenDimensionY) {
-            algorithm_formatter.update_open_dimension_y_bound(ps_output.open_dimension_y_bound);
+            algorithm_formatter.update_open_dimension_y_bound(
+                    ps_output.open_dimension_y_bound,
+                    prefix_label("CGS", ps_output.open_dimension_y_bound_label));
         }
     };
     column_generation_strips(instance, cg_parameters);
@@ -689,9 +705,20 @@ void optimize_column_generation(
         BinPos lower_bound)
 {
     request_blocks(instance, parameters, algorithm_formatter);
+    // Number of the next exported instance of a 'PricingType::Dual' call
+    // (see 'Parameters::dual_pricing_instances_prefix').
+    std::shared_ptr<std::atomic<Counter>> dual_pricing_instance_number
+        = std::make_shared<std::atomic<Counter>>(0);
     ColumnGenerationPricingFunction<Instance, InstanceBuilder, Solution, rectangleguillotine::Output> pricing_function
-        = [&algorithm_formatter, &parameters](const Instance& kp_instance, PricingType pricing_type)
+        = [&algorithm_formatter, &parameters, dual_pricing_instance_number](const Instance& kp_instance, PricingType pricing_type)
         {
+            if (pricing_type == PricingType::Dual
+                    && !parameters.dual_pricing_instances_prefix.empty()) {
+                kp_instance.write_json(
+                        parameters.dual_pricing_instances_prefix
+                        + "_" + std::to_string((*dual_pricing_instance_number)++)
+                        + ".json");
+            }
             OptimizeParameters kp_parameters;
             kp_parameters.verbosity_level = 0;
             kp_parameters.timer = parameters.timer;
@@ -732,11 +759,24 @@ void optimize_column_generation(
                 kp_parameters.use_tree_search_hypergraph = true;
                 kp_parameters.tree_search_hypergraph_start_at_knapsack_goal = true;
             }
+            // The Benders decomposition also runs in the 'PricingType::Dual'
+            // calls: with the cuts on the items crossing a middle line of the
+            // bin, its master problem quickly proves that there is no column
+            // on instances where the tree search hypergraph takes long, e.g.
+            // when the items higher than half the bin can't share a column
+            // with the other items.
+            if (pricing_type == PricingType::Dual
+                    && benders_decomposition_supported(kp_instance)) {
+                if (parameters.optimization_mode == OptimizationMode::Exact)
+                    kp_parameters.optimization_mode = OptimizationMode::Exact;
+                kp_parameters.use_benders_decomposition = true;
+            }
             return optimize(kp_instance, kp_parameters);
         };
 
     ColumnGenerationParameters<Instance, Solution, rectangleguillotine::Output> cg_parameters;
     cg_parameters.verbosity_level = 0;
+    cg_parameters.column_generation_messages_path = parameters.column_generation_messages_path;
     cg_parameters.timer = parameters.timer;
     cg_parameters.timer.add_end_boolean(&algorithm_formatter.end_boolean());
     cg_parameters.optimization_mode = parameters.optimization_mode;
@@ -762,7 +802,7 @@ void optimize_column_generation(
             const rectangleguillotine::Output& ps_output)
     {
         algorithm_formatter.update_solution(ps_output.solution_pool.best(), "CG " + ps_output.solution_pool.best_label());
-        algorithm_formatter.update_bounds(ps_output);
+        algorithm_formatter.update_bounds(ps_output, "CG");
     };
     column_generation<Instance, InstanceBuilder, Solution, AlgorithmFormatter, rectangleguillotine::Output>(
             instance, pricing_function, cg_parameters, lower_bound);
@@ -786,7 +826,7 @@ void optimize_item_types_fit(
         if (instance.item_type(item_type_id).copies == 0)
             continue;
         if (!instance.fits_some_bin(item_type_id)) {
-            algorithm_formatter.update_is_proven_infeasible();
+            algorithm_formatter.update_is_proven_infeasible("item fit");
             return;
         }
     }
@@ -828,7 +868,7 @@ packingsolver::rectangleguillotine::Output packingsolver::rectangleguillotine::o
             // The dedicated bins (see 'Reduction::reduce_full_bin_items'/
             // 'reduce_perfect_pairs') take every copy of the bin type while
             // items remain: 'reduction.instance()' is not meaningful.
-            algorithm_formatter.update_is_proven_infeasible();
+            algorithm_formatter.update_is_proven_infeasible("reduction");
             algorithm_formatter.end();
             return output;
         }
@@ -866,10 +906,12 @@ packingsolver::rectangleguillotine::Output packingsolver::rectangleguillotine::o
                         || reduced_solution.full()) {
                     algorithm_formatter.update_solution(
                             reduction.unreduce_solution(reduced_solution),
-                            reduced_output.solution_pool.best_label());
+                            reduction_label(reduced_output.solution_pool.best_label()));
                 }
                 rectangleguillotine::Output translated_output(reduced_output);
                 translated_output.bin_packing_bound += reduction.number_of_dedicated_bins();
+                translated_output.bin_packing_bound_label
+                    = reduction_label(translated_output.bin_packing_bound_label);
                 algorithm_formatter.update_bounds(translated_output);
             };
 

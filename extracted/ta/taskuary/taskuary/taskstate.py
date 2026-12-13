@@ -16,7 +16,6 @@ And ONE RECORD under it (TaskState, the spine audit 2026-11-09): what is true of
 rules over them, which the rail, All, the page's story and this key had each written out for themselves.
 """
 import contextlib, json, time, weakref
-from functools import cached_property
 
 from loguru import logger
 
@@ -204,6 +203,19 @@ def _press(store, tid) -> str:
     return 'held' if origin.keeps_him(store, tid) else 'approve'
 
 
+class cached_property:
+    """functools.cached_property WITHOUT ITS LOCK - as Python 3.12 made it. Before 3.12 it held one RLock per property for every instance
+    while it computed (the real-click walk on 3.10, 2026-12-11): Next held the store's write lock and waited on `key` for its rail rows while
+    the page's task read sat inside another task's `key` waiting on the store - the server hung for good. A record is one reading on one
+    thread (TaskState): two threads computing the same fact compute it twice, never wait on each other."""
+    def __init__(self, f): self.f, self.__doc__ = f, f.__doc__
+    def __set_name__(self, owner, name): self.name = name
+    def __get__(self, obj, cls=None):
+        if obj is None: return self
+        v = obj.__dict__[self.name] = self.f(obj)
+        return v
+
+
 class TaskState:
     """ONE RECORD OF A TASK'S AGENT WORK (the spine audit, 2026-11-09). "Did its agent start, leave, finish or fail" was worked out by a
     dozen functions - funnel.idle_state, agent_story, agent_left, session_saved, news_since_agent, run_failed, `state` below, the rail's
@@ -367,8 +379,12 @@ class TaskState:
         if st == 'dropped': return 'dropped'
         # ...and a start in flight for his line is at work from the press, whichever agent comes up (turnend.starting - one mark for every kind): a
         # coding task read "yours" while its adapter came up, a chat "working" (the audit, 2026-11-10)
+        # ...AND A CARD OF HIS THAT WAITS OUTRANKS ONE NOT HANDED OVER, as it outranks a turn at work (CI, 2026-12-11: his line's start still in
+        # flight as the app restarted over a waiting card - the header read "agent working" over the card the chat drew lit). An input handed to
+        # its agent is the agent's move whatever waits (contract 6)
         from .general import starting
-        if starting(self.store, tid) and st in ('open', 'in_progress'): return 'working'
+        from .turnend import handing
+        if starting(self.store, tid) and st in ('open', 'in_progress') and (handing(store, tid) or not owes_him(store, tid)): return 'working'
         # ...and A ROUTINE RUNNING ITS STEPS is at work with no agent at all (workflows.at_work; the walk, 2026-11-17: it read "not started yet")
         from . import workflows
         if workflows.at_work(tid) and st in ('open', 'in_progress'): return 'working'
@@ -485,9 +501,9 @@ def working(store, tid, session: dict = None) -> bool:
     read (State.working; general.working is read here only). A start in flight is; nothing is while a card waits on him (owes_him - the owner's
     task 1536, 2026-12-02: "agent working" over a held push, steps running beside it).
     `session`: its live session's info where the caller holds it - its own `waiting` is the session's word, read as general.working reads it."""
-    from . import general
-    if general.starting(store, int(tid)): return True
-    return at_work(store, tid, session) and not owes_him(store, tid)
+    from . import turnend
+    if turnend.handing(store, int(tid)): return True        # ...an input handed to its agent is at work (contract 6)
+    return at_work(store, tid, session) and not owes_him(store, tid)        # ...any other start in flight among them: a card of his outranks it
 def at_work(store, tid, session: dict = None) -> bool:
     """Is a turn of its agent running, a card of his waiting on it or not - the chat's turn at work, held at his card (chatlog._serve); what runs
     for the task is `working`, which no card waiting on him is."""

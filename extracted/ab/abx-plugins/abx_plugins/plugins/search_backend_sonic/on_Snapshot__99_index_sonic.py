@@ -25,6 +25,7 @@ import os
 import stat
 import re
 from importlib import import_module
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
@@ -45,8 +46,6 @@ PLUGIN_DIR = Path(__file__).resolve().parent.name
 CONFIG = load_sonic_config()
 SNAP_DIR = Path(CONFIG.SNAP_DIR or ".").resolve()
 OUTPUT_DIR = SNAP_DIR / PLUGIN_DIR
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-os.chdir(OUTPUT_DIR)
 # File extensions eligible for full-text indexing
 INDEXABLE_EXTENSIONS = {".txt", ".md"}
 # These hooks emit extracted articles or native document exports as HTML.
@@ -328,10 +327,7 @@ def escape_sonic_backslashes(text: str) -> str:
 
 def index_in_sonic(snapshot_id: str, texts: list[str], config: Any) -> None:
     """Index texts in Sonic."""
-    try:
-        sonic = import_module("sonic")
-    except ModuleNotFoundError:
-        raise RuntimeError("sonic-client not installed. Run: pip install sonic-client")
+    sonic = import_module("sonic")
     ingest_client: Any = sonic.IngestClient
     with ingest_client(
         config.SEARCH_BACKEND_SONIC_HOST_NAME,
@@ -448,13 +444,32 @@ def main() -> None:
             status = "skipped"
             output_str = "SEARCH_BACKEND_SONIC_ENABLED=False"
         else:
-            print("Sonic indexing started", flush=True)
             snapshot_id = args.snapshot_id
             if not snapshot_id:
                 raise RuntimeError("missing --snapshot-id")
 
-            # Reject invalid inputs before installing the plugin's dependencies.
-            # Valid invocations retain the same config-owned auto-install path.
+            # ArchiveBox already carries the client. Only a valid standalone
+            # hook without it needs the provider's dependency environment.
+            activated_client = os.environ.pop("_ABX_SONIC_CLIENT_READY", None)
+            if find_spec("sonic") is None:
+                if activated_client:
+                    raise RuntimeError("abxpkg did not activate the Sonic client")
+                from abxpkg.cli import main as run_abxpkg
+
+                os.environ["_ABX_SONIC_CLIENT_READY"] = "1"
+                sys.argv[:1] = [
+                    "abxpkg",
+                    "run",
+                    "--script",
+                    "--deps-from=./config.json:x-python-dependencies",
+                    "python3",
+                    str(Path(__file__).resolve()),
+                ]
+                run_abxpkg()
+                return
+            OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+            os.chdir(OUTPUT_DIR)
+            print("Sonic indexing started", flush=True)
             load_required_binary_from_config(
                 config.SONIC_BINARY,
                 Path(__file__).with_name("config.json"),

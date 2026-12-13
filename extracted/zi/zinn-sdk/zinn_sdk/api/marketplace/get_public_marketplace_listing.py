@@ -80,8 +80,10 @@ def sync_detailed(
 ) -> Response[Error | MarketplacePublicListing]:
     """One live Zinn®, as anyone sees it.
 
-     Anonymous and SINGLE-VARIANT. No user-agent branch, no `Vary: Cookie`, no signed-in mode — §3's rule
-    is that Googlebot must see exactly what an anonymous visitor sees.
+     Members-only sections (adult) are absent for an anonymous caller and listed for a signed-in one
+    (bearer token); such a response is Cache-Control private. Anonymous and SINGLE-VARIANT. No user-
+    agent branch, no `Vary: Cookie`, no signed-in mode — §3's rule is that Googlebot must see exactly
+    what an anonymous visitor sees.
 
     A `domain` renders as `site****.com`; a `url` or `file` does not render at all. The full value is
     not in the tables this reads.
@@ -133,8 +135,10 @@ def sync(
 ) -> Error | MarketplacePublicListing | None:
     """One live Zinn®, as anyone sees it.
 
-     Anonymous and SINGLE-VARIANT. No user-agent branch, no `Vary: Cookie`, no signed-in mode — §3's rule
-    is that Googlebot must see exactly what an anonymous visitor sees.
+     Members-only sections (adult) are absent for an anonymous caller and listed for a signed-in one
+    (bearer token); such a response is Cache-Control private. Anonymous and SINGLE-VARIANT. No user-
+    agent branch, no `Vary: Cookie`, no signed-in mode — §3's rule is that Googlebot must see exactly
+    what an anonymous visitor sees.
 
     A `domain` renders as `site****.com`; a `url` or `file` does not render at all. The full value is
     not in the tables this reads.
@@ -181,8 +185,10 @@ async def asyncio_detailed(
 ) -> Response[Error | MarketplacePublicListing]:
     """One live Zinn®, as anyone sees it.
 
-     Anonymous and SINGLE-VARIANT. No user-agent branch, no `Vary: Cookie`, no signed-in mode — §3's rule
-    is that Googlebot must see exactly what an anonymous visitor sees.
+     Members-only sections (adult) are absent for an anonymous caller and listed for a signed-in one
+    (bearer token); such a response is Cache-Control private. Anonymous and SINGLE-VARIANT. No user-
+    agent branch, no `Vary: Cookie`, no signed-in mode — §3's rule is that Googlebot must see exactly
+    what an anonymous visitor sees.
 
     A `domain` renders as `site****.com`; a `url` or `file` does not render at all. The full value is
     not in the tables this reads.
@@ -232,8 +238,10 @@ async def asyncio(
 ) -> Error | MarketplacePublicListing | None:
     """One live Zinn®, as anyone sees it.
 
-     Anonymous and SINGLE-VARIANT. No user-agent branch, no `Vary: Cookie`, no signed-in mode — §3's rule
-    is that Googlebot must see exactly what an anonymous visitor sees.
+     Members-only sections (adult) are absent for an anonymous caller and listed for a signed-in one
+    (bearer token); such a response is Cache-Control private. Anonymous and SINGLE-VARIANT. No user-
+    agent branch, no `Vary: Cookie`, no signed-in mode — §3's rule is that Googlebot must see exactly
+    what an anonymous visitor sees.
 
     A `domain` renders as `site****.com`; a `url` or `file` does not render at all. The full value is
     not in the tables this reads.

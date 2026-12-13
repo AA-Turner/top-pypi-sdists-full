@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 import warnings
-from typing import Any, Optional, Union
+from typing import Any, Optional, Sequence, Union
 import requests
 import datetime
 import json
@@ -24,11 +24,14 @@ from pyemvue.device import (
     MonthlyPeakDemand,
     PeakDemandLoad,
     VueDevice,
+    link_v1_devices,
+    parse_device_status,
     VueSite,
     OutletDevice,
     VueDeviceChannel,
     VueDeviceChannelUsage,
     VueUsageDevice,
+    UsageTimeseries,
     ChannelType,
     Vehicle,
     VehicleStatus,
@@ -57,9 +60,12 @@ API_DEVICES_V1 = "customers/devices"
 API_CHANNELS_V1 = "customers/devices/channels"
 API_SITES_V1 = "customers/sites"
 API_DEVICES_USAGE_V1 = "customers/devices/usages"
+API_USAGE_TIMESERIES_V1 = "customers/devices/usage-timeseries"
 API_GET_EVSES = "devices/evses?device_ids={deviceIds}"
 API_EVSE_CONTROL = "customers/evse/control"
 API_EVSE_SETTINGS = "devices/evses/settings"
+API_GET_OUTLETS_V1 = "devices/outlets?device_ids={deviceIds}"
+API_DEVICE_SETTINGS = "customers/devices/settings"
 API_EXCESS_GENERATION = "customers/excess-generation"
 API_ENERGY_MONITOR_EXCESS_GENERATION = "customers/energy-monitor/excess-generation"
 API_PEAK_DEMAND = "customers/peak-demand"
@@ -90,6 +96,12 @@ _V1_ENERGY_UNIT_MAP: dict[Union[Unit, str], str] = {
     "Dollars": "DOLLARS",
     "DOLLARS": "DOLLARS",
 }
+
+_V1_SCALE_MAP: dict[Union[Scale, str], str] = {
+    Scale.MINUTES_15: "FIFTEEN_MINUTES",
+    "MINUTES_15": "FIFTEEN_MINUTES",
+}
+
 
 API_MAINTENANCE = (
     "https://s3.amazonaws.com/com.emporiaenergy.manual.ota/maintenance/maintenance.json"
@@ -143,72 +155,7 @@ class PyEmVue(object):
             for dev in raw_devices:
                 devices.append(VueDevice().from_json_dictionary(dev))
 
-        # Post-parse tree linking pass:
-        # Resolve parent_device_id -> parent_device_gid, parent_device_gid -> parent_device_id, and parent.children
-        devices_by_id: dict[str, VueDevice] = {
-            d.device_id: d for d in devices if d.device_id
-        }
-        devices_by_gid: dict[int, VueDevice] = {
-            d.device_gid: d for d in devices if d.device_gid
-        }
-
-        for d in devices:
-            parent = None
-            if d.parent_device_id and d.parent_device_id in devices_by_id:
-                parent = devices_by_id[d.parent_device_id]
-                if not d.parent_device_gid:
-                    d.parent_device_gid = parent.device_gid
-            elif d.parent_device_gid and d.parent_device_gid in devices_by_gid:
-                parent = devices_by_gid[d.parent_device_gid]
-                if not d.parent_device_id:
-                    d.parent_device_id = parent.device_id
-
-            if parent:
-                # Map parent_channel_id -> parent_channel_num if channel number is missing
-                if d.parent_channel_id and not d.parent_channel_num:
-                    if parent.channels:
-                        for ch in parent.channels:
-                            if (
-                                ch.channel_id
-                                and ch.channel_id.lower() == d.parent_channel_id.lower()
-                            ):
-                                d.parent_channel_num = ch.channel_num
-                                break
-                            if (
-                                ch.channel_num
-                                and ch.channel_num.lower()
-                                == d.parent_channel_id.lower()
-                            ):
-                                d.parent_channel_num = ch.channel_num
-                                break
-                    if not d.parent_channel_num:
-                        if d.parent_channel_id == "Mains":
-                            d.parent_channel_num = "1,2,3"
-                        elif d.parent_channel_id.startswith("Branch_"):
-                            d.parent_channel_num = d.parent_channel_id.split("_")[1]
-                        else:
-                            d.parent_channel_num = d.parent_channel_id
-
-                # Map parent_channel_num -> parent_channel_id if channel id is missing
-                elif (
-                    d.parent_channel_num and not d.parent_channel_id and parent.channels
-                ):
-                    for ch in parent.channels:
-                        if (
-                            ch.channel_num
-                            and ch.channel_num.lower() == d.parent_channel_num.lower()
-                        ):
-                            d.parent_channel_id = ch.channel_id
-                            break
-
-                if d not in parent.children:
-                    parent.children.append(d)
-
-        if not include_channels:
-            for d in devices:
-                d.channels = []
-
-        return devices
+        return link_v1_devices(devices, include_channels)
 
     def get_sites(self) -> list[VueSite]:
         """Get all configured sites for the customer."""
@@ -348,10 +295,9 @@ class PyEmVue(object):
         if not instant:
             instant = datetime.datetime.now(datetime.timezone.utc)
 
-        if hasattr(scale, "name"):
-            scale_val = scale.name
-        else:
-            scale_val = str(scale)
+        scale_val = _V1_SCALE_MAP.get(
+            scale, scale.name if isinstance(scale, Scale) else str(scale)
+        )
 
         unit_val = _V1_ENERGY_UNIT_MAP.get(energy_unit)
         if unit_val is None:
@@ -390,6 +336,39 @@ class PyEmVue(object):
                 devices[populated.device_gid] = populated
 
         return devices
+
+    def get_usage_timeseries(
+        self,
+        device_ids: Sequence[str],
+        start: datetime.datetime,
+        end: datetime.datetime,
+        scale: Union[Scale, str] = "SECOND",
+        energy_unit: Union[Unit, str] = "KILOWATT_HOURS",
+    ) -> UsageTimeseries:
+        """Read positional interval energy samples using the V1 API."""
+        auth = self.auth_v1 or self.auth
+        if not auth:
+            raise ValueError("Not authenticated. Call login() first.")
+        unit = _V1_ENERGY_UNIT_MAP.get(energy_unit)
+        if unit is None:
+            unit = (
+                energy_unit.name if isinstance(energy_unit, Unit) else str(energy_unit)
+            )
+        scale_val = _V1_SCALE_MAP.get(
+            scale, scale.name if isinstance(scale, Scale) else str(scale)
+        )
+        params = {
+            "device_ids": ",".join(device_ids),
+            "start": _format_time(start),
+            "end": _format_time(end),
+            "scale": scale_val,
+            "energy_unit": unit,
+        }
+        response = auth.request("get", API_USAGE_TIMESERIES_V1, params=params)
+        response.raise_for_status()
+        if not response.text:
+            return UsageTimeseries()
+        return UsageTimeseries().from_json_dictionary(response.json())
 
     def get_chart_usage(
         self,
@@ -498,44 +477,9 @@ class PyEmVue(object):
         """Gets the list of outlets and chargers. If device list is provided, updates the connected status on each device."""
         response = (self.auth_v1 or self.auth).request("get", API_GET_STATUS)
         response.raise_for_status()
-        chargers: list[EVSEDevice] = []
-        outlets: list[OutletDevice] = []
-        if response.text:
-            j = response.json()
-            if not j:
-                return (outlets, chargers)
-            evses_raw = j.get("evses") or j.get("evChargers") or []
-            for raw_charger in evses_raw:
-                chargers.append(EVSEDevice().from_json_dictionary(raw_charger))
-            outlets_raw = j.get("outlets") or []
-            for raw_outlet in outlets_raw:
-                outlets.append(OutletDevice().from_json_dictionary(raw_outlet))
-            devices_conn = j.get("devices_connected") or j.get("devicesConnected") or []
-            if device_list and devices_conn:
-                for raw_device_data in devices_conn:
-                    if not raw_device_data:
-                        continue
-                    gid = raw_device_data.get("device_gid") or raw_device_data.get(
-                        "deviceGid"
-                    )
-                    if gid:
-                        for device in device_list:
-                            if device.device_gid == gid:
-                                if "device_id" in raw_device_data:
-                                    device.device_id = raw_device_data["device_id"]
-                                elif "deviceId" in raw_device_data:
-                                    device.device_id = raw_device_data["deviceId"]
-                                device.connected = raw_device_data.get(
-                                    "connected", device.connected
-                                )
-                                offline = raw_device_data.get(
-                                    "offline_since"
-                                ) or raw_device_data.get("offlineSince")
-                                if offline is not None:
-                                    device.offline_since = offline
-                                break
-
-        return (outlets, chargers)
+        return parse_device_status(
+            (response.json() or {}) if response.text else {}, device_list
+        )
 
     def get_evses(self, device_ids: list[str]) -> list[EVSEDevice]:
         """Gets the details for the specified EVSEs."""
@@ -599,6 +543,48 @@ class PyEmVue(object):
             except Exception:
                 pass
         return True
+
+    def get_outlets_v1(self, device_ids: list[str]) -> list[OutletDevice]:
+        """Gets the details for the specified smart plugs through the V1 API."""
+        device_ids_str = ",".join(device_ids)
+        url = API_GET_OUTLETS_V1.format(deviceIds=device_ids_str)
+        response = (self.auth_v1 or self.auth).request("get", url)
+        response.raise_for_status()
+        outlets: list[OutletDevice] = []
+        if response.text:
+            j = response.json()
+            if j:
+                for raw_outlet in j.get("success") or []:
+                    outlets.append(OutletDevice().from_json_dictionary(raw_outlet))
+        return outlets
+
+    def set_outlet_state(
+        self, device_id: str, enabled: bool
+    ) -> tuple[bool, list[OutletDevice]]:
+        """Turns a smart plug on or off through the V1 device settings endpoint.
+
+        Unlike the legacy update_outlet, the API rejects commands for plugs
+        that are not connected. Returns (acknowledged, outlets) from the
+        status snapshot included in the response.
+        """
+        payload = {
+            "device_id": str(device_id),
+            "device_type": "OUTLET",
+            "outlet_on": enabled,
+        }
+        response = (self.auth_v1 or self.auth).request(
+            "put", API_DEVICE_SETTINGS, json=payload
+        )
+        response.raise_for_status()
+        outlets: list[OutletDevice] = []
+        acknowledged = False
+        if response.text:
+            j = response.json()
+            if isinstance(j, dict):
+                acknowledged = bool(j.get("command_acknowledged"))
+                for raw_outlet in j.get("outlets") or []:
+                    outlets.append(OutletDevice().from_json_dictionary(raw_outlet))
+        return acknowledged, outlets
 
     def get_evse_control(self, device_id: str) -> Optional[EvseControlStatus]:
         """Gets live charging session telemetry and control status for an EVSE."""
@@ -827,7 +813,9 @@ class PyEmVue(object):
 
         if self.auth.tokens:
             self.username = self.auth.get_username()
-            # Setup V1 auth for newer API calls
+            # Setup V1 auth for newer API calls. It starts from the tokens that were
+            # just issued, so it needs no refresh round trip of its own, and it
+            # shares the Cognito client (and connection pool) of the legacy Auth.
             self.auth_v1 = Auth(
                 host=API_ROOT_V1,
                 username=self.username,
@@ -836,16 +824,10 @@ class PyEmVue(object):
                 tokens=self.auth.tokens,
                 token_updater=self._store_tokens,
                 as_bearer=True,
+                cognito_client=(
+                    self.auth.cognito.client if self.auth.cognito is not None else None
+                ),
             )
-            not_authorized_exc_v1 = (
-                (self.auth_v1.cognito.client.exceptions.NotAuthorizedException,)
-                if self.auth_v1.cognito is not None
-                else ()
-            )
-            try:
-                self.auth_v1.refresh_tokens()
-            except not_authorized_exc_v1:
-                return False
 
             self.customer = self.get_customer_details()
             self._store_tokens(self.auth.tokens)
