@@ -12,6 +12,7 @@ from beartype import beartype
 from sybil import Document, Example, Sybil
 from sybil.region import Lexeme
 
+from sybil_extras.evaluators._example_source import parsed_value
 from sybil_extras.evaluators.block_accumulator import BlockAccumulatorEvaluator
 from sybil_extras.evaluators.no_op import NoOpEvaluator
 from sybil_extras.evaluators.shell_evaluator import ShellCommandEvaluator
@@ -621,8 +622,8 @@ def test_with_shell_command_evaluator(
     examples = list(document.examples())
     first_code_block = examples[1]
     second_code_block = examples[2]
-    first_parsed = first_code_block.parsed
-    second_parsed = second_code_block.parsed
+    first_parsed = parsed_value(example=first_code_block)
+    second_parsed = parsed_value(example=second_code_block)
     assert isinstance(first_parsed, Lexeme)
     assert isinstance(second_parsed, Lexeme)
     first_line = first_code_block.line + first_parsed.line_offset
@@ -754,7 +755,7 @@ def test_thread_safety(
 
     examples: list[Example] = list(document.examples())
 
-    def evaluate(ex: Example) -> None:
+    def evaluate(ex: Example, /) -> None:
         """Evaluate the example."""
         ex.evaluate()
 
@@ -823,7 +824,7 @@ def test_multiple_groups_concurrent_evaluation(
     start1.evaluate()
     start2.evaluate()
 
-    def evaluate(ex: Example) -> None:
+    def evaluate(ex: Example, /) -> None:
         """Evaluate an example."""
         ex.evaluate()
 
@@ -995,7 +996,7 @@ def test_no_pad_groups(
     # Get line number from the first code block to compute expected padding.
     examples = list(document.examples())
     first_code_block = examples[1]
-    first_parsed = first_code_block.parsed
+    first_parsed = parsed_value(example=first_code_block)
     assert isinstance(first_parsed, Lexeme)
     first_line = first_code_block.line + first_parsed.line_offset
 
@@ -1064,7 +1065,7 @@ def test_end_marker_waits_for_code_blocks(
     # Without the fix, the end marker could complete before code blocks
     # are collected, resulting in an empty or partial group.
     # With the fix, the end marker waits for all code blocks.
-    def evaluate(ex: Example) -> None:
+    def evaluate(ex: Example, /) -> None:
         """Evaluate the example."""
         ex.evaluate()
 

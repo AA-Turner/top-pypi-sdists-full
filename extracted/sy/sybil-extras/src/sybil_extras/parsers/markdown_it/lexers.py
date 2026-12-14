@@ -9,6 +9,7 @@ from collections.abc import Iterable
 from beartype import beartype
 from markdown_it import MarkdownIt
 from sybil import Document, Lexeme, Region
+from unopt import unwrap
 
 from sybil_extras.parsers._line_offsets import line_offsets
 
@@ -26,12 +27,6 @@ class DirectiveInHTMLCommentLexer:
     - ``arguments`` as a :class:`str`.
     - ``source`` as a :class:`~sybil.Lexeme` (empty for single-line
       directives, or the content for multi-line directive blocks).
-
-    Args:
-        directive: A string containing a regular expression pattern to
-            match directive names.
-        arguments: A string containing a regular expression pattern to
-            match directive arguments.
     """
 
     def __init__(
@@ -40,7 +35,14 @@ class DirectiveInHTMLCommentLexer:
         directive: str,
         arguments: str = ".*?",
     ) -> None:
-        """Initialize the lexer."""
+        """Initialize the lexer.
+
+        Args:
+            directive: A string containing a regular expression pattern to
+                match directive names.
+            arguments: A string containing a regular expression pattern to
+                match directive arguments.
+        """
         # Build a pattern to match the directive inside the HTML comment
         # The pattern matches:
         # - Optional leading whitespace (for indented comments)
@@ -56,7 +58,7 @@ class DirectiveInHTMLCommentLexer:
             flags=re.MULTILINE,
         )
 
-    def __call__(self, document: Document) -> Iterable[Region]:
+    def __call__(self, document: Document, /) -> Iterable[Region]:
         """Parse the document and yield regions for directive comments."""
         md = MarkdownIt()
         # Disable the indented code block rule. Without this, content
@@ -73,9 +75,7 @@ class DirectiveInHTMLCommentLexer:
                 continue
 
             # MarkdownIt always provides map for html_block tokens.
-            assert token.map is not None  # noqa: S101
-
-            start_line, end_line = token.map
+            start_line, end_line = unwrap(obj=token.map)
 
             # Calculate character positions
             region_start = offsets[start_line]

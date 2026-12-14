@@ -58,12 +58,37 @@ def is_trusted_dir(path: str | Path) -> bool:
 
 
 _private_fallback: Path | None = None
+#: Where the fallback goes when the temp dir takes nothing: a pod with a read-only root filesystem and
+#: no emptyDir has a read-only /tmp and /var/tmp, but its runtime dir or /dev/shm is a tmpfs (T1).
+SHM_DIR = "/dev/shm"
+
+
+def get_fallback_bases(environ=None) -> list[Path]:
+    """Where a fallback outbox root may be, in order: the temp dir (`get_fallback_root`'s), then
+    $XDG_RUNTIME_DIR, then /dev/shm. ``environ``: another process's variables (its TMPDIR names its
+    temp dir; this process's `tempfile` keeps its first answer)."""
+    import tempfile
+
+    env = os.environ if environ is None else environ
+    bases = []
+    if environ is not None and env.get("TMPDIR"):
+        bases.append(Path(env["TMPDIR"]))
+    else:
+        try:
+            bases.append(Path(tempfile.gettempdir()))
+        except OSError:  # FileNotFoundError: no usable temporary directory at all
+            pass
+    runtime = env.get("XDG_RUNTIME_DIR")
+    if runtime and os.path.isabs(runtime):
+        bases.append(Path(runtime))
+    return list(dict.fromkeys([*bases, Path(SHM_DIR)]))  # once each: a runtime dir may be the temp dir
 
 
 def ensure_private_fallback_root() -> Path:
-    """The fallback outbox root, guaranteed private: `get_fallback_root` when it is (or can be
-    created as) an `is_trusted_dir` one, else a fresh ``probe-outbox-<uid>-XXXX`` from
-    `tempfile.mkdtemp` (0700, atomic). Chosen once per process."""
+    """The fallback outbox root, guaranteed private and writable: ``probe-outbox-<uid>`` in the first
+    of `get_fallback_bases` where it is (or can be created as) an `is_trusted_dir` one, else a fresh
+    ``probe-outbox-<uid>-XXXX`` from `tempfile.mkdtemp` (0700, atomic) there. Chosen once per process.
+    OSError when no base takes one."""
     global _private_fallback
     # Windows: `is_trusted_dir` never passes there (no permission bits), so this
     # is always this process's own `mkdtemp` -- kept, not re-minted per call.
@@ -71,14 +96,19 @@ def ensure_private_fallback_root() -> Path:
         return _private_fallback
     import tempfile
 
-    root = get_fallback_root()
-    try:
-        os.mkdir(root, 0o700)
-    except FileExistsError:
-        pass
-    except OSError:
-        pass
-    if not is_trusted_dir(root):
-        root = Path(tempfile.mkdtemp(prefix=f"probe-outbox-{_get_uid()}-"))
-    _private_fallback = root
-    return root
+    failed: OSError = OSError("no writable folder for the Probe outbox")
+    for base in get_fallback_bases():
+        root = base / f"probe-outbox-{_get_uid()}"
+        try:
+            os.mkdir(root, 0o700)
+        except OSError:
+            pass
+        try:
+            if not (is_trusted_dir(root) and os.access(root, os.W_OK)):
+                root = Path(tempfile.mkdtemp(prefix=f"probe-outbox-{_get_uid()}-", dir=base))
+        except OSError as exc:
+            failed = exc
+            continue
+        _private_fallback = root
+        return root
+    raise failed

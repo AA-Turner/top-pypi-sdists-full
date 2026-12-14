@@ -44,5 +44,6 @@ def check_token(token: str, base_url: str, *, surface: str | None = None,
             return TokenCheck(TokenVerdict.OK, response.json() if response.content else {})
     except (errors.AuthError, errors.ScopeError):
         return TokenCheck(TokenVerdict.REJECTED)
-    except (errors.TransportError, errors.ServerError):
+    # A wrong API address (C3) says nothing about the key: no verdict, as when Probe is not reached.
+    except (errors.TransportError, errors.ServerError, errors.InvalidEndpointError):
         return TokenCheck(TokenVerdict.UNREACHABLE)

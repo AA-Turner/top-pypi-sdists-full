@@ -7,6 +7,10 @@ from typing import Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.zinn_hub_direct_publish_page_items_item_metrics_source import (
+    ZinnHubDirectPublishPageItemsItemMetricsSource,
+)
+
 T = TypeVar("T", bound="ZinnHubDirectPublishPageItemsItemMetrics")
 
 
@@ -14,13 +18,16 @@ T = TypeVar("T", bound="ZinnHubDirectPublishPageItemsItemMetrics")
 class ZinnHubDirectPublishPageItemsItemMetrics:
     """
     Attributes:
-        dr (int | None):
+        dr (int | None): Authority 0-100 = DataForSEO domain rank / 10. NOT Ahrefs DR; label it from source.
+        source (ZinnHubDirectPublishPageItemsItemMetricsSource): Vendor the metrics come from. Label dr as e.g.
+            Authority (DataForSEO).
         monthly_traffic (int | None):
         spam_score (int | None):
         measured_at (datetime.datetime | None):
     """
 
     dr: int | None
+    source: ZinnHubDirectPublishPageItemsItemMetricsSource
     monthly_traffic: int | None
     spam_score: int | None
     measured_at: datetime.datetime | None
@@ -29,6 +36,8 @@ class ZinnHubDirectPublishPageItemsItemMetrics:
     def to_dict(self) -> dict[str, Any]:
         dr: int | None
         dr = self.dr
+
+        source = self.source.value
 
         monthly_traffic: int | None
         monthly_traffic = self.monthly_traffic
@@ -47,6 +56,7 @@ class ZinnHubDirectPublishPageItemsItemMetrics:
         field_dict.update(
             {
                 "dr": dr,
+                "source": source,
                 "monthly_traffic": monthly_traffic,
                 "spam_score": spam_score,
                 "measured_at": measured_at,
@@ -65,6 +75,8 @@ class ZinnHubDirectPublishPageItemsItemMetrics:
             return cast(int | None, data)
 
         dr = _parse_dr(d.pop("dr"))
+
+        source = ZinnHubDirectPublishPageItemsItemMetricsSource(d.pop("source"))
 
         def _parse_monthly_traffic(data: object) -> int | None:
             if data is None:
@@ -97,6 +109,7 @@ class ZinnHubDirectPublishPageItemsItemMetrics:
 
         zinn_hub_direct_publish_page_items_item_metrics = cls(
             dr=dr,
+            source=source,
             monthly_traffic=monthly_traffic,
             spam_score=spam_score,
             measured_at=measured_at,

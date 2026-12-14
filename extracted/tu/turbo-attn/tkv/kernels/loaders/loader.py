@@ -400,6 +400,7 @@ class BypassDecodeLoader(DecodeLoader):
     k_off: int = 0
     v_off: int = 0
     elem_dtype: torch.dtype = torch.bfloat16
+    q_scale: float = 1.0
 
     def __post_init__(self) -> None:
         if self.elem_dtype not in BYPASS_ELEM_DTYPES:
@@ -421,6 +422,7 @@ class BypassDecodeLoader(DecodeLoader):
         k_off: int,
         v_off: int,
         elem_dtype: torch.dtype = torch.bfloat16,
+        q_scale: float = 1.0,
     ) -> BypassDecodeLoader:
         "Construct a BypassDecodeLoader over a raw paged cache."
         return cls(
@@ -435,6 +437,7 @@ class BypassDecodeLoader(DecodeLoader):
             k_off=k_off,
             v_off=v_off,
             elem_dtype=elem_dtype,
+            q_scale=float(q_scale),
         )
 
 

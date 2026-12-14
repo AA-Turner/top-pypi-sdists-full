@@ -20,6 +20,7 @@ from .utils import (
     _create_enum_dataset,
     _create_enum_dataset_attribute,
     _create_string_attribute,
+    _readonly_cached_property,
 )
 
 try:
@@ -77,7 +78,7 @@ def _transform_1d_boolean_indexers(key):
     )
 
 
-def _expanded_indexer(key, ndim):
+def _expanded_indexer(key, ndim, shape=None, allow_growth=False):
     """Expand indexing key to tuple with length equal the number of dimensions."""
     # ToDo: restructure this routine to gain more performance
     # short circuit, if we have only slice
@@ -109,13 +110,26 @@ def _expanded_indexer(key, ndim):
             f"too many indices for array: array is {ndim}-dimensional, but {len_key} were indexed"
         )
 
-    # convert remaining integer indices to slices
-    key = tuple([slice(k, k + 1) if isinstance(k, int) else k for k in key])
-
     # slices to build resulting key
     k1 = slice(ellipsis)
     k2 = slice(len_key, None) if ellipsis is None else slice(ellipsis + 1, None)
-    return key[k1] + res_dims + key[k2]
+    key = key[k1] + res_dims + key[k2]
+
+    # convert remaining integer indices to slices, checking bounds if shape given
+    # Keep scalar indexers intact for validation by the backend.
+    sizes = (None,) * len(key) if shape is None or ndim == 0 else shape
+    return tuple(_int_to_slice(k, n, allow_growth) for k, n in zip(key, sizes))
+
+
+def _int_to_slice(k, size=None, allow_growth=False):
+    """Convert an integer index to the equivalent one-element slice."""
+    if not isinstance(k, (int, np.integer)):
+        return k
+    k = int(k)
+    if size is not None and (k < -size or (k >= size and not allow_growth)):
+        raise IndexError(f"index {k} is out of bounds for axis with size {size}")
+    # slice(-1, 0) would be empty, so -1 needs an open stop
+    return slice(k, None if k == -1 else k + 1)
 
 
 def _parse_backend(path, mode, backend, **kwargs):
@@ -218,7 +232,7 @@ class BaseObject:
     def __init__(self, parent, name):
         self._parent_ref = weakref.ref(parent)
         self._root_ref = weakref.ref(parent._root)
-        self._h5path = _join_h5paths(parent.name, name)
+        self._h5path = _join_h5paths(parent._h5path, name)
 
     @property
     def _parent(self):
@@ -241,9 +255,16 @@ class BaseObject:
     @property
     def name(self):
         """Return object name."""
-        return self._h5ds.name
+        name = self._h5ds.name
 
-    @property
+        from .legacyapi import Dataset
+
+        if isinstance(self._parent._root, Dataset) and len(name) > 1:
+            name = name.rsplit("/", 1)[-1]
+
+        return name
+
+    @_readonly_cached_property
     def dtype(self):
         """Return NumPy dtype giving object’s dtype."""
         return self._h5ds.dtype
@@ -389,7 +410,9 @@ class BaseVariable(BaseObject):
         return super().name.replace("_nc4_non_coord_", "")
 
     def _lookup_dimensions(self):
-        attrs = self._h5ds.attrs
+        # opening the HDF5 dataset is costly, so do it only once
+        h5ds = self._h5ds
+        attrs = h5ds.attrs
         # coordinate variable and dimension, eg. 1D ("time") or 2D string variable
         if (
             "_Netcdf4Coordinates" in attrs
@@ -405,22 +428,22 @@ class BaseVariable(BaseObject):
         # extract hdf5 file references and get objects name
         if "DIMENSION_LIST" in attrs:
             # check if malformed variable and raise
-            if _unlabeled_dimension_mix(self._h5ds) == "labeled":
+            if _unlabeled_dimension_mix(h5ds) == "labeled":
                 # If a dimension has attached more than one scale for some reason, then
                 # take the last one. This is in line with netcdf-c and netcdf4-python.
                 return tuple(
-                    self._root._h5file[ref[-1]].name.split("/")[-1]
-                    for ref in list(self._h5ds.attrs.get("DIMENSION_LIST", []))
+                    self._parent._get_dimension_name_from_ref(ref[-1])
+                    for ref in list(attrs.get("DIMENSION_LIST", []))
                 )
 
         # need to use the h5ds name here to distinguish from collision dimensions
-        child_name = self._h5ds.name.split("/")[-1]
+        child_name = h5ds.name.split("/")[-1]
         if child_name in self._parent._all_dimensions:
             return (child_name,)
 
         dims = []
         phony_dims = defaultdict(int)
-        for axis, dim in enumerate(self._h5ds.dims):
+        for axis, dim in enumerate(h5ds.dims):
             if len(dim):
                 name = _name_from_dimension(dim)
             else:
@@ -434,7 +457,7 @@ class BaseVariable(BaseObject):
                     )
                 else:
                     # get current dimension
-                    dimsize = self._h5ds.shape[axis]
+                    dimsize = h5ds.shape[axis]
                     # get dimension names
                     dim_names = [
                         d.name
@@ -466,15 +489,6 @@ class BaseVariable(BaseObject):
         if len(coord_ids) >= 1:
             self._h5ds.attrs["_Netcdf4Coordinates"] = coord_ids
 
-    def _ensure_dim_id(self):
-        """Set _Netcdf4Dimid"""
-        # set _Netcdf4Dimid, use id of first dimension
-        # netCDF4 does this when the first variable's data is written
-        if self.dimensions and not self._h5ds.attrs.get("_Netcdf4Dimid", False):
-            dim = self._parent._all_h5groups[self.dimensions[0]]
-            if "_Netcdf4Dimid" in dim.attrs:
-                self._h5ds.attrs["_Netcdf4Dimid"] = dim.attrs["_Netcdf4Dimid"]
-
     def _maybe_resize_dimensions(self, key, value):
         """Resize according to given (expanded) key with respect to variable dimensions.
 
@@ -487,11 +501,24 @@ class BaseVariable(BaseObject):
         """
         new_shape = ()
         v = np.asarray(value)
+        value_shape = (1,) * (self.ndim - v.ndim) + v.shape
         for i, dim in enumerate(self.dimensions):
             # is unlimited dimensions (check in all dimensions)
             if self._parent._all_dimensions[dim].isunlimited():
-                current_dim_size = len(self._parent._all_dimensions[dim])
-                if key[i].stop is None:
+                if any(b is not None and b < 0 for b in (key[i].start, key[i].stop)):
+                    # negative positions count from the end of the shared
+                    # dimension, so extend the variable to the dimension size
+                    new_max = max(
+                        self._parent._all_dimensions[dim].size, self._h5ds.shape[i]
+                    )
+                    # Negative slices cannot grow the shared dimension.
+                    selection_size = len(range(*key[i].indices(new_max)))
+                    if v.ndim <= self.ndim and value_shape[i] not in (
+                        1,
+                        selection_size,
+                    ):
+                        raise IndexError("shape of data does not conform to slice")
+                elif key[i].stop is None:
                     # if stop is None, get dimensions from value,
                     # they must match with variable dimension
                     if v is None:
@@ -508,20 +535,17 @@ class BaseVariable(BaseObject):
                             new_max = 1
                     else:
                         raise IndexError("shape of data does not conform to slice")
-                # if slice stop is negative, we need to check the value size
-                elif key[i].stop < 0:
-                    new_max = v.shape[i] - key[i].stop
                 else:
                     new_max = max(key[i].stop, self._h5ds.shape[i])
-                # resize unlimited dimension if needed but no other variables
-                # this is in line with `netcdf4-python` which only resizes
-                # the dimension and this variable
-                # todo: check above assumptions with latest netcdf4-python/netcdf-c
-                if current_dim_size < new_max and self.name == dim:
-                    self._parent.resize_dimension(dim, new_max)
                 new_shape += (new_max,)
             else:
                 new_shape += (self._parent._all_dimensions[dim].size,)
+
+        # Validate every axis before growing a coordinate dimension.
+        # Other variables retain their stored sizes, as in netCDF4.
+        for dim, size in zip(self.dimensions, new_shape):
+            if self.name == dim and len(self._parent._all_dimensions[dim]) < size:
+                self._parent.resize_dimension(dim, size)
 
         # increase variable size if shape is changing
         if self._h5ds.shape != new_shape:
@@ -742,10 +766,14 @@ class BaseVariable(BaseObject):
 
         if isinstance(self._parent._root, Dataset):
             # resize on write only for legacyapi
-            key = _expanded_indexer(key, self.ndim)
-            key = _transform_1d_boolean_indexers(key)
-            # resize on write only for legacy API
-            self._maybe_resize_dimensions(key, value)
+            resize_key = _transform_1d_boolean_indexers(
+                _expanded_indexer(key, self.ndim, self.shape, allow_growth=True)
+            )
+            self._maybe_resize_dimensions(resize_key, value)
+            # check integer indices against the resized shape
+            key = _transform_1d_boolean_indexers(
+                _expanded_indexer(key, self.ndim, self._h5ds.shape)
+            )
 
         if (
             isinstance(self.datatype, CompoundType)
@@ -791,7 +819,7 @@ class BaseVariable(BaseObject):
 
 
 class Variable(BaseVariable):
-    @property
+    @_readonly_cached_property
     def chunks(self):
         if self.shape == ():
             # In HSDS, the layout can be chunked even for scalar datasets, but with only a single chunk.
@@ -800,19 +828,19 @@ class Variable(BaseVariable):
             return None
         return self._h5ds.chunks
 
-    @property
+    @_readonly_cached_property
     def compression(self):
         return self._h5ds.compression
 
-    @property
+    @_readonly_cached_property
     def compression_opts(self):
         return self._h5ds.compression_opts
 
-    @property
+    @_readonly_cached_property
     def fletcher32(self):
         return self._h5ds.fletcher32
 
-    @property
+    @_readonly_cached_property
     def shuffle(self):
         return self._h5ds.shuffle
 
@@ -1105,6 +1133,8 @@ class Group(Mapping):
         self._h5path = _join_h5paths(parent._h5path, name)
 
         self._dimensions = Dimensions(self)
+        # maps file addresses of this group's dimension scales to dimensions
+        self._dimensions_by_addr = {}
         self._enumtypes = _LazyObjectLookup(self, self._enumtype_cls)
         self._vltypes = _LazyObjectLookup(self, self._vltype_cls)
         self._cmptypes = _LazyObjectLookup(self, self._cmptype_cls)
@@ -1112,12 +1142,16 @@ class Group(Mapping):
         # this map keeps track of all dimensions
         if parent is self:
             self._all_dimensions = ChainMap(self._dimensions)
+            self._all_dimensions_by_addr = ChainMap(self._dimensions_by_addr)
             self._all_enumtypes = ChainMap(self._enumtypes)
             self._all_vltypes = ChainMap(self._vltypes)
             self._all_cmptypes = ChainMap(self._cmptypes)
 
         else:
             self._all_dimensions = parent._all_dimensions.new_child(self._dimensions)
+            self._all_dimensions_by_addr = parent._all_dimensions_by_addr.new_child(
+                self._dimensions_by_addr
+            )
             self._all_h5groups = parent._all_h5groups.new_child(self._h5group)
             self._all_enumtypes = parent._all_enumtypes.new_child(self._enumtypes)
             self._all_vltypes = parent._all_vltypes.new_child(self._vltypes)
@@ -1171,6 +1205,9 @@ class Group(Mapping):
                 if v.attrs.get("CLASS") == b"DIMENSION_SCALE":
                     # add dimension and retrieve size
                     self._dimensions.add(k)
+                    if self._root._can_resolve_dimensions_by_address:
+                        addr = self._root._h5py.h5o.get_info(v.id).addr
+                        self._dimensions_by_addr[addr] = self._dimensions[k]
                 else:
                     if self._root._phony_dims_mode is not None:
                         # check if malformed variable and raise
@@ -1433,15 +1470,6 @@ class Group(Mapping):
             variable._attach_dim_scales()
             variable._attach_coords()
 
-        # This is a bit of a hack, netCDF4 attaches _Netcdf4Dimid to every variable
-        # when a variable is first written to, after variable creation.
-        # Last known behaviour since netcdf4-python 1.7.2 and netcdf-c 4.9.2
-        if (None in maxshape and maxshape[0] is not None) or (
-            None not in maxshape
-            and len(variable._h5ds.attrs.get("_Netcdf4Coordinates", [])) >= 1
-        ):
-            variable._ensure_dim_id()
-
         # add fillvalue attribute to variable
         if fillvalue is not None:
             variable._add_fillvalue(fillvalue)
@@ -1590,6 +1618,23 @@ class Group(Mapping):
     @property
     def variables(self):
         return Frozen(self._variables)
+
+    def _get_dimension_name_from_ref(self, ref):
+        """Return the name of the dimension scale referenced by ``ref``.
+
+        Looking up the name of a referenced object makes HDF5 search the file,
+        so for read-only files scales are found by their address among the
+        dimensions of this group and its ancestors.
+        """
+        root = self._root
+        if root._can_resolve_dimensions_by_address:
+            h5py = root._h5py
+            addr = h5py.h5o.get_info(h5py.h5r.dereference(ref, root._h5file.id)).addr
+            dim = self._all_dimensions_by_addr.get(addr)
+            if dim is not None:
+                return dim._name
+        # scales outside the netCDF scope of this group, or writable files
+        return root._h5file[ref].name.split("/")[-1]
 
     def _add_usertype(self, h5type):
         """Add usertype to related usertype dict.
@@ -1958,6 +2003,12 @@ class File(Group):
         # mimics netcdf-c style naming
         if phony_dims == "sort":
             self._determine_phony_dimensions()
+
+    @property
+    def _can_resolve_dimensions_by_address(self):
+        # the address of a deleted scale may be reused by another object in
+        # writable files, and addresses are only available with h5py
+        return self._backend == "h5py" and not self._writable
 
     def _get_maximum_dimension_id(self):
         dimids = []

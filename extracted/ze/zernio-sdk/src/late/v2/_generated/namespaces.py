@@ -235,7 +235,10 @@ class TrackingNamespace:
         )
 
     def list_forwarding_rules(
-        self, *, query: t.ListForwardingRulesQuery, **options: Unpack[CallOptions]
+        self,
+        *,
+        query: t.ListForwardingRulesQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> t.ListForwardingRulesResponse:
         return cast(
             "t.ListForwardingRulesResponse",
@@ -245,7 +248,10 @@ class TrackingNamespace:
         )
 
     async def alist_forwarding_rules(
-        self, *, query: t.ListForwardingRulesQuery, **options: Unpack[CallOptions]
+        self,
+        *,
+        query: t.ListForwardingRulesQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> t.ListForwardingRulesResponse:
         return cast(
             "t.ListForwardingRulesResponse",
@@ -255,7 +261,10 @@ class TrackingNamespace:
         )
 
     def list_forwarding_rules_all(
-        self, *, query: t.ListForwardingRulesQuery, **options: Unpack[CallOptions]
+        self,
+        *,
+        query: t.ListForwardingRulesQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> Iterator[t.ListForwardingRulesItem]:
         return cast(
             "Iterator[t.ListForwardingRulesItem]",
@@ -265,7 +274,10 @@ class TrackingNamespace:
         )
 
     def alist_forwarding_rules_all(
-        self, *, query: t.ListForwardingRulesQuery, **options: Unpack[CallOptions]
+        self,
+        *,
+        query: t.ListForwardingRulesQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> AsyncIterator[t.ListForwardingRulesItem]:
         return cast(
             "AsyncIterator[t.ListForwardingRulesItem]",
@@ -371,7 +383,10 @@ class TrackingNamespace:
         )
 
     def list_tracking_sites(
-        self, *, query: t.ListTrackingSitesQuery, **options: Unpack[CallOptions]
+        self,
+        *,
+        query: t.ListTrackingSitesQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> t.ListTrackingSitesResponse:
         return cast(
             "t.ListTrackingSitesResponse",
@@ -381,7 +396,10 @@ class TrackingNamespace:
         )
 
     async def alist_tracking_sites(
-        self, *, query: t.ListTrackingSitesQuery, **options: Unpack[CallOptions]
+        self,
+        *,
+        query: t.ListTrackingSitesQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> t.ListTrackingSitesResponse:
         return cast(
             "t.ListTrackingSitesResponse",
@@ -391,7 +409,10 @@ class TrackingNamespace:
         )
 
     def list_tracking_sites_all(
-        self, *, query: t.ListTrackingSitesQuery, **options: Unpack[CallOptions]
+        self,
+        *,
+        query: t.ListTrackingSitesQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> Iterator[t.ListTrackingSitesItem]:
         return cast(
             "Iterator[t.ListTrackingSitesItem]",
@@ -401,7 +422,10 @@ class TrackingNamespace:
         )
 
     def alist_tracking_sites_all(
-        self, *, query: t.ListTrackingSitesQuery, **options: Unpack[CallOptions]
+        self,
+        *,
+        query: t.ListTrackingSitesQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> AsyncIterator[t.ListTrackingSitesItem]:
         return cast(
             "AsyncIterator[t.ListTrackingSitesItem]",
@@ -6124,6 +6148,40 @@ class AccountsNamespace:
             ),
         )
 
+    def get_profile_lookup_all(
+        self,
+        *,
+        account_id: str,
+        query: t.GetProfileLookupQuery | None = None,
+        **options: Unpack[CallOptions],
+    ) -> Iterator[t.GetProfileLookupItem]:
+        return cast(
+            "Iterator[t.GetProfileLookupItem]",
+            self._transport.paginate(
+                operation_id="getProfileLookup",
+                path={"accountId": account_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    def aget_profile_lookup_all(
+        self,
+        *,
+        account_id: str,
+        query: t.GetProfileLookupQuery | None = None,
+        **options: Unpack[CallOptions],
+    ) -> AsyncIterator[t.GetProfileLookupItem]:
+        return cast(
+            "AsyncIterator[t.GetProfileLookupItem]",
+            self._transport.apaginate(
+                operation_id="getProfileLookup",
+                path={"accountId": account_id},
+                query=query,
+                options=options,
+            ),
+        )
+
     def list_sounds(
         self,
         *,
@@ -7761,6 +7819,40 @@ class PostsNamespace:
                 operation_id="updatePostCommentSettings",
                 path={"postId": post_id},
                 body=body,
+                options=options,
+            ),
+        )
+
+    def get_post_poll(
+        self,
+        *,
+        post_id: str,
+        query: t.GetPostPollQuery | None = None,
+        **options: Unpack[CallOptions],
+    ) -> t.GetPostPollResponse:
+        return cast(
+            "t.GetPostPollResponse",
+            self._transport.send(
+                operation_id="getPostPoll",
+                path={"postId": post_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    async def aget_post_poll(
+        self,
+        *,
+        post_id: str,
+        query: t.GetPostPollQuery | None = None,
+        **options: Unpack[CallOptions],
+    ) -> t.GetPostPollResponse:
+        return cast(
+            "t.GetPostPollResponse",
+            await self._transport.asend(
+                operation_id="getPostPoll",
+                path={"postId": post_id},
+                query=query,
                 options=options,
             ),
         )
@@ -13178,6 +13270,40 @@ class AdsNamespace:
             self._transport.apaginate(
                 operation_id="listAccountInstagramPosts",
                 path={"accountId": account_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    def get_ad_account_partnership_content(
+        self,
+        *,
+        ad_account_id: str,
+        query: t.GetAdAccountPartnershipContentQuery,
+        **options: Unpack[CallOptions],
+    ) -> t.GetAdAccountPartnershipContentResponse:
+        return cast(
+            "t.GetAdAccountPartnershipContentResponse",
+            self._transport.send(
+                operation_id="getAdAccountPartnershipContent",
+                path={"adAccountId": ad_account_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    async def aget_ad_account_partnership_content(
+        self,
+        *,
+        ad_account_id: str,
+        query: t.GetAdAccountPartnershipContentQuery,
+        **options: Unpack[CallOptions],
+    ) -> t.GetAdAccountPartnershipContentResponse:
+        return cast(
+            "t.GetAdAccountPartnershipContentResponse",
+            await self._transport.asend(
+                operation_id="getAdAccountPartnershipContent",
+                path={"adAccountId": ad_account_id},
                 query=query,
                 options=options,
             ),
@@ -19840,25 +19966,35 @@ class AdsNamespace:
         )
 
     def get_campaign(
-        self, *, campaign_id: str, **options: Unpack[CallOptions]
+        self,
+        *,
+        campaign_id: str,
+        query: t.GetCampaignQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> t.GetCampaignResponse:
         return cast(
             "t.GetCampaignResponse",
             self._transport.send(
                 operation_id="getCampaign",
                 path={"campaignId": campaign_id},
+                query=query,
                 options=options,
             ),
         )
 
     async def aget_campaign(
-        self, *, campaign_id: str, **options: Unpack[CallOptions]
+        self,
+        *,
+        campaign_id: str,
+        query: t.GetCampaignQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> t.GetCampaignResponse:
         return cast(
             "t.GetCampaignResponse",
             await self._transport.asend(
                 operation_id="getCampaign",
                 path={"campaignId": campaign_id},
+                query=query,
                 options=options,
             ),
         )
@@ -20848,22 +20984,36 @@ class AdsNamespace:
         )
 
     def get_ad_set(
-        self, *, ad_set_id: str, **options: Unpack[CallOptions]
+        self,
+        *,
+        ad_set_id: str,
+        query: t.GetAdSetQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> t.GetAdSetResponse:
         return cast(
             "t.GetAdSetResponse",
             self._transport.send(
-                operation_id="getAdSet", path={"adSetId": ad_set_id}, options=options
+                operation_id="getAdSet",
+                path={"adSetId": ad_set_id},
+                query=query,
+                options=options,
             ),
         )
 
     async def aget_ad_set(
-        self, *, ad_set_id: str, **options: Unpack[CallOptions]
+        self,
+        *,
+        ad_set_id: str,
+        query: t.GetAdSetQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> t.GetAdSetResponse:
         return cast(
             "t.GetAdSetResponse",
             await self._transport.asend(
-                operation_id="getAdSet", path={"adSetId": ad_set_id}, options=options
+                operation_id="getAdSet",
+                path={"adSetId": ad_set_id},
+                query=query,
+                options=options,
             ),
         )
 
@@ -20959,6 +21109,40 @@ class AdsNamespace:
             await self._transport.asend(
                 operation_id="getAdSetTargeting",
                 path={"adSetId": ad_set_id},
+                options=options,
+            ),
+        )
+
+    def get_ad_set_ad_results(
+        self,
+        *,
+        ad_set_id: str,
+        query: t.GetAdSetAdResultsQuery,
+        **options: Unpack[CallOptions],
+    ) -> t.GetAdSetAdResultsResponse:
+        return cast(
+            "t.GetAdSetAdResultsResponse",
+            self._transport.send(
+                operation_id="getAdSetAdResults",
+                path={"adSetId": ad_set_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    async def aget_ad_set_ad_results(
+        self,
+        *,
+        ad_set_id: str,
+        query: t.GetAdSetAdResultsQuery,
+        **options: Unpack[CallOptions],
+    ) -> t.GetAdSetAdResultsResponse:
+        return cast(
+            "t.GetAdSetAdResultsResponse",
+            await self._transport.asend(
+                operation_id="getAdSetAdResults",
+                path={"adSetId": ad_set_id},
+                query=query,
                 options=options,
             ),
         )
@@ -21214,25 +21398,35 @@ class AdsNamespace:
         )
 
     def create_ad_review_check(
-        self, *, ad_id: str, **options: Unpack[CallOptions]
+        self,
+        *,
+        ad_id: str,
+        query: t.CreateAdReviewCheckQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> t.CreateAdReviewCheckResponse:
         return cast(
             "t.CreateAdReviewCheckResponse",
             self._transport.send(
                 operation_id="createAdReviewCheck",
                 path={"adId": ad_id},
+                query=query,
                 options=options,
             ),
         )
 
     async def acreate_ad_review_check(
-        self, *, ad_id: str, **options: Unpack[CallOptions]
+        self,
+        *,
+        ad_id: str,
+        query: t.CreateAdReviewCheckQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> t.CreateAdReviewCheckResponse:
         return cast(
             "t.CreateAdReviewCheckResponse",
             await self._transport.asend(
                 operation_id="createAdReviewCheck",
                 path={"adId": ad_id},
+                query=query,
                 options=options,
             ),
         )
@@ -21914,6 +22108,46 @@ class MetricsNamespace:
             ),
         )
 
+    def query_search_console(
+        self, *, body: t.QuerySearchConsoleBody, **options: Unpack[CallOptions]
+    ) -> t.QuerySearchConsoleResponse:
+        return cast(
+            "t.QuerySearchConsoleResponse",
+            self._transport.send(
+                operation_id="querySearchConsole", body=body, options=options
+            ),
+        )
+
+    async def aquery_search_console(
+        self, *, body: t.QuerySearchConsoleBody, **options: Unpack[CallOptions]
+    ) -> t.QuerySearchConsoleResponse:
+        return cast(
+            "t.QuerySearchConsoleResponse",
+            await self._transport.asend(
+                operation_id="querySearchConsole", body=body, options=options
+            ),
+        )
+
+    def query_search_console_all(
+        self, *, body: t.QuerySearchConsoleBody, **options: Unpack[CallOptions]
+    ) -> Iterator[t.QuerySearchConsoleItem]:
+        return cast(
+            "Iterator[t.QuerySearchConsoleItem]",
+            self._transport.paginate(
+                operation_id="querySearchConsole", body=body, options=options
+            ),
+        )
+
+    def aquery_search_console_all(
+        self, *, body: t.QuerySearchConsoleBody, **options: Unpack[CallOptions]
+    ) -> AsyncIterator[t.QuerySearchConsoleItem]:
+        return cast(
+            "AsyncIterator[t.QuerySearchConsoleItem]",
+            self._transport.apaginate(
+                operation_id="querySearchConsole", body=body, options=options
+            ),
+        )
+
     def get_google_analytics_metadata(
         self,
         *,
@@ -22581,7 +22815,10 @@ class MetricsNamespace:
         )
 
     def get_events_overview(
-        self, *, query: t.GetEventsOverviewQuery, **options: Unpack[CallOptions]
+        self,
+        *,
+        query: t.GetEventsOverviewQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> t.GetEventsOverviewResponse:
         return cast(
             "t.GetEventsOverviewResponse",
@@ -22591,7 +22828,10 @@ class MetricsNamespace:
         )
 
     async def aget_events_overview(
-        self, *, query: t.GetEventsOverviewQuery, **options: Unpack[CallOptions]
+        self,
+        *,
+        query: t.GetEventsOverviewQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> t.GetEventsOverviewResponse:
         return cast(
             "t.GetEventsOverviewResponse",
@@ -22601,7 +22841,10 @@ class MetricsNamespace:
         )
 
     def get_events_daily(
-        self, *, query: t.GetEventsDailyQuery, **options: Unpack[CallOptions]
+        self,
+        *,
+        query: t.GetEventsDailyQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> t.GetEventsDailyResponse:
         return cast(
             "t.GetEventsDailyResponse",
@@ -22611,7 +22854,10 @@ class MetricsNamespace:
         )
 
     async def aget_events_daily(
-        self, *, query: t.GetEventsDailyQuery, **options: Unpack[CallOptions]
+        self,
+        *,
+        query: t.GetEventsDailyQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> t.GetEventsDailyResponse:
         return cast(
             "t.GetEventsDailyResponse",
@@ -22621,7 +22867,10 @@ class MetricsNamespace:
         )
 
     def get_events_delivery_accuracy(
-        self, *, query: t.GetEventsDeliveryAccuracyQuery, **options: Unpack[CallOptions]
+        self,
+        *,
+        query: t.GetEventsDeliveryAccuracyQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> t.GetEventsDeliveryAccuracyResponse:
         return cast(
             "t.GetEventsDeliveryAccuracyResponse",
@@ -22631,7 +22880,10 @@ class MetricsNamespace:
         )
 
     async def aget_events_delivery_accuracy(
-        self, *, query: t.GetEventsDeliveryAccuracyQuery, **options: Unpack[CallOptions]
+        self,
+        *,
+        query: t.GetEventsDeliveryAccuracyQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> t.GetEventsDeliveryAccuracyResponse:
         return cast(
             "t.GetEventsDeliveryAccuracyResponse",
@@ -26309,25 +26561,37 @@ class WhatsappNamespace:
         )
 
     def get_whats_app_flow(
-        self, *, account_id: str, flow_id: str, **options: Unpack[CallOptions]
+        self,
+        *,
+        account_id: str,
+        flow_id: str,
+        query: t.GetWhatsAppFlowQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> t.GetWhatsAppFlowResponse:
         return cast(
             "t.GetWhatsAppFlowResponse",
             self._transport.send(
                 operation_id="getWhatsAppFlow",
                 path={"accountId": account_id, "flowId": flow_id},
+                query=query,
                 options=options,
             ),
         )
 
     async def aget_whats_app_flow(
-        self, *, account_id: str, flow_id: str, **options: Unpack[CallOptions]
+        self,
+        *,
+        account_id: str,
+        flow_id: str,
+        query: t.GetWhatsAppFlowQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> t.GetWhatsAppFlowResponse:
         return cast(
             "t.GetWhatsAppFlowResponse",
             await self._transport.asend(
                 operation_id="getWhatsAppFlow",
                 path={"accountId": account_id, "flowId": flow_id},
+                query=query,
                 options=options,
             ),
         )
@@ -39289,7 +39553,7 @@ class LogsNamespace:
         self._transport = transport
 
     def list_logs(
-        self, *, query: t.ListLogsQuery, **options: Unpack[CallOptions]
+        self, *, query: t.ListLogsQuery | None = None, **options: Unpack[CallOptions]
     ) -> t.ListLogsResponse:
         return cast(
             "t.ListLogsResponse",
@@ -39297,7 +39561,7 @@ class LogsNamespace:
         )
 
     async def alist_logs(
-        self, *, query: t.ListLogsQuery, **options: Unpack[CallOptions]
+        self, *, query: t.ListLogsQuery | None = None, **options: Unpack[CallOptions]
     ) -> t.ListLogsResponse:
         return cast(
             "t.ListLogsResponse",
@@ -39307,7 +39571,7 @@ class LogsNamespace:
         )
 
     def list_logs_all(
-        self, *, query: t.ListLogsQuery, **options: Unpack[CallOptions]
+        self, *, query: t.ListLogsQuery | None = None, **options: Unpack[CallOptions]
     ) -> Iterator[t.ListLogsItem]:
         return cast(
             "Iterator[t.ListLogsItem]",
@@ -39317,7 +39581,7 @@ class LogsNamespace:
         )
 
     def alist_logs_all(
-        self, *, query: t.ListLogsQuery, **options: Unpack[CallOptions]
+        self, *, query: t.ListLogsQuery | None = None, **options: Unpack[CallOptions]
     ) -> AsyncIterator[t.ListLogsItem]:
         return cast(
             "AsyncIterator[t.ListLogsItem]",
@@ -39980,16 +40244,22 @@ class UsageAndBillingNamespace:
     def __init__(self, transport: Transport) -> None:
         self._transport = transport
 
-    def get_usage(self, **options: Unpack[CallOptions]) -> t.GetUsageResponse:
+    def get_usage(
+        self, *, query: t.GetUsageQuery | None = None, **options: Unpack[CallOptions]
+    ) -> t.GetUsageResponse:
         return cast(
             "t.GetUsageResponse",
-            self._transport.send(operation_id="getUsage", options=options),
+            self._transport.send(operation_id="getUsage", query=query, options=options),
         )
 
-    async def aget_usage(self, **options: Unpack[CallOptions]) -> t.GetUsageResponse:
+    async def aget_usage(
+        self, *, query: t.GetUsageQuery | None = None, **options: Unpack[CallOptions]
+    ) -> t.GetUsageResponse:
         return cast(
             "t.GetUsageResponse",
-            await self._transport.asend(operation_id="getUsage", options=options),
+            await self._transport.asend(
+                operation_id="getUsage", query=query, options=options
+            ),
         )
 
     def get_call_usage(
@@ -40957,40 +41227,6 @@ class WorkspacesNamespace:
             "t.UpdateWorkspaceInboxSyncResponse",
             await self._transport.asend(
                 operation_id="updateWorkspaceInboxSync",
-                path={"workspaceId": workspace_id},
-                body=body,
-                options=options,
-            ),
-        )
-
-    def create_workspace_api_key(
-        self,
-        *,
-        workspace_id: str,
-        body: t.CreateWorkspaceApiKeyBody,
-        **options: Unpack[CallOptions],
-    ) -> t.CreateWorkspaceApiKeyResponse:
-        return cast(
-            "t.CreateWorkspaceApiKeyResponse",
-            self._transport.send(
-                operation_id="createWorkspaceApiKey",
-                path={"workspaceId": workspace_id},
-                body=body,
-                options=options,
-            ),
-        )
-
-    async def acreate_workspace_api_key(
-        self,
-        *,
-        workspace_id: str,
-        body: t.CreateWorkspaceApiKeyBody,
-        **options: Unpack[CallOptions],
-    ) -> t.CreateWorkspaceApiKeyResponse:
-        return cast(
-            "t.CreateWorkspaceApiKeyResponse",
-            await self._transport.asend(
-                operation_id="createWorkspaceApiKey",
                 path={"workspaceId": workspace_id},
                 body=body,
                 options=options,

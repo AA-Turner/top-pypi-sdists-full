@@ -109,6 +109,7 @@ if TYPE_CHECKING:
     from .split_single_token_rank1_recurrence import CuteSplitSingleTokenRank1Plan
     from .tcgen05.dual_b import DualBMatch
     from .tcgen05.epilogue_dag import Tcgen05StagedEpilogue
+    from .tcgen05.merged_phase_sync import MergedPhaseSyncPlan
     from .tcgen05.row_reduction import Tcgen05RowReductionRide
     from .tcgen05.row_reduction import Tcgen05RowReductionSink
     from .tcgen05.row_scatter import Tcgen05RowScatterSink
@@ -160,6 +161,7 @@ class CuteEnvState:
     searched_reduction_extents: list[Hashable] = dataclasses.field(default_factory=list)
     fission_plan: MaterializedFissionPlan | None = None
     dependent_phase_plan: DependentPhasePlan | None = None
+    active_merged_phase_sync: MergedPhaseSyncPlan | None = None
     half_atomic_output_promotions: dict[str, torch.dtype] = dataclasses.field(
         default_factory=dict
     )
@@ -174,6 +176,8 @@ class CuteEnvState:
     # ``ir_passes.key_host_values_pass`` once the graphs are lowered. Until then
     # no bind is proven.
     unheld_host_value: str | None = "unjudged"
+    caller_held_without_host_code: bool = False
+    prologue_view_held: bool = False
     # Clear a provisional hold at the end of search-surface construction
     # when no grouped weight view uses the proof and it has no other consumer.
     pending_row_view_hold: bool = False
@@ -401,6 +405,31 @@ def new_device_state(config: Config) -> CuteDeviceFunctionState:
 # ---------------------------------------------------------------------------
 
 
+@dataclasses.dataclass(frozen=True)
+class Tcgen05GroupedPreRowsSpec:
+    """Scheduler-warp SMEM row-index pre-staging contract for grouped
+    ``cp.async.cg`` A-producers."""
+
+    rows_ptr: str
+    source_name: str
+    index_name: str
+    keep_name: str
+    warp_idx_var: str
+    lane_idx_var: str
+    raddr_var: str
+    nbytes_var: str
+    cta_rows: int
+    source_m_tile: int
+    cluster_m: int
+    sched_stage_count: int
+    x_rows: int
+    index_div: int
+    has_keep: bool
+    keep_bound: int
+    num_a_warps: int
+    warp_begin: int
+
+
 @dataclasses.dataclass
 class CuteTcgen05State:
     """The tcgen05 GEMM pipeline's per-kernel state (``cute_state.tcgen05``)."""
@@ -573,6 +602,12 @@ class CuteTcgen05State:
     post_loop_stmt_ids: set[int] = dataclasses.field(default_factory=set)
     tma_load_role_stmt_ids: set[int] = dataclasses.field(default_factory=set)
     mma_exec_role_stmt_ids: set[int] = dataclasses.field(default_factory=set)
+    grouped_a_producer_role_stmt_ids: set[int] = dataclasses.field(default_factory=set)
+    grouped_a_producer_role_tail_stmts: list[ast.stmt] = dataclasses.field(
+        default_factory=list
+    )
+    grouped_pre_rows: Tcgen05GroupedPreRowsSpec | None = None
+    grouped_a_coop_fwd_role_stmt_ids: set[int] = dataclasses.field(default_factory=set)
     epi_role_stmt_ids: set[int] = dataclasses.field(default_factory=set)
     epi_role_prelude_stmt_ids: set[int] = dataclasses.field(default_factory=set)
     epi_role_full_tile_stmt_ids: set[int] = dataclasses.field(default_factory=set)
@@ -598,6 +633,17 @@ class CuteTcgen05State:
     # addmm FX node map and matched dual-B epilogue plans keyed by primary dot.
     dual_b_primary: dict[Node, Node] = dataclasses.field(default_factory=dict)
     dual_b_matches: dict[Node, DualBMatch] = dataclasses.field(default_factory=dict)
+    # Sequential K-loop accumulation (``tcgen05/k_parts.py``): outer ``_for_loop``
+    # FX nodes of earlier K-parts absorbed into the chain's final K-part pipeline,
+    # and the anchor dot FX nodes whose earlier K-parts were absorbed.
+    k_parts_absorbed_loops: set[Node] = dataclasses.field(default_factory=set)
+    k_parts_active_anchors: set[Node] = dataclasses.field(default_factory=set)
+    # Grouped dual-B shared-A worklist: primary addmm FX node -> result var,
+    # kept separate from ``member_owner_results`` so ordinary two-member GEMMs
+    # stay untouched.
+    grouped_dual_b_owner_results: dict[Node, str] = dataclasses.field(
+        default_factory=dict
+    )
     block_shape: tuple[int, int, int] | None = None
     # ``min_blocks_per_mp`` the tcgen05 role launch requires (the
     # epilogue warp groups' 10+-warp block runs without a ``setmaxnreg``
@@ -699,6 +745,8 @@ class CuteLaneState:
     # dependent-launch release rule (``_implicit_pdl_release``) counts
     # the launch's CTAs from it.
     launch_ctas: int | None = None
+    # Persistent grid CTA count for vertical GEMM chains (``cute_mma_dag_tcgen05_vertical``).
+    vertical_chain_grid_ctas: int | None = None
     # Grid V-loop wrappers (by constexpr lane variable) and sinkable scalar
     # loads (by pointer expression) for ``cute/sink_vector_loops.py``.
     vloop_sink_wrappers: dict[str, CuteVloopWrapperFact] = dataclasses.field(
@@ -775,16 +823,13 @@ class CuteLaneState:
     # device function emit one mbarrier fence + cluster arrive/wait
     # after the preamble (covering every site's mbarrier init).
     simt_cluster_reduce_sites: int = 0
-    # Lane loops claimed by a register/shuffle ``hl.associative_scan``
-    # lowering, mapped to the direction (``True`` = reverse) their lanes
-    # are visited in.  A second scan over the same lane loop must agree
-    # or it falls back to the serial lowering (see ``cute/scan_ops.py``).
-    scan_lane_directions: dict[str, bool] = dataclasses.field(default_factory=dict)
     # Constexpr V-loop variables that enclose a reduction over ANOTHER block
     # (``s[tile] = x[tile, :].sum(-1)`` with a vector width on ``tile``):
     # each V lane is a different output element, so
     # ``cute/hoist_warp_reduce.py`` must not fold the lanes into one
-    # accumulator before the cross-thread reduce.
+    # accumulator before the cross-thread reduce.  The V-loop is a tile's or
+    # that of a kept full-slice dim's reduction strategy
+    # (``out[tile, :] = x[tile, :, :].sum(-1)`` with vector lanes on the row).
     unfoldable_vec_lanes: set[str] = dataclasses.field(default_factory=set)
     # Matmul ``dot_acc`` running sums whose K-loop carry is only exact
     # once ``hoist_lane_invariant_chunk_recurrence`` restructures it to
@@ -826,6 +871,13 @@ class CuteLaneState:
     # warp reduce takes a raw thread-index expression), so the lane
     # variable is the primary key.
     lane_fold_reduce_sites: dict[str, set[str]] = dataclasses.field(
+        default_factory=dict
+    )
+    # The same sites with the value each reduces (``fold_site_identity``),
+    # which the key leaves out: ``hoist_warp_reduce`` refuses a lane loop
+    # it does not fold that keeps one of them, and a reduce of another
+    # block with the same key is not one.
+    lane_fold_site_identities: dict[str, set[tuple[str, str]]] = dataclasses.field(
         default_factory=dict
     )
     resident_reduction_layouts: dict[str, ResidentReductionLayout] = dataclasses.field(

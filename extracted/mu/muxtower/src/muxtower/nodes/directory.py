@@ -81,9 +81,9 @@ class HubDirectory(SessionDirectory):
         else:
             super().watch_screen(session_id, history, watching)
 
-    def send_input(self, session_id: str, body: SendInput) -> None:
+    def send_input(self, session_id: str, body: SendInput, *, fresh_start: bool = False) -> None:
         if not self._on_node(session_id):
-            return super().send_input(session_id, body)
+            return super().send_input(session_id, body, fresh_start=fresh_start)
         session = self.get(session_id)
         keys = session.capabilities.keys
         if session.offline or session.archived_at:
@@ -109,6 +109,11 @@ class HubDirectory(SessionDirectory):
                     raise Conflict("update the node to send text while it shows a dialog")
         self.send_input(session_id, body)
         return False
+
+    def sent_after(self, session_id: str, mark: int) -> bool | None:
+        if self._on_node(session_id):
+            return None  # its node checks what it types: not known here
+        return super().sent_after(session_id, mark)
 
     def send_if_no_dialog(self, session_id: str, body: SendInput) -> bool:
         if not self._on_node(session_id):

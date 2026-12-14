@@ -19,6 +19,9 @@ class QueuedCustomHttpJob[PT](Job[PT], HttpJob):
     @abstractmethod
     def run(self, args: JobArguments, payload: PT) -> job_definition_t.JobResult: ...
 
+    def payloads_to_enqueue(self, *, request: GenericHttpRequest) -> tuple[PT, ...]:
+        return (self.parse_request(request=request),)
+
     @final
     @override
     def respond_to_request(
@@ -30,15 +33,17 @@ class QueuedCustomHttpJob[PT](Job[PT], HttpJob):
         job_queue: JobQueue,
     ) -> GenericHttpResponse:
         _ = profile_meta
-        job_queue.enqueue(
+        request_context = extract_request_context(headers=request.headers)
+        job_queue.enqueue_many(
             job_ref_name=job_definition.id,
-            payload=queued_job_t.QueuedJobPayload(
-                invocation_context=queued_job_t.InvocationContextWebhook(
-                    webhook_payload=serialize_for_storage(
-                        self.parse_request(request=request)
-                    ),
-                    request_context=extract_request_context(headers=request.headers),
+            payloads=tuple(
+                queued_job_t.QueuedJobPayload(
+                    invocation_context=queued_job_t.InvocationContextWebhook(
+                        webhook_payload=serialize_for_storage(parsed_payload),
+                        request_context=request_context,
+                    )
                 )
+                for parsed_payload in self.payloads_to_enqueue(request=request)
             ),
         )
         return GenericHttpResponse(response=QUEUED_RESPONSE, status_code=HTTPStatus.OK)

@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     pass
 
 
-class Capability(str, Enum):
+class Capability(str, Enum):  # noqa: UP042
     """Capabilities that a checkpointer may support."""
 
     PUT = "put"
@@ -23,6 +23,8 @@ class Capability(str, Enum):
     DELETE_FOR_RUNS = "delete_for_runs"
     COPY_THREAD = "copy_thread"
     PRUNE = "prune"
+    DELTA_CHANNEL_HISTORY = "delta_channel_history"
+    TRANSCRIPT = "transcript"
 
 
 # Capabilities that every checkpointer must support.
@@ -42,6 +44,8 @@ EXTENDED_CAPABILITIES = frozenset(
         Capability.DELETE_FOR_RUNS,
         Capability.COPY_THREAD,
         Capability.PRUNE,
+        Capability.DELTA_CHANNEL_HISTORY,
+        Capability.TRANSCRIPT,
     }
 )
 
@@ -57,6 +61,8 @@ _CAPABILITY_METHOD_MAP: dict[Capability, str] = {
     Capability.DELETE_FOR_RUNS: "adelete_for_runs",
     Capability.COPY_THREAD: "acopy_thread",
     Capability.PRUNE: "aprune",
+    Capability.DELTA_CHANNEL_HISTORY: "aget_delta_channel_history",
+    Capability.TRANSCRIPT: "aget_transcript",
 }
 
 

@@ -12,6 +12,9 @@
 
 """Support certificate validation."""
 
+from collections.abc import Iterable
+
+from cryptography.hazmat.primitives.asymmetric import dsa
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -27,7 +30,7 @@ from cursive import verifiers
 LOG = logging.getLogger(__name__)
 
 
-def is_within_valid_dates(certificate):
+def is_within_valid_dates(certificate: x509.Certificate) -> bool:
     """Determine if the certificate is outside its valid date range.
 
     :param certificate: the cryptography certificate object
@@ -45,7 +48,10 @@ def is_within_valid_dates(certificate):
     return True
 
 
-def is_issuer(issuing_certificate, issued_certificate):
+def is_issuer(
+    issuing_certificate: x509.Certificate | None,
+    issued_certificate: x509.Certificate | None,
+) -> bool:
     """Determine if the issuing cert is the parent of the issued cert.
 
     Determine if the issuing certificate is the parent of the issued
@@ -76,7 +82,9 @@ def is_issuer(issuing_certificate, issued_certificate):
         return True
 
 
-def can_sign_certificates(certificate, certificate_uuid=''):
+def can_sign_certificates(
+    certificate: x509.Certificate, certificate_uuid: str = ''
+) -> bool:
     """Determine if the certificate can sign other certificates.
 
     :param certificate: the cryptography certificate object
@@ -85,8 +93,8 @@ def can_sign_certificates(certificate, certificate_uuid=''):
              True otherwise.
     """
     try:
-        basic_constraints = certificate.extensions.get_extension_for_oid(
-            x509.oid.ExtensionOID.BASIC_CONSTRAINTS
+        basic_constraints = certificate.extensions.get_extension_for_class(
+            x509.BasicConstraints
         ).value
     except x509.extensions.ExtensionNotFound:
         LOG.debug(
@@ -96,8 +104,8 @@ def can_sign_certificates(certificate, certificate_uuid=''):
         return False
 
     try:
-        key_usage = certificate.extensions.get_extension_for_oid(
-            x509.oid.ExtensionOID.KEY_USAGE
+        key_usage = certificate.extensions.get_extension_for_class(
+            x509.KeyUsage
         ).value
     except x509.extensions.ExtensionNotFound:
         LOG.debug(
@@ -125,7 +133,9 @@ def can_sign_certificates(certificate, certificate_uuid=''):
     return False
 
 
-def verify_certificate_signature(signing_certificate, certificate):
+def verify_certificate_signature(
+    signing_certificate: x509.Certificate, certificate: x509.Certificate
+) -> None:
     """Verify that the certificate was signed correctly.
 
     :param signing_certificate: the cryptography certificate object used to
@@ -139,6 +149,12 @@ def verify_certificate_signature(signing_certificate, certificate):
     signature_bytes = certificate.signature
     signer_public_key = signing_certificate.public_key()
 
+    if signature_hash_algorithm is None:
+        raise exception.SignatureVerificationError(
+            reason='Certificate signature algorithm must use a hash.'
+        )
+
+    verifier: verifiers.Verifier
     if isinstance(signer_public_key, rsa.RSAPublicKey):
         verifier = verifiers.RSAVerifier(
             signature_bytes,
@@ -152,11 +168,15 @@ def verify_certificate_signature(signing_certificate, certificate):
             signature_hash_algorithm,
             signer_public_key,
         )
-    else:
+    elif isinstance(signer_public_key, dsa.DSAPublicKey):
         verifier = verifiers.DSAVerifier(
             signature_bytes,
             signature_hash_algorithm,
             signer_public_key,
+        )
+    else:
+        raise exception.SignatureVerificationError(
+            reason='Unsupported certificate signing public key type.'
         )
 
     verifier.update(certificate.tbs_certificate_bytes)
@@ -164,13 +184,13 @@ def verify_certificate_signature(signing_certificate, certificate):
 
 
 def verify_certificate(
-    context,
-    certificate_uuid,
-    trusted_certificate_uuids,
-    enforce_valid_dates=True,
-    enforce_signing_extensions=True,
-    enforce_path_length=True,
-):
+    context: signature_utils.Context | None,
+    certificate_uuid: str,
+    trusted_certificate_uuids: Iterable[str],
+    enforce_valid_dates: bool = True,
+    enforce_signing_extensions: bool = True,
+    enforce_path_length: bool = True,
+) -> None:
     """Validate a certificate against a set of trusted certificates.
 
     From the key manager, load the set of trusted certificates and the
@@ -224,12 +244,12 @@ class CertificateVerificationContext:
 
     def __init__(
         self,
-        certificate_tuples,
-        enforce_valid_dates=True,
-        enforce_signing_extensions=True,
-        enforce_path_length=True,
-    ):
-        self._signing_certificates = []
+        certificate_tuples: Iterable[tuple[str, object]],
+        enforce_valid_dates: bool = True,
+        enforce_signing_extensions: bool = True,
+        enforce_path_length: bool = True,
+    ) -> None:
+        self._signing_certificates: list[tuple[str, x509.Certificate]] = []
         for certificate_tuple in certificate_tuples:
             certificate_uuid, certificate = certificate_tuple
             if not isinstance(certificate, x509.Certificate):
@@ -256,13 +276,13 @@ class CertificateVerificationContext:
                         certificate_uuid,
                     )
                     continue
-            self._signing_certificates.append(certificate_tuple)
+            self._signing_certificates.append((certificate_uuid, certificate))
 
-        self._signed_certificate = None
+        self._signed_certificate: x509.Certificate | None = None
         self._enforce_valid_dates = enforce_valid_dates
         self._enforce_path_length = enforce_path_length
 
-    def update(self, certificate):
+    def update(self, certificate: object) -> None:
         """Process the certificate to be verified.
 
         Raises an exception if the certificate is invalid. Stores it
@@ -285,7 +305,7 @@ class CertificateVerificationContext:
 
         self._signed_certificate = certificate
 
-    def verify(self):
+    def verify(self) -> None:
         """Locate the certificate's signing certificate and verify it.
 
         Locate the certificate's signing certificate in the context
@@ -302,6 +322,10 @@ class CertificateVerificationContext:
         """
         signed_certificate = self._signed_certificate
         certificate_chain = [('base', signed_certificate)]
+        if signed_certificate is None:
+            raise exception.SignatureVerificationError(
+                reason='No certificate has been supplied for verification.'
+            )
 
         # Build the certificate chain.
         while True:
@@ -346,10 +370,19 @@ class CertificateVerificationContext:
                 if certificate == certificate_chain[-1][1]:
                     break
 
+                if certificate is None:
+                    raise exception.SignatureVerificationError(
+                        "Certificate validation failed. The signing "
+                        f"certificate '{certificate_chain[i][0]}' does not "
+                        "have a basic constraints extension."
+                    )
+
                 try:
-                    constraints = certificate.extensions.get_extension_for_oid(
-                        x509.oid.ExtensionOID.BASIC_CONSTRAINTS
-                    ).value
+                    constraints = (
+                        certificate.extensions.get_extension_for_class(
+                            x509.BasicConstraints
+                        ).value
+                    )
                 except x509.extensions.ExtensionNotFound:
                     raise exception.SignatureVerificationError(
                         "Certificate validation failed. The signing "

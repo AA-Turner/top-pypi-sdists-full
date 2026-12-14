@@ -26,20 +26,28 @@ urlpatterns = [path("", view)]
     ],
 )
 @pytest.mark.parametrize(
-    "parent,expected",
+    "parent,expected,body",
     [
-        ('<p>{{ name }}</p>{% include "child.html" %}', ["parent.html", "child.html"]),
+        (
+            '<p>{{ name }}</p>{% include "child.html" %}',
+            ["parent.html", "child.html"],
+            b"<p>world</p><p>world</p>",
+        ),
         (
             '{% extends "base.html" %}{% block body %}{{ name }}{% include "child.html" %}{% endblock %}',
             ["parent.html", "base.html", "child.html"],
+            b"world<p>world</p>",
         ),
         (
             '{% include "child.html" with name="child" only %}',
             ["parent.html", "child.html"],
+            b"<p>child</p>",
         ),
     ],
 )
-def test_client_template_and_context_introspection(client, backend, parent, expected):
+def test_client_template_and_context_introspection(
+    client, backend, parent, expected, body
+):
     templates = {
         "parent.html": parent,
         "child.html": "<p>{{ name }}</p>",
@@ -57,6 +65,7 @@ def test_client_template_and_context_introspection(client, backend, parent, expe
     with override_settings(TEMPLATES=config, ROOT_URLCONF=__name__):
         response = client.get("/")
     assert response.status_code == 200
+    assert response.content == body
     assert [template.name for template in response.templates] == expected
     assert response.context["name"] == "world"
     assert response.context["processed"] == "/"
@@ -206,7 +215,12 @@ def test_first_context_snapshot_inside_loop_restores_missing_variables(monkeypat
         def render(self, context):
             return ""
 
-    library.register.tag("snapshot", lambda parser, token: EmptyNode())
+    def snapshot(parser, token):
+        return EmptyNode()
+
+    # Ask for Django's parser, which is the fallback this test is about.
+    snapshot.rusty_requires_full_parser = True
+    library.register.tag("snapshot", snapshot)
     monkeypatch.setitem(sys.modules, library.__name__, library)
     # Disable native signaling so the first Python snapshot is made for a
     # fallback child after the loop variable has already entered its scope.

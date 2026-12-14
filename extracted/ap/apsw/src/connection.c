@@ -491,10 +491,9 @@ Connection_close_internal(Connection *self, int force)
         sqlite3_mutex_leave(self->dbmutex);
         return -1;
       }
-      Py_DECREF(dependent);
-      if (!ref)
+      Py_SETREF(dependent, ref);
+      if (!dependent)
         continue;
-      dependent = ref;
     }
 
     /* we don't know if the dependent takes zero or one args.  we do
@@ -1048,8 +1047,9 @@ Connection_blob_open(PyObject *self_, PyObject *const *fast_args, Py_ssize_t fas
   ASYNC_FASTCALL(self, Connection_blob_open);
 
   DBMUTEX_ENSURE(self);
-  res = sqlite3_blob_open(self->db, database, table, column, rowid, writeable, &blob);
-
+  Py_BEGIN_ALLOW_THREADS
+    res = sqlite3_blob_open(self->db, database, table, column, rowid, writeable, &blob);
+  Py_END_ALLOW_THREADS;
   SET_EXC(res, self->db);
   sqlite3_mutex_leave(self->dbmutex);
 
@@ -1480,7 +1480,11 @@ Connection_limit(PyObject *self_, PyObject *const *fast_args, Py_ssize_t fast_na
     ARG_OPTIONAL ARG_int(newval);
     ARG_EPILOG(NULL, Connection_limit_USAGE, );
   }
+
+  ASYNC_FASTCALL(self, Connection_limit);
+  DBMUTEX_ENSURE(self);
   res = sqlite3_limit(self->db, id, newval);
+  sqlite3_mutex_leave(self->dbmutex);
 
   return PyLong_FromLong(res);
 }
@@ -1569,9 +1573,7 @@ Connection_set_update_hook(PyObject *self_, PyObject *const *fast_args, Py_ssize
     sqlite3_update_hook(self->db, updatecb, self);
   sqlite3_mutex_leave(self->dbmutex);
 
-  Py_CLEAR(self->updatehook);
-  if (callable)
-    self->updatehook = Py_NewRef(callable);
+  Py_XSETREF(self->updatehook, Py_XNewRef(callable));
 
   Py_RETURN_NONE;
 }
@@ -1882,15 +1884,8 @@ Connection_set_profile(PyObject *self_, PyObject *const *fast_args, Py_ssize_t f
 
   ASYNC_FASTCALL(self, Connection_set_profile);
 
-  Py_CLEAR(self->tracehooks[0].callback);
-
-  if (callable)
-  {
-    self->tracehooks[0].mask = SQLITE_TRACE_PROFILE;
-    self->tracehooks[0].callback = Py_NewRef(callable);
-  }
-  else
-    self->tracehooks[0].mask = 0;
+  self->tracehooks[0].mask = callable ? SQLITE_TRACE_PROFILE : 0;
+  Py_XSETREF(self->tracehooks[0].callback, Py_XNewRef(callable));
 
   return Connection_update_trace_v2(self);
 }
@@ -2269,9 +2264,7 @@ Connection_set_wal_hook(PyObject *self_, PyObject *const *fast_args, Py_ssize_t 
     sqlite3_wal_hook(self->db, walhookcb, self);
   sqlite3_mutex_leave(self->dbmutex);
 
-  Py_CLEAR(self->walhook);
-  if (callable)
-    self->walhook = Py_NewRef(callable);
+  Py_XSETREF(self->walhook, Py_XNewRef(callable));
 
   Py_RETURN_NONE;
 }
@@ -2549,11 +2542,8 @@ Connection_internal_set_authorizer(Connection *self, PyObject *callable)
   if (PyErr_Occurred())
     return NULL;
 
-  Py_CLEAR(self->authorizer);
-  if (callable)
-    self->authorizer = Py_NewRef(callable);
-
-  return Py_None;
+  Py_XSETREF(self->authorizer, Py_XNewRef(callable));
+  Py_RETURN_NONE;
 }
 
 /** .. method:: set_authorizer(callable: Authorizer | None) -> None
@@ -2780,10 +2770,7 @@ Connection_collation_needed(PyObject *self_, PyObject *const *fast_args, Py_ssiz
   if (PyErr_Occurred())
     return NULL;
 
-  Py_CLEAR(self->collationneeded);
-
-  if (callable)
-    self->collationneeded = Py_NewRef(callable);
+  Py_XSETREF(self->collationneeded, Py_XNewRef(callable));
 
   Py_RETURN_NONE;
 }
@@ -2884,9 +2871,7 @@ Connection_set_busy_handler(PyObject *self_, PyObject *const *fast_args, Py_ssiz
   if (PyErr_Occurred())
     return NULL;
 
-  Py_CLEAR(self->busyhandler);
-  if (callable)
-    self->busyhandler = Py_NewRef(callable);
+  Py_XSETREF(self->busyhandler, Py_XNewRef(callable));
 
   Py_RETURN_NONE;
 }
@@ -4868,7 +4853,10 @@ connection_context_manager_exec(Connection *self, const char *sql, int continue_
   }
 
   char *errmsg = NULL;
-  int res = sqlite3_exec(self->db, sql, 0, 0, &errmsg);
+  int res;
+  Py_BEGIN_ALLOW_THREADS
+    res = sqlite3_exec(self->db, sql, 0, 0, &errmsg);
+  Py_END_ALLOW_THREADS;
   if (res != SQLITE_OK)
   {
     /* in these cases we won't create an exception */
@@ -5181,7 +5169,7 @@ Connection_config(PyObject *self_, PyObject *args)
   case SQLITE_DBCONFIG_ENABLE_ATTACH_WRITE:
   case SQLITE_DBCONFIG_ENABLE_COMMENTS:
   case SQLITE_DBCONFIG_FP_DIGITS:
-  {
+  case SQLITE_DBCONFIG_VDBE_TRACE: {
     int opdup, val, current;
     if (!PyArg_ParseTuple(args, "ii", &opdup, &val))
       return NULL;
@@ -5671,7 +5659,9 @@ Connection_table_exists(PyObject *self_, PyObject *const *fast_args, Py_ssize_t 
   ASYNC_FASTCALL(self, Connection_table_exists);
 
   DBMUTEX_ENSURE(self);
-  res = sqlite3_table_column_metadata(self->db, dbname, table_name, NULL, NULL, NULL, NULL, NULL, NULL);
+  Py_BEGIN_ALLOW_THREADS
+    res = sqlite3_table_column_metadata(self->db, dbname, table_name, NULL, NULL, NULL, NULL, NULL, NULL);
+  Py_END_ALLOW_THREADS;
   if (res != SQLITE_OK && res != SQLITE_ERROR)
     SET_EXC(res, self->db);
   sqlite3_mutex_leave(self->dbmutex);
@@ -5728,8 +5718,10 @@ Connection_column_metadata(PyObject *self_, PyObject *const *fast_args, Py_ssize
   ASYNC_FASTCALL(self, Connection_column_metadata);
 
   DBMUTEX_ENSURE(self);
-  res = sqlite3_table_column_metadata(self->db, dbname, table_name, column_name, &datatype, &collseq, &notnull,
-                                      &primarykey, &autoinc);
+  Py_BEGIN_ALLOW_THREADS
+    res = sqlite3_table_column_metadata(self->db, dbname, table_name, column_name, &datatype, &collseq, &notnull,
+                                        &primarykey, &autoinc);
+  Py_END_ALLOW_THREADS;
 
   SET_EXC(res, self->db);
   sqlite3_mutex_leave(self->dbmutex);
@@ -5756,7 +5748,9 @@ Connection_cache_flush(PyObject *self_, PyObject *unused)
   ASYNC_BINARY(self, Connection_cache_flush, self_, unused);
 
   DBMUTEX_ENSURE(self);
-  res = sqlite3_db_cacheflush(self->db);
+  Py_BEGIN_ALLOW_THREADS
+    res = sqlite3_db_cacheflush(self->db);
+  Py_END_ALLOW_THREADS;
   SET_EXC(res, self->db);
   sqlite3_mutex_leave(self->dbmutex);
 
@@ -5826,7 +5820,7 @@ Connection_drop_modules(PyObject *self_, PyObject *const *fast_args, Py_ssize_t 
 
   DBMUTEX_ENSURE(self);
 
-  if (keep != Py_None)
+  if (!Py_IsNone(keep))
   {
     sequence = PySequence_Fast(keep, "expected a sequence for " Connection_drop_modules_USAGE);
     if (!sequence)
@@ -6102,8 +6096,7 @@ Connection_set_cursor_factory(PyObject *self_, PyObject *value, void *Py_UNUSED(
     PyErr_Format(PyExc_TypeError, "cursor_factory expected a Callable not %s", Py_TypeName(value));
     return -1;
   }
-  Py_CLEAR(self->cursor_factory);
-  self->cursor_factory = Py_NewRef(value);
+  Py_XSETREF(self->cursor_factory, Py_NewRef(value));
   return 0;
 }
 
@@ -6220,9 +6213,7 @@ Connection_set_convert_binding(PyObject *self_, PyObject *value, void *Py_UNUSED
     PyErr_Format(PyExc_TypeError, "convert_binding expected a Callable not %s", Py_TypeName(value));
     return -1;
   }
-  Py_CLEAR(self->convert_binding);
-  if (value != Py_None)
-    self->convert_binding = Py_NewRef(value);
+  Py_XSETREF(self->convert_binding, Py_IsNone(value) ? NULL : Py_NewRef(value));
   return 0;
 }
 
@@ -6259,9 +6250,7 @@ Connection_set_convert_jsonb(PyObject *self_, PyObject *value, void *Py_UNUSED(u
     PyErr_Format(PyExc_TypeError, "convert_jsonb expected a Callable not %s", Py_TypeName(value));
     return -1;
   }
-  Py_CLEAR(self->convert_jsonb);
-  if (value != Py_None)
-    self->convert_jsonb = Py_NewRef(value);
+  Py_XSETREF(self->convert_jsonb, Py_IsNone(value) ? NULL : Py_NewRef(value));
   return 0;
 }
 
@@ -6307,9 +6296,7 @@ Connection_set_exec_trace_attr(PyObject *self_, PyObject *value, void *Py_UNUSED
     PyErr_Format(PyExc_TypeError, "exec_trace expected a Callable not %s", Py_TypeName(value));
     return -1;
   }
-  Py_CLEAR(self->exectrace);
-  if (value != Py_None)
-    self->exectrace = Py_NewRef(value);
+  Py_XSETREF(self->exectrace, Py_IsNone(value) ? NULL : Py_XNewRef(value));
   return 0;
 }
 
@@ -6356,9 +6343,7 @@ Connection_set_row_trace_attr(PyObject *self_, PyObject *value, void *Py_UNUSED(
     PyErr_Format(PyExc_TypeError, "row trace expected a Callable not %s", Py_TypeName(value));
     return -1;
   }
-  Py_CLEAR(self->rowtrace);
-  if (!Py_IsNone(value))
-    self->rowtrace = Py_NewRef(value);
+  Py_XSETREF(self->rowtrace, Py_IsNone(value) ? NULL : Py_XNewRef(value));
   return 0;
 }
 

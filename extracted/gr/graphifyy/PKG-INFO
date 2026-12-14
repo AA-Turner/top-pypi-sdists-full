@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: graphifyy
-Version: 0.9.129
+Version: 0.9.130
 Summary: AI coding assistant skill (Claude Code, CodeBuddy, Codex, OpenCode, Kilo Code, Cursor, Gemini CLI, Aider, OpenClaw, Factory Droid, Trae, Hermes, Kiro, Pi, Devin CLI, Google Antigravity) - turn any folder of code, docs, papers, images, or videos into a queryable knowledge graph
 License-Expression: Apache-2.0
 Project-URL: Homepage, https://graphify.com
@@ -690,6 +690,11 @@ For precise `file:line` structural lookups (tens of tokens instead of a full sub
 - `graphify importers FILE_OR_MODULE` — files importing a module or file
 - `graphify tests NAME` — test functions exercising `NAME`
 - `graphify outline FILE` — symbols defined in `FILE` in line order
+
+Repeated Python calls retain their unique file/line evidence in `also_seen`
+when dependency edges are merged, including raw/incremental graph output.
+`callers` reads those additional locations and still uses `rg` to report
+source matches whose call sites are genuinely absent from the graph.
 
 ---
 

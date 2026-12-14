@@ -114,7 +114,11 @@ from ...completion.state import (
     StoredToolCatalogRecord,
 )
 from ...genai import GenAISpanParent
-from ...http_pool import HttpTransportPool
+from ...http_pool import (
+    DEFAULT_HTTP_TRANSPORT_POOL_POLICY,
+    HttpTransportPool,
+    HttpTransportPoolPolicy,
+)
 from ...logging import bound_log_ids, get_logger
 from ...model import RuntimeModel
 from ...observability import (
@@ -1471,7 +1475,10 @@ _MODEL_HTTP_BLOCKS: dict[asyncio.AbstractEventLoop, int] = {}
 
 
 @contextlib.asynccontextmanager
-async def sharing_model_http() -> AsyncIterator[None]:
+async def sharing_model_http(
+    *,
+    policy: HttpTransportPoolPolicy = DEFAULT_HTTP_TRANSPORT_POOL_POLICY,
+) -> AsyncIterator[None]:
     """Let the model calls of the completion activities on this event loop share one
     `HttpTransportPool`, so a call reuses the connections of earlier ones, until the block
     ends; then close it.
@@ -1479,12 +1486,21 @@ async def sharing_model_http() -> AsyncIterator[None]:
     A worker enters it around its run: it runs its activities on its event loop. Blocks on
     one loop share one pool, which the last block to end closes. Outside a block, each model
     call opens a client and connections of its own.
+
+    ``policy`` is the operator's pool policy: its limits, such as how many idle connections
+    the pool keeps and for how long. A block that enters a loop whose pool has another
+    policy raises ``ValueError``, since that loop's model calls cannot follow both.
     """
 
     loop = asyncio.get_running_loop()
     blocks = _MODEL_HTTP_BLOCKS.get(loop, 0)
     if not blocks:
-        _MODEL_HTTP_POOLS[loop] = HttpTransportPool()
+        _MODEL_HTTP_POOLS[loop] = HttpTransportPool(policy=policy)
+    elif _MODEL_HTTP_POOLS[loop].policy != policy:
+        raise ValueError(
+            "The model calls of this event loop already share an HTTP transport pool "
+            "with another policy"
+        )
     _MODEL_HTTP_BLOCKS[loop] = blocks + 1
     try:
         yield

@@ -8,7 +8,7 @@ collected before combining them.
 """
 
 import threading
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 from weakref import WeakKeyDictionary
@@ -18,6 +18,8 @@ from sybil import Document, Example, Region
 from sybil.example import NotEvaluated
 from sybil.parsers.abstract.lexers import LexerCollection
 from sybil.typing import Evaluator, Lexer
+
+from sybil_extras.evaluators._example_source import Parsed
 
 from ._grouping_utils import (
     CollectedExample,
@@ -54,9 +56,9 @@ class _GroupMarker:
 
 
 @beartype
-def _group_marker(*, value: _GroupMarker) -> _GroupMarker:
+def _group_marker(*, example: Parsed[_GroupMarker]) -> _GroupMarker:
     """Type a marker supplied by Sybil's parsed-value API."""
-    return value
+    return example.parsed
 
 
 @beartype
@@ -91,16 +93,16 @@ class _Grouper:
         directive: str,
         pad_groups: bool,
     ) -> None:
-        """
+        """Initialize the grouper.
+
         Args:
             evaluator: The evaluator to use for evaluating the combined
-        region.
+                region.
             directive: The name of the directive to use for grouping.
             pad_groups: Whether to pad groups with empty lines.
                 This is useful for error messages that reference line
-        numbers.
-                However, this is detrimental to commands that expect the
-        file
+                numbers.
+                However, this is detrimental to commands that expect the file
                 to not have a bunch of newlines in it, such as formatters.
         """
         self._group_state: WeakKeyDictionary[
@@ -212,9 +214,9 @@ class _Grouper:
                 del self._group_state[document]
                 document.pop_evaluator(evaluator=self)
 
-    def _evaluate_grouper_example(self, example: Example) -> None:
+    def _evaluate_grouper_example(self, *, example: Example) -> None:
         """Evaluate a grouper marker."""
-        marker = _group_marker(value=example.parsed)
+        marker = _group_marker(example=example)
         state = self._get_group_state(
             document=example.document,
             group_id=marker.group_id,
@@ -257,7 +259,7 @@ class _Grouper:
                     group_id=marker.group_id,
                 )
 
-    def _evaluate_other_example(self, example: Example) -> None:
+    def _evaluate_other_example(self, *, example: Example) -> None:
         """Evaluate an example that is not a group example.
 
         Determine group membership based on position.
@@ -282,7 +284,11 @@ class _Grouper:
 
         raise NotEvaluated
 
-    def __call__(self, /, example: Example) -> None:
+    def __call__(
+        self,
+        example: Example,
+        /,
+    ) -> None:
         """Call the evaluator."""
         # We use ``id`` equivalence rather than ``is`` to avoid a
         # ``pyright`` error:
@@ -317,17 +323,17 @@ class AbstractGroupedSourceParser:
         directive: str,
         pad_groups: bool,
     ) -> None:
-        """
+        """Initialize the abstract grouped source parser.
+
         Args:
             lexers: The lexers to use to find regions.
             evaluator: The evaluator to use for evaluating the combined
-        region.
+                region.
             directive: The name of the directive to use for grouping.
             pad_groups: Whether to pad groups with empty lines.
                 This is useful for error messages that reference line
-        numbers.
-                However, this is detrimental to commands that expect the
-        file
+                numbers.
+                However, this is detrimental to commands that expect the file
                 to not have a bunch of newlines in it, such as formatters.
         """
         self._lexers: LexerCollection = LexerCollection(lexers)
@@ -338,7 +344,7 @@ class AbstractGroupedSourceParser:
         )
         self._directive = directive
 
-    def __call__(self, document: Document) -> Iterable[Region]:
+    def __call__(self, document: Document, /) -> Iterable[Region]:
         """
         Yield regions to evaluate, grouped by start and end
         comments.
@@ -346,14 +352,18 @@ class AbstractGroupedSourceParser:
         # First pass: collect all start/end markers
         markers: list[tuple[int, int, str]] = []  # (start, end, action)
         for lexed in self._lexers(document=document):
-            arguments = lexed.lexemes["arguments"]
-            if not arguments:
-                directive = lexed.lexemes["directive"]
+            lexemes: Mapping[str, object] = lexed.lexemes
+            arguments = lexemes["arguments"]
+            if not bool(arguments):
+                directive = lexemes["directive"]
                 msg = f"missing arguments to {directive}"
                 raise ValueError(msg)
 
-            if arguments not in ("start", "end"):
-                directive = lexed.lexemes["directive"]
+            if not isinstance(arguments, str) or arguments not in (
+                "start",
+                "end",
+            ):
+                directive = lexemes["directive"]
                 msg = f"malformed arguments to {directive}: {arguments!r}"
                 raise ValueError(msg)
 

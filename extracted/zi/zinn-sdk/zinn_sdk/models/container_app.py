@@ -1,0 +1,199 @@
+from __future__ import annotations
+
+import datetime
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, TypeVar, cast
+from uuid import UUID
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+
+from ..models.container_app_status import ContainerAppStatus
+
+if TYPE_CHECKING:
+    from ..models.container_app_env import ContainerAppEnv
+
+
+T = TypeVar("T", bound="ContainerApp")
+
+
+@_attrs_define
+class ContainerApp:
+    """
+    Attributes:
+        id (UUID):
+        org_id (UUID):
+        name (str):
+        slug (str):
+        host (str): The app's address, `<slug>.<containers domain>`.
+        plan (str):
+        status (ContainerAppStatus):
+        status_detail (str):
+        port (int):
+        health_path (str):
+        volume (bool):
+        custom_domains (list[str]):
+        env (ContainerAppEnv):
+        secret_names (list[str]):
+        current_release (int):
+        created_at (datetime.datetime):
+        updated_at (datetime.datetime):
+    """
+
+    id: UUID
+    org_id: UUID
+    name: str
+    slug: str
+    host: str
+    plan: str
+    status: ContainerAppStatus
+    status_detail: str
+    port: int
+    health_path: str
+    volume: bool
+    custom_domains: list[str]
+    env: ContainerAppEnv
+    secret_names: list[str]
+    current_release: int
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        id = str(self.id)
+
+        org_id = str(self.org_id)
+
+        name = self.name
+
+        slug = self.slug
+
+        host = self.host
+
+        plan = self.plan
+
+        status = self.status.value
+
+        status_detail = self.status_detail
+
+        port = self.port
+
+        health_path = self.health_path
+
+        volume = self.volume
+
+        custom_domains = self.custom_domains
+
+        env = self.env.to_dict()
+
+        secret_names = self.secret_names
+
+        current_release = self.current_release
+
+        created_at = self.created_at.isoformat()
+
+        updated_at = self.updated_at.isoformat()
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update(
+            {
+                "id": id,
+                "org_id": org_id,
+                "name": name,
+                "slug": slug,
+                "host": host,
+                "plan": plan,
+                "status": status,
+                "status_detail": status_detail,
+                "port": port,
+                "health_path": health_path,
+                "volume": volume,
+                "custom_domains": custom_domains,
+                "env": env,
+                "secret_names": secret_names,
+                "current_release": current_release,
+                "created_at": created_at,
+                "updated_at": updated_at,
+            }
+        )
+
+        return field_dict
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.container_app_env import ContainerAppEnv  # noqa: PLC0415
+
+        d = dict(src_dict)
+        id = UUID(d.pop("id"))
+
+        org_id = UUID(d.pop("org_id"))
+
+        name = d.pop("name")
+
+        slug = d.pop("slug")
+
+        host = d.pop("host")
+
+        plan = d.pop("plan")
+
+        status = ContainerAppStatus(d.pop("status"))
+
+        status_detail = d.pop("status_detail")
+
+        port = d.pop("port")
+
+        health_path = d.pop("health_path")
+
+        volume = d.pop("volume")
+
+        custom_domains = cast(list[str], d.pop("custom_domains"))
+
+        env = ContainerAppEnv.from_dict(d.pop("env"))
+
+        secret_names = cast(list[str], d.pop("secret_names"))
+
+        current_release = d.pop("current_release")
+
+        created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
+
+        updated_at = datetime.datetime.fromisoformat(d.pop("updated_at"))
+
+        container_app = cls(
+            id=id,
+            org_id=org_id,
+            name=name,
+            slug=slug,
+            host=host,
+            plan=plan,
+            status=status,
+            status_detail=status_detail,
+            port=port,
+            health_path=health_path,
+            volume=volume,
+            custom_domains=custom_domains,
+            env=env,
+            secret_names=secret_names,
+            current_release=current_release,
+            created_at=created_at,
+            updated_at=updated_at,
+        )
+
+        container_app.additional_properties = d
+        return container_app
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

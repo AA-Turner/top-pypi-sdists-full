@@ -21,7 +21,7 @@
 #include <string>
 
 #include "_turbo_attn_int8_meta.h"
-#include "_tkv_launch.h"
+#include "_tkv_pdl_launch.h"
 
 namespace ni8_host {
 
@@ -46,8 +46,8 @@ template <typename... A>
 inline void launch(const Variant& v, int role, dim3 grid, dim3 block, size_t smem,
                    cudaStream_t stream, A... args)
 {
-    tkv_launch::launch(v.k.k[role], v.stubs, v.checked[role], v.file.c_str(), role, grid, block,
-                       smem, stream, args...);
+    tkv_pdl::launch(v.k.k[role], v.stubs, v.checked[role], v.file.c_str(), role, grid, block,
+                    smem, stream, args...);
 }
 
 // Bytes between consecutive slots of kv_cache, or 0 when the tensor cannot be

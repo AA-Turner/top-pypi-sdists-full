@@ -26,8 +26,38 @@ from .codegen import to_python_code
 from .create import ComponentDefinitionBuilder, DocumentOptions, SkpBuilder, SkpWriteError, create
 from .create_vff import VffBuilder, VffComponentDefinitionBuilder, create_vff
 from .dataset import DatasetBuildSummary, DatasetFailedFile, DatasetPartialFile
+from .diff import (
+    Bounds,
+    DefinitionChange,
+    DefinitionSummary,
+    DiffReport,
+    InstanceChange,
+    InstanceSummary,
+    MaterialChange,
+    MaterialSummary,
+    TagChange,
+    TagSummary,
+    diff,
+)
 from .edit import open_existing
 from .errors import SkpParseError
+from .health import (
+    AttributeDictionarySizeItem,
+    BadCrcEntry,
+    BrokenReference,
+    DamageReport,
+    DefinitionHealth,
+    DefinitionSizeItem,
+    DuplicateMaterialGroup,
+    HealthSource,
+    MaterialHealthItem,
+    ModelHealthReport,
+    SizeBreakdown,
+    TagHealthItem,
+    TextureSizeItem,
+    WrongSizeWord,
+    health_report,
+)
 from .instanced_scene import (
     InstancedCurveResource,
     InstancedMeshResource,
@@ -45,6 +75,15 @@ from .provenance import (
     ProvenanceSource,
     provenance_report,
 )
+from .purge import PurgeResult, purge
+from .quantities import (
+    GROUP_BY_CHOICES,
+    QuantitiesReport,
+    QuantityRow,
+    SkippedNonSolid,
+    quantities,
+)
+from .repair import RepairResult, repair
 from .scene import Scene, InstanceNode, MeshMetadata, GlbPrimitive, SceneTexture
 from .scrub import (
     ALL_SCRUB_CATEGORIES,
@@ -99,6 +138,15 @@ __all__: list[str] = [
     "ProvenanceItem",
     "ProvenanceSource",
     "DerivedPathSummary",
+    "purge",
+    "PurgeResult",
+    "quantities",
+    "QuantitiesReport",
+    "QuantityRow",
+    "SkippedNonSolid",
+    "GROUP_BY_CHOICES",
+    "repair",
+    "RepairResult",
     "scrub",
     "ScrubResult",
     "ScrubActionItem",
@@ -110,6 +158,32 @@ __all__: list[str] = [
     "DatasetBuildSummary",
     "DatasetPartialFile",
     "DatasetFailedFile",
+    "diff",
+    "DiffReport",
+    "Bounds",
+    "DefinitionSummary",
+    "DefinitionChange",
+    "InstanceSummary",
+    "InstanceChange",
+    "MaterialSummary",
+    "MaterialChange",
+    "TagSummary",
+    "TagChange",
+    "health_report",
+    "ModelHealthReport",
+    "DefinitionHealth",
+    "DuplicateMaterialGroup",
+    "MaterialHealthItem",
+    "TagHealthItem",
+    "HealthSource",
+    "DefinitionSizeItem",
+    "TextureSizeItem",
+    "AttributeDictionarySizeItem",
+    "SizeBreakdown",
+    "BadCrcEntry",
+    "WrongSizeWord",
+    "DamageReport",
+    "BrokenReference",
     "__version__",
 ]
 

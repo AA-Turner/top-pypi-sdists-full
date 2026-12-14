@@ -203,6 +203,7 @@ SPEC_ROUTES_WITHOUT_SDK = {
     "/api/v1/ontology/query/cancel": "Scoped cancel of the caller's query groups (frontend)",
     "/api/v1/ontology/relationship_mappings": "Relationship mappings",
     "/api/v1/ontology/refresh_local_tables": "Refresh local tables",
+    "/api/v1/ontology/upgrade": "Ontology upgrade (admin and migrate Job)",
     # Permissions (partially SDK-wrapped)
     "/api/v1/permissions/verify-write-permissions": "Write permission check",
     "/api/v1/permissions/workspace-permissions/roles": "Permission roles listing",
@@ -229,7 +230,6 @@ SPEC_ROUTES_WITHOUT_SDK = {
     "/api/v1/pipeline/status-only-cleanup": "Pipeline status-only document cleanup (admin, hand-started)",
     # Search API (additional)
     "/api/v1/search_api/index": "Direct OpenSearch indexing",
-    "/api/v1/search_api/{ontology}/_count": "Search count",
     "/api/v1/search_api/{ontology}/_index_definition": "Index definition",
     # V2 Entities API (SDK-wrapped via write_file, read_file, write_attachment, read_attachment)
     "/api/v2/entities/{os_workspace}": "V2 entity creation",

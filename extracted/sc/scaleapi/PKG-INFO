@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: scaleapi
-Version: 2.20.0
+Version: 2.22.0
 Summary: The official Python client library for Scale AI, the Data Platform for AI
 Home-page: https://github.com/scaleapi/scaleapi-python-client
 Author: Scale AI
@@ -334,6 +334,34 @@ __ https://docs.scale.com/reference/audit-a-task
     task.audit(True)
 
 
+Create a Standard Audit
+^^^^^^^^^^^^^^^^^^^^^^^
+
+A standard audit accepts or rejects a completed task's response, or fixes it by providing a corrected response. It requires a team Admin or Manager API key.
+
+Pass the response you audited as ``target_response_url``: the completed task's ``response['annotations']['url']``. For ``AuditResult.Fixed``, also pass ``fix_response_url``, a URL to the corrected response in the same format as the task's response. Once graded, the audit's ``task_score`` holds the task's quality scores (see below).
+
+.. code-block :: python
+
+    from scaleapi.audits import AuditResult
+
+    task = client.get_task('30553edd0b6a93f8f05f0fee')
+    response_url = task.response['annotations']['url']
+
+    client.create_standard_audit(task.id, response_url, AuditResult.Accepted)
+
+    audit = client.create_standard_audit(
+        task.id,
+        response_url,
+        AuditResult.Fixed,
+        fix_response_url='https://example.com/corrected_annotations.json',
+        comments='Tightened two boxes',
+    )
+
+    # Also available on the Task object
+    task.create_standard_audit(response_url, AuditResult.Rejected, comments='Wrong taxonomy')
+
+
 Create a Fixless Audit
 ^^^^^^^^^^^^^^^^^^^^^^
 
@@ -390,6 +418,18 @@ Retrieve the audits of a task, newest first, or a single audit by its id. Once a
     if task_score:
         for score in task_score['result']:
             print(score['name'], score['score'])
+
+A fixless audit's ``feedback_items`` are ``FeedbackItem`` objects, the same type you pass to ``create_fixless_audit``. ``as_dict()`` returns what you would send. Items read back also carry the fields Scale sets: ``id``, ``state`` (a ``FeedbackItemState``), ``updated_at``, ``updated_by`` and ``grader_output``. An item whose ``grader_output.conflict`` is true is invalid and does not count toward quality scores. A value newer than your version of the SDK stays a plain string.
+
+.. code-block :: python
+
+    from scaleapi.audits import FeedbackItemState, FeedbackItemType
+
+    for item in audit.feedback_items:
+        if item.type is FeedbackItemType.Error and item.state is FeedbackItemState.Open:
+            print(item.id, item.scope.as_dict(), item.category, item.severity)
+        if item.grader_output and item.grader_output.conflict:
+            print('Invalid:', item.grader_output.explanation)
 
 For a standard audit, ``task_score`` has ``version`` 1 and ``result`` lists up to three scores: ``standard-annotation-precision``, ``standard-detection-recall`` and ``standard-detection-precision``. Each score is ``1 - numerator / denominator`` (1 when the denominator is 0), where the numerator counts errors and the denominator counts possible errors. ``formula`` names the grader fields the two counts come from. Weighted error counts can exceed the possible-error count, so a score can fall below 0.
 

@@ -20,7 +20,7 @@ from sarj_python_lint.rules._ast_names import empty_literal_iterable as _empty_l
 
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from sarj_python_lint._file_context import PythonFileContext
 
@@ -30,7 +30,7 @@ type _Function = ast.FunctionDef | ast.AsyncFunctionDef
 type _Comprehension = ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
 _MAX_BRANCH_DEPTH = 32
 _PRIMITIVES = frozenset({"str", "int", "float", "bool", "bytes", "complex"})
-_MUTATORS: Final[dict[_Kind, frozenset[str]]] = {
+_MUTATORS: Final[Mapping[_Kind, frozenset[str]]] = {
     "list": frozenset(
         {
             "append",
@@ -70,7 +70,7 @@ _MUTATORS: Final[dict[_Kind, frozenset[str]]] = {
         }
     ),
 }
-_OPERATOR_WRITES: Final[dict[str, tuple[frozenset[_Kind], int]]] = {
+_OPERATOR_WRITES: Final[Mapping[str, tuple[frozenset[_Kind], int]]] = {
     "operator.setitem": (frozenset({"list", "dict"}), 3),
     "operator.delitem": (frozenset({"list", "dict"}), 2),
     "operator.iadd": (frozenset({"list"}), 2),
@@ -81,7 +81,7 @@ _OPERATOR_WRITES: Final[dict[str, tuple[frozenset[_Kind], int]]] = {
     "operator.ixor": (frozenset({"set"}), 2),
     "operator.ior": (frozenset({"dict", "set"}), 2),
 }
-_IDENTITY_ARGUMENTS: Final[dict[str, int]] = {
+_IDENTITY_ARGUMENTS: Final[Mapping[str, int]] = {
     "typing.cast": 1,
     "typing.assert_type": 0,
     "typing_extensions.cast": 1,
@@ -452,7 +452,7 @@ class _ContainerFlow:
             if all(branch.origins.get(name) == owner for branch in rest)
         }
 
-    def _fork(self, statements: list[ast.stmt]) -> _ContainerFlow:
+    def _fork(self, statements: Sequence[ast.stmt]) -> _ContainerFlow:
         branch = _ContainerFlow(self.origins.copy(), self.operator_calls, self.identity_calls, self.eager_generators)
         for statement in statements:
             branch.statement(statement)
@@ -507,7 +507,7 @@ class _ContainerFlow:
 
 
 def _mutation(
-    node: ast.AST, origins: dict[str, _Borrowed], operator_calls: Mapping[ast.Call, frozenset[_Kind]]
+    node: ast.AST, origins: Mapping[str, _Borrowed], operator_calls: Mapping[ast.Call, frozenset[_Kind]]
 ) -> _Mutation | None:
     match node:
         case ast.Call(args=[ast.Name(id=name), *_]) if node in operator_calls:
@@ -599,7 +599,7 @@ def _comprehension_operands(node: _Comprehension, origins: dict[str, _Borrowed])
     return operands
 
 
-def _comprehension_origins(node: _Comprehension, origins: dict[str, _Borrowed]) -> dict[str, _Borrowed]:
+def _comprehension_origins(node: _Comprehension, origins: Mapping[str, _Borrowed]) -> dict[str, _Borrowed]:
     targets = {
         child.id
         for generator in node.generators
@@ -750,7 +750,7 @@ def _in_place(kind: _Kind, operation: ast.operator) -> bool:
     )
 
 
-def _supported_body(statements: list[ast.stmt]) -> bool:
+def _supported_body(statements: Sequence[ast.stmt]) -> bool:
     pending = [(statement, 0) for statement in statements]
     while pending:
         statement, depth = pending.pop()
@@ -784,7 +784,7 @@ def _supported_assignment(target: ast.expr, value: ast.expr) -> bool:
     )
 
 
-def _terminal_paths(statements: list[ast.stmt]) -> _TerminalPaths:
+def _terminal_paths(statements: Sequence[ast.stmt]) -> _TerminalPaths:
     if not statements:
         return _TerminalPaths(terminal=False, returns_value=False)
     match statements[-1]:

@@ -581,6 +581,8 @@ class UnscheduledPlanTypedDict(TypedDict):
     r"""The ID of the plan to schedule in this phase."""
     entity_id: NotRequired[Nullable[str]]
     r"""The plan scope. Omit to inherit the request entity, pass null for customer-level, or pass an entity ID. On phases after the first, the entity must already be scoped by the first phase — a schedule cannot change scope mid-flight."""
+    customer_id: NotRequired[str]
+    r"""set_plans billing groups only: the member this plan is for. Omit for the request's customer (the payer). The member must be listed in `members` or already bill through the payer."""
     feature_quantities: NotRequired[List[UnscheduledPlanFeatureQuantityTypedDict]]
     r"""Optional prepaid feature quantities for this phase's plan."""
     license_quantities: NotRequired[List[UnscheduledPlanLicenseQuantityTypedDict]]
@@ -599,6 +601,9 @@ class UnscheduledPlan(BaseModel):
 
     entity_id: OptionalNullable[str] = UNSET
     r"""The plan scope. Omit to inherit the request entity, pass null for customer-level, or pass an entity ID. On phases after the first, the entity must already be scoped by the first phase — a schedule cannot change scope mid-flight."""
+
+    customer_id: Optional[str] = None
+    r"""set_plans billing groups only: the member this plan is for. Omit for the request's customer (the payer). The member must be listed in `members` or already bill through the payer."""
 
     feature_quantities: Optional[List[UnscheduledPlanFeatureQuantity]] = None
     r"""Optional prepaid feature quantities for this phase's plan."""
@@ -620,6 +625,7 @@ class UnscheduledPlan(BaseModel):
         optional_fields = set(
             [
                 "entity_id",
+                "customer_id",
                 "feature_quantities",
                 "license_quantities",
                 "version",
@@ -934,6 +940,8 @@ class PhaseItemPriceTier2TypedDict(TypedDict):
     flat_amount: NotRequired[float]
     additional_currencies: NotRequired[List[PhaseItemTierAdditionalCurrency2TypedDict]]
     r"""Per-currency amounts for this tier. Tier boundaries ('to') are shared across all currencies."""
+    feature_amounts: NotRequired[Dict[str, float]]
+    r"""Credit systems only: a price per credit for credits used by a given feature, keyed by feature id, in the same units as `amount`. Features not listed pay `amount`. Thresholds count usage across every feature of the credit system."""
 
 
 class PhaseItemPriceTier2(BaseModel):
@@ -946,9 +954,14 @@ class PhaseItemPriceTier2(BaseModel):
     additional_currencies: Optional[List[PhaseItemTierAdditionalCurrency2]] = None
     r"""Per-currency amounts for this tier. Tier boundaries ('to') are shared across all currencies."""
 
+    feature_amounts: Optional[Dict[str, float]] = None
+    r"""Credit systems only: a price per credit for credits used by a given feature, keyed by feature id, in the same units as `amount`. Features not listed pay `amount`. Thresholds count usage across every feature of the credit system."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["amount", "flat_amount", "additional_currencies"])
+        optional_fields = set(
+            ["amount", "flat_amount", "additional_currencies", "feature_amounts"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -1041,7 +1054,7 @@ class PhaseItemPrice2TypedDict(TypedDict):
     group_by: NotRequired[Nullable[str]]
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
     volume_discount: NotRequired[Nullable[PhaseItemVolumeDiscount2TypedDict]]
-    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
+    r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
 
 
 class PhaseItemPrice2(BaseModel):
@@ -1077,8 +1090,13 @@ class PhaseItemPrice2(BaseModel):
     group_by: OptionalNullable[str] = UNSET
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
 
-    volume_discount: OptionalNullable[PhaseItemVolumeDiscount2] = UNSET
-    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
+    volume_discount: Annotated[
+        OptionalNullable[PhaseItemVolumeDiscount2],
+        pydantic.Field(
+            deprecated="warning: ** DEPRECATED ** - This will be removed in a future release, please migrate away from it as soon as possible."
+        ),
+    ] = UNSET
+    r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -1236,6 +1254,8 @@ class PhaseCreditSchemaItem3TypedDict(TypedDict):
     r"""ID of the metered feature to remove from the credit system."""
     excluded: Literal[True]
     r"""Removes this feature from the credit system for customers on this plan. Cannot be combined with a rate."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
 
 
 class PhaseCreditSchemaItem3(BaseModel):
@@ -1247,6 +1267,25 @@ class PhaseCreditSchemaItem3(BaseModel):
         pydantic.Field(alias="excluded"),
     ] = True
     r"""Removes this feature from the credit system for customers on this plan. Cannot be combined with a rate."""
+
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["starts_at"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
 
 
 PhaseItemMatch4TypedDict = TypeAliasType(
@@ -1300,6 +1339,8 @@ class PhaseCreditSchemaItem2TypedDict(TypedDict):
     r"""Credits consumed per billing-unit group."""
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
     dimensions: NotRequired[Dict[str, CreditDimensionInputUnionTypedDict]]
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
     multipliers: NotRequired[Dict[str, PhaseItemMultipliers4TypedDict]]
@@ -1316,6 +1357,9 @@ class PhaseCreditSchemaItem2(BaseModel):
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
 
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
     dimensions: Optional[Dict[str, CreditDimensionInputUnion]] = None
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
 
@@ -1324,7 +1368,9 @@ class PhaseCreditSchemaItem2(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_units", "dimensions", "multipliers"])
+        optional_fields = set(
+            ["billing_units", "starts_at", "dimensions", "multipliers"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -1419,6 +1465,8 @@ class PhaseCreditSchemaItem1TypedDict(TypedDict):
     tiers: List[PhaseItemFeatureOverrideTier2TypedDict]
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
     dimensions: NotRequired[Dict[str, CreditDimensionInputUnionTypedDict]]
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
     multipliers: NotRequired[Dict[str, PhaseItemMultipliers3TypedDict]]
@@ -1435,6 +1483,9 @@ class PhaseCreditSchemaItem1(BaseModel):
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
 
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
     dimensions: Optional[Dict[str, CreditDimensionInputUnion]] = None
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
 
@@ -1448,7 +1499,9 @@ class PhaseCreditSchemaItem1(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_units", "dimensions", "multipliers"])
+        optional_fields = set(
+            ["billing_units", "starts_at", "dimensions", "multipliers"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -1829,6 +1882,8 @@ class PhaseAddItemPriceTier2TypedDict(TypedDict):
         List[PhaseAddItemTierAdditionalCurrency2TypedDict]
     ]
     r"""Per-currency amounts for this tier. Tier boundaries ('to') are shared across all currencies."""
+    feature_amounts: NotRequired[Dict[str, float]]
+    r"""Credit systems only: a price per credit for credits used by a given feature, keyed by feature id, in the same units as `amount`. Features not listed pay `amount`. Thresholds count usage across every feature of the credit system."""
 
 
 class PhaseAddItemPriceTier2(BaseModel):
@@ -1841,9 +1896,14 @@ class PhaseAddItemPriceTier2(BaseModel):
     additional_currencies: Optional[List[PhaseAddItemTierAdditionalCurrency2]] = None
     r"""Per-currency amounts for this tier. Tier boundaries ('to') are shared across all currencies."""
 
+    feature_amounts: Optional[Dict[str, float]] = None
+    r"""Credit systems only: a price per credit for credits used by a given feature, keyed by feature id, in the same units as `amount`. Features not listed pay `amount`. Thresholds count usage across every feature of the credit system."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["amount", "flat_amount", "additional_currencies"])
+        optional_fields = set(
+            ["amount", "flat_amount", "additional_currencies", "feature_amounts"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -1936,7 +1996,7 @@ class PhaseAddItemPrice2TypedDict(TypedDict):
     group_by: NotRequired[Nullable[str]]
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
     volume_discount: NotRequired[Nullable[PhaseAddItemVolumeDiscount2TypedDict]]
-    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
+    r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
 
 
 class PhaseAddItemPrice2(BaseModel):
@@ -1972,8 +2032,13 @@ class PhaseAddItemPrice2(BaseModel):
     group_by: OptionalNullable[str] = UNSET
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
 
-    volume_discount: OptionalNullable[PhaseAddItemVolumeDiscount2] = UNSET
-    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
+    volume_discount: Annotated[
+        OptionalNullable[PhaseAddItemVolumeDiscount2],
+        pydantic.Field(
+            deprecated="warning: ** DEPRECATED ** - This will be removed in a future release, please migrate away from it as soon as possible."
+        ),
+    ] = UNSET
+    r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -2131,6 +2196,8 @@ class PhaseCreditSchemaAddItem3TypedDict(TypedDict):
     r"""ID of the metered feature to remove from the credit system."""
     excluded: Literal[True]
     r"""Removes this feature from the credit system for customers on this plan. Cannot be combined with a rate."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
 
 
 class PhaseCreditSchemaAddItem3(BaseModel):
@@ -2142,6 +2209,25 @@ class PhaseCreditSchemaAddItem3(BaseModel):
         pydantic.Field(alias="excluded"),
     ] = True
     r"""Removes this feature from the credit system for customers on this plan. Cannot be combined with a rate."""
+
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["starts_at"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
 
 
 PhaseAddItemMatch4TypedDict = TypeAliasType(
@@ -2195,6 +2281,8 @@ class PhaseCreditSchemaAddItem2TypedDict(TypedDict):
     r"""Credits consumed per billing-unit group."""
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
     dimensions: NotRequired[Dict[str, CreditDimensionInputUnionTypedDict]]
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
     multipliers: NotRequired[Dict[str, PhaseAddItemMultipliers4TypedDict]]
@@ -2211,6 +2299,9 @@ class PhaseCreditSchemaAddItem2(BaseModel):
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
 
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
     dimensions: Optional[Dict[str, CreditDimensionInputUnion]] = None
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
 
@@ -2219,7 +2310,9 @@ class PhaseCreditSchemaAddItem2(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_units", "dimensions", "multipliers"])
+        optional_fields = set(
+            ["billing_units", "starts_at", "dimensions", "multipliers"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -2314,6 +2407,8 @@ class PhaseCreditSchemaAddItem1TypedDict(TypedDict):
     tiers: List[PhaseAddItemFeatureOverrideTier2TypedDict]
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
     dimensions: NotRequired[Dict[str, CreditDimensionInputUnionTypedDict]]
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
     multipliers: NotRequired[Dict[str, PhaseAddItemMultipliers3TypedDict]]
@@ -2330,6 +2425,9 @@ class PhaseCreditSchemaAddItem1(BaseModel):
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
 
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
     dimensions: Optional[Dict[str, CreditDimensionInputUnion]] = None
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
 
@@ -2343,7 +2441,9 @@ class PhaseCreditSchemaAddItem1(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_units", "dimensions", "multipliers"])
+        optional_fields = set(
+            ["billing_units", "starts_at", "dimensions", "multipliers"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -3419,6 +3519,8 @@ class PhaseUpsertLicensePriceTier2TypedDict(TypedDict):
         List[PhaseUpsertLicenseTierAdditionalCurrency2TypedDict]
     ]
     r"""Per-currency amounts for this tier. Tier boundaries ('to') are shared across all currencies."""
+    feature_amounts: NotRequired[Dict[str, float]]
+    r"""Credit systems only: a price per credit for credits used by a given feature, keyed by feature id, in the same units as `amount`. Features not listed pay `amount`. Thresholds count usage across every feature of the credit system."""
 
 
 class PhaseUpsertLicensePriceTier2(BaseModel):
@@ -3433,9 +3535,14 @@ class PhaseUpsertLicensePriceTier2(BaseModel):
     )
     r"""Per-currency amounts for this tier. Tier boundaries ('to') are shared across all currencies."""
 
+    feature_amounts: Optional[Dict[str, float]] = None
+    r"""Credit systems only: a price per credit for credits used by a given feature, keyed by feature id, in the same units as `amount`. Features not listed pay `amount`. Thresholds count usage across every feature of the credit system."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["amount", "flat_amount", "additional_currencies"])
+        optional_fields = set(
+            ["amount", "flat_amount", "additional_currencies", "feature_amounts"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -3530,7 +3637,7 @@ class PhaseUpsertLicensePrice2TypedDict(TypedDict):
     group_by: NotRequired[Nullable[str]]
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
     volume_discount: NotRequired[Nullable[PhaseUpsertLicenseVolumeDiscount2TypedDict]]
-    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
+    r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
 
 
 class PhaseUpsertLicensePrice2(BaseModel):
@@ -3568,8 +3675,13 @@ class PhaseUpsertLicensePrice2(BaseModel):
     group_by: OptionalNullable[str] = UNSET
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
 
-    volume_discount: OptionalNullable[PhaseUpsertLicenseVolumeDiscount2] = UNSET
-    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
+    volume_discount: Annotated[
+        OptionalNullable[PhaseUpsertLicenseVolumeDiscount2],
+        pydantic.Field(
+            deprecated="warning: ** DEPRECATED ** - This will be removed in a future release, please migrate away from it as soon as possible."
+        ),
+    ] = UNSET
+    r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -3727,6 +3839,8 @@ class PhaseCreditSchemaUpsertLicense3TypedDict(TypedDict):
     r"""ID of the metered feature to remove from the credit system."""
     excluded: Literal[True]
     r"""Removes this feature from the credit system for customers on this plan. Cannot be combined with a rate."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
 
 
 class PhaseCreditSchemaUpsertLicense3(BaseModel):
@@ -3738,6 +3852,25 @@ class PhaseCreditSchemaUpsertLicense3(BaseModel):
         pydantic.Field(alias="excluded"),
     ] = True
     r"""Removes this feature from the credit system for customers on this plan. Cannot be combined with a rate."""
+
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["starts_at"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
 
 
 PhaseUpsertLicenseMatch4TypedDict = TypeAliasType(

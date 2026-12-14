@@ -18,6 +18,7 @@ from sphinx.errors import ConfigError
 from sphinx_llm.markdown_builder import validate_suppress_unknown_node_warnings
 
 CONFIG_NAME = "llms_txt_suppress_unknown_node_warnings"
+PRESERVE_CONFIG_NAME = "llms_txt_preserve_unknown_nodes"
 CUSTOM_NODE_EXTENSION_PATH = (
     Path(__file__).parent / "fixtures" / "unknown_nodes" / "custom_unknown.py"
 )
@@ -48,6 +49,7 @@ def _build(
     extra_sources: dict[str, str] | None = None,
     fail_child: bool = False,
     invalid_child_log: bool = False,
+    preserve_unknown_nodes: bool = False,
 ) -> tuple[subprocess.CompletedProcess[str], str]:
     source_dir = tmp_path / "source"
     output_dir = tmp_path / "output"
@@ -61,6 +63,7 @@ def _build(
         f"llms_txt_build_parallel = {parallel!r}",
         f"custom_fail_markdown = {fail_child!r}",
         f"custom_invalid_log_bytes = {invalid_child_log!r}",
+        f"{PRESERVE_CONFIG_NAME} = {preserve_unknown_nodes!r}",
     ]
     if value is not Ellipsis:
         config.append(f"{CONFIG_NAME} = {value!r}")
@@ -119,6 +122,66 @@ def _assert_unknown_content_omitted(markdown: str) -> None:
     assert "Centered child text" not in markdown
     assert "Extension child text" not in markdown
     assert "Retained paragraph." in markdown
+
+
+@pytest.mark.parametrize("parallel", [False, True], ids=["sequential", "parallel"])
+def test_primary_build_preserves_unknown_node_source(tmp_path, parallel):
+    result, markdown = _build(tmp_path, parallel=parallel, preserve_unknown_nodes=True)
+
+    assert result.returncode == 0
+    assert "`` :abbr:`API (application programming interface)` ``" in markdown
+    assert "```rst\n.. centered:: Centered child text.\n```" in markdown
+    assert "`` :custom-unknown:`Extension child text` ``" in markdown
+
+
+def test_preserved_block_source_includes_parsed_child_content(tmp_path):
+    source = """Unknown block
+=============
+
+.. custom-admonition::
+
+   Parsed **custom admonition body**.
+
+   Parsed **custom admonition body**.
+
+.. complete-rawsource-admonition::
+
+   Body already present in **complete rawsource**.
+
+.. custom-admonition::
+
+   .. custom-admonition::
+
+      Nested parsed body.
+
+.. header-matching-admonition:: Header matches body.
+
+   Header matches body.
+"""
+
+    result, markdown = _build(
+        tmp_path,
+        source=source,
+        preserve_unknown_nodes=True,
+    )
+
+    assert result.returncode == 0
+    assert (
+        "```rst\n.. custom-admonition::\n\n"
+        "   Parsed **custom admonition body**.\n\n"
+        "   Parsed **custom admonition body**.\n```"
+    ) in markdown
+    assert markdown.count("Parsed **custom admonition body**.") == 2
+    assert markdown.count("Body already present in **complete rawsource**.") == 1
+    assert (
+        "```rst\n.. custom-admonition::\n\n"
+        "   .. custom-admonition::\n\n"
+        "      Nested parsed body.\n```"
+    ) in markdown
+    assert (
+        "```rst\n.. header-matching-admonition:: Header matches body.\n\n"
+        "   Header matches body.\n```"
+    ) in markdown
 
 
 @pytest.mark.parametrize("parallel", [False, True], ids=["sequential", "parallel"])
@@ -182,6 +245,21 @@ def test_true_suppresses_all_primary_unknown_node_warnings(tmp_path, parallel):
     _assert_unknown_content_omitted(markdown)
 
 
+def test_preserved_unknown_nodes_are_rendered_when_warnings_are_suppressed(tmp_path):
+    result, markdown = _build(
+        tmp_path,
+        value=True,
+        warning_is_error=True,
+        preserve_unknown_nodes=True,
+    )
+
+    assert result.returncode == 0
+    assert "unknown node type" not in _output(result)
+    assert "`` :abbr:`API (application programming interface)` ``" in markdown
+    assert "```rst\n.. centered:: Centered child text.\n```" in markdown
+    assert "`` :custom-unknown:`Extension child text` ``" in markdown
+
+
 @pytest.mark.parametrize("parallel", [False, True], ids=["sequential", "parallel"])
 def test_selective_suppression_leaves_unmatched_primary_warnings(tmp_path, parallel):
     result, markdown = _build(
@@ -197,24 +275,6 @@ def test_selective_suppression_leaves_unmatched_primary_warnings(tmp_path, paral
     assert output.count("unknown node type: <centered:") == 1
     assert output.count("unknown node type: <custom_unknown:") == 1
     _assert_unknown_content_omitted(markdown)
-
-
-@pytest.mark.parametrize(
-    "value",
-    [False, [], ["Abbreviation"], ["abbreviation", "abbreviation"]],
-    ids=["false", "empty", "case-mismatch", "duplicates"],
-)
-def test_false_empty_mismatched_and_duplicate_names_use_exact_matching(tmp_path, value):
-    result, _ = _build(tmp_path, value=value)
-
-    output = _output(result)
-    assert result.returncode == 0
-    if isinstance(value, list) and "abbreviation" in value:
-        assert "unknown node type: <abbreviation:" not in output
-        assert output.count("unknown node type: <centered:") == 1
-        assert output.count("unknown node type: <custom_unknown:") == 1
-    else:
-        _assert_all_unknown_warnings(output)
 
 
 def test_tuple_can_suppress_all_exact_node_names(tmp_path):
@@ -239,17 +299,23 @@ def test_suppression_changes_only_diagnostics_not_markdown(tmp_path):
     _assert_unknown_content_omitted(suppressed_markdown)
 
 
+UNKNOWN_NODE_NAMES = ("abbreviation", "centered", "custom_unknown")
+
+
 @pytest.mark.parametrize(
-    ("value", "expected_warning_count"),
+    "builder", ["html", "llms-markdown"], ids=["primary", "direct"]
+)
+@pytest.mark.parametrize(
+    ("value", "expected_warnings"),
     [
-        (Ellipsis, 3),
-        (False, 3),
-        (True, 0),
-        (["abbreviation"], 2),
-        (("abbreviation",), 2),
-        ([], 3),
-        (["Abbreviation"], 3),
-        (["abbreviation", "abbreviation"], 2),
+        (Ellipsis, UNKNOWN_NODE_NAMES),
+        (False, UNKNOWN_NODE_NAMES),
+        (True, ()),
+        (["abbreviation"], ("centered", "custom_unknown")),
+        (("abbreviation",), ("centered", "custom_unknown")),
+        ([], UNKNOWN_NODE_NAMES),
+        (["Abbreviation"], UNKNOWN_NODE_NAMES),
+        (["abbreviation", "abbreviation"], ("centered", "custom_unknown")),
     ],
     ids=[
         "default",
@@ -262,13 +328,18 @@ def test_suppression_changes_only_diagnostics_not_markdown(tmp_path):
         "duplicates",
     ],
 )
-def test_direct_llms_markdown_suppression_contract(
-    tmp_path, value, expected_warning_count
-):
-    result, markdown = _build(tmp_path, value=value, builder="llms-markdown")
+def test_suppression_contract(tmp_path, builder, value, expected_warnings):
+    """Suppress only the configured exact node names in both build paths."""
+    result, markdown = _build(tmp_path, value=value, builder=builder)
 
+    output = _output(result)
     assert result.returncode == 0
-    assert _output(result).count("unknown node type:") == expected_warning_count
+    assert output.count("WARNING:") == len(expected_warnings)
+    for name in UNKNOWN_NODE_NAMES:
+        expected_count = int(name in expected_warnings)
+        assert output.count(f"unknown node type: <{name}:") == expected_count
+    if "abbreviation" in expected_warnings:
+        assert "index.rst:4: WARNING: unknown node type: <abbreviation:" in output
     _assert_unknown_content_omitted(markdown)
 
 

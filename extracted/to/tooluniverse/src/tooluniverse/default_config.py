@@ -969,9 +969,7 @@ default_tool_files = {
     # MyDisease.info - BioThings disease annotation aggregator (MONDO, DO, CTD, HPO, DisGeNET)
     "mydisease": os.path.join(current_dir, "data", "mydisease_tools.json"),
     # EBI OxO - Ontology cross-reference mappings across biomedical databases
-    # Archived at: src/tooluniverse/data/broken_apis/oxo_tools.json
-    # EBI retired the OxO service (all endpoints hang); use OLS (ols_* tools) instead.
-    # "oxo": os.path.join(current_dir, "data", "oxo_tools.json"),
+    "oxo": os.path.join(current_dir, "data", "oxo_tools.json"),
     # InterPro Domain Architecture - Protein domain positions, structure mapping, clan members
     "interpro_domain_arch": os.path.join(
         current_dir, "data", "interpro_domain_arch_tools.json"
@@ -1341,6 +1339,8 @@ default_tool_files = {
     # Space - ISS position/crew tracker and sunrise/sunset times (Open Notify API)
     # COD - Crystallography Open Database for 500K+ crystal structures
     "cod_crystal": os.path.join(current_dir, "data", "cod_crystal_tools.json"),
+    # AFLOW - DFT-computed inorganic materials properties (aflowlib.org)
+    "aflow": os.path.join(current_dir, "data", "aflow_tools.json"),
     # HuggingFace Hub - ML model/dataset search and metadata (500K+ models)
     "huggingface": os.path.join(current_dir, "data", "huggingface_tools.json"),
     # OpenML - Open machine learning benchmark datasets and tasks
@@ -1394,6 +1394,9 @@ default_tool_files = {
     # SpaceX - rocket launches, rockets, launchpads, and crew data
     # USGS Water Services - real-time streamflow, water level, and temperature data
     "usgs_water": os.path.join(current_dir, "data", "usgs_water_tools.json"),
+    # US drug pricing & spending - Medicaid NADAC acquisition cost + CMS
+    # Medicare Part D / Part B / Medicaid "Spending by Drug" dashboards
+    "drug_pricing": os.path.join(current_dir, "data", "drug_pricing_tools.json"),
     # Spaceflight News API - 30K+ space news articles from major sites
     # Launch Library 2 - upcoming rocket launches worldwide (all providers)
     # US Census Bureau - population and demographic data (free key required)

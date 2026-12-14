@@ -1,13 +1,15 @@
 """Tests for the BlockAccumulatorEvaluator."""
 
+import textwrap
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import override
 
+import pytest
 from sybil import Example, Sybil
-from sybil.parsers.rest.codeblock import CodeBlockParser
-from typing_extensions import override
+from sybil.parsers.rest.codeblock import CodeBlockParser, PythonCodeBlockParser
 
 from sybil_extras.evaluators.block_accumulator import BlockAccumulatorEvaluator
 
@@ -42,17 +44,19 @@ class _ConcurrencyTrackingNamespace(dict[str, object]):
                 self._active -= 1
 
 
-def test_concurrent_evaluation_retains_all_blocks(tmp_path: Path) -> None:
+def test_concurrent_evaluation_retains_all_blocks(*, tmp_path: Path) -> None:
     """Concurrent evaluations serialize namespace updates."""
-    content = """\
-.. code-block:: python
+    content = textwrap.dedent(
+        text="""\
+        .. code-block:: python
 
-   first
+           first
 
-.. code-block:: python
+        .. code-block:: python
 
-   second
-"""
+           second
+    """
+    )
     test_document = tmp_path / "test.rst"
     _ = test_document.write_text(data=content, encoding="utf-8")
     evaluator = BlockAccumulatorEvaluator(namespace_key="blocks")
@@ -63,7 +67,7 @@ def test_concurrent_evaluation_retains_all_blocks(tmp_path: Path) -> None:
     examples = list(document.examples())
     start = threading.Barrier(parties=2)
 
-    def evaluate(example: Example) -> None:
+    def evaluate(example: Example, /) -> None:
         """Evaluate an example after both workers are ready."""
         _ = start.wait()
         example.evaluate()
@@ -79,21 +83,63 @@ def test_concurrent_evaluation_retains_all_blocks(tmp_path: Path) -> None:
     )
 
 
-def test_accumulates_blocks(tmp_path: Path) -> None:
+def test_document_code_conflicts_with_accumulated_blocks(
+    *,
+    tmp_path: Path,
+) -> None:
+    """An earlier code block can claim the same namespace key."""
+    source_file = tmp_path / "example.rst"
+    source = textwrap.dedent(
+        text="""\
+        .. code-block:: python
+
+           blocks = 42
+
+        .. code-block:: text
+
+           first
+        """,
+    )
+    _ = source_file.write_text(data=source, encoding="utf-8")
+    document = Sybil(
+        parsers=[
+            PythonCodeBlockParser(),
+            CodeBlockParser(
+                language="text",
+                evaluator=BlockAccumulatorEvaluator(namespace_key="blocks"),
+            ),
+        ],
+    ).parse(path=source_file)
+    setup, example = document.examples()
+    setup.evaluate()
+    value_from_setup: object = document.namespace["blocks"]
+
+    with pytest.raises(
+        expected_exception=TypeError,
+        match="Accumulated blocks must be iterable",
+    ):
+        example.evaluate()
+
+    assert document.namespace["blocks"] == value_from_setup
+
+
+def test_accumulates_blocks(*, tmp_path: Path) -> None:
     """The evaluator accumulates parsed code blocks in the namespace."""
-    content = """\
-.. code-block:: python
+    content = textwrap.dedent(
+        text="""\
+        .. code-block:: python
 
-   x = 1
+           x = 1
 
-.. code-block:: python
+        .. code-block:: python
 
-   y = 2
+           y = 2
 
-.. code-block:: python
+        .. code-block:: python
 
-   z = 3
-"""
+           z = 3
+    """
+    )
     test_document = tmp_path / "test.rst"
     _ = test_document.write_text(data=content, encoding="utf-8")
 
@@ -108,17 +154,19 @@ def test_accumulates_blocks(tmp_path: Path) -> None:
     assert document.namespace["blocks"] == ["x = 1\n", "y = 2\n", "z = 3"]
 
 
-def test_custom_namespace_key(tmp_path: Path) -> None:
+def test_custom_namespace_key(*, tmp_path: Path) -> None:
     """The evaluator can use a custom namespace key."""
-    content = """\
-.. code-block:: python
+    content = textwrap.dedent(
+        text="""\
+        .. code-block:: python
 
-   x = 1
+           x = 1
 
-.. code-block:: python
+        .. code-block:: python
 
-   y = 2
-"""
+           y = 2
+    """
+    )
     test_document = tmp_path / "test.rst"
     _ = test_document.write_text(data=content, encoding="utf-8")
 
@@ -133,13 +181,15 @@ def test_custom_namespace_key(tmp_path: Path) -> None:
     assert document.namespace == {"custom_key": ["x = 1\n", "y = 2"]}
 
 
-def test_single_block(tmp_path: Path) -> None:
+def test_single_block(*, tmp_path: Path) -> None:
     """The evaluator handles a single code block."""
-    content = """\
-.. code-block:: python
+    content = textwrap.dedent(
+        text="""\
+        .. code-block:: python
 
-   x = 1
-"""
+           x = 1
+    """
+    )
     test_document = tmp_path / "test.rst"
     _ = test_document.write_text(data=content, encoding="utf-8")
 
@@ -154,17 +204,19 @@ def test_single_block(tmp_path: Path) -> None:
     assert document.namespace["blocks"] == ["x = 1"]
 
 
-def test_preserves_content(tmp_path: Path) -> None:
+def test_preserves_content(*, tmp_path: Path) -> None:
     """The evaluator preserves the exact content of code blocks."""
-    content = """\
-.. code-block:: python
+    content = textwrap.dedent(
+        text="""\
+        .. code-block:: python
 
-   # Comment with special chars: !@#$%^&*()
-   x = "string with 'quotes'"
-   y = '''triple
-   quoted
-   string'''
-"""
+           # Comment with special chars: !@#$%^&*()
+           x = "string with 'quotes'"
+           y = '''triple
+           quoted
+           string'''
+    """
+    )
     test_document = tmp_path / "test.rst"
     _ = test_document.write_text(data=content, encoding="utf-8")
 
@@ -176,10 +228,12 @@ def test_preserves_content(tmp_path: Path) -> None:
     for example in document.examples():
         example.evaluate()
 
-    expected_content = """\
-# Comment with special chars: !@#$%^&*()
-x = "string with 'quotes'"
-y = '''triple
-quoted
-string'''"""
+    expected_content = textwrap.dedent(
+        text="""\
+        # Comment with special chars: !@#$%^&*()
+        x = "string with 'quotes'"
+        y = '''triple
+        quoted
+        string'''"""
+    )
     assert document.namespace["blocks"] == [expected_content]

@@ -113,6 +113,16 @@ class Selector(dict):
         else:
             self['instance'] = i
 
+    def clear_instance(self):
+        # Remove the instance that update_instance would overwrite, so counting
+        # sees every match of the selector that is being indexed.
+        if self[self.__childOrSiblingSelector]:
+            target = self[self.__childOrSiblingSelector][-1]
+        else:
+            target = self
+        if 'instance' in target:
+            del target['instance']
+
 
 class _ActionProxy(object):
     """Base for ``UiObject.fling``/``UiObject.scroll``.
@@ -300,18 +310,19 @@ class UiObject(object):
         except UiObjectNotFoundError:
             return False
 
-    def long_click(self, duration: float = 0.5, timeout=None):
+    def long_click(self, duration: float = 0.5, timeout=None, use_swipe: bool = False):
         """
         Args:
-            duration (float): seconds of pressed
+            duration (float): seconds of pressed (a lower bound when use_swipe=True)
             timeout (float): seconds wait element show up
+            use_swipe (bool): send a zero-length swipe instead of a timed click
         """
 
         # if info['longClickable'] and not duration:
         #     return self.jsonrpc.longClick(self.selector)
         self.must_wait(timeout=timeout)
         x, y = self.center()
-        return self._session_call("long_click", x, y, duration)
+        return self._session_call("long_click", x, y, duration, use_swipe=use_swipe)
 
     def drag_to(self, *args, **kwargs):
         duration = kwargs.pop('duration', 0.5)
@@ -538,10 +549,11 @@ class UiObject(object):
             )
         selector = self.selector.clone()
         if instance < 0:
-            selector['instance'] = 0
-            del selector['instance']
+            selector.clear_instance()
             count = self.jsonrpc.count(selector)
-            assert instance + count >= 0
+            if instance + count < 0:
+                raise IndexError(
+                    f"index {instance} is out of range, {count} elements match")
             instance += count
 
         selector.update_instance(instance)

@@ -91,10 +91,12 @@ class TakeoverMixin:
             budget = max(budget, threshold + _TAKEOVER_BUDGET_SLACK_SECONDS)
         started = time.monotonic()
         waited = 0.0  # what the budget has paid in waits, whatever the clock says
-        announced = False
+        is_announced = False
         name = old.get("slug") or old.get("id")
         while True:
             try:
+                # What the incumbent sent must be stored before the epoch moves (T14), within the same budget.
+                self._wait_for_incumbent_data(old, started + budget, rewind_to_step=rewind_to_step)
                 return self.reopen_run(
                     old["id"],
                     session_id=session_id,
@@ -107,6 +109,8 @@ class TakeoverMixin:
             except errors.ConflictError as exc:
                 detail = exc.detail if isinstance(exc.detail, dict) else {}
                 retry_after = detail.get("retry_after_seconds")
+                if detail.get("closing_status") == "completed":
+                    raise  # its writer finished it: no wait makes it resumable (T14)
                 if not isinstance(retry_after, (int, float)) or isinstance(retry_after, bool):
                     raise
                 spent = max(time.monotonic() - started, waited)
@@ -119,8 +123,8 @@ class TakeoverMixin:
                         'it; otherwise relaunch later, or use on_conflict="supersede".',
                         detail=exc.detail,
                     ) from exc
-                if not announced:
-                    announced = True
+                if not is_announced:
+                    is_announced = True
                     _diagnostics.warn(
                         f"probe: run {name} still reads running. Taking it over once "
                         "its writer has been silent long enough: waiting up to "
@@ -141,6 +145,7 @@ class TakeoverMixin:
         heartbeat: bool | None = None,
         launcher: bool = False,
         writer: dict | None = None,
+        wait: bool = False,
     ) -> dict:
         """``POST /v1/runs/{id}/reopen`` — flip a dead run back to running.
 
@@ -156,7 +161,29 @@ class TakeoverMixin:
         and only for a ``crashed`` row still on ``expected_write_epoch``;
         anything else is a 409. A server predating it silently ignores both
         fields and bumps, so check ``supports_feature("run_reopen_keep_epoch")``
-        first."""
+        first.
+
+        ``wait`` (T14): a restarted process reopening its run by id, while the
+        old one may still be closing. Its queued backlog is delivered first; a
+        `running` run is taken over once its writer goes silent, waiting up to
+        ``PROBE_TAKEOVER_WAIT_SEC`` (300; 0 in a notebook) with one stderr line;
+        a run that turns out completed raises ``IncumbentCompleted`` naming the
+        choices (a rewind, or a new attempt). It never appends onto a completed
+        run. The same path ``probe.init(external_id=...)`` takes."""
+        if wait:
+            if keep_epoch or takeover_stale_after_seconds is not None:
+                raise errors.ValidationError(
+                    "reopen_run(wait=True) picks its own takeover threshold and bumps the epoch: "
+                    "drop keep_epoch and takeover_stale_after_seconds"
+                )
+            return self._wait_then_reopen(
+                run_id,
+                session_id=session_id,
+                rewind_to_step=rewind_to_step,
+                should_heartbeat=heartbeat,
+                is_launcher=launcher,
+                writer=writer,
+            )
         try:
             body: dict = {"session_id": session_id}
             if rewind_to_step is not None:
@@ -226,7 +253,9 @@ class TakeoverMixin:
           attaches late, a slow first attach). The server reopens only that case
           and refuses any other completed run, and this raises as below.
         * any other 'failed' / 'canceled' / anything past the window -- raise,
-          naming the run and when it ended. Somebody chose that ending.
+          naming the run and when it ended. Somebody chose that ending. The
+          window is 7 days for a run that never recorded, else 24h
+          (`_get_reopen_window_seconds`, C4).
         * reopen refused because a concurrent attach won -- re-read and accept
           the live row, same reasoning as the first case.
         """
@@ -238,18 +267,19 @@ class TakeoverMixin:
             f"run {data.get('slug') or run_id} is {status!r} and will not be "
             f"reopened by attach (ended {data.get('ended_at')!r}). Something "
             "chose that ending. If PROBE_RUN_ID is left over from an earlier "
-            "job, clear it; to deliberately continue this run, resume it from "
-            "a checkpoint with `probe run resume` or reopen it via "
-            "`Client.reopen_run(...)`."
+            "job, clear it; to deliberately continue this run, "
+            f"`probe run resume {data.get('slug') or run_id} --checkpoint none --print` "
+            "reopens it and prints the job's PROBE_RUN_ID and PROBE_RUN_EPOCH "
+            "(`--checkpoint latest` restarts it from a checkpoint)."
         )
         is_queue_guess = status == "completed" and not data.get("attached_at")
         if status not in self._REOPENABLE_ON_ATTACH and not self._ended_by_preemption(data) and not is_queue_guess:
             raise chosen
         ended_at = data.get("ended_at")
-        if ended_at and self._older_than_reopen_window(ended_at):
+        if ended_at and self._older_than_reopen_window(ended_at, data):
             raise errors.ConflictError(
                 f"run {data.get('slug') or run_id} ended at {ended_at}, past the "
-                f"{self._REOPEN_MAX_AGE_SECONDS // 3600}h window attach will adopt. "
+                f"{self._describe_reopen_window(data)} attach will adopt. "
                 "A run id this old in the environment is far more likely to be "
                 "stale than intended; clear PROBE_RUN_ID or reopen explicitly."
             )
@@ -303,8 +333,31 @@ class TakeoverMixin:
         return isinstance(finish, dict) and finish.get("reason") in SIGTERM_REASONS
 
     @classmethod
-    def _older_than_reopen_window(cls, ended_at: str) -> bool:
-        """True when `ended_at` is outside the adopt window. Unparseable ⇒ False:
+    def _get_reopen_window_seconds(cls, row: dict) -> int:
+        """How long after `row` ended attach and `reopen_run(wait=True)` adopt it (C4, D5): 7 days for an EMPTY
+        hand-off (the server's row: no `liveness_mode`, as a run opened for a job that starts later has, no
+        `attached_at`, no metrics and at most one span in `counts`: a queued job's run, so a rejoin mixes no two jobs'
+        data), else 24h. The `probe exec` launcher itself writes one process span and a code snapshot to every
+        hand-off, so one span and any artifacts still read as empty; a second span may be a step record a rejoin
+        would overwrite. A blocking wrap, which also keeps the command's output files, has a liveness mode. A row
+        missing any of these (an older server) keeps 24h."""
+        counts = row.get("counts")
+        is_empty = (all(key in row and row[key] is None for key in ("liveness_mode", "attached_at"))
+                    and isinstance(counts, dict) and counts.get("metrics") == 0
+                    and isinstance(counts.get("spans"), int) and counts["spans"] <= 1)
+        return cls._REOPEN_UNATTACHED_MAX_AGE_SECONDS if is_empty else cls._REOPEN_MAX_AGE_SECONDS
+
+    @classmethod
+    def _describe_reopen_window(cls, row: dict) -> str:
+        """The window as a refusal names it, with which of the two it is: "24h window (the run holds data)"."""
+        seconds = cls._get_reopen_window_seconds(row)
+        if seconds == cls._REOPEN_UNATTACHED_MAX_AGE_SECONDS:
+            return f"{seconds // 86400}-day window (nothing ever recorded into the run)"
+        return f"{seconds // 3600}h window"
+
+    @classmethod
+    def _older_than_reopen_window(cls, ended_at: str, row: dict) -> bool:
+        """True when `ended_at` is outside `row`'s adopt window. Unparseable ⇒ False:
         a timestamp we cannot read is not evidence the run is stale, and refusing
         on it would break attach against any server whose format drifts."""
         from datetime import datetime
@@ -316,7 +369,7 @@ class TakeoverMixin:
             return False
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=UTC)
-        return (datetime.now(UTC) - parsed).total_seconds() > cls._REOPEN_MAX_AGE_SECONDS
+        return (datetime.now(UTC) - parsed).total_seconds() > cls._get_reopen_window_seconds(row)
 
     def _mark_run_process(self) -> None:
         """A script opening or joining a run is that run's process from now on

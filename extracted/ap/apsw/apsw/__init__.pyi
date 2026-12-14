@@ -298,6 +298,9 @@ def carray(object: Buffer | tuple[str, ...] | tuple[Buffer, ...], *, start: int 
     about 5% of the CPU time using Carray versus passing each value in one at a
     time via Python.
 
+    The underlying numeric array, strings, or blobs are not copied - SQLite
+    references them directly.
+
     See the :ref:`example <example_carray>`.
 
     :param object: For numbers, any object that implements the buffer protocol as
@@ -884,7 +887,7 @@ class Backup:
         is :meth:`finished <Backup.finish>`."""
         ...
 
-    def __exit__(self, etype: type[BaseException] | None, evalue: type[BaseException] | None, etraceback: types.TracebackType | None) -> bool:
+    def __exit__(self, etype: type[BaseException] | None, evalue: BaseException | None, etraceback: types.TracebackType | None) -> bool:
         """Implements context manager in conjunction with :meth:`~Backup.__enter__` ensuring
         that the copy is :meth:`finished <Backup.finish>`."""
         ...
@@ -1135,7 +1138,9 @@ class ChangesetBuilder:
     See the :ref:`example <example_changesetbuilder>`"""
 
     def add(self, changeset: ChangesetInput) -> None:
-        """:param changeset: The changeset as the bytes, or a stream
+        """|badge-async-changesetbuilder|
+
+        :param changeset: The changeset as the bytes, or a stream
 
         Adds the changeset to the builder
 
@@ -1145,7 +1150,9 @@ class ChangesetBuilder:
         ...
 
     def add_change(self, change: TableChange) -> None:
-        """:param change: An individual change to add.
+        """|badge-async-changesetbuilder|
+
+        :param change: An individual change to add.
 
         You can obtain :class:`TableChange` from :meth:`Changeset.iter` or from the conflict callback
         of :meth:`Changeset.apply`.
@@ -1154,7 +1161,9 @@ class ChangesetBuilder:
         ...
 
     def add_delete(self, table: str, indirect: bool, row: SQLiteValues) -> None:
-        """Adds an ``delete`` change row.  You must have called :meth:`schema` first so
+        """|badge-async-changesetbuilder|
+
+         Adds an ``delete`` change row.  You must have called :meth:`schema` first so
          the table can be verified.
 
         .. seealso::
@@ -1168,7 +1177,9 @@ class ChangesetBuilder:
         ...
 
     def add_insert(self, table: str, indirect: bool, row: SQLiteValues) -> None:
-        """Adds an ``insert`` change row.  You must have called :meth:`schema` first so
+        """|badge-async-changesetbuilder|
+
+        Adds an ``insert`` change row.  You must have called :meth:`schema` first so
         the table can be verified.
 
         .. seealso::
@@ -1181,7 +1192,9 @@ class ChangesetBuilder:
         ...
 
     def add_update(self, table: str, indirect: bool, old: SQLiteValues, new: SQLiteValues) -> None:
-        """Adds an ``update`` change giving old and new rows. You must have called :meth:`schema` first so
+        """|badge-async-changesetbuilder|
+
+        Adds an ``update`` change giving old and new rows. You must have called :meth:`schema` first so
         the table can be verified.
 
         See `sqlite3changegroup_change_finish <https://sqlite.org/session/sqlite3changegroup_change_finish.html>`__
@@ -1216,13 +1229,17 @@ class ChangesetBuilder:
         ...
 
     def output(self) -> bytes:
-        """Produces a changeset of what was built so far
+        """|badge-async-changesetbuilder|
+
+        Produces a changeset of what was built so far
 
         Calls: `sqlite3changegroup_output <https://sqlite.org/session/sqlite3changegroup_output.html>`__"""
         ...
 
     def output_stream(self, output: SessionStreamOutput) -> None:
-        """Produces a streaming changeset of what was built so far
+        """|badge-async-changesetbuilder|
+
+        Produces a streaming changeset of what was built so far
 
         Calls: `sqlite3changegroup_output_strm <https://sqlite.org/session/sqlite3changegroup_add_strm.html>`__"""
         ...
@@ -1235,6 +1252,9 @@ class ChangesetBuilder:
 
         You will get :exc:`MisuseError` if changes have already been added, or this method has
         already been called.
+
+        After providing an :class:`AsyncConnection`, most methods will become
+        :code:`awaitable` because the database is consulted on each call.
 
         Calls: `sqlite3changegroup_schema <https://sqlite.org/session/sqlite3changegroup_schema.html>`__"""
         ...
@@ -4921,6 +4941,8 @@ SQLITE_DBCONFIG_TRIGGER_EQP: int = 1008
 """For `Database Connection Configuration Options <https://sqlite.org/c3ref/c_dbconfig_defensive.html>'__"""
 SQLITE_DBCONFIG_TRUSTED_SCHEMA: int = 1017
 """For `Database Connection Configuration Options <https://sqlite.org/c3ref/c_dbconfig_defensive.html>'__"""
+SQLITE_DBCONFIG_VDBE_TRACE: int = 1024
+"""For `Database Connection Configuration Options <https://sqlite.org/c3ref/c_dbconfig_defensive.html>'__"""
 SQLITE_DBCONFIG_WRITABLE_SCHEMA: int = 1011
 """For `Database Connection Configuration Options <https://sqlite.org/c3ref/c_dbconfig_defensive.html>'__"""
 SQLITE_DBSTATUS_CACHE_HIT: int = 7
@@ -5255,6 +5277,8 @@ SQLITE_LIMIT_COLUMN: int = 2
 """For `Run-Time Limit Categories <https://sqlite.org/c3ref/c_limit_attached.html>'__"""
 SQLITE_LIMIT_COMPOUND_SELECT: int = 4
 """For `Run-Time Limit Categories <https://sqlite.org/c3ref/c_limit_attached.html>'__"""
+SQLITE_LIMIT_CTES: int = 15
+"""For `Run-Time Limit Categories <https://sqlite.org/c3ref/c_limit_attached.html>'__"""
 SQLITE_LIMIT_EXPR_DEPTH: int = 3
 """For `Run-Time Limit Categories <https://sqlite.org/c3ref/c_limit_attached.html>'__"""
 SQLITE_LIMIT_FUNCTION_ARG: int = 6
@@ -5298,6 +5322,8 @@ SQLITE_LOCK_SHARED: int = 1
 SQLITE_MISMATCH: int = 20
 """For `Result Codes <https://sqlite.org/rescode.html>'__"""
 SQLITE_MISUSE: int = 21
+"""For `Result Codes <https://sqlite.org/rescode.html>'__"""
+SQLITE_MOVED: int = 29
 """For `Result Codes <https://sqlite.org/rescode.html>'__"""
 SQLITE_NOLFS: int = 22
 """For `Result Codes <https://sqlite.org/rescode.html>'__"""
@@ -5602,7 +5628,8 @@ SQLITE_DBCONFIG_LEGACY_FILE_FORMAT SQLITE_DBCONFIG_LOOKASIDE
 SQLITE_DBCONFIG_MAINDBNAME SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE
 SQLITE_DBCONFIG_RESET_DATABASE SQLITE_DBCONFIG_REVERSE_SCANORDER
 SQLITE_DBCONFIG_STMT_SCANSTATUS SQLITE_DBCONFIG_TRIGGER_EQP
-SQLITE_DBCONFIG_TRUSTED_SCHEMA SQLITE_DBCONFIG_WRITABLE_SCHEMA"""
+SQLITE_DBCONFIG_TRUSTED_SCHEMA SQLITE_DBCONFIG_VDBE_TRACE
+SQLITE_DBCONFIG_WRITABLE_SCHEMA"""
 
 mapping_db_status: dict[str | int, int | str]
 """Status Parameters for database connections mapping names to int and int to names.
@@ -5715,11 +5742,12 @@ mapping_limits: dict[str | int, int | str]
 Doc at https://sqlite.org/c3ref/c_limit_attached.html
 
 SQLITE_LIMIT_ATTACHED SQLITE_LIMIT_COLUMN SQLITE_LIMIT_COMPOUND_SELECT
-SQLITE_LIMIT_EXPR_DEPTH SQLITE_LIMIT_FUNCTION_ARG SQLITE_LIMIT_LENGTH
-SQLITE_LIMIT_LIKE_PATTERN_LENGTH SQLITE_LIMIT_PARSER_DEPTH
-SQLITE_LIMIT_SCHEMA SQLITE_LIMIT_SQL_LENGTH SQLITE_LIMIT_TRIGGER_DEPTH
-SQLITE_LIMIT_TRIGGER_STEPS SQLITE_LIMIT_VARIABLE_NUMBER
-SQLITE_LIMIT_VDBE_OP SQLITE_LIMIT_WORKER_THREADS"""
+SQLITE_LIMIT_CTES SQLITE_LIMIT_EXPR_DEPTH SQLITE_LIMIT_FUNCTION_ARG
+SQLITE_LIMIT_LENGTH SQLITE_LIMIT_LIKE_PATTERN_LENGTH
+SQLITE_LIMIT_PARSER_DEPTH SQLITE_LIMIT_SCHEMA SQLITE_LIMIT_SQL_LENGTH
+SQLITE_LIMIT_TRIGGER_DEPTH SQLITE_LIMIT_TRIGGER_STEPS
+SQLITE_LIMIT_VARIABLE_NUMBER SQLITE_LIMIT_VDBE_OP
+SQLITE_LIMIT_WORKER_THREADS"""
 
 mapping_locking_level: dict[str | int, int | str]
 """File Locking Levels mapping names to int and int to names.
@@ -5756,10 +5784,10 @@ Doc at https://sqlite.org/rescode.html
 SQLITE_ABORT SQLITE_AUTH SQLITE_BUSY SQLITE_CANTOPEN SQLITE_CONSTRAINT
 SQLITE_CORRUPT SQLITE_DONE SQLITE_EMPTY SQLITE_ERROR SQLITE_FORMAT
 SQLITE_FULL SQLITE_INTERNAL SQLITE_INTERRUPT SQLITE_IOERR
-SQLITE_LOCKED SQLITE_MISMATCH SQLITE_MISUSE SQLITE_NOLFS SQLITE_NOMEM
-SQLITE_NOTADB SQLITE_NOTFOUND SQLITE_NOTICE SQLITE_OK SQLITE_PERM
-SQLITE_PROTOCOL SQLITE_RANGE SQLITE_READONLY SQLITE_ROW SQLITE_SCHEMA
-SQLITE_TOOBIG SQLITE_WARNING"""
+SQLITE_LOCKED SQLITE_MISMATCH SQLITE_MISUSE SQLITE_MOVED SQLITE_NOLFS
+SQLITE_NOMEM SQLITE_NOTADB SQLITE_NOTFOUND SQLITE_NOTICE SQLITE_OK
+SQLITE_PERM SQLITE_PROTOCOL SQLITE_RANGE SQLITE_READONLY SQLITE_ROW
+SQLITE_SCHEMA SQLITE_TOOBIG SQLITE_WARNING"""
 
 mapping_session_changegroup_config_options: dict[str | int, int | str]
 """Options for sqlite3changegroup_config() mapping names to int and int to names.
@@ -7170,7 +7198,7 @@ class AsyncConnection:
         Calls: `sqlite3_last_insert_rowid <https://sqlite.org/c3ref/last_insert_rowid.html>`__"""
         ...
 
-    def limit(self, id: int, newval: int = -1) -> int:
+    async def limit(self, id: int, newval: int = -1) -> int:
         """If called with one parameter then the current limit for that *id* is
         returned.  If called with two then the limit is set to *newval*.
 

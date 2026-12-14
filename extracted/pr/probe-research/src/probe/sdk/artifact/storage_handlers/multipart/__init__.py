@@ -73,6 +73,11 @@ _HOMES = {
     # probe.sdk.artifact.storage_handlers.multipart.multipart
     "FEATURE": "probe.sdk.artifact.storage_handlers.multipart.multipart",
     "ANCHORED_FEATURE": "probe.sdk.artifact.storage_handlers.multipart.multipart",
+    "NO_QUEUE_ENV": "probe.sdk.artifact.storage_handlers.multipart.multipart",
+    "can_queue_multipart": "probe.sdk.artifact.storage_handlers.multipart.multipart",
+    "KILL_AT_ENV": "probe.sdk.artifact.storage_handlers.multipart.multipart",
+    "OUT_OF_TIME_LINE": "probe.sdk.artifact.storage_handlers.multipart.multipart",
+    "get_kill_deadline": "probe.sdk.artifact.storage_handlers.multipart.multipart",
     "STAGED_TTL_SECONDS": "probe.sdk.artifact.storage_handlers.multipart.multipart",
     "VERIFY_POLL_SECONDS": "probe.sdk.artifact.storage_handlers.multipart.multipart",
     "BUSY_RETRY_SECONDS": "probe.sdk.artifact.storage_handlers.multipart.multipart",

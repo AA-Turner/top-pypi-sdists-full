@@ -1278,6 +1278,7 @@ class CreatePlanVariantDetailsPriceTierTypedDict(TypedDict):
     additional_currencies: NotRequired[
         List[CreatePlanVariantDetailsTierAdditionalCurrencyTypedDict]
     ]
+    feature_amounts: NotRequired[Dict[str, float]]
 
 
 class CreatePlanVariantDetailsPriceTier(BaseModel):
@@ -1291,9 +1292,13 @@ class CreatePlanVariantDetailsPriceTier(BaseModel):
         List[CreatePlanVariantDetailsTierAdditionalCurrency]
     ] = None
 
+    feature_amounts: Optional[Dict[str, float]] = None
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["flat_amount", "additional_currencies"])
+        optional_fields = set(
+            ["flat_amount", "additional_currencies", "feature_amounts"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -1399,7 +1404,7 @@ class CreatePlanVariantDetailsPriceTypedDict(TypedDict):
     volume_discount: NotRequired[
         Nullable[CreatePlanVariantDetailsVolumeDiscountTypedDict]
     ]
-    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
+    r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
 
 
 class CreatePlanVariantDetailsPrice(BaseModel):
@@ -1437,8 +1442,13 @@ class CreatePlanVariantDetailsPrice(BaseModel):
     group_by: OptionalNullable[str] = UNSET
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
 
-    volume_discount: OptionalNullable[CreatePlanVariantDetailsVolumeDiscount] = UNSET
-    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
+    volume_discount: Annotated[
+        OptionalNullable[CreatePlanVariantDetailsVolumeDiscount],
+        pydantic.Field(
+            deprecated="warning: ** DEPRECATED ** - This will be removed in a future release, please migrate away from it as soon as possible."
+        ),
+    ] = UNSET
+    r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -1608,6 +1618,8 @@ class CreatePlanCreditSchemaVariantDetails3TypedDict(TypedDict):
     r"""ID of the metered feature to remove from the credit system."""
     excluded: Literal[True]
     r"""Removes this feature from the credit system for customers on this plan. Cannot be combined with a rate."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
 
 
 class CreatePlanCreditSchemaVariantDetails3(BaseModel):
@@ -1619,6 +1631,25 @@ class CreatePlanCreditSchemaVariantDetails3(BaseModel):
         pydantic.Field(alias="excluded"),
     ] = True
     r"""Removes this feature from the credit system for customers on this plan. Cannot be combined with a rate."""
+
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["starts_at"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
 
 
 class CreatePlanVariantDetailsMultipliers2TypedDict(TypedDict):
@@ -1664,6 +1695,8 @@ class CreatePlanCreditSchemaVariantDetails2TypedDict(TypedDict):
     r"""Credits consumed per billing-unit group."""
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
     dimensions: NotRequired[Dict[str, CreditDimensionUnionTypedDict]]
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
     multipliers: NotRequired[Dict[str, CreatePlanVariantDetailsMultipliers2TypedDict]]
@@ -1680,6 +1713,9 @@ class CreatePlanCreditSchemaVariantDetails2(BaseModel):
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
 
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
     dimensions: Optional[Dict[str, CreditDimensionUnion]] = None
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
 
@@ -1688,7 +1724,9 @@ class CreatePlanCreditSchemaVariantDetails2(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_units", "dimensions", "multipliers"])
+        optional_fields = set(
+            ["billing_units", "starts_at", "dimensions", "multipliers"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -1777,6 +1815,8 @@ class CreatePlanCreditSchemaVariantDetails1TypedDict(TypedDict):
     tiers: List[CreatePlanVariantDetailsFeatureOverrideTierTypedDict]
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
     dimensions: NotRequired[Dict[str, CreditDimensionUnionTypedDict]]
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
     multipliers: NotRequired[Dict[str, CreatePlanVariantDetailsMultipliers1TypedDict]]
@@ -1793,6 +1833,9 @@ class CreatePlanCreditSchemaVariantDetails1(BaseModel):
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
 
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
     dimensions: Optional[Dict[str, CreditDimensionUnion]] = None
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
 
@@ -1806,7 +1849,9 @@ class CreatePlanCreditSchemaVariantDetails1(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_units", "dimensions", "multipliers"])
+        optional_fields = set(
+            ["billing_units", "starts_at", "dimensions", "multipliers"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -2925,6 +2970,7 @@ class CreatePlanUpsertLicensePriceTierTypedDict(TypedDict):
     additional_currencies: NotRequired[
         List[CreatePlanUpsertLicenseTierAdditionalCurrencyTypedDict]
     ]
+    feature_amounts: NotRequired[Dict[str, float]]
 
 
 class CreatePlanUpsertLicensePriceTier(BaseModel):
@@ -2938,9 +2984,13 @@ class CreatePlanUpsertLicensePriceTier(BaseModel):
         List[CreatePlanUpsertLicenseTierAdditionalCurrency]
     ] = None
 
+    feature_amounts: Optional[Dict[str, float]] = None
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["flat_amount", "additional_currencies"])
+        optional_fields = set(
+            ["flat_amount", "additional_currencies", "feature_amounts"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -3046,7 +3096,7 @@ class CreatePlanUpsertLicensePriceTypedDict(TypedDict):
     volume_discount: NotRequired[
         Nullable[CreatePlanUpsertLicenseVolumeDiscountTypedDict]
     ]
-    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
+    r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
 
 
 class CreatePlanUpsertLicensePrice(BaseModel):
@@ -3084,8 +3134,13 @@ class CreatePlanUpsertLicensePrice(BaseModel):
     group_by: OptionalNullable[str] = UNSET
     r"""Invoice setting for usage-based prices: one event property (e.g. 'api_key') to split this price's usage lines by. Null for no split."""
 
-    volume_discount: OptionalNullable[CreatePlanUpsertLicenseVolumeDiscount] = UNSET
-    r"""Monetary credit systems only: % off total spend across the system's features, by spend thresholds (graduated). Spend counts covered usage too and resets with the balance. Null for none."""
+    volume_discount: Annotated[
+        OptionalNullable[CreatePlanUpsertLicenseVolumeDiscount],
+        pydantic.Field(
+            deprecated="warning: ** DEPRECATED ** - This will be removed in a future release, please migrate away from it as soon as possible."
+        ),
+    ] = UNSET
+    r"""Deprecated: set graduated `tiers` on the monetary credit system's price instead; later tiers are billed as % off the first paid rate on one volume discount line. Still honoured when set: % off total spend across the system's features, by spend thresholds. Null for none."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -3255,6 +3310,8 @@ class CreatePlanCreditSchemaUpsertLicense3TypedDict(TypedDict):
     r"""ID of the metered feature to remove from the credit system."""
     excluded: Literal[True]
     r"""Removes this feature from the credit system for customers on this plan. Cannot be combined with a rate."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
 
 
 class CreatePlanCreditSchemaUpsertLicense3(BaseModel):
@@ -3266,6 +3323,25 @@ class CreatePlanCreditSchemaUpsertLicense3(BaseModel):
         pydantic.Field(alias="excluded"),
     ] = True
     r"""Removes this feature from the credit system for customers on this plan. Cannot be combined with a rate."""
+
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["starts_at"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
 
 
 class CreatePlanUpsertLicenseMultipliers2TypedDict(TypedDict):
@@ -3311,6 +3387,8 @@ class CreatePlanCreditSchemaUpsertLicense2TypedDict(TypedDict):
     r"""Credits consumed per billing-unit group."""
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
     dimensions: NotRequired[Dict[str, CreditDimensionUnionTypedDict]]
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
     multipliers: NotRequired[Dict[str, CreatePlanUpsertLicenseMultipliers2TypedDict]]
@@ -3327,6 +3405,9 @@ class CreatePlanCreditSchemaUpsertLicense2(BaseModel):
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
 
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
     dimensions: Optional[Dict[str, CreditDimensionUnion]] = None
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
 
@@ -3335,7 +3416,9 @@ class CreatePlanCreditSchemaUpsertLicense2(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_units", "dimensions", "multipliers"])
+        optional_fields = set(
+            ["billing_units", "starts_at", "dimensions", "multipliers"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -3424,6 +3507,8 @@ class CreatePlanCreditSchemaUpsertLicense1TypedDict(TypedDict):
     tiers: List[CreatePlanUpsertLicenseFeatureOverrideTierTypedDict]
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
     dimensions: NotRequired[Dict[str, CreditDimensionUnionTypedDict]]
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
     multipliers: NotRequired[Dict[str, CreatePlanUpsertLicenseMultipliers1TypedDict]]
@@ -3440,6 +3525,9 @@ class CreatePlanCreditSchemaUpsertLicense1(BaseModel):
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
 
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
     dimensions: Optional[Dict[str, CreditDimensionUnion]] = None
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
 
@@ -3453,7 +3541,9 @@ class CreatePlanCreditSchemaUpsertLicense1(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_units", "dimensions", "multipliers"])
+        optional_fields = set(
+            ["billing_units", "starts_at", "dimensions", "multipliers"]
+        )
         serialized = handler(self)
         m = {}
 

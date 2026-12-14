@@ -62,10 +62,14 @@ def make_http_client(base_url: str) -> httpx.AsyncClient:
     return httpx.AsyncClient(base_url=base_url, verify=ssl_context(), cookies=no_cookies)
 
 
-def get_live_base_url(transport: Transport) -> str:
-    """Where the live pods answer: `PROBE_LIVE_BASE_URL` (the hosted MCP's in-cluster `research-os-live`
-    Service), else the API's address (its ingress sends `/v1/live` to them)."""
-    return (os.environ.get(LIVE_BASE_URL_ENV) or transport.settings.base_url).rstrip("/")
+def get_live_address(transport: Transport) -> tuple[str, str | None]:
+    """Where the live pods answer, and the setting that chose it (None: the API's own): `PROBE_LIVE_BASE_URL`
+    (the hosted MCP's in-cluster `research-os-live` Service), else the API's address (its ingress sends
+    `/v1/live` to them). Read once per call: the address checked is the one the client sends to."""
+    live = os.environ.get(LIVE_BASE_URL_ENV)
+    if live:
+        return live.rstrip("/"), LIVE_BASE_URL_ENV
+    return transport.settings.base_url.rstrip("/"), None
 
 
 async def follow_events(
@@ -95,8 +99,7 @@ async def follow_events(
         raise ToolError(f"events: this server already holds {int(waits.slots.total_tokens)} event waits; "
                         "retry in a few seconds. Other Probe tools are unaffected.") from None
     try:
-        http = waits.get_client(get_live_base_url(transport))
-        poll = await _fetch_poll(http, transport, to_query_parameters(query), wait)
+        poll = await _fetch_poll(waits, transport, to_query_parameters(query), wait, *get_live_address(transport))
     finally:
         waits.slots.release()
     answer = await anyio.to_thread.run_sync(build_answer, poll, since, Budget(token_budget))
@@ -104,21 +107,30 @@ async def follow_events(
 
 
 async def _fetch_poll(
-    http: httpx.AsyncClient, transport: Transport, parameters: dict[str, Any], wait: float
+    waits: _Waits,
+    transport: Transport,
+    parameters: dict[str, Any],
+    wait: float,
+    base_url: str,
+    setting: str | None,
 ) -> LivePoll:
+    """One poll of ``base_url``: the address is checked (the headers) before its client is built, since httpx
+    cannot parse some spellings of a refused host, and before the key goes to it."""
+
     def make_headers() -> dict[str, str]:
         with tool_scope(TOOL_NAME):
-            return transport.make_headers("GET", POLL_PATH)
+            return transport.make_headers("GET", POLL_PATH, base_url=base_url, setting=setting)
 
     # Off the loop: a workspace limit named by slug is looked up once with a request of its own.
     headers = await anyio.to_thread.run_sync(make_headers)
+    http = waits.get_client(base_url)
     timeout = httpx.Timeout(wait + WAIT_MARGIN_S, connect=CONNECT_TIMEOUT_S)
     try:
         response = await http.get(POLL_PATH, params=parameters, headers=headers, timeout=timeout)
     except httpx.HTTPError as exc:
         raise ToolError(f"events: the live events server could not be reached ({type(exc).__name__}); "
                         "retry shortly") from None
-    transport.check_answer(response)
+    transport.check_answer(response, POLL_PATH, base_url=base_url, setting=setting)
     return LivePoll.model_validate_json(response.content)
 
 

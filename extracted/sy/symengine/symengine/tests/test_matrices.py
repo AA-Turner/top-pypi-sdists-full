@@ -1,4 +1,4 @@
-from symengine import symbols, init_printing
+from symengine import symbols, init_printing, RealDouble
 from symengine.lib.symengine_wrapper import (DenseMatrix, Symbol, Integer,
     Rational, function_symbol, I, NonSquareMatrixError, ShapeError, zeros,
     ones, eye, ImmutableMatrix)
@@ -672,6 +672,20 @@ def test_diff():
     assert result == DenseMatrix(1, 2, [2*x, 1])
 
 
+def test_evalf():
+    x = Symbol("x")
+    for matrix_type in (DenseMatrix, ImmutableMatrix):
+        matrix = matrix_type([[x**2 / 4, 3*x]])
+        exact = matrix.diff(x).subs(x, 3)
+
+        result = exact.evalf(real=True)
+
+        assert type(result) is matrix_type
+        assert result.shape == (1, 2)
+        assert list(result) == [RealDouble(1.5), RealDouble(3)]
+        assert exact == matrix_type([[Rational(3, 2), Integer(3)]])
+
+
 def test_immutablematrix():
     A = ImmutableMatrix([[1, 2, 3], [4, 5, 6], [7, 8, 9]])
     assert A.shape == (3, 3)
@@ -704,6 +718,7 @@ def test_immutablematrix():
     Y = ImmutableMatrix([[1, 2], [x, 4]])
     assert Y.subs(x, 3) == X
     assert Y.xreplace(x, 3) == X
+    assert Y.replace(x, 3) == X
 
     X = ImmutableMatrix([[1, 2], [3, 4]])
     Y = ImmutableMatrix([[5], [6]])

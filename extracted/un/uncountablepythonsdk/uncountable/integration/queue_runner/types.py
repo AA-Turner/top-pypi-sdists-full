@@ -2,6 +2,7 @@ from asyncio import Queue, Task
 from dataclasses import dataclass
 from typing import Literal, assert_never
 
+from uncountable.core.environment import get_job_shutdown_drain_secs
 from uncountable.types import queued_job_t
 
 ListenQueue = Queue[queued_job_t.QueuedJob]
@@ -15,6 +16,13 @@ JOB_PROCESS_SHUTDOWN_MARGIN_SECS = 5
 JOB_PROCESS_SHUTDOWN_TIMEOUT_SECS = (
     QUEUE_RUNNER_SHUTDOWN_TIMEOUT_SECS - JOB_PROCESS_SHUTDOWN_MARGIN_SECS
 )
+
+
+def get_job_process_shutdown_timeout_secs() -> int:
+    drain_secs = get_job_shutdown_drain_secs()
+    if drain_secs is None:
+        return JOB_PROCESS_SHUTDOWN_TIMEOUT_SECS
+    return drain_secs
 
 
 @dataclass(frozen=True, kw_only=True)

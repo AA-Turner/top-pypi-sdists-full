@@ -54,8 +54,9 @@ METHOD_SINCE = {
     "resolve_unsent": 5,
     "interrupt": 6,
     "session_usage": 7,
+    "fresh_start": 8,
 }  # fmt: skip
-PROTOCOL = 7
+PROTOCOL = 8
 assert PROTOCOL == max(METHOD_SINCE.values())
 OLDEST = 1  # the oldest it still speaks
 MAX_FRAME_BYTES = 16 * 1024 * 1024
@@ -70,7 +71,7 @@ METHODS = frozenset({
     "settings", "set_settings", "mint_token", "revoke_token", "names", "default_folder", "ended_bridges",
     "carries", "attachment", "place", "claude_conversation", "shared", "media", "owner_input", "resolve_held_input",
     "send_if_no_dialog", "account_logins", "start_account_login", "account_login_screen", "account_login_input",
-    "resolve_unsent", "interrupt", "session_usage",
+    "resolve_unsent", "interrupt", "session_usage", "fresh_start",
 })  # fmt: skip
 
 
@@ -91,10 +92,13 @@ def supports(version: int, method: str) -> bool:
 # What a node may ask of its hub (protocol 2): one of its sessions calls a team tool.
 # chip_groups, project_order, project_colours: the app's groups, order and colours of projects (`chips/`);
 # triggers: their list and `muxtower trigger` (`triggers/`); inbox: the owner's Inbox (`inbox/`);
-# slash_commands: the slash commands the owner sent, to suggest again (`slash/`)
-HUB_METHODS = frozenset(
-    {"team_tool", "chip_groups", "project_order", "project_colours", "playbook", "triggers", "inbox", "slash_commands"}
-)
+# slash_commands: the slash commands the owner sent, to suggest again (`slash/`); team_trust: a session's team
+# folders, that it trusted one, and the owner's per-project switch (`teamtrust/routes.py`). A hub from before
+# answers "unknown method": the node then trusts nothing for the owner, who answers.
+HUB_METHODS = frozenset({
+    "team_tool", "chip_groups", "project_order", "project_colours", "playbook", "triggers", "inbox", "slash_commands",
+    "team_trust",
+})  # fmt: skip
 TEAM_TOOLS = frozenset({"my_team", "set_role", "set_project", "send_task", "read_playbook"})
 # An agent's own triggers (`triggers/tools.py`), kept on the hub.
 TRIGGER_TOOLS = frozenset({"create_trigger", "list_triggers", "change_trigger"})
@@ -112,6 +116,13 @@ ERRORS: dict[int, type[Exception]] = {
 }  # fmt: skip
 
 
+class IconFrame(BaseModel):
+    """A runtime's mark, for the hub to serve (`runtimes/icons.py`): checked again there, and named by its
+    content there, so a node cannot put one under another's id."""
+
+    svg: str  # its size is checked on the hub, as each one alone: one too large never fails the hello
+
+
 class Hello(BaseModel):
     protocol: int
     name: str = Field(description="the node's own name for itself (the hub names it as it was joined)")
@@ -123,6 +134,7 @@ class Hello(BaseModel):
     default_folder: str | None = Field(default=None, description="where a new session starts there when given none")
     accounts: list[AccountInfo] | None = None
     home_folder: str | None = Field(default=None, description="the home directory on this machine")
+    icons: list[IconFrame] = Field(default_factory=list, description="its runtimes' marks (RuntimeInfo.icon)")
 
 
 class CreateRequest(BaseModel):

@@ -1,5 +1,5 @@
 import json
-import select
+import selectors
 import socket
 import threading
 from typing import Any, Callable, Optional
@@ -138,11 +138,16 @@ def make_run_event(message: dict, event_type: str, status: str, **fields) -> dic
     return event
 
 
+def wait_readable(connection: socket.socket, timeout: float | None) -> bool:
+    with selectors.DefaultSelector() as selector:
+        selector.register(connection, selectors.EVENT_READ)
+        return bool(selector.select(timeout))
+
+
 def connection_closed(connection: socket.socket) -> bool:
     """Probe disconnects even when an operator does not produce logs."""
     try:
-        readable, _, _ = select.select([connection], [], [], 0)
-        return bool(readable) and not connection.recv(1, socket.MSG_PEEK)
+        return wait_readable(connection, 0) and not connection.recv(1, socket.MSG_PEEK)
     except (OSError, ValueError):
         return True
 

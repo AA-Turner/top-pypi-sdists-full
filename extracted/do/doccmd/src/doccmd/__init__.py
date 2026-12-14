@@ -15,8 +15,8 @@ from dataclasses import dataclass, replace
 from enum import StrEnum, auto, unique
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from threading import Lock
-from typing import TYPE_CHECKING
+from threading import TIMEOUT_MAX, Lock
+from typing import TYPE_CHECKING, override
 from uuid import uuid4
 
 import charset_normalizer
@@ -64,7 +64,6 @@ from sybil_extras.languages import (
 from sybil_extras.parsers.mdx.attribute_grouped_source import (
     AttributeGroupedSourceParser as MdxAttributeGroupedSourceParser,
 )
-from typing_extensions import override
 
 if TYPE_CHECKING:
     from sybil.typing import Parser
@@ -802,6 +801,7 @@ def _process_file_path(
     group_file: bool,
     group_mdx_by_attribute: str | None,
     use_pty: bool,
+    timeout: float | None,
     log_command_evaluators: Sequence[_LogCommandEvaluator],
     sphinx_jinja2: bool,
     fail_on_parse_error: bool,
@@ -858,6 +858,7 @@ def _process_file_path(
             group_file=group_file,
             group_mdx_by_attribute=group_mdx_by_attribute,
             use_pty=use_pty,
+            timeout=timeout,
             markup_language=markup_language,
             encoding=encoding,
             log_command_evaluators=log_command_evaluators,
@@ -889,6 +890,7 @@ def _process_file_path(
             group_file=group_file,
             group_mdx_by_attribute=group_mdx_by_attribute,
             use_pty=use_pty,
+            timeout=timeout,
             markup_language=markup_language,
             encoding=encoding,
             log_command_evaluators=log_command_evaluators,
@@ -986,6 +988,20 @@ def _evaluate_sybils(
                     exc=exc,
                 )
             )
+        except subprocess.TimeoutExpired as exc:
+            error_msg = (
+                f"Command '{args[0]}' timed out after {exc.timeout:g} seconds "
+                f"while processing {file_path}."
+            )
+            _log_error(message=error_msg)
+            local_errors.append(
+                _handle_error(
+                    message=error_msg,
+                    exit_code=1,
+                    continue_on_error=continue_on_error,
+                    exc=exc,
+                )
+            )
         except subprocess.CalledProcessError as exc:
             local_errors.append(
                 _handle_error(
@@ -1073,8 +1089,8 @@ class _DetectingPyconEvaluator:
         """Run the appropriate evaluator based on content detection."""
         source = NOOP_SOURCE_PREPARER(example=example)
         if _is_pycon_source(source=source):
-            return self._pycon_evaluator(example=example)
-        return self._regular_evaluator(example=example)
+            return self._pycon_evaluator(example)
+        return self._regular_evaluator(example)
 
 
 @beartype
@@ -1097,6 +1113,7 @@ def _get_sybil(
     group_file: bool,
     group_mdx_by_attribute: str | None,
     use_pty: bool,
+    timeout: float | None,
     markup_language: MarkupLanguage,
     log_command_evaluators: Sequence[_LogCommandEvaluator],
     newline: str | None,
@@ -1122,6 +1139,7 @@ def _get_sybil(
         group_file: Evaluate matching blocks as one example per file.
         group_mdx_by_attribute: MDX attribute that identifies groups.
         use_pty: Run the evaluator command in a pseudo-terminal.
+        timeout: Seconds allowed per command, or None for no limit.
         markup_language: Parser family for the documentation source.
         log_command_evaluators: Evaluators used to log commands.
         newline: Newline sequence to use, if specified.
@@ -1160,6 +1178,7 @@ def _get_sybil(
         write_to_file=write_to_file,
         newline=newline,
         use_pty=use_pty,
+        timeout=timeout,
         encoding=encoding,
     )
 
@@ -1171,6 +1190,7 @@ def _get_sybil(
         write_to_file=False,
         newline=newline,
         use_pty=use_pty,
+        timeout=timeout,
         encoding=encoding,
         on_modify=_raise_group_modified,
     )
@@ -1182,6 +1202,7 @@ def _get_sybil(
         write_to_file=write_to_file,
         newline=newline,
         use_pty=use_pty,
+        timeout=timeout,
         encoding=encoding,
         source_preparer=PyconSourcePreparer(),
         result_transformer=PyconResultTransformer(),
@@ -1759,6 +1780,16 @@ def _get_sybil(
         ),
     ),
     cloup.option(
+        "--timeout",
+        type=click.FLOAT,
+        metavar="SECONDS",
+        help=(
+            "Limit each command, including output streaming, to a positive "
+            "number of seconds. Fractions are allowed. The default is "
+            "unlimited."
+        ),
+    ),
+    cloup.option(
         "--example-workers",
         type=click.IntRange(min=0),
         default=1,
@@ -1858,6 +1889,7 @@ def main(
     group_file: bool,
     group_mdx_by_attribute: str | None,
     use_pty_option: _UsePty,
+    timeout: float | None,
     rst_suffixes: Sequence[str],
     myst_suffixes: Sequence[str],
     markdown_suffixes: Sequence[str],
@@ -1880,6 +1912,11 @@ def main(
     files.
     """
     args = shlex.split(s=command)
+    if timeout is not None and not 0 < timeout <= TIMEOUT_MAX:
+        message = (
+            f"Specify a positive number of seconds up to {TIMEOUT_MAX:g}."
+        )
+        raise click.BadParameter(message=message, param_hint="--timeout")
     use_pty = use_pty_option.use_pty()
     detection = click.get_current_context().find_object(
         object_type=WorkerDetection
@@ -1977,6 +2014,7 @@ def main(
                         group_file=group_file,
                         group_mdx_by_attribute=group_mdx_by_attribute,
                         use_pty=use_pty,
+                        timeout=timeout,
                         log_command_evaluators=log_command_evaluators,
                         sphinx_jinja2=sphinx_jinja2,
                         fail_on_parse_error=fail_on_parse_error,
@@ -2011,6 +2049,7 @@ def main(
                     group_file=group_file,
                     group_mdx_by_attribute=group_mdx_by_attribute,
                     use_pty=use_pty,
+                    timeout=timeout,
                     log_command_evaluators=log_command_evaluators,
                     sphinx_jinja2=sphinx_jinja2,
                     fail_on_parse_error=fail_on_parse_error,

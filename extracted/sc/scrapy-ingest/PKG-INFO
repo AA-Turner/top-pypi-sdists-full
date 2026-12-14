@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: scrapy-ingest
-Version: 2.3.0
+Version: 2.4.0
 Summary: One pipeline. Full crawl observability in SQL or Elasticsearch.
 Home-page: https://github.com/fawadss1/scrapy-ingest
 Author: Fawad Ali
@@ -448,7 +448,7 @@ Full comparison, methodology, and production tuning: [docs/benchmarks.rst](docs/
 ## Links
 
 - Docs: https://scrapy-ingest.readthedocs.io/
-- Changelog: [docs/development/changelog.rst](docs/development/changelog.rst) — **[2.3.0](docs/development/changelog.rst)** dashboard WebSocket live updates, job metrics UI, and search job id sequencing; **[2.2.0](docs/development/changelog.rst)** search index mappings, `check-config` layout checks, and `spider_id/run` doc examples; **[2.1.0](docs/development/changelog.rst)** spider registry and SQL-aligned search docs; **[2.0.0](docs/development/changelog.rst)** web dashboard and `[dashboard]` extra
+- Changelog: [docs/development/changelog.rst](docs/development/changelog.rst) — **[2.4.0](docs/development/changelog.rst)** dashboard outcome column, infinite-scroll jobs list, unified metric cards, and version tuple metadata; **[2.3.0](docs/development/changelog.rst)** dashboard WebSocket live updates, job metrics UI, and search job id sequencing; **[2.2.0](docs/development/changelog.rst)** search index mappings, `check-config` layout checks, and `spider_id/run` doc examples; **[2.1.0](docs/development/changelog.rst)** spider registry and SQL-aligned search docs; **[2.0.0](docs/development/changelog.rst)** web dashboard and `[dashboard]` extra
 - Issues: https://github.com/fawadss1/scrapy-ingest/issues
 
 ## License

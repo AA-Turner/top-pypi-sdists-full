@@ -3,10 +3,13 @@ from __future__ import annotations
 from functools import partial
 from importlib.util import find_spec
 
+import numpy as np
+import pandas as pd
 import pytest
 from matplotlib import colormaps
 from matplotlib import pyplot as plt
 from packaging.version import Version
+from scipy import sparse
 
 import scanpy as sc
 from scanpy._compat import pkg_version
@@ -92,10 +95,32 @@ def test_paga_ncols(pbmc, ncols, expected_shape) -> None:
     plt.close(axs[0].figure)
 
 
-@pytest.mark.parametrize("ncols", [0, -1, True, 1.5])
-def test_paga_ncols_rejects_invalid(ncols) -> None:
-    with pytest.raises(ValueError, match=r"ncols.*positive integer"):
-        sc.pl.paga(None, ncols=ncols)
+@pytest.mark.parametrize(
+    ("kwargs", "exc_cls", "match"),
+    [
+        *(
+            pytest.param(
+                dict(ncols=ncols),
+                ValueError,
+                r"ncols.*positive integer",
+                id=f"ncols={ncols}",
+            )
+            for ncols in [0, -1, True, 1.5]
+        ),
+        pytest.param(
+            dict(color="degree_dashed"),
+            NotImplementedError,
+            r"degree_dashed.*dashed_edges",
+            id="degree_dashed-no-dashed_edges",
+        ),
+    ],
+)
+def test_paga_rejects_invalid(
+    pbmc_session, kwargs, exc_cls: type[Exception], match: str
+) -> None:
+    with pytest.raises(exc_cls, match=match):
+        sc.pl.paga(pbmc_session, add_pos=False, show=False, **kwargs)
+    plt.close("all")
 
 
 def test_paga_ncols_rejects_ax() -> None:
@@ -113,6 +138,18 @@ def test_paga_ncols_custom_colorbar(pbmc) -> None:
     assert ax.figure is not cax_fig
     plt.close(ax.figure)
     plt.close(cax_fig)
+
+
+@pytest.mark.parametrize("mixed", [False, True], ids=["str", "mixed"])
+def test_paga_root_by_name(pbmc_session, *, mixed: bool) -> None:
+    def pos(root):
+        adata = pbmc_session.copy()
+        sc.pl.paga(adata, layout="rt", root=root, plot=False)
+        return adata.uns["paga"]["pos"]
+
+    name = pbmc_session.obs["bulk_labels"].cat.categories[3]
+    root, root_idx = ([name, 0], [3, 0]) if mixed else (name, 3)
+    np.testing.assert_array_equal(pos(root), pos(root_idx))
 
 
 def test_paga_path(plot_cmp, pbmc) -> None:
@@ -135,3 +172,34 @@ def test_paga_compare(plot_cmp):
     sc.pl.paga_compare(pbmc, basis="umap", show=False)
 
     plot_cmp("paga_compare_pbmc3k")
+
+
+def test_paga_cax() -> None:
+    # Tests that https://github.com/scverse/scanpy/issues/4318 is fixed
+    rng = np.random.default_rng(0)
+    adata = sc.AnnData(rng.random((80, 20)))
+    adata.obs["group"] = pd.Categorical(rng.choice(["a", "b", "c", "d", "e"], 80))
+
+    k = 5
+    rows = np.array([0, 1, 1, 2, 2, 3, 3, 4, 4, 0])
+    cols = np.array([1, 0, 2, 1, 3, 2, 4, 3, 0, 4])
+    connectivities = sparse.csr_matrix(  # noqa: TID251
+        (np.ones(len(rows)), (rows, cols)), shape=(k, k)
+    )
+    adata.uns["paga"] = {
+        "groups": "group",
+        "connectivities": connectivities,
+        "connectivities_tree": connectivities.copy(),
+    }
+    pos = rng.random((k, 2))
+
+    # a single `cax` works for a single colorbar
+    _, cax = plt.subplots()
+    sc.pl.paga(adata, color=adata.var_names[0], cax=cax, pos=pos, show=False)
+
+    # a single `cax` with multiple colorbars raises a clear error
+    _, cax = plt.subplots()
+    with pytest.raises(ValueError, match="sequence of axes"):
+        sc.pl.paga(
+            adata, color=adata.var_names[:2].tolist(), cax=cax, pos=pos, show=False
+        )

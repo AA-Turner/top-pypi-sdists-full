@@ -1,6 +1,7 @@
 """Open or attach the run through the client and bind it, falling back offline when PROBE_INIT_FALLBACK=offline and the API failed."""
 
 from __future__ import annotations
+from contextvars import ContextVar
 import os
 import sys
 from typing import TYPE_CHECKING, Any
@@ -14,6 +15,9 @@ from ...delivery.transport.deadlines import patience
 if TYPE_CHECKING:
 
     from ...run.run import Run
+
+#: `probe.init(require_recording=True)` is opening a run here: a failure the ladder would record offline raises (C3).
+is_recording_required: ContextVar[bool] = ContextVar("probe_init_recording_required", default=False)
 
 
 def _open_and_bind(
@@ -198,7 +202,10 @@ def _attach_or_say_why_not(client: "Client", kw: dict) -> "tuple[Run, Any] | Non
         return _join_from_env(client, kw)
     except errors.RosError as exc:
         critical = (errors.AuthError, errors.ScopeError, errors.ClientTooOldError)
-        if is_strict() or isinstance(exc, critical) or is_queueable(exc):
+        # A wrong API address (C3) under `require_recording=True` raises as itself, never hidden as a join refusal;
+        # by default init opens a run of its own, which records offline with the address's own warning.
+        required = is_recording_required.get() and isinstance(exc, errors.InvalidEndpointError)
+        if is_strict() or required or isinstance(exc, critical) or is_queueable(exc):
             raise
         named = os.environ.get("PROBE_RUN_ID", "").strip() or "the run its per-run PROBE_TOKEN records"
         raise errors.CannotJoinRun(
@@ -245,7 +252,7 @@ def _try_fallbacks(exc: Exception, kw: dict, client: Any, *, reinit_mode: str, c
                 "could be a second run). Check the run with `probe run get`."
             )
         return None
-    if _falls_back_offline(exc):
+    if _falls_back_offline(exc) and not is_recording_required.get():
         run = _fall_back_offline(kw, sent, settings, reinit_mode=reinit_mode, capture=capture)
         if run is not None:
             return run
@@ -253,7 +260,9 @@ def _try_fallbacks(exc: Exception, kw: dict, client: Any, *, reinit_mode: str, c
         run = _defer_create(kw, client, reinit_mode=reinit_mode, capture=capture)
         if run is not None:
             return run
-    if is_strict() or isinstance(exc, (errors.WaitsInOutbox, errors.HeldInDaemonOutbox, errors.CreateRefused)):
+    if is_strict() or is_recording_required.get():
+        return None  # raise as before; `require_recording=True` opted in to that (C3)
+    if isinstance(exc, (errors.WaitsInOutbox, errors.HeldInDaemonOutbox, errors.CreateRefused)):
         # Its home's create is pending in an outbox here (an offline run would make it twice), or Probe refused that
         # create (an offline run would reach whoever holds the slug): never recorded offline (finding 19).
         return None
@@ -263,6 +272,13 @@ def _try_fallbacks(exc: Exception, kw: dict, client: Any, *, reinit_mode: str, c
         # PROBE_RUN_ID that cannot be joined: init opens a new one (Revision 5).
         return None
     why = f"Probe refused this run ({type(exc).__name__}: {exc})"
+    if isinstance(exc, errors.InvalidEndpointError) and exc.suggested_url is None:
+        why = str(exc)  # Probe's own API behind a page (C3): the address is right, `probe sync` delivers it as is
+    elif isinstance(exc, errors.InvalidEndpointError):
+        # No refusal: its own sentence names the address and the right one (C3). The queue records that address, so
+        # `probe sync` asks for --allow-mismatch once it is fixed.
+        why = (f"{exc} Once it is fixed, `probe sync <its folder> --allow-mismatch` delivers this run: it was "
+               "recorded against the wrong address")
     return _fall_back_offline(kw, sent, settings, reinit_mode=reinit_mode, capture=capture, why=why)
 
 
@@ -302,6 +318,13 @@ def _should_defer_create(exc: BaseException, client: Any) -> bool:
 
     if fallback_enabled() or env_run_id() or os.environ.get("PROBE_RUN_ID", "").strip():
         return False
+    if isinstance(exc, errors.InvalidEndpointError):
+        # Waiting fixes a page in front of Probe's own API, never a wrong address (C3); a run that must record
+        # raises either way.
+        from ...settings.hosted import is_hosted_api
+
+        if is_recording_required.get() or not is_hosted_api(exc.base_url):
+            return False
     return is_deferrable(exc, client)
 
 

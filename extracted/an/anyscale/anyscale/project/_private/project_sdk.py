@@ -7,6 +7,7 @@ from anyscale.client.openapi_client import (
     CreateUserProjectCollaboratorValue,
     Project as OpenAPIProject,
     ProjectListResponse,
+    UpdateProject,
     WriteProject,
 )
 from anyscale.project.models import (
@@ -110,6 +111,16 @@ class PrivateProjectSDK(BaseSDK):
         project_id: str,
     ):
         self.client.delete_project(project_id)
+
+    def update(self, project_id: str, *, description: str) -> Project:
+        """Replace the description of a project and return the updated project."""
+        # An empty ID would PATCH the collection route and escape as a raw ApiException.
+        if not project_id:
+            raise ValueError("'project_id' must be a non-empty string.")
+        project: OpenAPIProject = self.client.update_project(
+            project_id, UpdateProject(description=description)
+        )
+        return Project.from_dict(project.to_dict())
 
     def get_default(
         self,

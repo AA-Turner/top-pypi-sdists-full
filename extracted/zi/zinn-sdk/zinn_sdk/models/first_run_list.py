@@ -23,10 +23,10 @@ class FirstRunList:
         all_done (bool): Every held product has reached its first success moment.
         reminders (bool): Whether the Overview home card and the trial reminder banner may show (BRIEF 28 switch).
         reddit_lead_conversion_id (None | str | Unset): REDDIT-PIXEL. The SHA-256 hex of `activation:<org id>` (64
-            lower-case hex) once the server sent (or is sending) this organisation's Reddit Lead (its first own site live on
-            a trial or $0 plan), else null. The server's Conversions API Lead carries this same value as `conversion_id`,
-            and the browser fires the house pixel's Lead with exactly this `conversionId` (the pixel passes a 64-hex id
-            through unhashed), so Reddit counts the two copies once.
+            lower-case hex) once this organisation SIGNED UP for a trial or a $0 plan and the server sent, is sending or
+            will send its Reddit Lead (owner ruling 2026-12-14: Lead = sign-up), else null. The server's Conversions API
+            Lead carries this same value as `conversion_id`, and the browser fires the house pixel's Lead with exactly this
+            `conversionId` (the pixel passes a 64-hex id through unhashed), so Reddit counts the two copies once.
     """
 
     data: list[FirstRunItem]

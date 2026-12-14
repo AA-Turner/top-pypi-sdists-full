@@ -488,7 +488,7 @@ class Extensions:
         token: str | None = None,
         restart: Callable[[], None] | None = None,
     ) -> None:
-        self.root = Path(home) / "extensions"
+        self.root = Path(home).expanduser().absolute() / "extensions"
         self._base_url = base_url
         self._token = token
         # Stops the server for whoever started it to start it again; None
@@ -504,6 +504,8 @@ class Extensions:
         self._busy = asyncio.Lock()
         # The last catalog fetched, and when (time.monotonic()).
         self._official: tuple[float, list[Official]] | None = None
+        # PyPI's latest release of each package asked about, and when.
+        self._latest: tuple[float, dict[str, str]] = (float("-inf"), {})
 
     # --------------------------------------------------------------- loading -
 
@@ -643,7 +645,10 @@ class Extensions:
         """Serve each extension's ``static`` (public, like ``/static``) and
         ``router`` (behind the API's guard), and the management routes."""
         guard = [Depends(app.state.lovia_serving.guard)]
-        self._deps = app.state.deps
+        self._deps = deps = app.state.deps
+        deps.restart = self._restart is not None
+        if deps.config_runtime is not None:
+            self.lock = deps.config_runtime.deployment.workspace_lock()
         for item, extension in self._running():
             try:
                 if extension.static is not None:
@@ -670,6 +675,10 @@ class Extensions:
         @router.get("/official", response_model=list[Official])
         async def official() -> list[Official]:
             return await self.official()
+
+        @router.get("/updates", response_model=dict[str, str])
+        async def updates() -> dict[str, str]:
+            return await self.updates()
 
         @router.post("/resolve", response_model=SourceOut)
         async def resolve(body: SourceIn) -> SourceOut:
@@ -756,6 +765,28 @@ class Extensions:
             return self._official[1] if self._official is not None else []
         self._official = (now, found)
         return found
+
+    async def updates(self) -> dict[str, str]:
+        """The newer release PyPI has, by id, of each extension installed
+        from there by name (a URL or a file has no version to ask about).
+        PyPI is asked at most once per ``CHECK_EVERY``, and not at all
+        under ``LOVIA_UPDATE_CHECK=0``; an answer it didn't give isn't kept."""
+        from . import update
+
+        rows = [row for row in self.list() if _PACKAGE.fullmatch(row.source)]
+        if update.opted_out() or not rows:
+            return {}
+        if time.monotonic() - self._latest[0] >= update.CHECK_EVERY:
+            names = sorted({row.source for row in rows})
+            found = await asyncio.gather(*map(update.fetch_latest, names))
+            latest = {name: v for name, v in zip(names, found) if v}
+            if latest:
+                self._latest = (time.monotonic(), latest)
+        return {
+            row.id: v
+            for row in rows
+            if (v := self._latest[1].get(row.source)) and update.newer(v, row.version)
+        }
 
     def list(self) -> list[ExtensionInfo]:
         """Every extension on disk or still running, by id."""

@@ -5,6 +5,7 @@ Compare endpoints by service here; send to the configured address (`normalize_en
 
 from __future__ import annotations
 
+import unicodedata
 from urllib.parse import urlsplit
 
 from .settings import normalize_endpoint
@@ -36,15 +37,43 @@ def _get_https_host(url: object, path: str = "") -> str:
     return parts.hostname or ""
 
 
+#: The dots IDNA reads as "." (UTS #46): httpx sends `platform。prbe。ai` to `platform.prbe.ai`.
+_UNICODE_DOTS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
+
+
 def _get_any_host(url: object) -> str:
-    """`url`'s host whatever its scheme, port, path or user:password part, lower case, no trailing dot (lenient on
-    purpose: it only ever refuses a pairing, so a spelling that dodges it must not read as self-hosted)."""
+    """`url`'s host whatever its scheme, port, path or user:password part, as the sender resolves it: compatibility
+    forms folded (NFKC: fullwidth letters), Unicode dots as ".", lower case, no trailing dot. Lenient on purpose: it
+    only ever refuses, so a spelling that dodges it must not read as self-hosted and get a key."""
     if not isinstance(url, str):
         return ""
     try:
-        return (urlsplit(url.strip()).hostname or "").rstrip(".")
+        host = urlsplit(url.strip()).hostname or ""
     except ValueError:
         return ""
+    return unicodedata.normalize("NFKC", host).translate(_UNICODE_DOTS).lower().rstrip(".")
+
+
+#: Probe's own hosts that are not its API, by what they are (C3), at any path: the dashboard's `/api` proxy drops the
+#: key (a 401 there would read as a refused login), and the others serve no API at all.
+NON_API_SITES = {
+    "platform.prbe.ai": "Probe's dashboard",
+    "research.prbe.ai": "Probe's old dashboard address",
+    "prbe.ai": "Probe's website",
+    "www.prbe.ai": "Probe's website",
+    "useprobe.ai": "Probe's website",
+    "www.useprobe.ai": "Probe's website",
+    "docs.prbe.ai": "Probe's docs",
+}
+
+
+def get_non_api_name(url: object) -> str | None:
+    """What `url` is when it names one of Probe's hosts that is not its API ("Probe's dashboard"), else None."""
+    if is_hosted_mcp_host(url):
+        return "Probe's MCP server"
+    if not isinstance(url, str):
+        return None
+    return NON_API_SITES.get(_get_any_host(url).lower())
 
 
 _HOSTED_API_HOSTS = frozenset(_get_https_host(url) for url in HOSTED_API_URLS)

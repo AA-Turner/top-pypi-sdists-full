@@ -2,6 +2,7 @@
 // Distributed under the terms of the Modified BSD License.
 
 import { expect, galata, test } from '@jupyterlab/galata';
+import type { Page } from '@playwright/test';
 import * as path from 'path';
 
 import {
@@ -12,6 +13,18 @@ import {
 
 const fileName = 'scroll.ipynb';
 const longOutputsNb = 'long_outputs.ipynb';
+
+async function waitForNotebookLayout(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    return new Promise<void>(resolve => {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          resolve();
+        });
+      });
+    });
+  });
+}
 
 test.use({
   mockSettings: {
@@ -243,6 +256,89 @@ test.describe('Notebook scroll on navigation (content visibility)', () => {
   }
 });
 
+for (const windowingMode of [
+  'contentVisibility',
+  'defer',
+  'full',
+  'none'
+] as const) {
+  test.describe(`Notebook heading links (${windowingMode} windowing)`, () => {
+    test.use({
+      mockSettings: {
+        ...galata.DEFAULT_SETTINGS,
+        '@jupyterlab/notebook-extension:tracker': {
+          ...galata.DEFAULT_SETTINGS['@jupyterlab/notebook-extension:tracker'],
+          windowingMode
+        }
+      }
+    });
+
+    test('should reach a heading of a closed notebook on the first click', async ({
+      page,
+      tmpPath
+    }) => {
+      const notebook = {
+        nbformat: 4,
+        nbformat_minor: 5,
+        metadata: {
+          kernelspec: { name: 'python3', display_name: 'Python 3' }
+        }
+      };
+      const markdownCell = (id: string, source: string) => ({
+        cell_type: 'markdown',
+        id,
+        metadata: {},
+        source
+      });
+      await page.contents.uploadContent(
+        JSON.stringify({
+          ...notebook,
+          cells: Array.from({ length: 40 }, (_, index) =>
+            markdownCell(
+              `cell-${index}`,
+              index === 30
+                ? '## Target section'
+                : `Paragraph ${index}\n\n`.repeat(6)
+            )
+          )
+        }),
+        'text',
+        `${tmpPath}/target.ipynb`
+      );
+      await page.contents.uploadContent(
+        JSON.stringify({
+          ...notebook,
+          cells: [
+            markdownCell('link', '[Go to section](target.ipynb#Target-section)')
+          ]
+        }),
+        'text',
+        `${tmpPath}/links.ipynb`
+      );
+      await page.notebook.openByPath(`${tmpPath}/links.ipynb`);
+
+      await page.getByRole('link', { name: 'Go to section' }).click();
+
+      await expect
+        .poll(() => page.activity.isTabActive('target.ipynb'))
+        .toBe(true);
+      const heading = page.locator('h2', { hasText: 'Target section' });
+      const panel = page.locator('.jp-NotebookPanel').filter({ has: heading });
+      await expect(heading).toBeInViewport();
+      // The heading must end up at the top of the notebook.
+      await expect
+        .poll(async () => {
+          const list = await panel
+            .locator('.jp-WindowedPanel-outer')
+            .boundingBox();
+          const box = await heading.boundingBox();
+          return list && box ? Math.abs(box.y - list.y) < 50 : false;
+        })
+        .toBe(true);
+    });
+  });
+}
+
 test.describe('Notebook scroll on dragging cells (with windowing)', () => {
   test.beforeEach(async ({ page, tmpPath }) => {
     await page.contents.uploadFile(
@@ -374,6 +470,7 @@ test.describe('Notebook scroll on execution (with windowing)', () => {
     await page.evaluate(() => {
       return window.jupyterapp.commands.execute('notebook:clear-cell-output');
     });
+    await waitForNotebookLayout(page);
 
     // The cell should scroll if less than one line of code is visible,
     // this is the height of the top cell margin + editor line height,
@@ -422,13 +519,14 @@ test.describe('Notebook scroll on execution (with windowing)', () => {
       // In the `full` windowing mode the anchoring will be in effect for 3 seconds
       // after the most recent scroll event. In other windowing modes the browser
       // will anchor the active cell at all times, without time limits.
-      'from time import sleep\nsleep(2)\nfor i in range(100):\nprint(i)\nsleep(0.05)'
+      'from time import sleep\nsleep(2)\nfor i in range(100):\n    print(i)\n    sleep(0.05)\n'
     );
 
     // Clear output of the second cell
     await page.evaluate(() => {
       return window.jupyterapp.commands.execute('notebook:clear-cell-output');
     });
+    await waitForNotebookLayout(page);
 
     // Select third cell to make sure it is visible
     await page.notebook.selectCells(2);
@@ -437,6 +535,7 @@ test.describe('Notebook scroll on execution (with windowing)', () => {
     await page.evaluate(() => {
       return window.jupyterapp.commands.execute('notebook:clear-cell-output');
     });
+    await waitForNotebookLayout(page);
 
     // Make the third cell fully visible
     await positionCellPartiallyBelowViewport(page, notebook!, thirdCell!, 1);
@@ -497,6 +596,7 @@ test.describe('Notebook scroll on execution (with windowing)', () => {
     await page.mouse.wheel(0, 600);
 
     // Let the scroll settle before taking the reference measurement
+    // eslint-disable-next-line playwright/no-wait-for-timeout
     await page.waitForTimeout(500);
     const referenceBox = (await thirdCell!.boundingBox())!;
 
@@ -515,6 +615,7 @@ test.describe('Notebook scroll on execution (with windowing)', () => {
 
     await execution;
     // Allow the layout to settle after the last output arrived
+    // eslint-disable-next-line playwright/no-wait-for-timeout
     await page.waitForTimeout(500);
 
     // The position the user scrolled to should have been kept while the
@@ -601,6 +702,7 @@ test.describe('Notebook scroll on execution (with windowing)', () => {
 
     await execution;
     // Allow the layout to settle after the last output arrived
+    // eslint-disable-next-line playwright/no-wait-for-timeout
     await page.waitForTimeout(500);
 
     // The user scrolls down, so the cells in view should never move down
@@ -720,8 +822,10 @@ test.describe('Notebook scroll over long outputs (with windowing)', () => {
     // Scroll piece by piece checking that there is no jump
     while (previousOffset > 75) {
       await page.mouse.wheel(0, -100);
-      // Explicit wait because mouse wheel does not wait for scrolling.
-      await page.waitForTimeout(150);
+      // poll until the scroll triggered by the wheel event has been applied.
+      await expect
+        .poll(() => outer.evaluate(node => node.scrollTop))
+        .not.toBe(previousOffset);
       const offset = await outer.evaluate(node => node.scrollTop);
       const diff = previousOffset - offset;
       // The scroll should be by about 100px, but because wheel event

@@ -381,6 +381,8 @@ class YoutubeSearchHashtagInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
+    requireFields: NotRequired[list[Literal["authorHandle"] | str]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `authorHandle`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
     type: NotRequired[Literal["all"]]
@@ -506,7 +508,7 @@ class YoutubeVideoDownloadInput(TypedDict, total=False):
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
     quality: Required[Literal["360p", "480p", "720p", "1080p"]]
-    """The video quality to download, which also sets the price per minute of video. A video uploaded below the quality you ask for comes back at its own best quality; width and height in the answer report what you got."""
+    """The video quality to download, which also sets the maximum price per minute of video. When YouTube has no H.264 file of the video at this quality, the nearest quality it has comes back instead, which can be higher or lower; quality, width and height in the answer report what you got."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
     url: Required[str]
@@ -1596,7 +1598,7 @@ class YoutubeVideoDownloadData(BaseModel):
 
     duration_seconds: int = Field(
         alias="durationSeconds",
-        description="Length of the video in seconds, the figure the charge is computed from.",
+        description="Length of the video in seconds, the figure the maximum charge is computed from.",
     )
     expires_utc: float = Field(
         alias="expiresUtc",
@@ -1608,7 +1610,9 @@ class YoutubeVideoDownloadData(BaseModel):
     height: int = Field(
         description="Height in pixels of the video in the file, read from the file itself."
     )
-    quality: str = Field(description="The quality you asked for.")
+    quality: str = Field(
+        description="The quality of the file you got: the one you asked for, or the nearest one YouTube has in H.264 when it has no H.264 file at that quality."
+    )
     video_url: str = Field(
         alias="videoUrl",
         description="Link to the MP4 file (H.264 video with AAC audio). It plays and downloads with no API key, until expiresUtc.",
@@ -2577,15 +2581,17 @@ class YoutubeNamespace:
 
         Download one YouTube video or Short as an MP4 file (H.264 video with AAC
         audio) at the quality you choose, 360p, 480p, 720p or 1080p, and get a link
-        to the file that works with no API key for 3 days. Any length works. The
-        price is per minute of video at the quality you choose, metered by the
-        second on the video's length plus one second, plus a small amount per call.
-        That is the most a download costs, and some downloads are charged less. The
-        video's length is looked up first, so the call is refused with no charge
-        when it would cost more than your maxCost, and a live stream or a premiere
-        that has not aired yet is refused with no charge too. A download takes from
-        a few seconds to a few minutes, so the call returns a request id with a link
-        that collects the file when it is ready.
+        to the file that works with no API key for 3 days. When YouTube has no H.264
+        file of the video at that quality, you get the nearest quality it has, which
+        can be higher or lower; quality, width and height in the answer report what
+        you got. Videos an hour long work. The price is a small amount per call plus
+        an amount per GB of the file you get, never more than a maximum per minute
+        of video at the quality you choose, metered by the second on the video's
+        length plus one second. The video's length is looked up first, so the call
+        is refused with no charge when its maximum is more than your maxCost, and a
+        live stream or a premiere that has not aired yet is refused with no charge
+        too. A download takes from a few seconds to a few minutes, so the call
+        returns a request id with a link that collects the file when it is ready.
 
         Example:
             res = client.youtube.video_download(quality="360p", url="https://www.youtube.com/shorts/_ak28Nr7JAU")
@@ -3429,15 +3435,17 @@ class AsyncYoutubeNamespace:
 
         Download one YouTube video or Short as an MP4 file (H.264 video with AAC
         audio) at the quality you choose, 360p, 480p, 720p or 1080p, and get a link
-        to the file that works with no API key for 3 days. Any length works. The
-        price is per minute of video at the quality you choose, metered by the
-        second on the video's length plus one second, plus a small amount per call.
-        That is the most a download costs, and some downloads are charged less. The
-        video's length is looked up first, so the call is refused with no charge
-        when it would cost more than your maxCost, and a live stream or a premiere
-        that has not aired yet is refused with no charge too. A download takes from
-        a few seconds to a few minutes, so the call returns a request id with a link
-        that collects the file when it is ready.
+        to the file that works with no API key for 3 days. When YouTube has no H.264
+        file of the video at that quality, you get the nearest quality it has, which
+        can be higher or lower; quality, width and height in the answer report what
+        you got. Videos an hour long work. The price is a small amount per call plus
+        an amount per GB of the file you get, never more than a maximum per minute
+        of video at the quality you choose, metered by the second on the video's
+        length plus one second. The video's length is looked up first, so the call
+        is refused with no charge when its maximum is more than your maxCost, and a
+        live stream or a premiere that has not aired yet is refused with no charge
+        too. A download takes from a few seconds to a few minutes, so the call
+        returns a request id with a link that collects the file when it is ready.
 
         Example:
             res = client.youtube.video_download(quality="360p", url="https://www.youtube.com/shorts/_ak28Nr7JAU")

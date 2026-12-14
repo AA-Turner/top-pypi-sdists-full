@@ -85,7 +85,7 @@ def set_session_state_if_absent(
         return False
     if session_state(session_id) is not None:
         return False
-    claimed = source == SOURCE_DEFAULT and _claim_default_source(session_id)
+    claimed = source == SOURCE_DEFAULT and _claim_source(session_id, SOURCE_DEFAULT)
     seeded = _seed_state_unlocked(session_id, state)
     if seeded and source == SOURCE_EXPLICIT:
         _publish_atomically(state_source_path(session_id), SOURCE_EXPLICIT + "\n")

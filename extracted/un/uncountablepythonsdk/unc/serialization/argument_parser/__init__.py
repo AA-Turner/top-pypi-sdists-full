@@ -8,6 +8,7 @@ __all__ = [
     "ParserError",
     "ParserExpectedObjectError",
     "ParserExtraFieldsError",
+    "ParserPayloadTooLargeError",
     "ParserFunction",
     "ParserOptions",
     "ParserTypeError",
@@ -46,6 +47,7 @@ from .parser_error import (
     ParserError as ParserError,
     ParserExpectedObjectError as ParserExpectedObjectError,
     ParserExtraFieldsError as ParserExtraFieldsError,
+    ParserPayloadTooLargeError as ParserPayloadTooLargeError,
     ParserTypeError as ParserTypeError,
 )
 from .parser_function_type import ParserFunction as ParserFunction

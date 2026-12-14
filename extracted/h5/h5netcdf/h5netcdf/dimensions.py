@@ -4,7 +4,7 @@ from collections.abc import Mapping, MutableMapping
 
 import numpy as np
 
-from .utils import CompatibilityError
+from .utils import CompatibilityError, _readonly_cached_property
 
 
 def _check_classic_unlimited(value, unlimited=None):
@@ -95,7 +95,7 @@ class Dimension:
         self._parent_ref = weakref.ref(parent)
         self._phony = phony
         self._root_ref = weakref.ref(parent._root)
-        self._h5path = _join_h5paths(parent.name, name)
+        self._h5path = _join_h5paths(parent._h5path, name)
         self._name = name
         self._size = 0 if size is None else size
 
@@ -123,7 +123,7 @@ class Dimension:
             return self._name
         return self._h5ds.name.split("/")[-1]
 
-    @property
+    @_readonly_cached_property
     def size(self):
         """Return dimension size."""
         size = len(self)

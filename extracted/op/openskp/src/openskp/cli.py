@@ -1,4 +1,4 @@
-"""Command-line interface for OpenSKP (``openskp info``, ``openskp convert``, ``openskp scrub``, and ``openskp dataset``)."""
+"""Command-line interface for OpenSKP (``openskp info``, ``openskp convert``, ``openskp diff``, ``openskp quantities``, ``openskp scrub``, ``openskp purge``, ``openskp repair``, and ``openskp dataset``)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,21 @@ import pathlib
 import sys
 from collections.abc import Sequence
 
-from . import SkpFile, SkpParseError, __version__, dataset, provenance_report, scrub
+from . import (
+    SkpFile,
+    SkpParseError,
+    __version__,
+    dataset,
+    diff,
+    health_report,
+    provenance_report,
+    purge,
+    quantities,
+    repair,
+    scrub,
+)
+from .diff import _fmt_name
+from .quantities import GROUP_BY_CHOICES
 from .scrub import ALL_SCRUB_CATEGORIES, DEFAULT_SCRUB_CATEGORIES, OPTIONAL_SCRUB_CATEGORIES
 
 SUPPORTED_FORMATS: tuple[str, ...] = (
@@ -25,7 +39,7 @@ SUPPORTED_FORMATS: tuple[str, ...] = (
 
 
 def _cmd_info(args: argparse.Namespace) -> int:
-    """Inspect a ``.skp`` file and print summary or provenance information."""
+    """Inspect a ``.skp`` file and print summary, provenance, or health information."""
     src = pathlib.Path(args.file)
     if getattr(args, "provenance", False):
         try:
@@ -37,6 +51,18 @@ def _cmd_info(args: argparse.Namespace) -> int:
             print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
         else:
             print(report.format_text())
+        return 0
+
+    if getattr(args, "health", False):
+        try:
+            hreport = health_report(src)
+        except (FileNotFoundError, PermissionError, ValueError, SkpParseError, OSError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        if getattr(args, "json", False):
+            print(json.dumps(hreport.to_dict(), indent=2, ensure_ascii=False))
+        else:
+            print(hreport.format_text())
         return 0
 
     try:
@@ -76,6 +102,15 @@ def _cmd_info(args: argparse.Namespace) -> int:
         )
         return 0
 
+    # Names come from the file, so they are escaped before they reach the
+    # terminal: one holding a newline would forge an extra row in this table,
+    # and one holding an ANSI escape would drive the terminal. `diff` escapes
+    # the names it prints the same way.
+    tag_list = ", ".join(_fmt_name(name) for name in tag_names) if tag_names else "(none)"
+    material_list = (
+        ", ".join(_fmt_name(name) for name in material_names) if material_names else "(none)"
+    )
+
     rows = [
         ("File:", str(src)),
         ("Version:", model.version.strip("{}")),
@@ -85,8 +120,8 @@ def _cmd_info(args: argparse.Namespace) -> int:
         ("Faces:", str(faces_count)),
         ("Tags:", str(tags_count)),
         ("Materials:", str(materials_count)),
-        ("Tag list:", ", ".join(tag_names) if tag_names else "(none)"),
-        ("Material list:", ", ".join(material_names) if material_names else "(none)"),
+        ("Tag list:", tag_list),
+        ("Material list:", material_list),
     ]
     for label, value in rows:
         print(f"{label:<15} {value}")
@@ -119,6 +154,9 @@ def _cmd_convert(args: argparse.Namespace) -> int:
     if ext != ".kmz" and (any(v is not None for v in geo_args) or args.heading is not None):
         print("Error: --latitude/--longitude/--heading only apply to .kmz output", file=sys.stderr)
         return 1
+    if ext != ".glb" and (args.textures or args.instanced):
+        print("Error: --textures/--instanced only apply to .glb output", file=sys.stderr)
+        return 1
     if (args.latitude is None) != (args.longitude is None):
         print("Error: pass both --latitude and --longitude", file=sys.stderr)
         return 1
@@ -139,11 +177,14 @@ def _cmd_convert(args: argparse.Namespace) -> int:
 
             dae.export(SkpFile.open(src).build_scene(), dst)
         elif ext == ".glb":
-            from .export import glb
+            from .export import glb, instanced_glb
 
             skp = SkpFile.open(src)
             skp.parse()
-            glb.export(skp, str(dst))
+            # Metres, glTF's own unit, so any glTF reader opens the model at
+            # the right size (openskp#817). The API default is still "mm".
+            exporter = instanced_glb if args.instanced else glb
+            exporter.export(skp, str(dst), units="m", textures=args.textures)
         elif ext == ".json":
             from .export import json_export
 
@@ -170,6 +211,97 @@ def _cmd_convert(args: argparse.Namespace) -> int:
         return 1
 
     print(f"Converted {src} -> {dst}")
+    return 0
+
+
+def _cmd_diff(args: argparse.Namespace) -> int:
+    """Report semantic differences between two ``.skp`` files matched by content."""
+    try:
+        report = diff(
+            args.before,
+            args.after,
+            tolerance=float(getattr(args, "tolerance", 1e-6)),
+        )
+    except (FileNotFoundError, PermissionError, ValueError, SkpParseError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    if getattr(args, "json", False):
+        print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
+    else:
+        print(report.format_text())
+    return 0
+
+
+def _cmd_quantities(args: argparse.Namespace) -> int:
+    """Report face areas, solid volumes, instance counts, and edge lengths as CSV or JSON."""
+    try:
+        report = quantities(
+            args.file,
+            by=args.by,
+            include_hidden=bool(getattr(args, "include_hidden", False)),
+        )
+    except (FileNotFoundError, PermissionError, ValueError, SkpParseError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    if getattr(args, "json", False):
+        text = json.dumps(report.to_dict(), indent=2, ensure_ascii=False) + "\n"
+    else:
+        text = report.to_csv()
+
+    output = getattr(args, "output", None)
+    if output:
+        try:
+            pathlib.Path(output).write_text(text, encoding="utf-8", newline="")
+        except OSError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+def _cmd_purge(args: argparse.Namespace) -> int:
+    """Write a copy of a ``.skp`` file without unused definitions, materials, tags, styles, or thumbnails."""
+    dry_run = bool(getattr(args, "dry_run", False))
+    if args.output is None and not dry_run:
+        print("Error: give an output path, or --dry-run to only report", file=sys.stderr)
+        return 1
+    try:
+        result = purge(args.input, args.output, dry_run=dry_run)
+    except (FileNotFoundError, PermissionError, ValueError, SkpParseError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    if getattr(args, "json", False):
+        print(json.dumps(result.to_dict(), indent=2, ensure_ascii=False))
+    else:
+        print(result.format_text())
+    return 0
+
+
+def _cmd_repair(args: argparse.Namespace) -> int:
+    """Write a repaired copy of a damaged SketchUp 2021+ ``.skp`` file."""
+    dry_run = bool(getattr(args, "dry_run", False))
+    if not dry_run and not getattr(args, "output", None):
+        print(
+            "Error: an output path is required unless --dry-run is given",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        result = repair(args.input, args.output, dry_run=dry_run)
+    except (FileNotFoundError, PermissionError, ValueError, SkpParseError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    if getattr(args, "json", False):
+        print(json.dumps(result.to_dict(), indent=2, ensure_ascii=False))
+    else:
+        print(result.format_text())
+    if not dry_run and not result.written:
+        return 1
     return 0
 
 
@@ -240,13 +372,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     info_parser = subparsers.add_parser(
         "info",
-        help="Show metadata, entity counts, tags, and materials for a .skp file",
+        help="Show metadata, entity counts, provenance, or model health for a .skp file",
     )
     info_parser.add_argument("file", help="Path to the input .skp file")
-    info_parser.add_argument(
+    info_mode = info_parser.add_mutually_exclusive_group()
+    info_mode.add_argument(
         "--provenance",
         action="store_true",
         help="Report stored provenance records and derived path summary",
+    )
+    info_mode.add_argument(
+        "--health",
+        action="store_true",
+        help="Report per-definition and whole-model geometry, definition, material, and tag health",
     )
     info_parser.add_argument(
         "--json",
@@ -281,7 +419,73 @@ def build_parser() -> argparse.ArgumentParser:
         "--heading", type=float,
         help="Degrees clockwise from true north that the model's green (+Y) axis points to (default 0)",
     )
+    gltf = convert_parser.add_argument_group(
+        ".glb options",
+        "A .glb file is written in metres, glTF's own unit.",
+    )
+    gltf.add_argument(
+        "--textures", action="store_true",
+        help="Embed the texture images (off by default: they can make the file much larger)",
+    )
+    gltf.add_argument(
+        "--instanced", action="store_true",
+        help="Store each component's mesh once and place it with transforms, "
+        "instead of a copy for every placement",
+    )
     convert_parser.set_defaults(func=_cmd_convert)
+
+    diff_parser = subparsers.add_parser(
+        "diff",
+        help=(
+            "Show semantic differences between two .skp files matched by content "
+            "(definitions, instances, materials, and tags)"
+        ),
+    )
+    diff_parser.add_argument("before", help="Path to the baseline .skp file")
+    diff_parser.add_argument("after", help="Path to the updated .skp file")
+    diff_parser.add_argument(
+        "--tolerance",
+        type=float,
+        default=1e-6,
+        help="Numeric tolerance in inches for geometry, bounds, and transforms (default: 1e-6)",
+    )
+    diff_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Format output as JSON",
+    )
+    diff_parser.set_defaults(func=_cmd_diff)
+
+    qty_parser = subparsers.add_parser(
+        "quantities",
+        help=(
+            "Compute face area, solid volume for closed groups/components, "
+            "instance counts, and edge length as CSV or JSON"
+        ),
+    )
+    qty_parser.add_argument("file", help="Path to the input .skp file")
+    qty_parser.add_argument(
+        "--by",
+        choices=GROUP_BY_CHOICES,
+        default="component",
+        help="Group quantities by tag, component, or material (default: component)",
+    )
+    qty_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Format output as JSON (default output is CSV)",
+    )
+    qty_parser.add_argument(
+        "-o",
+        "--output",
+        help="Optional output file path (prints to stdout when omitted)",
+    )
+    qty_parser.add_argument(
+        "--include-hidden",
+        action="store_true",
+        help="Include hidden faces, edges, and placements",
+    )
+    qty_parser.set_defaults(func=_cmd_quantities)
 
     scrub_parser = subparsers.add_parser(
         "scrub",
@@ -324,6 +528,41 @@ def build_parser() -> argparse.ArgumentParser:
         help="Format output as JSON",
     )
     scrub_parser.set_defaults(func=_cmd_scrub)
+
+    purge_parser = subparsers.add_parser(
+        "purge",
+        help=(
+            "Write a copy of a SketchUp 2021+ .skp file without unused component "
+            "definitions, materials, tags, empty tag folders, styles, and thumbnails "
+            "(the input is never modified)"
+        ),
+    )
+    purge_parser.add_argument("input", help="Path to the input .skp file (SketchUp 2021 or later)")
+    purge_parser.add_argument("output", nargs="?", help="Path to write the purged .skp copy")
+    purge_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report what would be removed without writing a file",
+    )
+    purge_parser.add_argument("--json", action="store_true", help="Format output as JSON")
+    purge_parser.set_defaults(func=_cmd_purge)
+
+    repair_parser = subparsers.add_parser(
+        "repair",
+        help=(
+            "Write a repaired copy of a damaged SketchUp 2021+ .skp file "
+            "(the input is never modified)"
+        ),
+    )
+    repair_parser.add_argument("input", help="Path to the damaged input .skp file (SketchUp 2021 or later)")
+    repair_parser.add_argument("output", nargs="?", help="Path to write the repaired .skp copy")
+    repair_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report what would be repaired and what could not be repaired without writing a file",
+    )
+    repair_parser.add_argument("--json", action="store_true", help="Format output as JSON")
+    repair_parser.set_defaults(func=_cmd_repair)
 
     dataset_parser = subparsers.add_parser(
         "dataset",
@@ -404,7 +643,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if (
         len(args_list) == 1
         and not args_list[0].startswith("-")
-        and args_list[0] not in ("info", "convert", "scrub", "dataset")
+        and args_list[0] not in ("info", "convert", "diff", "quantities", "scrub", "purge", "repair", "dataset")
     ):
         args_list = ["info", args_list[0]]
 

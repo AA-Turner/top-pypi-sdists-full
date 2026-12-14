@@ -516,6 +516,55 @@ def delete(id: str):  # noqa: A002
 @command_metadata(
     status=ReleaseStatus.GA,
     since="0.0.0",
+    output_formats=[OutputFormat.TEXT],
+    examples=[
+        CommandExample(
+            description="Update the description of a project.",
+            command='anyscale project update -i prj_abc123 -d "My project for batch inference."',
+            output_raw=command_examples.PROJECT_UPDATE_EXAMPLE,
+        ),
+        CommandExample(
+            description="Clear the description of a project.",
+            command='anyscale project update -i prj_abc123 -d ""',
+            output_raw=command_examples.PROJECT_UPDATE_EXAMPLE,
+        ),
+    ],
+)
+@project_cli.command(
+    name="update",
+    short_help="Update a project's description.",
+    help="Update a project's description. A default project cannot be modified.",
+    cls=AnyscaleCommand,
+)
+@click.option(
+    "--project-id",
+    "--id",
+    "-i",
+    "id",
+    type=str,
+    required=True,
+    help="ID of the project to update.",
+)
+@click.option(
+    "--description",
+    "-d",
+    type=str,
+    required=True,
+    help="New description of the project. An empty string clears it.",
+)
+def update(id: str, description: str) -> None:  # noqa: A002
+    try:
+        anyscale.project.update(id, description=description)
+    except ValueError as e:
+        log.error(f"Error updating project: {e}")
+        sys.exit(1)
+
+    log.info(f"Updated project '{id}'")
+
+
+@command_metadata(
+    status=ReleaseStatus.GA,
+    since="0.0.0",
     output_formats=[OutputFormat.TEXT, OutputFormat.JSON, OutputFormat.YAML],
     option_docs={
         "--json": {

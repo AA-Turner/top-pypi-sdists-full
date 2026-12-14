@@ -8,9 +8,11 @@ Endpoint: http://127.0.0.1:8765/v1
 import sys
 import os
 import re
+import hmac
 import json
 import time
 import queue
+import ipaddress
 import threading
 import urllib.request
 import urllib.error
@@ -61,6 +63,95 @@ def _resolve_bind_host() -> str:
     if legacy and _in_container():
         return legacy
     return "127.0.0.1"
+
+
+# A non-loopback bind puts the proxy on a network interface. Without client
+# authentication, anyone who reaches it can spend the server-side provider
+# keys (proxy.py injects them when the request carries none).
+_PROXY_TOKEN_ENV = "TOKENSAFE_PROXY_TOKEN"
+_ALLOW_UNAUTHENTICATED_ENV = "TOKENSAFE_PROXY_ALLOW_UNAUTHENTICATED"
+_SERVER_KEY_ENVS = (
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "GEMINI_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "TOKENSAFE_UPSTREAM_KEY",
+)
+_CONF_KEY_NAMES = (
+    "openai_api_key",
+    "anthropic_api_key",
+    "gemini_api_key",
+    "deepseek_api_key",
+    "upstream_key",
+)
+
+
+def _is_loopback_host(host: str) -> bool:
+    """True for localhost/loopback literals; an empty bind is every interface."""
+    value = (host or "").strip().lower()
+    if value.startswith("[") and value.endswith("]"):
+        value = value[1:-1]
+    if not value:
+        return False
+    if value == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(value).is_loopback
+    except ValueError:
+        return False
+
+
+def _proxy_token() -> str:
+    return str(os.environ.get(_PROXY_TOKEN_ENV) or "").strip()
+
+
+def _server_side_keys_present() -> bool:
+    if any(str(os.environ.get(name) or "").strip() for name in _SERVER_KEY_ENVS):
+        return True
+    try:
+        conf = _load_proxy_config()
+    except Exception:
+        return False
+    return any(str(conf.get(name) or "").strip() for name in _CONF_KEY_NAMES)
+
+
+def _client_token_ok(headers: Any) -> bool:
+    """Whether a request may use the proxy's own provider keys.
+
+    No token configured keeps the loopback behaviour; when one is set, every
+    caller must present it (Bearer, x-api-key or x-tokensafe-proxy-token).
+    """
+    token = _proxy_token()
+    if not token:
+        return True
+    auth = str(headers.get("Authorization") or "")
+    supplied = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    supplied = supplied or str(headers.get("x-api-key") or "").strip()
+    supplied = supplied or str(headers.get("x-tokensafe-proxy-token") or "").strip()
+    return bool(supplied) and hmac.compare_digest(supplied, token)
+
+
+def _validate_bind_security(host: str) -> None:
+    """Refuse a non-loopback bind that relays server-side keys unauthenticated."""
+    if _is_loopback_host(host):
+        return
+    allow = str(os.environ.get(_ALLOW_UNAUTHENTICATED_ENV) or "").strip().lower()
+    if allow in ("1", "true", "yes", "on"):
+        print(
+            f"[TokenSafe] WARNING: proxy bound to {host} without client authentication "
+            f"({_ALLOW_UNAUTHENTICATED_ENV} is set). Anyone who can reach the port can "
+            "spend the configured provider keys."
+        )
+        return
+    if not _server_side_keys_present() or _proxy_token():
+        return
+    raise SystemExit(
+        f"TokenSafe proxy: refusing to bind {host} with server-side provider keys and no "
+        f"{_PROXY_TOKEN_ENV}. Bind 127.0.0.1, set {_PROXY_TOKEN_ENV}, or set "
+        f"{_ALLOW_UNAUTHENTICATED_ENV}=1 when a trusted front proxy authenticates callers."
+    )
+
+
 # Ports this process can be serving on: a route pointing here would loop.
 _SELF_PORTS = {DEFAULT_PORT}
 
@@ -114,6 +205,22 @@ def _origin_allowed(origin: str, custom_origins: str = "") -> bool:
         if a.scheme and a.netloc and origin_norm == f"{a.scheme.lower()}://{a.netloc.lower()}":
             return True
     return False
+
+
+def _host_matches(host: str, domain: str) -> bool:
+    """Exact domain or subdomain match (never substring match)."""
+    clean = (host or "").strip().lower().rstrip(".")
+    target = (domain or "").strip().lower().rstrip(".")
+    return bool(clean and target) and (clean == target or clean.endswith("." + target))
+
+
+def _is_http_upstream_url(url: str) -> bool:
+    """True only for http:// or https:// URLs with a non-empty hostname."""
+    try:
+        parsed = urllib.parse.urlsplit(str(url or "").strip())
+    except ValueError:
+        return False
+    return (parsed.scheme or "").lower() in ("http", "https") and bool(parsed.hostname)
 DEFAULT_UPSTREAM = "https://api.deepseek.com/v1"
 
 class EventBroadcaster:
@@ -1967,6 +2074,38 @@ class TokenSafeProxyHandler(BaseHTTPRequestHandler):
         # Mute noisy default server logs
         pass
 
+    def _valid_host(self) -> bool:
+        """Reject DNS-rebinding Host headers when bound to a loopback address."""
+        raw_host = (self.headers.get("Host") or "").strip().lower()
+        if not raw_host:
+            return True
+        server = getattr(self, "server", None)
+        addr = getattr(server, "server_address", None)
+        if not addr or len(addr) < 2:
+            return True
+        bound_host, port = str(addr[0]), addr[1]
+        if not _is_loopback_host(bound_host):
+            return True
+        allowed_hosts = {"127.0.0.1", "localhost", "[::1]", "::1"}
+        for custom in (os.environ.get("TOKENSAFE_ALLOWED_ORIGINS") or "").split(","):
+            custom = custom.strip()
+            if not custom:
+                continue
+            try:
+                h = (urllib.parse.urlsplit(custom).hostname or "").lower()
+                if h:
+                    allowed_hosts.add(h)
+            except ValueError:
+                continue
+        allowed = set()
+        for h in allowed_hosts:
+            allowed.add(h)
+            allowed.add(f"{h}:{port}")
+        if raw_host not in allowed:
+            self._send_json_error(403, "Forbidden: Untrusted Host header rejected")
+            return False
+        return True
+
     def _validate_origin(self) -> bool:
         """Protects against DNS rebinding and cross-origin attacks from arbitrary browser origins."""
         origin = self.headers.get("Origin", "")
@@ -1977,6 +2116,32 @@ class TokenSafeProxyHandler(BaseHTTPRequestHandler):
             self.wfile.write(b'{"error": "Forbidden: Untrusted cross-origin request rejected"}')
             return False
         return True
+
+    def _authorize_client(self) -> bool:
+        """401 unless the caller presents TOKENSAFE_PROXY_TOKEN (when configured)."""
+        if not _client_token_ok(self.headers):
+            self._send_json_error(401, f"Unauthorized: {_PROXY_TOKEN_ENV} is required")
+            return False
+        self._consume_proxy_token()
+        return True
+
+    def _consume_proxy_token(self) -> None:
+        """Drop a credential that was the proxy token, not a provider key.
+
+        Downstream code treats Authorization/x-api-key as the caller's own
+        provider key; if the token stayed there it would be forwarded upstream
+        instead of the resolved server-side key.
+        """
+        token = _proxy_token()
+        if not token:
+            return
+        for header in ("Authorization", "x-api-key", "x-tokensafe-proxy-token"):
+            value = str(self.headers.get(header) or "").strip()
+            if not value:
+                continue
+            candidate = value[7:].strip() if header == "Authorization" and value.lower().startswith("bearer ") else value
+            if hmac.compare_digest(candidate, token):
+                del self.headers[header]
 
     def _send_status_json(self):
         """Local, network-free view of the daemon and its team-cache state.
@@ -2032,6 +2197,8 @@ class TokenSafeProxyHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if not self._valid_host():
+            return
         if not self._validate_origin():
             return
 
@@ -2042,6 +2209,9 @@ class TokenSafeProxyHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(payload_bytes)))
             self.end_headers()
             self.wfile.write(payload_bytes)
+            return
+
+        if not self._authorize_client():
             return
 
         if self.path in ("/v1/models", "/models"):
@@ -2062,6 +2232,15 @@ class TokenSafeProxyHandler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(html_bytes)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+                "img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            )
             self.end_headers()
             self.wfile.write(html_bytes)
 
@@ -2081,7 +2260,10 @@ class TokenSafeProxyHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
             self.send_header("Connection", "keep-alive")
-            self.send_header("Access-Control-Allow-Origin", "*")
+            req_origin = (self.headers.get("Origin") or "").strip()
+            if req_origin:
+                self.send_header("Access-Control-Allow-Origin", req_origin)
+                self.send_header("Vary", "Origin")
             self.end_headers()
 
             q = BROADCASTER.subscribe()
@@ -2117,7 +2299,12 @@ class TokenSafeProxyHandler(BaseHTTPRequestHandler):
             self.wfile.write(err_bytes)
 
     def do_POST(self):
+        if not self._valid_host():
+            return
         if not self._validate_origin():
+            return
+
+        if not self._authorize_client():
             return
 
         # /v1/messages/count_tokens is a token-count helper, not a completion.
@@ -2254,6 +2441,9 @@ class TokenSafeProxyHandler(BaseHTTPRequestHandler):
             self._send_json_error(502, unrouted)
             return
         upstream_url, resolved_key = self._resolve_upstream(_load_proxy_config(), custom_url)
+        if not _is_http_upstream_url(upstream_url):
+            self._send_json_error(502, "TokenSafe proxy: invalid upstream URL scheme")
+            return
         if _is_self_url(upstream_url):
             self._send_json_error(502, "TokenSafe proxy: upstream route points at the proxy itself")
             return
@@ -2458,6 +2648,9 @@ class TokenSafeProxyHandler(BaseHTTPRequestHandler):
         conf_keys = _load_proxy_config()
 
         upstream_url, resolved_key = self._resolve_upstream(conf_keys, custom_url)
+        if not _is_http_upstream_url(upstream_url):
+            self._send_json_error(502, "TokenSafe proxy: invalid upstream URL scheme")
+            return
         provider = self._detect_provider(upstream_url)
         client_anthropic = getattr(self, "_client_shape", "") == "anthropic"
         client_responses = getattr(self, "_client_shape", "") == "responses"
@@ -2571,71 +2764,46 @@ class TokenSafeProxyHandler(BaseHTTPRequestHandler):
         if messages and not is_quota_exceeded and messages[-1].get("role") == "user":
             msg = messages[-1]
             # Anthropic messages carry a block list; the prompt text lives in the
-            # text blocks and must be staged in place, leaving tool_result blocks
-            # untouched. Only a plain string was handled, so long prompts from
-            # Claude Code and ZCode were never staged at all.
+            # non-synthetic text block and must be staged/compacted in place, leaving
+            # tool_result, <system-reminder>, and [TokenSafe hook output] blocks untouched.
             raw_prompt, _set_prompt = unwrap_user_prompt(msg)
-            if _set_prompt is None:
-                raw_prompt = ""
-            block_list = None
-            block_index = None
-            if isinstance(msg.get("content"), list):
-                block_list = msg["content"]
-                block_index = next(
-                    (i for i, b in enumerate(block_list)
-                     if isinstance(b, dict) and b.get("type") == "text"),
-                    None,
+            if _set_prompt is not None and raw_prompt:
+                from tokensafe.injection_frame import (
+                    extract_user_text as _extract_user_text,
+                    has_synthetic_frames as _has_synthetic_frames,
+                    replace_user_text as _replace_user_text,
                 )
-                if block_index is not None:
-                    msg["content"] = raw_prompt
-            if isinstance(msg.get("content"), str):
-                raw_user = msg["content"]
-                staged = None
-                try:
-                    from tokensafe.ingress_staging import stage as _stage_ingress
 
-                    staged = _stage_ingress(raw_user, agent="proxy", session_id=proxy_session_id)
-                except Exception:
+                has_frames = _has_synthetic_frames(raw_prompt)
+                user_only = _extract_user_text(raw_prompt) if has_frames else raw_prompt
+                if user_only.strip():
                     staged = None
-                if staged:
-                    # The proxy is the one ingress path that discards the original
-                    # in place; the handle is what keeps it recoverable.
-                    msg["content"] = staged["context_text"]
-                    prompt_mutated = True
                     try:
-                        proxy_tracker.record_event(
-                            session_id=proxy_session_id,
-                            event_type="PROMPT",
-                            original_tokens=staged["original_tokens"],
-                            optimized_tokens=staged["injected_tokens"],
-                            details={
-                                "mode": "proxy_ingress",
-                                "hash": staged["hash"],
-                                "sections": len(staged["sections"]),
-                                "tier": "INGRESS",
-                            },
-                            measurement="measured",
-                        )
-                        from tokensafe.telemetry_sync import TelemetrySync
-                        TelemetrySync.sync_background(throttle_seconds=5.0)
+                        from tokensafe.ingress_staging import stage as _stage_ingress
+
+                        staged = _stage_ingress(user_only, agent="proxy", session_id=proxy_session_id)
                     except Exception:
-                        pass
-                else:
-                    compaction = PromptCompactor.compact(raw_user, enable_distill=False)
-                    if compaction["saved_tokens"] > 5:
-                        msg["content"] = compaction["compact_text"]
+                        staged = None
+                    if staged:
+                        # The proxy is the one ingress path that discards the original
+                        # in place; the handle is what keeps it recoverable.
+                        _set_prompt(
+                            _replace_user_text(raw_prompt, staged["context_text"])
+                            if has_frames
+                            else staged["context_text"]
+                        )
                         prompt_mutated = True
                         try:
                             proxy_tracker.record_event(
                                 session_id=proxy_session_id,
                                 event_type="PROMPT",
-                                original_tokens=compaction["original_tokens"],
-                                optimized_tokens=compaction["compact_tokens"],
+                                original_tokens=staged["original_tokens"],
+                                optimized_tokens=staged["injected_tokens"],
                                 details={
-                                    "mode": "proxy_replace",
-                                    "action": compaction.get("action"),
-                                    "symbol": compaction.get("symbol"),
-                                    "tier": compaction.get("tier", "REGEX"),
+                                    "mode": "proxy_ingress",
+                                    "hash": staged["hash"],
+                                    "sections": len(staged["sections"]),
+                                    "tier": "INGRESS",
                                 },
                                 measurement="measured",
                             )
@@ -2643,12 +2811,35 @@ class TokenSafeProxyHandler(BaseHTTPRequestHandler):
                             TelemetrySync.sync_background(throttle_seconds=5.0)
                         except Exception:
                             pass
-            if block_list is not None and block_index is not None and isinstance(msg.get("content"), str):
-                new_block = dict(block_list[block_index])
-                new_block["text"] = msg["content"]
-                block_list[block_index] = new_block
-                msg["content"] = block_list
-
+                    else:
+                        # Compact only the user's own text; synthetic frames are
+                        # reattached verbatim, never fed to the compactor.
+                        compaction = PromptCompactor.compact(user_only, enable_distill=False)
+                        if compaction["saved_tokens"] > 5:
+                            _set_prompt(
+                                _replace_user_text(raw_prompt, compaction["compact_text"])
+                                if has_frames
+                                else compaction["compact_text"]
+                            )
+                            prompt_mutated = True
+                            try:
+                                proxy_tracker.record_event(
+                                    session_id=proxy_session_id,
+                                    event_type="PROMPT",
+                                    original_tokens=compaction["original_tokens"],
+                                    optimized_tokens=compaction["compact_tokens"],
+                                    details={
+                                        "mode": "proxy_replace",
+                                        "action": compaction.get("action"),
+                                        "symbol": compaction.get("symbol"),
+                                        "tier": compaction.get("tier", "REGEX"),
+                                    },
+                                    measurement="measured",
+                                )
+                                from tokensafe.telemetry_sync import TelemetrySync
+                                TelemetrySync.sync_background(throttle_seconds=5.0)
+                            except Exception:
+                                pass
         # 3. Automatic Architecture Awareness & OUMV Capability Matrix (deterministic
         #    across turns for the active workspace so KV-cache prefixes stay identical).
         #    Two request shapes carry the system prompt differently: OpenAI puts it in
@@ -2684,8 +2875,28 @@ class TokenSafeProxyHandler(BaseHTTPRequestHandler):
                     except Exception:
                         guard = ""
 
+                    msg_parts: List[str] = []
+                    for _m in messages:
+                        if not isinstance(_m, dict):
+                            continue
+                        _c = _m.get("content")
+                        if isinstance(_c, str) and "[TokenSafe " in _c:
+                            msg_parts.append(_c)
+                        elif isinstance(_c, list):
+                            for _b in _c:
+                                if isinstance(_b, dict) and isinstance(_b.get("text"), str) and "[TokenSafe " in _b["text"]:
+                                    msg_parts.append(_b["text"])
+                    msg_markers = "\n".join(msg_parts)
+
                     def _wanted(existing: str) -> List[str]:
-                        return _system_context_blocks(existing, banner, oumv_brief, guard)
+                        combined = existing if not msg_markers else f"{existing}\n{msg_markers}"
+                        blocks = _system_context_blocks(combined, banner, oumv_brief, guard)
+                        if not blocks:
+                            return []
+                        from tokensafe.injection_frame import frame as _frame_hook
+
+                        framed = _frame_hook("\n".join(blocks))
+                        return [framed] if framed else []
 
                     prepend_system_context(
                         payload, messages, _wanted, shape=getattr(self, "_client_shape", "") or ""
@@ -2800,6 +3011,14 @@ class TokenSafeProxyHandler(BaseHTTPRequestHandler):
         # frozen at, and therefore the earliest index a later fold may touch
         # for free.
         sent_msg_count = len(payload.get("messages") or [])
+        _record_proxy_audit(
+            session_id=proxy_session_id,
+            model=active_model,
+            provider=provider,
+            upstream_url=upstream_url,
+            payload=payload,
+            mutation_kinds=mutation_kinds,
+        )
         req = urllib.request.Request(
             upstream_url,
             data=json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8"),
@@ -3066,20 +3285,27 @@ class TokenSafeProxyHandler(BaseHTTPRequestHandler):
 
     @staticmethod
     def _detect_provider(upstream_url: str) -> str:
-        url = (upstream_url or "").lower()
-        if "anthropic.com" in url:
+        raw = str(upstream_url or "").strip()
+        try:
+            parsed = urllib.parse.urlsplit(raw)
+            host = (parsed.hostname or "").lower().rstrip(".")
+            path = (parsed.path or "").lower()
+        except ValueError:
+            host = ""
+            path = raw.lower()
+        if _host_matches(host, "anthropic.com"):
             return "anthropic"
         # Anthropic-compatible mirrors (e.g. Z.ai /api/anthropic[/v1/messages]
         # coding-plan endpoint): same wire dialect, client x-api-key is forwarded as-is.
         # Match "/anthropic" as a path SEGMENT, not a substring — a URL like
         # ".../my-anthropic-proxy/v1/chat/completions" is an OpenAI-dialect host.
-        if re.search(r"/anthropic(/|$)", url):
+        if re.search(r"/anthropic(/|$)", path):
             return "anthropic"
-        if "openai.com" in url:
+        if _host_matches(host, "openai.com"):
             return "openai"
-        if "googleapis.com" in url or "generativelanguage" in url:
+        if _host_matches(host, "googleapis.com") or "generativelanguage" in host:
             return "gemini"
-        if "deepseek.com" in url:
+        if _host_matches(host, "deepseek.com"):
             return "deepseek"
         return "generic"
 
@@ -3101,11 +3327,15 @@ class TokenSafeProxyHandler(BaseHTTPRequestHandler):
                 return "https://api.anthropic.com/v1/messages", anthropic_key
             return "https://api.deepseek.com/chat/completions", (deepseek_key or generic_upstream_key)
 
-        if "openai.com" in custom_url:
+        try:
+            host = (urllib.parse.urlsplit(str(custom_url).strip()).hostname or "").lower().rstrip(".")
+        except ValueError:
+            host = ""
+        if _host_matches(host, "openai.com"):
             return custom_url, (openai_key or generic_upstream_key or deepseek_key)
-        if "anthropic.com" in custom_url:
+        if _host_matches(host, "anthropic.com"):
             return custom_url, (anthropic_key or generic_upstream_key)
-        if "googleapis.com" in custom_url:
+        if _host_matches(host, "googleapis.com"):
             return custom_url, (gemini_key or generic_upstream_key)
         return custom_url, (deepseek_key or generic_upstream_key or openai_key)
 
@@ -3179,6 +3409,119 @@ def _debug_payload_line(label: str, payload: Any, preview_chars: int = 1200) -> 
         redacted = SecretRedactor.redact_text(raw)[0]
         line += f" body[:{preview_chars}]={redacted[:preview_chars]}"
     return line + "\n"
+
+
+_PROXY_AUDIT_LOCK = threading.Lock()
+_PROXY_AUDIT_MAX_BYTES = 5 * 1024 * 1024
+_PROXY_AUDIT_BACKUPS = 2
+
+
+def _extract_wire_system_text(payload: Dict[str, Any]) -> str:
+    sys_val = payload.get("system")
+    if isinstance(sys_val, str):
+        return sys_val
+    if isinstance(sys_val, list):
+        return "\n".join(str(b.get("text") or "") for b in sys_val if isinstance(b, dict))
+    msgs = payload.get("messages")
+    if isinstance(msgs, list):
+        parts = []
+        for m in msgs:
+            if isinstance(m, dict) and m.get("role") in ("system", "developer"):
+                c = m.get("content")
+                if isinstance(c, str):
+                    parts.append(c)
+                elif isinstance(c, list):
+                    parts.extend(str(b.get("text") or "") for b in c if isinstance(b, dict) and isinstance(b.get("text"), str))
+        return "\n".join(parts)
+    return ""
+
+
+def _extract_wire_tail_user_text(payload: Dict[str, Any]) -> str:
+    msgs = payload.get("messages")
+    if not isinstance(msgs, list):
+        return ""
+    for m in reversed(msgs):
+        if not isinstance(m, dict) or m.get("role") != "user":
+            continue
+        c = m.get("content")
+        if isinstance(c, str):
+            return c
+        if isinstance(c, list):
+            parts = [
+                str(b.get("text") or "")
+                for b in c
+                if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)
+            ]
+            if parts:
+                return "\n".join(parts)
+    return ""
+
+
+def _record_proxy_audit(
+    session_id: str,
+    model: str,
+    provider: str,
+    upstream_url: str,
+    payload: Dict[str, Any],
+    mutation_kinds: List[str],
+) -> None:
+    """Append a bounded, secret-redacted outbound wire audit record to proxy_audit.jsonl.
+
+    Keeps proxy.log completely free of request bodies while letting
+    `tokensafe injection-check` verify what the proxy actually sent upstream.
+    """
+    if str(os.environ.get("TOKENSAFE_PROXY_AUDIT", "1")).strip().lower() in ("0", "false", "no", "off"):
+        return
+    explicit_path = os.environ.get("TOKENSAFE_PROXY_AUDIT_PATH", "").strip()
+    if os.environ.get("TOKENSAFE_TESTS") == "1" and not explicit_path and not os.environ.get("TOKENSAFE_DATA_DIR"):
+        return
+    try:
+        import hashlib
+        from datetime import datetime, timezone
+
+        path = explicit_path or os.path.join(resolve_data_dir(), "proxy_audit.jsonl")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        try:
+            max_chars = max(512, int(os.environ.get("TOKENSAFE_PROXY_AUDIT_MAX_CHARS", "16384")))
+        except ValueError:
+            max_chars = 16384
+
+        sys_raw = _extract_wire_system_text(payload)
+        user_raw = _extract_wire_tail_user_text(payload)
+        sys_redacted = SecretRedactor.redact_text(sys_raw)[0] if sys_raw else ""
+        user_redacted = SecretRedactor.redact_text(user_raw)[0] if user_raw else ""
+        parsed_url = urllib.parse.urlsplit(upstream_url or "")
+        entry = {
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "session_id": str(session_id or ""),
+            "model": str(model or ""),
+            "provider": str(provider or ""),
+            "upstream": f"{parsed_url.netloc}{parsed_url.path}",
+            "mutation_kinds": list(mutation_kinds or []),
+            "msg_count": len(payload.get("messages") or []) if isinstance(payload.get("messages"), list) else 0,
+            "system_sha256": hashlib.sha256(sys_raw.encode("utf-8", errors="replace")).hexdigest()[:16] if sys_raw else "",
+            "tail_user_sha256": hashlib.sha256(user_raw.encode("utf-8", errors="replace")).hexdigest()[:16] if user_raw else "",
+            "system": sys_redacted[:max_chars],
+            "tail_user": user_redacted[:max_chars],
+        }
+        line = json.dumps(entry, ensure_ascii=False) + "\n"
+        with _PROXY_AUDIT_LOCK:
+            try:
+                if os.path.exists(path) and os.path.getsize(path) > _PROXY_AUDIT_MAX_BYTES:
+                    for idx in range(_PROXY_AUDIT_BACKUPS - 1, 0, -1):
+                        src = f"{path}.{idx}"
+                        if os.path.exists(src):
+                            os.replace(src, f"{path}.{idx + 1}")
+                    os.replace(path, f"{path}.1")
+            except OSError:
+                pass
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            try:
+                os.write(fd, line.encode("utf-8"))
+            finally:
+                os.close(fd)
+    except Exception:
+        pass
 
 
 def _key_fingerprint(api_key: str) -> str:
@@ -3376,8 +3719,9 @@ def unwrap_user_prompt(message: Any):
     """(text, setter) for a user message in either request shape.
 
     OpenAI keeps the prompt in `content` as a string; Anthropic sends a block
-    list where the prompt is one `text` block among `tool_result` blocks. Returns
-    ("", None) when there is nothing to work on, so callers can skip the stage.
+    list where the prompt is a `text` block among `tool_result` and synthetic
+    `<system-reminder>` blocks. Returns ("", None) when there is no user text
+    block to work on, so callers skip purely synthetic tool-result turns.
     """
     if not isinstance(message, dict):
         return "", None
@@ -3385,9 +3729,16 @@ def unwrap_user_prompt(message: Any):
     if isinstance(content, str):
         return content, lambda text: message.__setitem__("content", text)
     if isinstance(content, list):
+        from tokensafe.injection_frame import extract_user_text
+
         index = next(
-            (i for i, block in enumerate(content)
-             if isinstance(block, dict) and block.get("type") == "text"),
+            (
+                i
+                for i, block in enumerate(content)
+                if isinstance(block, dict)
+                and block.get("type") == "text"
+                and extract_user_text(str(block.get("text") or "")).strip()
+            ),
             None,
         )
         if index is None:
@@ -3402,7 +3753,6 @@ def unwrap_user_prompt(message: Any):
 
         return str(content[index].get("text") or ""), _set
     return "", None
-
 
 def prepend_system_context(payload: Dict[str, Any], messages: List[Any], build,
                            shape: str = "") -> bool:
@@ -3563,6 +3913,7 @@ def _warm_graph_background() -> None:
 
 
 def run_proxy(port: int = DEFAULT_PORT, host: str = DEFAULT_HOST):
+    _validate_bind_security(host)
     _warm_graph_background()
 
     server_address = (host, port)

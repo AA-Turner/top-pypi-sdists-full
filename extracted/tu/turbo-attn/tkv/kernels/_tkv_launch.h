@@ -20,6 +20,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <type_traits>
 
 namespace tkv_launch {
@@ -88,6 +89,21 @@ inline void check_params(const void* func, bool stub, const char* file, int role
 // role's first launch proved the list. `cooperative` launches through
 // cudaLaunchCooperativeKernel instead, whose guarantee is that every CTA of
 // the grid is resident at once, so the kernel may wait on its own CTAs.
+inline bool pdl_device_ok()
+{
+    static const bool ok = [] {
+        const char* v = std::getenv("TKV_DECODE_PDL");
+        if (v != nullptr && v[0] == '0') return false;
+        int dev = 0;
+        if (cudaGetDevice(&dev) != cudaSuccess) return false;
+        int major = 0;
+        if (cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev) != cudaSuccess)
+            return false;
+        return major >= 9;
+    }();
+    return ok;
+}
+
 template <typename... A>
 inline void launch_as(bool cooperative, const void* func, bool stub, std::atomic<bool>& checked,
                       const char* file, int role, dim3 grid, dim3 block, size_t smem,
@@ -112,6 +128,36 @@ inline void launch_as(bool cooperative, const void* func, bool stub, std::atomic
         return;
     }
     cudaLaunchKernel(func, grid, block, params, smem, stream);
+}
+
+template <typename... A>
+inline void launch_pdl(const void* func, bool stub, std::atomic<bool>& checked, const char* file,
+                       int role, dim3 grid, dim3 block, size_t smem, cudaStream_t stream, A... args)
+{
+    if (!pdl_device_ok()) {
+        launch_as(false, func, stub, checked, file, role, grid, block, smem, stream, args...);
+        return;
+    }
+    TORCH_CHECK(func != nullptr, "tkv launch: ", file, " has no kernel for role ", role);
+    if (!checked.load(std::memory_order_acquire)) {
+        const size_t sizes[] = {sizeof(A)...};
+        check_params(func, stub, file, role, sizes, sizeof...(A));
+        checked.store(true, std::memory_order_release);
+    }
+    void* params[] = {static_cast<void*>(&args)...};
+    cudaLaunchAttribute attr{};
+    attr.id = cudaLaunchAttributeProgrammaticStreamSerialization;
+    attr.val.programmaticStreamSerializationAllowed = 1;
+    cudaLaunchConfig_t cfg{};
+    cfg.gridDim = grid;
+    cfg.blockDim = block;
+    cfg.dynamicSmemBytes = smem;
+    cfg.stream = stream;
+    cfg.attrs = &attr;
+    cfg.numAttrs = 1;
+    const cudaError_t err = cudaLaunchKernelExC(&cfg, func, params);
+    TORCH_CHECK(err == cudaSuccess, "tkv launch: ", file, ": PDL launch of role ", role,
+                " failed: ", cudaGetErrorString(err));
 }
 
 template <typename... A>

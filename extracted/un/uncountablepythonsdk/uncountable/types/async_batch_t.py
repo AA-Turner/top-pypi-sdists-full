@@ -61,6 +61,7 @@ class AsyncBatchRequestPath(StrEnum):
     SWAP_OUTPUT_CONDITION_PARAMETERS = "output_parameters/swap_output_condition_parameters"
     ADD_ENTITY_COMMENT = "entity/add_entity_comment"
     CLEAR_NOTEBOOK_CONTENT = "notebooks/clear_notebook_content"
+    ADD_NOTEBOOK_CONTENT = "notebooks/add_notebook_content"
     INVOKE_DATA_PIPELINE = "data_pipeline/invoke_data_pipeline"
 
 

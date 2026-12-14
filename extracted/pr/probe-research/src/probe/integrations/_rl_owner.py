@@ -440,7 +440,7 @@ def _get_run_scoped_token(environ: Mapping[str, str]) -> str | None:
 
 
 def _mint_run_token(client: Any, run: Any, worker_token_env: str) -> str | None:
-    """A `probe_run_` token for this run (`POST /v1/runs/{id}/tokens`), a 5xx or lost reply retried inside init's
+    """A `probe_run_` token for this run (`POST /v1/runs/{id}/tokens`), a 503 or lost reply retried inside init's
     patience (A18; never queued, D9); None, warned, when the server or the credential cannot mint one (a
     project-bound token cannot: set ``worker_token_env``). It lives a day, renewed while the run is open
     (`_extend_run_token`), as a deferred run's does: Ray's runtime env outlives a driver killed by SIGTERM or OOM."""

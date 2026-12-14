@@ -19,10 +19,10 @@ from tomlrt._comma_ops import (
     _value_indent,
     _value_newline,
     detect_style,
+    project_layout,
     reorder_owned,
     splice_in,
     splice_out,
-    strip_framing_comments,
 )
 from tomlrt._format import set_comma_value_multiline
 from tomlrt._kind import _Kind
@@ -37,25 +37,19 @@ if TYPE_CHECKING:
     from tomlrt._values import Value
 
 
-def _outermost_inline(t: Container) -> Container:
-    """Walk up `_parent` until reaching the inline table that owns `_value`."""
+def _inline_location(
+    t: Container,
+) -> tuple[Container, InlineTableValue, tuple[str, ...]]:
+    """Resolve the physical inline table and its relative dotted prefix together."""
     cur = t
-    while cur._kind is _Kind.INLINE_DOTTED_INNER:  # noqa: SLF001
+    names = []
+    while cur._value is None:  # noqa: SLF001
+        names.append(cur._name)  # noqa: SLF001
         parent = cur._parent  # noqa: SLF001
         assert parent is not None, "internal: inline-dotted-inner without _parent"
         cur = parent
-    assert cur._kind is _Kind.INLINE_ROOT, (  # noqa: SLF001
-        f"internal: inline-table chain reached {cur._kind.name}; "  # noqa: SLF001
-        "expected INLINE_ROOT"
-    )
-    return cur
-
-
-def _entry_key_path(t: Container, leaf: str) -> tuple[str, ...]:
-    """Return the dotted path used as ``key_parts`` in the outermost value."""
-    root = _outermost_inline(t)
-    suffix = t._path[len(root._path) :]  # noqa: SLF001
-    return (*suffix, leaf)
+    names.reverse()
+    return cur, cur._value, tuple(names)  # noqa: SLF001
 
 
 def _subtree_entry_indices(
@@ -83,32 +77,30 @@ def _subtree_entry_indices(
 
 def copy_dotted_table(table: Container) -> InlineTableValue:
     """Clone a navigator's layout without copying unrelated value subtrees."""
-    root = _outermost_inline(table)
-    source = root._value  # noqa: SLF001
-    assert source is not None
-    prefix = table._path[len(root._path) :]  # noqa: SLF001
+    _, source, prefix = _inline_location(table)
     depth = len(prefix)
-    # Splicing only rebinds discarded entries' layout, not their values.
-    # Keep originals alive until their memo entries are no longer needed.
-    discarded = [entry for entry in source.items if entry.key_path[:depth] != prefix]
-    memo = {id(entry): copy.copy(entry) for entry in discarded}
-    value = copy.deepcopy(source, memo)
-    del memo, discarded
+    indices = _subtree_entry_indices(source, prefix, table)
+    entries = []
+    for i in indices:
+        item = source.items[i]
+        entries.append(
+            InlineTableEntry(
+                item.value,
+                item.key_parts[depth:],
+                item.key_seps[depth:],
+                item.key_path[depth:],
+                item.pre_eq,
+                item.post_eq,
+                item.before,
+                item.has_comma,
+                item.after,
+                item.following,
+            )
+        )
+    value = InlineTableValue(entries, source.opening)
     multiline = source.is_multiline()
     newline = _value_newline(source) if multiline else table._doc_newline  # noqa: SLF001
-    removed = [
-        i for i, entry in enumerate(value.items) if entry.key_path[:depth] != prefix
-    ]
-    if removed:
-        splice_out(value, removed, newline, is_multiline=multiline)
-    strip_framing_comments(value)
-    value._key_index.clear()  # noqa: SLF001
-    for entry in value.items:
-        entry.key_parts = entry.key_parts[depth:]
-        entry.key_seps = entry.key_seps[depth:]
-        entry.key_path = entry.key_path[depth:]
-        value._key_index[entry.key_path] = entry  # noqa: SLF001
-    value.reset_multiline_cache()
+    project_layout(source, value, indices, newline)
     if multiline and not value.is_multiline():
         set_comma_value_multiline(
             value,
@@ -117,15 +109,17 @@ def copy_dotted_table(table: Container) -> InlineTableValue:
             indent=_value_indent(source),
             host=None,
         )
+    # Payload copy hooks may change the source, invalidating the indices.
+    memo: dict[int, object] = {}
+    for entry in entries:
+        entry.value = copy.deepcopy(entry.value, memo)
     return value
 
 
 def append_entry(t: Container, key: str, new_value: Value) -> None:
     """Append a fresh entry for `key` to the outermost inline table."""
-    root = _outermost_inline(t)
-    iv = root._value  # noqa: SLF001
-    assert iv is not None
-    key_path = _entry_key_path(t, key)
+    root, iv, prefix = _inline_location(t)
+    key_path = (*prefix, key)
 
     # Sample `=` padding from any existing entry; default to ` = `.
     if iv.items:
@@ -155,10 +149,8 @@ def overwrite_entry(t: Container, key: str, new_value: Value) -> None:
     without pruning the logical parent chain. Preserve single-line
     bracket padding while the value is transiently empty.
     """
-    root = _outermost_inline(t)
-    iv = root._value  # noqa: SLF001
-    assert iv is not None
-    full_path = _entry_key_path(t, key)
+    root, iv, prefix = _inline_location(t)
+    full_path = (*prefix, key)
     entry = iv._key_index.get(full_path)  # noqa: SLF001
     if entry is not None:
         entry.value = new_value
@@ -180,10 +172,8 @@ def delete_entry(t: Container, key: str) -> None:
     that prefix is removed. Emptying a dotted parent materialises it as
     an explicit empty inline table.
     """
-    root = _outermost_inline(t)
-    iv = root._value  # noqa: SLF001
-    assert iv is not None
-    full_path = _entry_key_path(t, key)
+    root, iv, prefix = _inline_location(t)
+    full_path = (*prefix, key)
 
     found = iv.find_entry(full_path)
     if found is not None:
@@ -215,12 +205,7 @@ def _remove_entries(iv: InlineTableValue, indices: list[int], nl: str) -> None:
         del iv._key_index[iv.items[index].key_path]  # noqa: SLF001
     if not iv._key_index:  # noqa: SLF001
         iv._key_index.clear()  # noqa: SLF001
-    splice_out(
-        iv,
-        indices,
-        nl,
-        is_multiline=iv.is_multiline(),
-    )
+    splice_out(iv, indices, nl)
 
 
 def reorder_inline(c: Container, new_key_order: list[str]) -> None:
@@ -232,11 +217,7 @@ def reorder_inline(c: Container, new_key_order: list[str]) -> None:
     reordered. ``new_key_order`` is trusted to be a permutation of
     ``dict.keys(c)``; dict storage is caller-owned.
     """
-    root = _outermost_inline(c)
-    iv = root._value  # noqa: SLF001
-    assert iv is not None
-
-    prefix = c._path[len(root._path) :]  # noqa: SLF001
+    root, iv, prefix = _inline_location(c)
     plen = len(prefix)
 
     blocks: dict[str, list[InlineTableEntry]] = {k: [] for k in new_key_order}
@@ -249,13 +230,7 @@ def reorder_inline(c: Container, new_key_order: list[str]) -> None:
 
     new_owned = [e for k in new_key_order for e in blocks[k]]
     order_labels = [iv.items[pos]._order for pos in owned_positions]  # noqa: SLF001
-    reorder_owned(
-        iv,
-        owned_positions,
-        new_owned,
-        root._doc_newline,  # noqa: SLF001
-        is_multiline=iv.is_multiline(),
-    )
+    reorder_owned(iv, owned_positions, new_owned, root._doc_newline)  # noqa: SLF001
     for entry, order in zip(new_owned, order_labels, strict=True):
         entry._order = order  # noqa: SLF001
 
@@ -286,9 +261,7 @@ def ensure_inline_multiline(c: Container) -> None:
     promotes the whole physical table (the only place a row comment can
     live). No-op when already multi-line.
     """
-    root = _outermost_inline(c)
-    iv = root._value  # noqa: SLF001
-    assert iv is not None
+    root, iv, _ = _inline_location(c)
     if not iv.is_multiline():
         set_inline_multiline(root, multiline=True, indent="    ")
 

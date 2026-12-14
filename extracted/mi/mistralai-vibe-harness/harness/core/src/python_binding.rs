@@ -180,6 +180,36 @@ impl PyHarnessSession {
             .map_err(PyValueError::new_err)
     }
 
+    /// The model-facing names of the tools this Session runs itself. A Runtime
+    /// uses them to leave such a call out of history as soon as the model
+    /// starts it, before Core sees the call.
+    fn core_tool_names(&self, py: Python<'_>) -> PyResult<Vec<&'static str>> {
+        let engine = Arc::clone(&self.engine);
+        let handle = self.required_handle()?;
+        py.detach(move || engine.core_tool_names(handle))
+            .map_err(PyValueError::new_err)
+    }
+
+    /// The key of the tool each of `names` reaches as a top-level model call in
+    /// this Session, as JSON, in order, or `None` for a name no top-level tool
+    /// has. A Runtime uses it to name every tool a model call offers.
+    fn direct_tool_keys(
+        &self,
+        py: Python<'_>,
+        names: Vec<String>,
+    ) -> PyResult<Vec<Option<String>>> {
+        let engine = Arc::clone(&self.engine);
+        let handle = self.required_handle()?;
+        py.detach(move || -> Result<Vec<Option<String>>, String> {
+            engine
+                .direct_tool_keys(handle, &names)?
+                .into_iter()
+                .map(|key| key.map(|key| encode_json(&key)).transpose())
+                .collect()
+        })
+        .map_err(PyValueError::new_err)
+    }
+
     fn close(&mut self, py: Python<'_>) -> PyResult<()> {
         let Some(handle) = self.handle.take() else {
             return Ok(());
@@ -225,8 +255,6 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
     module.add_function(wrap_pyfunction!(hook_tool_catalog, module)?)?;
     module.add_function(wrap_pyfunction!(direct_tool_key, module)?)?;
-    module.add_function(wrap_pyfunction!(direct_tool_keys, module)?)?;
-    module.add_function(wrap_pyfunction!(core_tool_names, module)?)?;
     module.add_function(wrap_pyfunction!(process_tools_timeout_advice, module)?)?;
     module.add_function(wrap_pyfunction!(process_tools_shell_guidance, module)?)?;
     module.add_function(wrap_pyfunction!(restored_bash_call, module)?)?;
@@ -370,30 +398,6 @@ fn direct_tool_key(config_json: &str, name: &str) -> PyResult<Option<String>> {
     crate::core::direct_tool_key(&config, name)
         .map(|key| encode_json(&key).map_err(PyValueError::new_err))
         .transpose()
-}
-
-/// `direct_tool_key` for each of `names`, in order, decoding the config and
-/// building the routes once. A Runtime uses it to name every tool a model call
-/// offers without paying for the config once per tool.
-#[pyfunction]
-fn direct_tool_keys(config_json: &str, names: Vec<String>) -> PyResult<Vec<Option<String>>> {
-    let config = decode_json(config_json, "harness config").map_err(PyValueError::new_err)?;
-    crate::core::direct_tool_keys(&config, &names)
-        .into_iter()
-        .map(|key| {
-            key.map(|key| encode_json(&key).map_err(PyValueError::new_err))
-                .transpose()
-        })
-        .collect()
-}
-
-/// The model-facing names of the tools Core runs itself under the config. A
-/// Runtime uses them to leave such a call out of history as soon as the model
-/// starts it, before Core sees the call.
-#[pyfunction]
-fn core_tool_names(config_json: &str) -> PyResult<Vec<&'static str>> {
-    let config = decode_json(config_json, "harness config").map_err(PyValueError::new_err)?;
-    Ok(crate::core::core_tool_names(&config))
 }
 
 /// What ends the note on a bash command stopped at its timeout, or `None`

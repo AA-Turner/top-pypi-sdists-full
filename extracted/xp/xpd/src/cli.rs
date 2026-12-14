@@ -111,6 +111,30 @@ struct FindArgs {
     /// Filter or list symbols by canonical workflow role (such as `splitters` or `linear-models`).
     #[arg(long, value_enum, conflicts_with_all = ["check", "write_vectors"])]
     role: Option<WorkflowRole>,
+    /// Search indexed definitions by code similarity to a Python snippet (requires sidecar code vectors).
+    #[arg(
+        long,
+        conflicts_with_all = ["query", "exact", "similar_to", "duplicates", "kind", "category", "role", "check", "write_vectors"]
+    )]
+    code: Option<String>,
+    /// Find indexed definitions nearest in implementation to this indexed symbol name.
+    #[arg(
+        long,
+        conflicts_with_all = ["query", "exact", "code", "duplicates", "kind", "category", "role", "check", "write_vectors"]
+    )]
+    similar_to: Option<String>,
+    /// Find nearest semantic near-duplicate symbol pairs across loaded sidecar code vectors (`all` or `cross-module`).
+    #[arg(
+        long,
+        value_enum,
+        num_args = 0..=1,
+        default_missing_value = "all",
+        conflicts_with_all = ["query", "exact", "code", "similar_to", "kind", "category", "role", "check", "write_vectors"]
+    )]
+    duplicates: Option<index::DuplicateScope>,
+    /// Minimum cosine similarity in (0.0, 1.0] for `--duplicates` (default: 0.85).
+    #[arg(long, requires = "duplicates")]
+    min_similarity: Option<f32>,
     /// Maximum results per kind (defaults to 5 symbols, 3 rules and 3 recipes).
     #[arg(long)]
     limit: Option<usize>,
@@ -406,6 +430,12 @@ struct IndexCmdArgs {
     /// Also write companion `EmbeddingGemma` vectors next to the generated JSON index.
     #[arg(long)]
     write_vectors: bool,
+    /// Include single-underscore private definitions even when indexing an installed `.venv` package.
+    #[arg(long, conflicts_with = "no_private")]
+    include_private: bool,
+    /// Exclude single-underscore private definitions even when indexing a local source directory.
+    #[arg(long, conflicts_with = "include_private")]
+    no_private: bool,
     /// Output format. Default: text on a terminal, json otherwise.
     #[arg(long, value_enum)]
     format: Option<Format>,
@@ -645,6 +675,10 @@ fn find(args: FindArgs, default_format: Format) -> Result<()> {
         kind,
         category,
         role,
+        code,
+        similar_to,
+        duplicates,
+        min_similarity,
         limit,
         format,
         index,
@@ -662,6 +696,24 @@ fn find(args: FindArgs, default_format: Format) -> Result<()> {
         return check_ranking(&index, &path);
     }
     let entries = index::load_with_discovered(&index)?;
+    if let Some(snippet) = code {
+        let found = index::find_by_code(&entries, &snippet, package.as_deref(), limit)?;
+        return print_matches(found, Some(Kind::Symbol), format);
+    }
+    if let Some(symbol) = similar_to {
+        let found = index::find_similar_symbol(&entries, &symbol, package.as_deref(), limit)?;
+        return print_matches(found, Some(Kind::Symbol), format);
+    }
+    if let Some(scope) = duplicates {
+        let pairs = index::find_duplicate_symbols(
+            &entries,
+            package.as_deref(),
+            scope,
+            min_similarity,
+            limit,
+        )?;
+        return print_similar_pairs(&pairs, format);
+    }
     let try_exact = exact
         || (package.is_none()
             && kind.is_none()
@@ -951,12 +1003,20 @@ fn run_map_cmd(args: MapCmdArgs, default_format: Format) -> Result<ExitCode> {
 }
 
 fn run_index_cmd(args: IndexCmdArgs, default_format: Format) -> Result<ExitCode> {
+    let visibility = if args.include_private {
+        crate::local_index::Visibility::IncludePrivate
+    } else if args.no_private {
+        crate::local_index::Visibility::PublicOnly
+    } else {
+        crate::local_index::Visibility::Auto
+    };
     crate::local_index::IndexOptions {
         target: args.target,
         package: args.package,
         version: args.version,
         out: args.out,
         write_vectors: args.write_vectors,
+        visibility,
     }
     .run(args.format.unwrap_or(default_format))
 }
@@ -1303,6 +1363,34 @@ fn category_list(categories: &std::collections::BTreeSet<Category>) -> String {
         .join(", ")
 }
 
+fn print_similar_pairs(pairs: &[index::SimilarPair], format: Format) -> Result<()> {
+    match format {
+        Format::Json => {
+            let payload = serde_json::json!({ "pairs": pairs });
+            println!("{}", serde_json::to_string_pretty(&payload)?);
+        }
+        Format::Text => {
+            if pairs.is_empty() {
+                println!("No semantic duplicate pairs matched.");
+                return Ok(());
+            }
+            for pair in pairs {
+                let format_side = |entry: &index::Entry| match entry.defined_in.as_deref() {
+                    Some(loc) if !loc.is_empty() => format!("{} ({loc})", entry.name),
+                    _ => entry.name.clone(),
+                };
+                println!(
+                    "{:.4}  {}  <->  {}",
+                    pair.similarity,
+                    format_side(&pair.left),
+                    format_side(&pair.right)
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 fn print_entries(entries: &[index::Entry], format: Format, detail: Detail) -> Result<()> {
     match format {
         Format::Json => println!("{}", serde_json::to_string(entries)?),
@@ -1537,8 +1625,8 @@ fn uses_thread_pool(cmd: &Cmd) -> bool {
         | Cmd::Map(_)
         | Cmd::Catalog(_)
         | Cmd::Lsp => true,
-        Cmd::Find(_)
-        | Cmd::Index(_)
+        Cmd::Find(args) => args.duplicates.is_some(),
+        Cmd::Index(_)
         | Cmd::Present { .. }
         | Cmd::Charts { .. }
         | Cmd::Tables { .. }

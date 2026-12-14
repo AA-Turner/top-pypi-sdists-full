@@ -3,6 +3,7 @@
 # Override by copying this file to ~/.config/muxtower/runtimes/claude-code.toml.
 name = "claude-code"
 label = "Claude Code"
+icon = "asterisk.svg"  # a generic shape, not a vendor's mark (docs/agents.md › Marks)
 # A trigger's session starts in auto: it acts, a classifier holding back what is risky (one of permission_modes)
 trigger_start_mode = "auto"
 # Summarizes long replies with `claude -p` when summaries.provider names this runtime
@@ -20,7 +21,11 @@ login_command = "claude auth login"
 login_check = "claude-code"
 plan = "claude"
 default_state = "idle"
-auto_approve_states = ["needs_permission", "needs_trust"]
+# Auto-approve (a session's switch) answers only these. Never a trust prompt (needs_trust: a folder, an MCP
+# server, bypass mode, hooks to review): trusting is the owner's own security decision, answered from the phone.
+# A copy of this file under ~/.config/muxtower/runtimes/ can add "needs_trust" back, with the choices to
+# pick under [approve.prefer] (none by default).
+auto_approve_states = ["needs_permission"]
 resume = ["--resume"]
 # What stops its turn (POST /interrupt): Escape, as in its terminal.
 interrupt = [{ key = "Escape" }]
@@ -29,7 +34,14 @@ lookup_continued_transcript = true
 # Remove this line in a copy under another name: two runtimes with it turn Continue in terminal off.
 continues_remote_control = true
 rename_command = "/rename"
+# Fresh start (`sessions/fresh_start.py`) types this, and takes a SessionStart hook with one of these sources and a new
+# session id as the clear having taken effect (Claude Code 2.1.346: source "clear"; "compact" and "resume" go on).
+clear_command = "/clear"
+cleared_sources = ["clear"]
 bang_commands = true
+# Its prompt runs input that starts with "!" as a shell command, typed or pasted into an empty prompt
+# (code.claude.com/docs/en/interactive-mode, "Shell mode"): refused from anyone but the owner.
+shell_prefixes = ["!"]
 left_backgrounds = true
 option_values = [
   "--model", "--fallback-model", "--permission-mode", "--settings", "--setting-sources", "--mcp-config",
@@ -40,6 +52,8 @@ option_values = [
 # Its name in muxtower is its name in Claude Code too (the prompt box, /resume, claude.ai's Remote Control
 # list, which takes it from there): `--name`, unless the arguments give one.
 name_args = ["--name", "{name}"]
+# Its first prompt: the last argument, after `--` so an option taking several values cannot consume it.
+prompt_args = ["--", "{prompt}"]
 name_options = ["-n", "--name"]
 # Its input box between two rules (older versions: "> " over "? for shortcuts"). While it shows, a dialog
 # can only be the panel framed right above it (a tip like "Teach auto mode…"), whatever the conversation
@@ -53,6 +67,50 @@ busy_stale_seconds = 60
 # Without the box (its transcript view, ctrl+o, hides work; or it is gone to a shell): far longer, but not forever.
 busy_stale_hidden_seconds = 600
 
+# It can host the concierge (`runtimes/concierge_config.py`), confined to muxtower's MCP tools, last on its command
+# line: no built-in tool (`--tools=`: none, as `--tools ""`); no MCP server but muxtower's (the one the hooks
+# harness gives); muxtower's run without asking; Claude in Chrome off, and its tools denied should it attach anyway
+# (`--tools=` and `--strict-mcp-config` leave that integration be); anything not allowed here denied, never asked,
+# whatever the owner's settings say (`dontAsk`: an explicit mode beats a settings file's `defaultMode`); and the
+# owner's user, project and local settings files ignored (`--restricted`: their allow rules, plugins and hooks;
+# muxtower's hooks come by `--settings`, which still applies). Each in its `=` form, and the first prompt after
+# `--`: `--tools`, `--allowedTools`, `--disallowedTools` and `--mcp-config` take several values, and a spaced one
+# would take the prompt too. Checked on Claude Code 2.1.347, interactively; check again when the version moves
+# (print mode does not show integrations attached only to an interactive session).
+[concierge]
+confine_args = [
+  "--tools=", "--strict-mcp-config", "--allowedTools=mcp__muxtower", "--no-chrome",
+  "--disallowedTools=mcp__claude-in-chrome", "--permission-mode=dontAsk", "--restricted",
+]
+# The owner's concierge.args may hold none of these (`*`: a prefix): what adds tools, servers, plugins or agents,
+# or changes how tools are allowed or asked, or turns off the hooks muxtower watches it with.
+# `--settings` and `--setting-sources` also keep muxtower's settings file (its guard, `disableSkillShellExecution`)
+# above every settings file but managed policy.
+reserved_args = [
+  "--tools", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--mcp-config",
+  "--strict-mcp-config", "--dangerously-*", "--allow-dangerously-*", "--settings", "--setting-sources",
+  "--plugin-dir", "--plugin-url", "--agents", "--agent", "--chrome", "--no-chrome", "--ide", "--brief",
+  "--restricted", "--permission-mode", "--permission-prompts", "--bare",
+]
+# Its hooks block every tool call but these before it runs (`hooks/guard.py`), whatever the agent was given: a
+# permission mode, the owner's allow rules or plugins, a browser integration, connectors. ToolSearch only loads
+# the schema of a tool it already has; EndConversation is left out: ending its own conversation is not its call.
+guard = "pre_tool_use"
+allowed_tools = ["mcp__muxtower__*", "ToolSearch"]
+# The version all this was checked on (interactively: DESIGN §11b); another installed is said once, never blocked.
+verified = "2.1.347"
+version_args = ["--version"]
+default_model = "sonnet"
+model_args = ["--model={model}"]
+instructions_args = ["--append-system-prompt-file={file}"]
+reachable_args = ["--remote-control={name}"]
+reachable_label = "Also reachable from the Claude apps"
+
+# Rules below that key on a dialog's footer match its key words in either case, (?i:…) on those words alone:
+# Claude Code wrote "Enter to confirm · Esc to cancel" up to 2.1.336, and 2.1.346 draws "enter to confirm · esc
+# to cancel". A footer missed reads the dialog as an idle agent, and what waits for idle is typed into it. Not
+# "Ctrl+": in lower case it is also its transcript view's status line ("ctrl+o to toggle"), no dialog.
+
 [[rules]]
 # Both /login and first start replace the composer with a framed field under this cue.
 name = "login-code"
@@ -61,7 +119,7 @@ takes_text = true
 login = true
 replaces_prompt = true
 last_lines = 12
-pattern = '(?m)^[ \t]*Paste code here if prompted[ \t]*\n(?:[ \t]*\n)*[ \t]*╭─+╮[ \t]*\n(?:[ \t]*│[^\n]*│[ \t]*\n)+[ \t]*╰─+╯[ \t]*\n(?:[ \t]*\n)*[ \t]*Esc to (?:cancel|go back)[ \t]*\Z'
+pattern = '(?m)^[ \t]*Paste code here if prompted[ \t]*\n(?:[ \t]*\n)*[ \t]*╭─+╮[ \t]*\n(?:[ \t]*│[^\n]*│[ \t]*\n)+[ \t]*╰─+╯[ \t]*\n(?:[ \t]*\n)*[ \t]*(?i:Esc to (?:cancel|go back))[ \t]*\Z'
 
 [[rules]]
 # A message from another Claude session (its SendMessage, or Remote Control from no app of the owner's)
@@ -78,7 +136,7 @@ sender = '^[ \t]*Another\s+Claude\s+session\s+sent\s+a\s+message:\s+from\s+([^\n
 name = "tool-permission"
 deliver_after = true
 state = "needs_permission"
-pattern = 'Tab\s+to\s+amend.*ctrl\+e\s+to\s+explain'
+pattern = '(?i:Tab\s+to\s+amend).*(?i:ctrl\+e\s+to\s+explain)'
 last_lines = 4
 
 [[rules]]
@@ -100,7 +158,7 @@ last_lines = 12
 # (/config, /mcp, a multi-select): those are panels or dialogs (below), not a question.
 name = "question"
 state = "needs_answer"
-pattern = 'Enter\s+to\s+select\b[^\n]*\bto\s+navigate'
+pattern = '(?i:Enter\s+to\s+select)\b[^\n]*\b(?i:to\s+navigate)'
 last_lines = 4
 
 [[rules]]
@@ -114,7 +172,7 @@ name = "mcp-server-trust"
 state = "needs_trust"
 # Anchored (\A): an unanchored lookahead is tried at every position of the screen, each scanning to its end.
 # The dialog's last line is its footer (a quote of these words sits above the input box instead).
-pattern = '\A(?=.*MCP\s+server).*Enter\s+to\s+confirm[^\n]*\Z'
+pattern = '\A(?=.*MCP\s+server).*(?i:Enter\s+to\s+confirm)[^\n]*\Z'
 last_lines = 40
 
 [[rules]]
@@ -127,15 +185,27 @@ last_lines = 30
 [[rules]]
 name = "workspace-trust"
 state = "needs_trust"
-pattern = '\A(?=.*trust\s+this\s+folder).*Enter\s+to\s+confirm[^\n]*\Z'
+pattern = '\A(?=.*trust\s+this\s+folder).*(?i:Enter\s+to\s+confirm)[^\n]*\Z'
 last_lines = 40
+# The folder it asks about: its one line under "Accessing workspace:" (a path wrapped past it reads short, and
+# then matches no folder). muxtower may answer it for a folder of the team's own repository (`[trust]`).
+detail = ['(?m)^[ \t]*Accessing\s+workspace:[ \t]*\n(?:[ \t]*\n)*[ \t]*([^\n]+)']
+team_trust = true
+# The choice that trusts it, which team trust picks (nothing recommends trusting).
+trust_option = '^Yes,\s+I\s+trust\s+this\s+folder\b'
+# Trusting the folder trusts its whole repository (2.1.346: "This directory is part of the repository at …
+# Trusting it trusts that whole repository, including its other worktrees and subdirectories", "Trust the whole
+# repository", "trust every listed worktree"): any word of a repository or worktree, so a wording not seen yet
+# counts too. Then every worktree is compared, at any depth; only a dialog with none of these words gets the
+# folder's own worktree compared.
+scope_repository = '(?i)\brepositor(?:y|ies)\b|\bworktrees?\b'
 
 [[rules]]
 # The first start, before any input box: the theme, then how to sign in. Both are the owner's to choose
 # (needs_answer: never approved for them), each matched by its own last line.
 name = "first-start-theme"
 state = "needs_answer"
-pattern = 'Choose\s+the\s+text\s+style\b.*(?:\(ctrl\+t\s+to\s+(?:dis|en)able\)|Light\s+mode\s+\(ANSI\s+colors\s+only\))[^\n]*\Z'
+pattern = 'Choose\s+the\s+text\s+style\b.*(?:(?i:\(ctrl\+t\s+to\s+(?:dis|en)able\))|Light\s+mode\s+\(ANSI\s+colors\s+only\))[^\n]*\Z'
 last_lines = 30
 
 [[rules]]
@@ -144,7 +214,7 @@ name = "first-start-login"
 state = "needs_answer"
 login = true
 replaces_prompt = true
-pattern = '(?m)^[ \t]*Select login method:[ \t]*\n(?:[ \t]*\n)*(?:[ \t]*(?:❯[ \t]*)?\d+\.[^\n]*(?:\n|\Z))+(?:(?:[ \t]*\n)*[ \t]*Esc to (?:cancel|go back)[ \t]*)?\Z'
+pattern = '(?m)^[ \t]*Select login method:[ \t]*\n(?:[ \t]*\n)*(?:[ \t]*(?:❯[ \t]*)?\d+\.[^\n]*(?:\n|\Z))+(?:(?:[ \t]*\n)*[ \t]*(?i:Esc to (?:cancel|go back))[ \t]*)?\Z'
 last_lines = 12
 
 [[rules]]
@@ -159,7 +229,7 @@ state = "needs_answer"
 kind = "dialog"
 deliver_after = true
 last_lines = 20
-pattern = '(?m)^[ \t]*Teach auto mode about your environment\?[ \t]*\n(?:[^\n]*\n){0,16}?[ \t]*(?:Enter to confirm|↑/↓ to navigate)[^\n]*Esc to cancel[ \t]*\Z'
+pattern = '(?m)^[ \t]*Teach auto mode about your environment\?[ \t]*\n(?:[^\n]*\n){0,16}?[ \t]*(?i:Enter to confirm|↑/↓ to navigate)[^\n]*(?i:Esc to cancel)[ \t]*\Z'
 detail = ['(?m)^([ \t]*Teach auto mode about your environment\?)[ \t]*$']
 
 [[rules]]
@@ -186,7 +256,7 @@ pattern = '(?m)^▔{8,}[ \t]*\n[ \t]*[A-Za-z][\w./()-]*(?: [\w./()-]+)*(?:[ \t]{
 name = "dialog-footer"
 state = "needs_answer"
 kind = "dialog"
-pattern = '(?m)^(?![^\n]*(?:⏵|shift\+tab|esc\s+to\s+inter))[ \t]*(?:[^\n]*·[ \t]+)?(?:Esc|Enter|Space|Tab|Ctrl\+\S+|[↑↓←→](?:/[↑↓←→])?)[ \t]+to[ \t]+\w[^\n]*(?:\n[ \t]*)*\Z'
+pattern = '(?m)^(?![^\n]*(?:⏵|(?i:shift\+tab|esc\s+to\s+inter)))[ \t]*(?:[^\n]*·[ \t]+)?(?:(?i:Esc|Enter|Space|Tab)|Ctrl\+\S+|[↑↓←→](?:/[↑↓←→])?)[ \t]+to[ \t]+\w[^\n]*(?:\n[ \t]*)*\Z'
 last_lines = 3
 detail = ['\A[─▔]{8,}[ \t]*\n(?:[ \t]*\n)*[ \t]*([^\n]+)']
 
@@ -235,6 +305,34 @@ state = "busy"
 pattern = 'esc\s+to\s+inter(?:rupt|…)'
 last_lines = 3
 
+# What a folder makes Claude Code run once it is trusted (2.1.346: "Skills and commands higher up in this repository
+# can't run shell commands, pre-approve tools, or set hooks until you trust the repository"). muxtower trusts a
+# folder of the team's repository for the owner only when these match a team folder's and run no command
+# (`teamtrust/compare.py`). Not here: CLAUDE.md, CLAUDE.local.md, .claude/rules and output-styles (instructions:
+# what they lead to still asks), .lsp.json (read only at a plugin's root), .claude/plugins (the user's, in ~).
+[trust]
+settings = [".claude/settings.json", ".claude/settings.local.json", ".mcp.json"]
+directories = [".claude/hooks", ".claude/skills", ".claude/commands", ".claude/agents", ".claude/workflows"]
+# hooks, a status line, file suggestions, a credential or header helper, plugins (which bring hooks and servers), every MCP server
+# started without its own dialog.
+command_keys = [
+  "hooks", "statusLine", "subagentStatusLine", "fileSuggestion", "*Helper", "awsAuthRefresh", "awsCredentialExport",
+  "gcpAuthRefresh", "enabledPlugins", "extraKnownMarketplaces", "enableAllProjectMcpServers", "enabledMcpjsonServers",
+]
+server_keys = ["mcpServers"]
+# Settings that pre-approve shell commands (`permissions.allow`: `Bash`, `Bash(…)`) also decline. What team trust
+# covers is only what runs once the folder is trusted and what the repository's own settings pre-approve: a
+# session in a permissive mode (bypassPermissions…) runs whatever a pull request's package.json or Makefile does,
+# as soon as its agent decides to. That is the permission mode's to stop, not trust's: team trust does not make
+# reviewing an untrusted pull request safe.
+allow_key = "permissions.allow"
+allow_rules = ["Bash"]
+# Never looked into when the repository is searched at any depth for these files: dependencies and build output.
+prune = [
+  "node_modules", ".venv", "venv", "__pycache__", ".tox", ".nox", ".mypy_cache", ".pytest_cache", ".ruff_cache",
+  "target", "dist", ".next", ".nuxt", ".gradle", ".terraform",
+]
+
 [context]
 # What a dialog asks about, for whoever approves it away from the screen (when no hook said). Only the
 # dialog's own lines are searched, from its top rule (the last one) down; the tool is the call right
@@ -248,7 +346,7 @@ detail = [
   # A permission dialog: what sits between its title ("Bash command") and "Do you want to proceed?".
   '(?s)\A[^\n]*\n[^\n]*\n(.*?)\n[ \t]*Do\s+you\s+want\s+to',
   # Trusting a folder: which one.
-  '(?m)^[ \t]*Accessing\s+workspace:[ \t]*\n[ \t]*([^\n]+)',
+  '(?m)^[ \t]*Accessing\s+workspace:[ \t]*\n(?:[ \t]*\n)*[ \t]*([^\n]+)',
   # Any other dialog (an MCP server, bypass mode): its first line under the rule.
   '\A─{8,}[ \t]*\n(?:[ \t]*\n)*[ \t]*([^\n]+)',
 ]
@@ -296,7 +394,8 @@ default = ['^Yes\b']
 [approve.prefer]
 # A broader "Yes, allow ... during this session" grants the same access without asking again.
 needs_permission = ['^Yes,\s*allow\b.*\bduring\s+this\s+session', '^Yes\b']
-needs_trust = ['^Yes\b']
+# Trusting is the owner's: nothing is recommended or picked for them (pending.recommended null).
+needs_trust = []
 plan_review = ['^Yes\b']
 # Questions are answered by a person: no default choice.
 needs_answer = []
@@ -340,6 +439,9 @@ dangerous = true
 # Token usage and context pressure (tokens/): read from its transcripts (subagents' own files are not read).
 [usage]
 reader = "claude-transcript"
+# Writing its cache costs more than plain input (1.25x for 5 minutes, 2x for an hour): advice on when to compact or
+# start fresh is given. How long the cache lives is read from each response (`usage.cache_creation`).
+cache_write_premium = true
 context_window = 200000  # a model no entry below names
 # Its auto-compact window as its owner set it (/config "Auto-compact window", /autocompact): `autoCompactWindow`
 # in its settings files, per model under `modelSettings` (checked against Claude Code 2.1.346). "auto", or nothing

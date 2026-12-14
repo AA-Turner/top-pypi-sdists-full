@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: freecad-mcp
-Version: 0.1.33
+Version: 0.1.34
 Summary: MCP server for FreeCAD: create and edit models, run Python scripts, inspect documents and run FEM analyses from Claude and other MCP clients
 Project-URL: Repository, https://github.com/neka-nat/freecad-mcp
 Project-URL: Documentation, https://github.com/neka-nat/freecad-mcp/tree/main/docs

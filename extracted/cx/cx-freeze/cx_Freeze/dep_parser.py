@@ -143,10 +143,12 @@ class PEParser(Parser):
             lief = None
         else:
             try:
-                import lief  # noqa: PLC0415 # ty: ignore[unresolved-import]
+                import lief  # noqa: PLC0415 # ty: ignore[import-not-found]
             except ImportError:
                 lief = None  # ty: ignore[invalid-assignment]
             else:
+                import lief.logging  # noqa: PLC0415 # ty: ignore[import-not-found]
+
                 lief.logging.set_level(lief.logging.LEVEL.ERROR)
         super().__init__(path, bin_path_includes, silent, warnings)
         if lief:
@@ -371,6 +373,8 @@ class ELFParser(Parser):
             library = self.find_library(name, search_path)
             if library:
                 dependent_files.add(library)
+                if name in self._warnings:
+                    self._warnings[name] = False
             elif name not in self._warnings:
                 self._warnings[name] = True
         return dependent_files

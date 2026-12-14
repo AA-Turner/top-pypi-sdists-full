@@ -180,4 +180,14 @@ class ParserExpectedObjectError(ParserError):
         )
 
 
+class ParserPayloadTooLargeError(ParserError):
+    max_bytes: int
+
+    def __init__(self, *, max_bytes: int) -> None:
+        self.max_bytes = max_bytes
+        super().__init__(
+            f"payload-too-large; the encoded payload exceeds {max_bytes} bytes"
+        )
+
+
 class ParserTypeError(ParserError): ...

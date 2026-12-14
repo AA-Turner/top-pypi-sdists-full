@@ -17,15 +17,6 @@ class DirectiveInDjotCommentLexer:
     This lexer extracts the following lexemes:
     - ``directive`` as a str
     - ``arguments`` as a str
-
-    Args:
-        directive: A str containing a regular expression pattern to match
-            directive names.
-        arguments: A str containing a regular expression pattern to match
-            directive arguments.
-        mapping: If provided, this is used to rename lexemes from the keys in
-            the mapping to their values. Only mapped lexemes will be returned
-            in any Region objects.
     """
 
     def __init__(
@@ -35,7 +26,14 @@ class DirectiveInDjotCommentLexer:
         arguments: str = r".*?",
         mapping: dict[str, str] | None = None,
     ) -> None:
-        """Initialize the djot comment lexer."""
+        """Initialize the djot comment lexer.
+
+        Args:
+            directive: A regular expression matching directive names.
+            arguments: A regular expression matching directive arguments.
+            mapping: Rename lexemes using the given names and replacements.
+                Include only mapped lexemes in each region.
+        """
         # Pattern to match djot comments with directives
         # Format: {% directive: argument %} or {% directive %}
         # The comment must be on its own line (with optional leading
@@ -54,7 +52,7 @@ class DirectiveInDjotCommentLexer:
         )
         self.mapping: dict[str, str] | None = mapping
 
-    def __call__(self, document: Document) -> Iterable[Region]:
+    def __call__(self, document: Document, /) -> Iterable[Region]:
         """Yield regions for djot comment directives."""
         for match in self.pattern.finditer(string=document.text):
             lexemes = match.groupdict()

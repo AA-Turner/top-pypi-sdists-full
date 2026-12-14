@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from ..models.seo_autopilot_report_ai_mentions_item import SeoAutopilotReportAiMentionsItem
     from ..models.seo_autopilot_report_links import SeoAutopilotReportLinks
     from ..models.seo_autopilot_report_listings import SeoAutopilotReportListings
+    from ..models.seo_autopilot_report_search_item import SeoAutopilotReportSearchItem
 
 
 T = TypeVar("T", bound="SeoAutopilotReport")
@@ -26,12 +27,18 @@ class SeoAutopilotReport:
             AI-visibility check against the latest one before the month. Read from checks already run; viewing the report
             never asks an answer engine. `tracked: false` means the brand's website is not a watched AI-visibility target
             yet.
+        search (list[SeoAutopilotReportSearchItem]): SEOAUTO r196: per brand, the month's latest finished rank run
+            (Google positions for the tracked phrases) and domain-score run (domain score, estimated organic traffic), each
+            against the latest one before the month. Read from runs already made; viewing the report never asks a search
+            vendor. `tracked: false` means the brand's website is not a watched visibility target yet; `rank` /
+            `domain_score` are null when no run finished in the month.
     """
 
     month: str
     listings: SeoAutopilotReportListings
     links: SeoAutopilotReportLinks
     ai_mentions: list[SeoAutopilotReportAiMentionsItem]
+    search: list[SeoAutopilotReportSearchItem]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -46,6 +53,11 @@ class SeoAutopilotReport:
             ai_mentions_item = ai_mentions_item_data.to_dict()
             ai_mentions.append(ai_mentions_item)
 
+        search = []
+        for search_item_data in self.search:
+            search_item = search_item_data.to_dict()
+            search.append(search_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -54,6 +66,7 @@ class SeoAutopilotReport:
                 "listings": listings,
                 "links": links,
                 "ai_mentions": ai_mentions,
+                "search": search,
             }
         )
 
@@ -64,6 +77,7 @@ class SeoAutopilotReport:
         from ..models.seo_autopilot_report_ai_mentions_item import SeoAutopilotReportAiMentionsItem  # noqa: PLC0415
         from ..models.seo_autopilot_report_links import SeoAutopilotReportLinks  # noqa: PLC0415
         from ..models.seo_autopilot_report_listings import SeoAutopilotReportListings  # noqa: PLC0415
+        from ..models.seo_autopilot_report_search_item import SeoAutopilotReportSearchItem  # noqa: PLC0415
 
         d = dict(src_dict)
         month = d.pop("month")
@@ -79,11 +93,19 @@ class SeoAutopilotReport:
 
             ai_mentions.append(ai_mentions_item)
 
+        search = []
+        _search = d.pop("search")
+        for search_item_data in _search:
+            search_item = SeoAutopilotReportSearchItem.from_dict(search_item_data)
+
+            search.append(search_item)
+
         seo_autopilot_report = cls(
             month=month,
             listings=listings,
             links=links,
             ai_mentions=ai_mentions,
+            search=search,
         )
 
         seo_autopilot_report.additional_properties = d

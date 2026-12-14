@@ -435,6 +435,10 @@ class CodeUploadMixin:
                     why = "over the inspection limit; multipart uploads not yet known at open"
                 elif _multipart.FEATURE not in known:
                     why = "over the inspection limit, and no multipart door"
+                elif not _multipart.can_queue_multipart():
+                    # A jailed daemon child's outbox drops `multipart/` ops on exit, and the open never
+                    # uploads on the caller's thread.
+                    why = "over the inspection limit, and this process cannot queue an upload in parts"
                 else:
                     refusals: list[str] = []
                     handled = self._maybe_multipart(

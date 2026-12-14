@@ -16,7 +16,7 @@ class Provider(BaseProvider):
     """Provider SafeDNS implementation of Lexicon Provider interface."""
 
     @staticmethod
-    def get_nameservers() -> list[str]:
+    def get_ns_domains() -> list[str]:
         return ["ukfast.net"]
 
     @staticmethod
@@ -151,6 +151,10 @@ class Provider(BaseProvider):
             data["type"] = rtype
         if content:
             data["content"] = content
+        # Send the TTL only if the user specified it. If not, the API keeps the current TTL.
+        ttl = self._get_lexicon_ttl(use_default=False)
+        if ttl:
+            data["ttl"] = ttl
 
         self._patch(f"/zones/{self.domain}/records/{identifier}", data)
 

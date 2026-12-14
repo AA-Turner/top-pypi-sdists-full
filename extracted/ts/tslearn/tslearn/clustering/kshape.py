@@ -78,6 +78,9 @@ class KShape(TimeSeriesCentroidBasedClusteringMixin,
     -----
         This method requires a dataset of equal-sized time series.
 
+        Time series are z-normalized before clustering, in both ``fit`` and
+        ``predict``.
+
     Examples
     --------
     >>> from tslearn.generators import random_walks
@@ -103,19 +106,6 @@ class KShape(TimeSeriesCentroidBasedClusteringMixin,
         self.verbose = verbose
         self.init = init
 
-    def _is_fitted(self):
-        """
-        Check if the model has been fit.
-
-        Returns
-        -------
-        bool
-        """
-
-        check_is_fitted(self,
-                        ['cluster_centers_', 'norms_', 'norms_centroids_'])
-        return True
-
     def _shape_extraction(self, X, k):
         _, sz, d = X.shape
         Xp = y_shifted_sbd_vec(self.cluster_centers_[k], X[self.labels_ == k],
@@ -133,8 +123,12 @@ class KShape(TimeSeriesCentroidBasedClusteringMixin,
             # The way the optimization problem is (ill-)formulated, both mu_k and
             # -mu_k are candidates for barycenters
             # In the following, we check which one is the best candidate
-            dist_plus_mu = numpy.sum(numpy.linalg.norm(Xp - mu_k, axis=(1, 2)))
-            dist_minus_mu = numpy.sum(numpy.linalg.norm(Xp + mu_k, axis=(1, 2)))
+            dist_plus_mu = numpy.sum(
+                numpy.linalg.norm(Xp[:, :, i] - mu_k[:, 0], axis=1)
+            )
+            dist_minus_mu = numpy.sum(
+                numpy.linalg.norm(Xp[:, :, i] + mu_k[:, 0], axis=1)
+            )
             if dist_minus_mu < dist_plus_mu:
                 mu_k *= -1
             mu_k_list.append(mu_k)
@@ -150,9 +144,11 @@ class KShape(TimeSeriesCentroidBasedClusteringMixin,
         self.norms_centroids_ = numpy.linalg.norm(self.cluster_centers_,
                                                   axis=(1, 2))
 
-    def _cross_dists(self, X):
+    def _cross_dists(self, X, norms=None):
+        if norms is None:
+            norms = self.norms_
         return 1. - cdist_normalized_cc(X, self.cluster_centers_,
-                                        norms1=self.norms_,
+                                        norms1=norms,
                                         norms2=self.norms_centroids_,
                                         self_similarity=False)
 
@@ -225,7 +221,7 @@ class KShape(TimeSeriesCentroidBasedClusteringMixin,
         self.n_iter_ = 0
 
         X_ = to_time_series_dataset(X)
-        self._X_fit = X_
+        X_ = TimeSeriesScalerMeanVariance(mu=0., std=1.).fit_transform(X_)
         self.norms_ = numpy.linalg.norm(X_, axis=(1, 2))
 
         _check_initial_guess(self.init, self.n_clusters)
@@ -291,10 +287,9 @@ class KShape(TimeSeriesCentroidBasedClusteringMixin,
             Index of the cluster each sample belongs to.
         """
         X = check_array(X, allow_nd=True)
-        check_is_fitted(self,
-                        ['cluster_centers_', 'norms_', 'norms_centroids_'])
+        check_is_fitted(self)
 
         X_ = check_dims(X, X_fit_dims=self.cluster_centers_.shape)
         X_ = TimeSeriesScalerMeanVariance(mu=0., std=1.).fit_transform(X_)
-        dists = self._cross_dists(X_)
+        dists = self._cross_dists(X_, norms=numpy.linalg.norm(X_, axis=(1, 2)))
         return dists.argmin(axis=1)

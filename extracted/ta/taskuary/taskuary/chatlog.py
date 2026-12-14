@@ -313,7 +313,7 @@ def _uncalled(store, tid: int, step: dict, state=None):
 
 
 SHOW, SHOWN = re.compile(r'(mcp__taskuary__)?show'), 'shown'
-def shown(store, tid: int, said: str) -> bool:
+def shown(store, tid: int, said: str, *, exchange_turn: int | None = None) -> bool:
     """WHAT `show` PUT IN HIS CHAT (agenttools; the whole-app walk, 2026-12-02: "on his screen now: a table of 3 rows" over no table): its checked
     answer as the step of the turn at work, after what that turn said before it, and its view kept on the task (session_artifacts.view). False
     where nothing was drawn - his Stop ended the turn - so the tool never says shown for what is not."""
@@ -322,9 +322,15 @@ def shown(store, tid: int, said: str) -> bool:
     flush(store, tid); logged(store, tid)
     from .events import _ns
     ref = f'{_ns()}'                    # ...never made twice: two shows in one tick of Windows' clock were one step
-    n = step(store, tid, SHOWN, ref, {'k': 'tool', 'name': 'show', 'text': '', 'output': said, 'status': 'completed'}, state='completed')
+    with store.lock:
+        # A reviewer can finish after Stop or a new turn. File the reply only under the turn that requested it.
+        if exchange_turn:
+            current = open_turn(store, tid)
+            if not current or current['Id'] != exchange_turn or current['State'] not in LIVE: return False
+        name = 'review_exchange' if exchange_turn else 'show'
+        n = step(store, tid, SHOWN, ref, {'k': 'tool', 'name': name, 'text': '', 'output': said, 'status': 'completed'}, state='completed')
     if not get(store, tid, f's:{SHOWN}:{ref}'): return False
-    if MARK in said:
+    if not exchange_turn and MARK in said:
         try: session_artifacts.view(store, tid, said.partition(MARK)[2])
         except (OSError, ValueError) as e: logger.warning(f'the view shown on task {tid} was not kept - {e}')
     if live._clients and (p := pushed(store, tid, n)): live.emit(live.RUN, task_id=int(tid), steps=[p])
@@ -1140,7 +1146,7 @@ def _cut(s: dict, out: str, more: str) -> dict:
     `show` answered rides WHOLE: its view is drawn from the spec at its end (viewSpec.viewOf), and capped to its head and tail a plot of more than
     2 x OUT_N characters - a heatmap's 84 cells - lost its middle and stood as a folded step, never drawn (the bakery demo, 2026-12-05). The
     server's own caps (viewspec CAPS plot, chars) already bound it."""
-    if SHOW.fullmatch(str(s.get('name') or '')): return {'output': out} if out else {}
+    if s.get('name') == 'review_exchange' or SHOW.fullmatch(str(s.get('name') or '')): return {'output': out} if out else {}
     if not more or len(out) <= SHORT or s.get('status') == 'failed': return _capped(out)
     j = out.lstrip()[:1] in '[{' and len(out) <= 2 * OUT_N
     if j and out.lstrip()[:1] == '{':
@@ -1670,7 +1676,7 @@ def settle_rows(store, tid: int, line: bool = False) -> None:
 
 
 QUEUED = 'queued'        # a card kept behind the one on his screen: a row of this Kind, in no turn (Parent 0) - no read draws it, no foot is it
-def raise_card(store, tid: int, rid, rids=None, held: bool = False) -> bool:
+def raise_card(store, tid: int, rid, rids=None, held: bool = False, filed: bool = False) -> bool:
     """A CARD'S FIRST ROW IS WRITTEN BY THE WRITE THAT RAISES IT (docs/plans/card-core-verdict.md; design-gaps gap 4; the owner, 2026-12-10: "I
     need this built once and for all") - store.add_review, and the write that gives a reply its words: a pending card with no row cannot be, so
     the header never says "approve" over a chat that draws none, whatever the worker does. With nothing waiting it is pending: a `held` call's
@@ -1682,8 +1688,10 @@ def raise_card(store, tid: int, rid, rids=None, held: bool = False) -> bool:
     from . import cardqueue, cardrow
     tid, rid, k = int(tid), int(rid), (id(store), int(tid))
     with _SOON_LOCK:
-        if k in _FILING:        # ...one call filing its card of many: put once filed whole
-            if held: _RAISED.setdefault(k, []).append(rid)
+        # ...one call filing its card of many: put once filed whole - by that call's own filing (`filed`). A held call raising beside ANOTHER
+        # thread's filing has no filing of its own to put it: written now (Codex's review, 2026-12-13: kept for a filing that never came)
+        if k in _FILING and not filed and (not held or (me := (*k, threading.get_ident())) in _DEPTH):
+            if held: _RAISED.setdefault(me, []).append(rid)
             return False
     with store.lock:
         if cardrow.row(store, tid, rid): return False
@@ -1802,20 +1810,37 @@ _FILING: dict = {}
 class filing:
     "While one call files the rows of its one card on task `tid`, no card of the task is put; at its end, it is."
     def __init__(self, store, tid): self.store, self.k = store, (id(store), int(tid))
-    def __enter__(self): _FILING[self.k] = _FILING.get(self.k, 0) + 1
+    def __enter__(self):
+        with _SOON_LOCK:
+            _FILING[self.k] = _FILING.get(self.k, 0) + 1
+            _DEPTH[me] = _DEPTH.get(me := (*self.k, threading.get_ident()), 0) + 1
     def __exit__(self, *a):
+        # ...A CALL'S CARD IS WRITTEN AT THE END OF ITS OWN FILING (the blank-slate review, 2026-12-13): counted for the task alone, a press's own
+        # filing on another thread kept the call's card unwritten, its waiter unmarked, while that press ran - he was heard twice
         with _SOON_LOCK:
             if (n := _FILING.pop(self.k) - 1): _FILING[self.k] = n
-            whole, raised = (0, []) if n else (_FILED.pop(self.k, 0), _RAISED.pop(self.k, []))
+            if (d := _DEPTH.pop(me := (*self.k, threading.get_ident())) - 1): _DEPTH[me] = d
+            raised = [] if d else list(_RAISED.get(me, []))
+            whole = 0 if n else _FILED.pop(self.k, 0)
         # ...what its call raised is one card, its row written here, by that call, before it waits at it (raise_card): the rows of its first's Batch
-        if raised:
-            with self.store.lock:
-                b = {r['ReviewId']: r.get('Batch') for r in self.store.card_reviews(f"rv.ReviewId IN ({','.join('?' * len(raised))})", raised)}
-            raise_card(self.store, self.k[1], raised[0], one := [r for r in raised if r == raised[0] or b.get(raised[0]) and b.get(r) == b[raised[0]]], held=True)
-            for r in raised:
-                if r not in one: raise_card(self.store, self.k[1], r, held=True)        # ...and what else it raised, kept behind it
+        # - and it is still raising until they are (Codex's review, 2026-12-13: taken off first, a press between saw nothing raising, none waiting)
+        try:
+            if raised:
+                with self.store.lock:
+                    b = {r['ReviewId']: r.get('Batch') for r in self.store.card_reviews(f"rv.ReviewId IN ({','.join('?' * len(raised))})", raised)}
+                raise_card(self.store, self.k[1], raised[0], one := [r for r in raised if r == raised[0] or b.get(raised[0]) and b.get(r) == b[raised[0]]], held=True, filed=True)
+                for r in raised:
+                    if r not in one: raise_card(self.store, self.k[1], r, held=True, filed=True)        # ...and what else it raised, kept behind it
+        finally:
+            if raised:
+                with _SOON_LOCK: _RAISED.pop(me, None)
         if not n: advance_soon(self.store, self.k[1], whole=whole)
-_RAISED: dict = {}        # (store id, task) -> the reviews a call that waits at its card raised while it filed (raise_card)
+_RAISED: dict = {}        # (store id, task, thread) -> the reviews a call that waits at its card raised while it filed (raise_card)
+_DEPTH: dict = {}         # (store id, task, thread) -> how deep that thread's own filings go: its raises are written as the last one ends
+def raising(store, tid, rid) -> bool:
+    """Is card `rid` still being raised by the call that waits at it - its review written, its row and its waiter not yet (filing) - on another
+    thread? The call's own thread pressing what it raised (a routine's step he always approves) races nothing."""
+    with _SOON_LOCK: return any(int(rid) in v for k, v in _RAISED.items() if k[:2] == (id(store), int(tid)) and k[2] != threading.get_ident())
 _FILED: dict = {}         # (store id, task) -> the pass (advance_soon's `whole`) asked for while it filed: queued once, at its end
 
 
@@ -2368,6 +2393,6 @@ def beside(store, tid: int, out: list, at_work: bool, hold_, ending: bool = Fals
             # ...AND A HOLD IS NEVER SAID UNDER A TURN AT WORK (the owner's live task, 2026-12-08: "working" and its dots, and under them "You have
             # not trusted ... until you do" - a read begun before his Trust judged the hold, and found the turn his press started at work): the turn
             # is the foot of the chat while it works; a hold that still stands is said once it ends
-            'hold': {**{k: hold_[k] for k in ('line', 'person', 'org')}, **({'line': origin.JOINED_LINE.format(who=hold_['who'])} if turns else {})}
+            'hold': {**{k: hold_[k] for k in ('line', 'person', 'org')}, **({'line': hold_.get('joined') or hold_['line']} if turns else {})}
                     if hold_ and not at_work else None,
             'ran': bool(turns)}

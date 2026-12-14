@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: aa-memberaudit
-Version: 5.5.0
+Version: 5.5.1
 Summary: Audit, vet and monitor EVE Online characters. Built for Alliance Auth.
 Keywords: allianceauth,eveonline,memberaudit
 Author-email: Erik Kalkoken <erik.kalkoken@gmail.com>, Peter Pfeufer <develop@ppfeufer.de>, Rebecca Murphy <rebecca@rcmurphy.me>
@@ -55,7 +55,7 @@ Audit, vet and monitor EVE Online characters, from skills and assets to wallets 
 
 **[Demo](https://auth.kalkoken.net/dashboard/)** · **[Installation](https://aa-memberaudit.readthedocs.io/en/stable/installation.html)** · **[Documentation](https://aa-memberaudit.readthedocs.io/en/stable/)** · **[Discord](https://discord.gg/zmh52wnfvM)**
 
-<img src="https://raw.githubusercontent.com/AllianceAuth-Apps/aa-memberaudit/master/docs/_static/img/viewer.png" width="700" alt="Member Audit character viewer">
+<img src="https://raw.githubusercontent.com/AllianceAuth-Apps/aa-memberaudit/main/docs/_static/img/viewer.png" width="700" alt="Member Audit character viewer">
 <br><br>
 
 </div>
@@ -98,11 +98,9 @@ See [Alliance Auth Apps](https://apps.allianceauth.org/apps/detail/aa-memberaudi
 
 For bugs and feature requests, please open an [issue](https://github.com/AllianceAuth-Apps/aa-memberaudit/issues). For questions, join our [Discord](https://discord.gg/zmh52wnfvM) server.
 
-Contributions are welcome! See [CONTRIBUTING](https://github.com/AllianceAuth-Apps/aa-memberaudit/blob/master/CONTRIBUTING.md), or discuss your idea on Discord first.
+Contributions are welcome! See [CONTRIBUTING](https://github.com/AllianceAuth-Apps/aa-memberaudit/blob/main/CONTRIBUTING.md), or discuss your idea on Discord first.
 
 ## Credits
-
-Icon from [Font Awesome](https://fontawesome.com/) Free, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 "EVE", "EVE Online", "CCP", and all related logos and images are trademarks or registered trademarks of CCP hf.
 

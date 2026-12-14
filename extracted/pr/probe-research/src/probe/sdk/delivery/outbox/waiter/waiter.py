@@ -96,6 +96,8 @@ class DeliveryWaiter:
         self._tallies: dict = {}
         #: Queue dir -> `updated_at` of its progress record when this wait began (or last moved).
         self._record_at: dict[str, float | None] = {}
+        #: Why the queue that ended the wait as NO_SENDER found no service to take it (T2b).
+        self._no_sender_why: str | None = None
 
     # -- the wait ----------------------------------------------------------------------------
     def wait(self) -> WaitResult:
@@ -243,7 +245,7 @@ class DeliveryWaiter:
 
     # -- keeping a worker on each queue that holds the run ----------------------------------
     def _tend_workers(self, view: RunView, now: float, moved_at: float) -> WaitOutcome | None:
-        from probe.sdk.delivery.outbox.drainers.detached import is_drain_promised
+        from probe.sdk.delivery.outbox.drainers.detached import get_why_not_taken, is_drain_promised
         from probe.sdk.delivery.outbox.lease import (
             PROGRESS_FEATURE,
             _lease_is_free,
@@ -289,6 +291,7 @@ class DeliveryWaiter:
                     if still.pending + still.best_effort == 0:
                         self.holding.remove(queue)
                         continue
+                    self._no_sender_why = get_why_not_taken(queue.dir)
                     return WaitOutcome.NO_SENDER
         return None
 
@@ -340,6 +343,7 @@ class DeliveryWaiter:
             waited_seconds=self.clock() - getattr(self, "started", self.clock()),
             holder=self._holder,
             service_version=_get_service_version() if outcome == WaitOutcome.NEEDS_NEWER_SERVICE else None,
+            no_sender_why=self._no_sender_why if outcome == WaitOutcome.NO_SENDER else None,
         )
 
 

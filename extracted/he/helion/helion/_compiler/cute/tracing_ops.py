@@ -16,6 +16,7 @@ import torch
 from torch._inductor.codegen.simd import constant_repr
 
 from ...language import _decorators
+from ...language._tracing_ops import _for_loop
 from ...language._tracing_ops import _if
 from ...language._tracing_ops import _mask_select
 from ...language._tracing_ops import _mask_to
@@ -35,6 +36,21 @@ if TYPE_CHECKING:
     from collections.abc import Collection
 
     from ..inductor_lowering import CodegenState
+
+
+@_decorators.codegen(_for_loop, "cute")
+def _cute_for_loop_codegen(state: CodegenState) -> list[object]:
+    if (
+        state.fx_node is not None
+        and state.fx_node
+        in state.device_function.cute_state.tcgen05.k_parts_absorbed_loops
+    ):
+        # Earlier K-part loop absorbed into the chain's final K-part tcgen05
+        # pipeline: emit no loop and forward the carried accumulator unchanged.
+        args = state.ast_args[3]
+        assert isinstance(args, list)
+        return list(args)
+    return state.get_graph(state.proxy_arg(0)).codegen(state)
 
 
 @_decorators.codegen(_if, "cute")
@@ -119,14 +135,16 @@ def _(state: CodegenState) -> list[object]:
     # had before the if, but emitted values keep their DSL type (index math
     # on Int64 shape arguments, fp32 math on 16-bit tensors), which can
     # differ from the FX dtype.  A variable first defined inside both
-    # branches is pre-declared with its FX dtype in the outer scope (so CuTe
-    # DSL can also resolve it after the if/else) and both branches cast to
-    # that dtype; the phi pass later renames the else-branch's name to match
-    # the if-branch's name, so the if-branch name is the canonical one.  A
-    # variable one branch leaves unchanged keeps its type, which is only
-    # known at trace time, so the other branch casts its new value to the
-    # type of the value from before the if.  Each cast binds a fresh name:
-    # later passes read ``x = f(x)`` as a value carried across lanes.
+    # branches is pre-declared in the outer scope (so CuTe DSL can also
+    # resolve it after the if/else), a tensor with its FX dtype and a float
+    # as a Float32, and both branches cast to that type; the phi pass later
+    # renames the else-branch's name to match the if-branch's name, so the
+    # if-branch name is the canonical one.  A variable one branch leaves
+    # unchanged keeps its type, which is only known at trace time, so the
+    # other branch casts its new value to the type of the value from before
+    # the if; so do both branches for a float that was a float before the
+    # if.  Each cast binds a fresh name: later passes read ``x = f(x)`` as a
+    # value carried across lanes.
     assert graph_info.branches_outputs is not None
     backend = CompileEnvironment.current().backend
     graph_outputs = [
@@ -138,8 +156,14 @@ def _(state: CodegenState) -> list[object]:
     if_return_names, else_return_names = graph_info.get_branches_return_names(
         state, if_outputs, else_outputs
     )
-    for entries, if_name, else_name in zip(
-        graph_info.branches_outputs, if_return_names, else_return_names, strict=True
+    outer_floats = graph_info.outer_float_names(state)
+    assert graph_info.output_variables is not None
+    for entries, variable, if_name, else_name in zip(
+        graph_info.branches_outputs,
+        graph_info.output_variables,
+        if_return_names,
+        else_return_names,
+        strict=True,
     ):
         indices = {
             branch: entry
@@ -151,22 +175,49 @@ def _(state: CodegenState) -> list[object]:
         branch, index = next(iter(indices.items()))
         fx_out = graph_outputs[branch][index]
         val = fx_out.meta.get("val") if isinstance(fx_out, torch.fx.Node) else None
-        if not isinstance(val, torch.Tensor):
+        # The value the variable has ahead of the if, where the join has to
+        # keep its type: what the other branch passes through, or for a
+        # float that both branches rebind, the float they take as an
+        # argument.
+        live_in = None if len(indices) == 2 else (if_name, else_name)[1 - branch]
+        if isinstance(val, torch.Tensor):
+            dtype = val.dtype
+        elif isinstance(val, torch.SymFloat):
+            # A float (the one scalar that branches can merge) joins like a
+            # tensor, but has no FX dtype: its DSL type is a Float32 where it
+            # comes from float arguments and a Float64 where an int is mixed
+            # in (``k + 0.0``).  A float bound ahead of the if keeps the type
+            # it had; one first bound in both branches is declared with the
+            # type the launcher gives a float argument
+            # (``runtime.cute.arg_signature``).  So is one whose variable
+            # held a value of another kind ahead of the if (a tensor): both
+            # branches replace that value, and its type is not the float's.
+            # A float has no dtype to be rounded to, so its cast is exact:
+            # a branch's Float64 that would become a Float32 is refused
+            # while the DSL traces the kernel (``join_cast``).
+            dtype = torch.float32
+            if live_in is None:
+                live_in = outer_floats.get(variable)
+        else:
             continue
-        if len(indices) == 2:
+        exact = ", exact=True" if isinstance(val, torch.SymFloat) else ""
+        if live_in is None:
+            initial = f"{backend.dtype_str(dtype)}(0)"
+        else:
+            initial = state.device_function.new_var(f"{live_in}_before_if")
+            state.add_statement(statement_from_string(f"{initial} = {live_in}"))
+        if live_in is None and not exact:
             values = {
-                side: backend.cast_ast(cast("ast.AST", outputs[side][entry]), val.dtype)
+                side: backend.cast_ast(cast("ast.AST", outputs[side][entry]), dtype)
                 for side, entry in indices.items()
             }
         else:
-            live_in = (if_name, else_name)[1 - branch]
-            before = state.device_function.new_var(f"{live_in}_before_if")
-            state.add_statement(statement_from_string(f"{before} = {live_in}"))
             values = {
-                branch: expr_from_string(
-                    f"_cute_join_cast({{value}}, {before})",
-                    value=cast("ast.AST", outputs[branch][index]),
+                side: expr_from_string(
+                    f"_cute_join_cast({{value}}, {initial}{exact})",
+                    value=cast("ast.AST", outputs[side][entry]),
                 )
+                for side, entry in indices.items()
             }
         for branch, value in values.items():
             joined = state.device_function.new_var((if_name, else_name)[branch])
@@ -176,9 +227,10 @@ def _(state: CodegenState) -> list[object]:
                 )
             outputs[branch][indices[branch]] = expr_from_string(joined)
         if len(indices) == 2:
+            # CuTe DSL resolves the name behind the if only when it is
+            # defined ahead of it.
             joined = cast("ast.Name", outputs[0][indices[0]]).id
-            dtype_str = backend.dtype_str(val.dtype)
-            state.add_statement(statement_from_string(f"{joined} = {dtype_str}(0)"))
+            state.add_statement(statement_from_string(f"{joined} = {initial}"))
     if_return_names, else_return_names = graph_info.get_branches_return_names(
         state, *outputs
     )

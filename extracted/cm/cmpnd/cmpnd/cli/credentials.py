@@ -14,11 +14,18 @@ local server coexist without trampling each other.
           "active": "<org id>",
           "orgs": {
             "<org id>": {"api_key": "cmpnd_...", "org_name": "...",
-                         "org_slug": "...", "saved_at": "..."}
+                         "org_slug": "...", "saved_at": "...",
+                         "admin": true}
           }
         }
       }
     }
+
+``admin`` marks a key that ``cmpnd login --admin`` minted. serve approves that
+sign-in only for a platform admin, so the key carries the admin scopes. The
+mark only decides whether the CLI lists ``cmpnd admin``; serve still authorizes
+every admin request. A record saved without the mark has none, so any other
+login for the org clears it.
 
 A file written before keys were stored per org held one ``api_key`` per
 endpoint, with no org id. Reading it migrates each such entry in place: the
@@ -61,6 +68,7 @@ class StoredKey:
     org_name: str | None = None
     org_slug: str | None = None
     saved_at: str | None = None
+    admin: bool = False
 
 
 def config_dir() -> Path:
@@ -103,15 +111,20 @@ def _migrate_entry(entry: Any) -> tuple[dict[str, Any] | None, bool]:
     return {"active": None, "orgs": {}, "unresolved": unresolved}, True
 
 
-def _read_all(*, strict: bool = False) -> dict[str, Any]:
+def _read_all(*, strict: bool = False, write_back: bool = True) -> dict[str, Any]:
     """Every stored entry.
 
     A file that exists and cannot be read or parsed reads as empty, unless
     ``strict``, which raises ``CredentialsUnreadable`` and leaves the file alone.
+    ``write_back=False`` migrates legacy entries in memory only, for a reader
+    that must work on a read-only config directory.
     """
     path = credentials_path()
     try:
-        text = path.read_text()
+        text: str | None = path.read_text()
+    except UnicodeDecodeError:
+        # Bytes that are not UTF-8 make the file unparseable, wherever they sit.
+        text = None
     except FileNotFoundError:
         return {"endpoints": {}}
     except OSError as exc:
@@ -119,7 +132,7 @@ def _read_all(*, strict: bool = False) -> dict[str, Any]:
             raise CredentialsUnreadable(f"Could not read {path} ({exc}). Fix its permissions or remove it.") from exc
         return {"endpoints": {}}
     try:
-        data = json.loads(text)
+        data = json.loads(text) if text is not None else None
     except json.JSONDecodeError:
         data = None
     if not isinstance(data, dict) or not isinstance(data.get("endpoints"), dict):
@@ -134,7 +147,7 @@ def _read_all(*, strict: bool = False) -> dict[str, Any]:
         if new_entry is not None:
             endpoints[endpoint] = new_entry
     data["endpoints"] = endpoints
-    if migrated:
+    if migrated and write_back:
         _write_all(data)
     return data
 
@@ -170,17 +183,33 @@ def _key_of(record: Any) -> str | None:
     return key if isinstance(key, str) and key else None
 
 
-def load(endpoint: str) -> str | None:
-    """The key commands use for ``endpoint``: the active org's, else the unresolved one."""
-    entry = _entry(_read_all(), endpoint)
+def _record_in_use(entry: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The record of the key commands use: the active org's, else the unresolved one."""
     if entry is None:
         return None
     active = entry.get("active")
     if isinstance(active, str):
-        key = _key_of(entry["orgs"].get(active))
-        if key:
-            return key
-    return _key_of(entry.get("unresolved"))
+        record = entry["orgs"].get(active)
+        if _key_of(record):
+            return record
+    unresolved = entry.get("unresolved")
+    return unresolved if _key_of(unresolved) else None
+
+
+def load(endpoint: str) -> str | None:
+    """The key commands use for ``endpoint``: the active org's, else the unresolved one."""
+    return _key_of(_record_in_use(_entry(_read_all(), endpoint)))
+
+
+def in_use_is_admin(endpoint: str) -> bool:
+    """Whether the key commands use for ``endpoint`` came from ``cmpnd login --admin``.
+
+    The parser asks before it parses anything, ``--help`` and ``--version``
+    included, so this reads the local file and nothing else: no network, and no
+    write, even to migrate a legacy entry, so a read-only config directory works.
+    """
+    record = _record_in_use(_entry(_read_all(write_back=False), endpoint))
+    return bool(record and record.get("admin") is True)
 
 
 def support_entry(endpoint: str) -> str | None:
@@ -212,8 +241,12 @@ def save(
     org_name: str | None = None,
     org_slug: str | None = None,
     activate: bool = True,
+    admin: bool = False,
 ) -> None:
     """Store ``api_key`` for ``endpoint`` and make it the one commands use.
+
+    ``admin`` marks a key minted by ``cmpnd login --admin``; without it the
+    record carries no mark, even where the key it replaces had one.
 
     With ``org_id`` the key is stored for that org (replacing any key already
     stored for it) and the org becomes active. ``activate=False`` stores it
@@ -224,11 +257,13 @@ def save(
     data = _read_all()
     endpoint = _normalize(endpoint)
     entry: dict[str, Any] = data["endpoints"].get(endpoint) or {"active": None, "orgs": {}}
+    record: dict[str, Any] = {"api_key": api_key, "saved_at": _now()}
+    if admin:
+        record["admin"] = True
     if org_id is None:
-        entry["unresolved"] = {"api_key": api_key, "saved_at": _now()}
+        entry["unresolved"] = record
         entry["active"] = None
     else:
-        record: dict[str, Any] = {"api_key": api_key, "saved_at": _now()}
         if org_name is not None:
             record["org_name"] = org_name
         if org_slug is not None:
@@ -308,6 +343,8 @@ def bind_unresolved(
         record: dict[str, Any] = {"api_key": api_key}
         if isinstance(unresolved.get("saved_at"), str):
             record["saved_at"] = unresolved["saved_at"]
+        if unresolved.get("admin") is True:
+            record["admin"] = True
         if org_name is not None:
             record["org_name"] = org_name
         if org_slug is not None:
@@ -394,6 +431,7 @@ def _stored_key(org_id: str, record: Any) -> StoredKey | None:
         org_name=name if isinstance(name, str) else None,
         org_slug=slug if isinstance(slug, str) else None,
         saved_at=saved if isinstance(saved, str) else None,
+        admin=record.get("admin") is True,
     )
 
 

@@ -963,6 +963,13 @@ class PreToolCallHookInvocation(HookInvocationBase):
     type: Literal["pre_tool_call_hook"] = "pre_tool_call_hook"
     tool_call: core_protocol.HookToolCall
     """The tool call: its ``call_id``, and in ``call`` the tool and the arguments."""
+    tool_annotations: ToolAnnotations | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    """The hints the called tool declares in the call's capability revision, as its approvals
+    carry them, such as an MCP server's ``readOnlyHint``. None for a tool that declares none
+    (``{}`` included), and for a built-in. Left out when None: a worker whose harness predates
+    the field refuses it when set, but a Hook runs on the build of the Session's harness."""
 
 
 class PostToolCallHookInvocation(HookInvocationBase):
@@ -974,6 +981,12 @@ class PostToolCallHookInvocation(HookInvocationBase):
     # Omitted at 0, so a worker whose harness predates the field accepts the hook activity.
     duration_ms: Annotated[int, Field(ge=0)] = Field(default=0, exclude_if=lambda value: value == 0)
     """How long the tool ran, in milliseconds of Host time."""
+    tool_annotations: ToolAnnotations | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    """The hints the called tool declares, as for ``pre_tool_call``, but in the revision the
+    Hook runs under: a refresh while the tool ran may have changed them, or dropped the tool
+    (None). Left out when None."""
 
 
 type CapabilityInvocation = Annotated[

@@ -28,11 +28,12 @@ fn main() {
             "unknown shape {name:?}: walk, boundary, record, keys, build, \
              annotated, explain, explain-accept, open, subclass, json, \
              pattern, object, object-walk, recursive, memo, json-reject, \
-             json-union, \
+             json-union, json-tagged, json-literal, \
              json-open, \
              json-bounded, json-deep, deep, refined, refined-float, \
-             refined-explain, text-meet-explain, protocol, \
-             mapping, narrowed-key, nullable, set"
+             refined-explain, text-meet-explain, tagged, tagged-explain, \
+             literal, literal-explain, protocol, \
+             mapping, mapping-text, narrowed-key, nullable, set"
         );
         std::process::exit(2);
     };

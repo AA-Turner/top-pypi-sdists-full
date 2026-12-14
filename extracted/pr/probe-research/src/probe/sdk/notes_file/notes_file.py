@@ -68,7 +68,7 @@ KEPT_META = ("refs", "note")
 
 #: The most bytes `read_plain` reads: Probe takes no write body over 32 MiB (`MAX_CONTENT_BYTES`), so no base, meta
 #: or landing written from its answers is near this, and a file a jailed child grew past it is never read whole
-#: (review of #6886 R4-4). As the fenced outbox caps an op a jailed writer left (`fenced_outbox.MAX_OP_BYTES`).
+#: (review of #6886 R4-4).
 MAX_PLAIN_BYTES = 64 * 1024 * 1024
 
 

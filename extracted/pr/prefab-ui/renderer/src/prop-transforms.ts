@@ -8,9 +8,30 @@
  */
 
 import type { App } from "@modelcontextprotocol/ext-apps";
+import {
+  getAccessibleNameProps,
+  type AccessibleNameProps,
+} from "./accessibility";
+import { interpolateProps } from "./interpolation";
 import { executeActions, type ActionSpec } from "./actions";
 import type { StateStore } from "./state";
+import type { FocusTarget } from "./focus-scope";
 import type { OverlayCloseFn } from "./overlay-context";
+/** Resolve naming metadata for children consumed by compound components. */
+export function childAccessibleNameProps(
+  child: { type: string; ariaLabel?: unknown; ariaLabelledBy?: unknown },
+  ctx: Record<string, unknown>,
+  locale: string,
+): AccessibleNameProps {
+  const names = interpolateProps(
+    { ariaLabel: child.ariaLabel, ariaLabelledBy: child.ariaLabelledBy },
+    ctx,
+    locale,
+  );
+  return getAccessibleNameProps(
+    mapProps(child.type, names) as AccessibleNameProps,
+  );
+}
 
 /** Props that carry action specs (serialized from Python Action types). */
 export const ACTION_PROPS = new Set([
@@ -20,6 +41,22 @@ export const ACTION_PROPS = new Set([
   "onRowClick",
   "onMount",
 ]);
+
+/**
+ * Template props a component evaluates itself against each item it renders
+ * (a DataTable row), so they must not be resolved against state.
+ */
+const ITEM_TEMPLATE_PROPS: Record<string, string[]> = {
+  DataTable: ["expandLabel"],
+};
+
+/** Whether a prop is passed to the component without render-time interpolation. */
+export function isRawProp(type: string, key: string, value: unknown): boolean {
+  if (ACTION_PROPS.has(key) && value != null && typeof value === "object") {
+    return true;
+  }
+  return ITEM_TEMPLATE_PROPS[type]?.includes(key) ?? false;
+}
 
 /**
  * Types whose children represent data items rather than nested components.
@@ -47,6 +84,7 @@ export function bindActions(
   state: StateStore,
   scope: Record<string, unknown>,
   overlayClose?: OverlayCloseFn,
+  focusTarget?: FocusTarget,
 ): Record<string, unknown> {
   const bound = { ...props };
 
@@ -104,6 +142,8 @@ export function bindActions(
         undefined,
         scope,
         overlayClose,
+        undefined,
+        { focusTarget },
       );
     };
   }
@@ -302,11 +342,12 @@ export function mapProps(
     }
   }
 
-  // Select/RadioGroup/Combobox/Tabs: onChange → onValueChange
+  // Select/RadioGroup/Combobox/Tree/Tabs: onChange → onValueChange
   if (
     (type === "Select" ||
       type === "RadioGroup" ||
       type === "Combobox" ||
+      type === "Tree" ||
       type === "Tabs") &&
     "onChange" in mapped
   ) {

@@ -46,6 +46,7 @@ pub use error::TraceEntry;
 pub use filter::Filter;
 pub use registry::CodeUnitRegistry;
 pub use registry::FindOptions;
+pub use registry::UnitWrite;
 pub use registry::WriteOptions;
 pub use registry::INDEX_ENV_VAR;
 pub use registry::THREADS_ENV_VAR;

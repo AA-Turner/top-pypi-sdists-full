@@ -23,7 +23,9 @@ dspy = pytest.importorskip("dspy")
 
 import cmpnd  # noqa: E402
 from cmpnd import packaging  # noqa: E402
+from cmpnd import preview as cp  # noqa: E402
 from cmpnd.packaging import ProgramFiles, generate_program_files  # noqa: E402
+from cmpnd.preview import Durable  # noqa: E402
 
 
 class _Source(str):
@@ -227,15 +229,30 @@ class TestSignatureTypingImports(unittest.TestCase):
         class Report(dspy.Signature):
             title: str = dspy.InputField()
             page: typing.Annotated[
-                str, cmpnd.Durable, pd.Field(json_schema_extra={"contentMediaType": "text/html"})
+                str, cmpnd.preview.Durable, pd.Field(json_schema_extra={"contentMediaType": "text/html"})
             ] = dspy.OutputField()
 
         for module in (dspy.Predict(Report), dspy.ChainOfThought(Report)):
             with self.subTest(module=type(module).__name__):
                 rebuilt = _exec_program(generate_program_source(module))
                 page = rebuilt.predictors()[0].signature.output_fields["page"]
-                self.assertIn(cmpnd.Durable, page.metadata)
+                self.assertIn(cmpnd.preview.Durable, page.metadata)
                 self.assertEqual(page.json_schema_extra["contentMediaType"], "text/html")
+
+    def test_durable_output_keeps_each_spelling_of_its_import(self):
+        class Bare(dspy.Signature):
+            title: str = dspy.InputField()
+            page: typing.Annotated[str, Durable] = dspy.OutputField()
+
+        class Aliased(dspy.Signature):
+            title: str = dspy.InputField()
+            page: typing.Annotated[str, cp.Durable] = dspy.OutputField()
+
+        for signature in (Bare, Aliased):
+            with self.subTest(signature=signature.__name__):
+                rebuilt = _exec_program(generate_program_source(dspy.Predict(signature)))
+                page = rebuilt.predictors()[0].signature.output_fields["page"]
+                self.assertIn(cmpnd.preview.Durable, page.metadata)
 
     def test_chain_of_thought_literal_output_field(self):
         """ChainOfThought over a rich signature hits the synthetic

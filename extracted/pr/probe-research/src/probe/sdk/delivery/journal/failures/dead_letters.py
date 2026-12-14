@@ -32,6 +32,7 @@ class RefusalReason(StrEnum):
     ADOPTED_ROUTE_REFUSED = "adopted_route_refused"  # an adopted credential's route its login may not send
     CREDENTIAL_BLOCKED = "credential_blocked"  # the upload held a credential
     UNROUTABLE_ENDPOINT = "unroutable_endpoint"  # pinned to a server no credential here reaches
+    NOT_PROBES_API = "not_probes_api"  # the API address is not Probe's API (C3)
     WORKSPACE_LOCKED = "workspace_locked"  # the workspace refuses this person's writes
     UPLOAD_REFUSED = "upload_refused"  # a presigned upload URL refused
     NO_SUCH_RUN = "no_such_run"  # the server's "run not found"
@@ -60,6 +61,7 @@ def get_refusal_reason(exc: BaseException) -> str:
         (AdoptedRouteRefused, RefusalReason.ADOPTED_ROUTE_REFUSED),
         (CredentialBlocked, RefusalReason.CREDENTIAL_BLOCKED),
         (errors.UnroutableEndpointError, RefusalReason.UNROUTABLE_ENDPOINT),
+        (errors.InvalidEndpointError, RefusalReason.NOT_PROBES_API),
         (errors.WorkspaceLockedError, RefusalReason.WORKSPACE_LOCKED),
         (errors.UploadRefused, RefusalReason.UPLOAD_REFUSED),
     )

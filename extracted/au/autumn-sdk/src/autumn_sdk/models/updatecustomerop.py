@@ -996,8 +996,8 @@ class UpdateCustomerParamsTypedDict(TypedDict):
     r"""Whether to send email receipts to this customer"""
     currency: NotRequired[Nullable[str]]
     r"""Currency to bill this customer in (e.g. usd, eur). Defaults to the organization's default currency."""
-    billing_account_id: NotRequired[Nullable[str]]
-    r"""ID of the billing account (Stripe account) to bill this customer through. Defaults to the organization's default billing account. Can't be changed once the customer exists in Stripe."""
+    legal_entity_id: NotRequired[Nullable[str]]
+    r"""ID of the legal entity (Stripe account) to bill this customer through. Defaults to the organization's default legal entity. Can't be changed once the customer exists in Stripe."""
     billing_controls: NotRequired[UpdateCustomerBillingControlsRequestBodyTypedDict]
     config: NotRequired[UpdateCustomerConfigRequestBodyTypedDict]
     r"""Miscellaneous configurations for the customer."""
@@ -1034,8 +1034,8 @@ class UpdateCustomerParams(BaseModel):
     currency: OptionalNullable[str] = UNSET
     r"""Currency to bill this customer in (e.g. usd, eur). Defaults to the organization's default currency."""
 
-    billing_account_id: OptionalNullable[str] = UNSET
-    r"""ID of the billing account (Stripe account) to bill this customer through. Defaults to the organization's default billing account. Can't be changed once the customer exists in Stripe."""
+    legal_entity_id: OptionalNullable[str] = UNSET
+    r"""ID of the legal entity (Stripe account) to bill this customer through. Defaults to the organization's default legal entity. Can't be changed once the customer exists in Stripe."""
 
     billing_controls: Optional[UpdateCustomerBillingControlsRequestBody] = None
 
@@ -1062,7 +1062,7 @@ class UpdateCustomerParams(BaseModel):
                 "stripe_id",
                 "send_email_receipts",
                 "currency",
-                "billing_account_id",
+                "legal_entity_id",
                 "billing_controls",
                 "config",
                 "billing_details",
@@ -1078,7 +1078,7 @@ class UpdateCustomerParams(BaseModel):
                 "metadata",
                 "stripe_id",
                 "currency",
-                "billing_account_id",
+                "legal_entity_id",
                 "discounts",
             ]
         )
@@ -2202,6 +2202,8 @@ class UpdateCustomerCreditSchema3TypedDict(TypedDict):
     metered_feature_id: Literal[""]
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
     dimensions: NotRequired[Dict[str, CreditDimensionUnionTypedDict]]
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
     multipliers: NotRequired[Dict[str, UpdateCustomerMultipliers3TypedDict]]
@@ -2220,6 +2222,9 @@ class UpdateCustomerCreditSchema3(BaseModel):
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
 
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
     dimensions: Optional[Dict[str, CreditDimensionUnion]] = None
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
 
@@ -2228,7 +2233,9 @@ class UpdateCustomerCreditSchema3(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_units", "dimensions", "multipliers"])
+        optional_fields = set(
+            ["billing_units", "starts_at", "dimensions", "multipliers"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -2286,6 +2293,8 @@ class UpdateCustomerCreditSchema2TypedDict(TypedDict):
     r"""Credits consumed per billing-unit group."""
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
     dimensions: NotRequired[Dict[str, CreditDimensionUnionTypedDict]]
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
     multipliers: NotRequired[Dict[str, UpdateCustomerMultipliers2TypedDict]]
@@ -2302,6 +2311,9 @@ class UpdateCustomerCreditSchema2(BaseModel):
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
 
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
     dimensions: Optional[Dict[str, CreditDimensionUnion]] = None
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
 
@@ -2310,7 +2322,9 @@ class UpdateCustomerCreditSchema2(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_units", "dimensions", "multipliers"])
+        optional_fields = set(
+            ["billing_units", "starts_at", "dimensions", "multipliers"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -2397,6 +2411,8 @@ class UpdateCustomerCreditSchema1TypedDict(TypedDict):
     tiers: List[UpdateCustomerTierTypedDict]
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
     dimensions: NotRequired[Dict[str, CreditDimensionUnionTypedDict]]
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
     multipliers: NotRequired[Dict[str, UpdateCustomerMultipliers1TypedDict]]
@@ -2413,6 +2429,9 @@ class UpdateCustomerCreditSchema1(BaseModel):
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
 
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
     dimensions: Optional[Dict[str, CreditDimensionUnion]] = None
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
 
@@ -2426,7 +2445,9 @@ class UpdateCustomerCreditSchema1(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_units", "dimensions", "multipliers"])
+        optional_fields = set(
+            ["billing_units", "starts_at", "dimensions", "multipliers"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -2962,8 +2983,6 @@ class UpdateCustomerResponseTypedDict(TypedDict):
     r"""Whether to send email receipts to the customer."""
     currency: Nullable[str]
     r"""The currency this customer is billed in (e.g. usd, eur). Null if not set, in which case the organization's default currency is used."""
-    billing_account_id: str
-    r"""ID of the billing account (Stripe account) this customer is billed through. The organization's default billing account unless one was set."""
     billing_controls: UpdateCustomerBillingControlsResponseTypedDict
     r"""Billing controls for the customer (auto top-ups, etc.)"""
     subscriptions: List[UpdateCustomerSubscriptionTypedDict]
@@ -2976,6 +2995,8 @@ class UpdateCustomerResponseTypedDict(TypedDict):
     r"""Feature balances keyed by feature ID, showing usage limits and remaining amounts."""
     flags: Dict[str, UpdateCustomerFlagsTypedDict]
     r"""Boolean feature flags keyed by feature ID, showing enabled access for on/off features."""
+    legal_entity_id: NotRequired[str]
+    r"""ID of the legal entity this customer is billed through, or an empty string if legal entities aren't configured."""
     config: NotRequired[UpdateCustomerConfigResponseTypedDict]
     r"""Configuration for the customer."""
     processors: NotRequired[UpdateCustomerProcessorsTypedDict]
@@ -3015,9 +3036,6 @@ class UpdateCustomerResponse(BaseModel):
     currency: Nullable[str]
     r"""The currency this customer is billed in (e.g. usd, eur). Null if not set, in which case the organization's default currency is used."""
 
-    billing_account_id: str
-    r"""ID of the billing account (Stripe account) this customer is billed through. The organization's default billing account unless one was set."""
-
     billing_controls: UpdateCustomerBillingControlsResponse
     r"""Billing controls for the customer (auto top-ups, etc.)"""
 
@@ -3036,6 +3054,9 @@ class UpdateCustomerResponse(BaseModel):
     flags: Dict[str, UpdateCustomerFlags]
     r"""Boolean feature flags keyed by feature ID, showing enabled access for on/off features."""
 
+    legal_entity_id: Optional[str] = None
+    r"""ID of the legal entity this customer is billed through, or an empty string if legal entities aren't configured."""
+
     config: Optional[UpdateCustomerConfigResponse] = None
     r"""Configuration for the customer."""
 
@@ -3044,7 +3065,7 @@ class UpdateCustomerResponse(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["config", "processors"])
+        optional_fields = set(["legal_entity_id", "config", "processors"])
         nullable_fields = set(
             ["id", "name", "email", "fingerprint", "stripe_id", "currency"]
         )

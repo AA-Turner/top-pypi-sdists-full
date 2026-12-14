@@ -40,7 +40,7 @@ from probe.foundation.agent_time_left.agent_time_left import get_seconds_left
 from probe.foundation.service_api import paths, start
 from probe.foundation.service_api.service_api import Connection, ServiceError
 from probe.foundation.service_api.vocabularies import Client, CommandStdio, RefusedReason, ShimExit, ShimReason
-from probe.foundation.service_api.wire import API_VERSION, ErrorCode, Method, encode, request
+from probe.foundation.service_api.wire import ErrorCode, Method, build_hello, encode, request
 from probe.foundation.agent_command import AGENT_COMMAND
 
 #: How long the shim waits for a service it started before it says it is still starting (a warm start is
@@ -96,6 +96,18 @@ SANDBOX_NO_SERVICE = (
     "  Run any `probe` command once outside your sandbox (your harness asks the person to allow it;\n"
     "  it starts the service), then try again."
 )
+#: A sandbox that hides this machine's Probe folder (it mounts another over it): no drop folder to write.
+SANDBOX_HIDDEN = (
+    "this sandbox hides Probe's folder ({folder}), so it cannot reach the Probe service.\n"
+    "  Run this command outside your sandbox (your harness asks the person to allow it)."
+)
+#: Said first when `probe paper find` reaches no service (exit 69; C1: a sandbox that may not write the drop
+#: folder): Probe's hosted MCP searches papers with no local service. First, so `--json`'s 500-character
+#: message keeps it whatever the folder's path.
+PAPER_FIND_ELSEWHERE = (
+    "`probe paper find` cannot reach Probe here: search papers with the `find_papers` tool of Probe's MCP"
+    " server if you have it (it needs no local service), else search the web."
+)
 
 
 class ShimError(Exception):
@@ -131,17 +143,19 @@ def run_command(argv: list[str], version: str) -> int:
     except ShimError as exc:
         if exc.cause is not None and exc.status in PRELAUNCH_EXITS and _is_launch(argv):
             return _say_never_started(exc.status, exc.cause, argv)
-        print(f"probe: {exc}", file=sys.stderr)
+        message = _add_paper_find_hint(str(exc), exc.status, argv)
+        print(f"probe: {message}", file=sys.stderr)
         if isinstance(exc, SandboxedError):
-            return _say_sandboxed(str(exc))
-        return _say_own_exit(argv, exc.status, str(exc))
+            return _say_sandboxed(message)
+        return _say_own_exit(argv, exc.status, message)
     except OSError as exc:
         # A folder it could not make (a read-only home), a socket it could not open: never a traceback.
         # One after a program started comes as a ShimError with no cause (`_run_handed_over`).
         if _is_launch(argv):
             return _say_never_started(ShimExit.UNAVAILABLE, f"could not reach the Probe service ({exc})", argv)
-        print(f"probe: could not reach the Probe service ({exc}).\n{_get_hints()}", file=sys.stderr)
-        return _say_own_exit(argv, ShimExit.UNAVAILABLE, f"could not reach the Probe service ({exc})")
+        message = _add_paper_find_hint(f"could not reach the Probe service ({exc})", ShimExit.UNAVAILABLE, argv)
+        print(f"probe: {message}.\n{_get_hints()}", file=sys.stderr)
+        return _say_own_exit(argv, ShimExit.UNAVAILABLE, message)
     except KeyboardInterrupt:
         # Ctrl-C before its signals went to the command (starting the service, handing it over).
         return 128 + signal.SIGINT
@@ -188,10 +202,12 @@ def _run_fenced(argv: list[str], version: str) -> int:
         with _explain_closed_sandbox():  # the request file is written here
             answer = channel.call(Method.CLI_RUN, parameters)
     except ServiceError as exc:
-        print(f"probe: {exc.message if hasattr(exc, 'message') else exc}", file=sys.stderr)
+        said = exc.message if hasattr(exc, "message") else str(exc)
         if (getattr(exc, "data", None) or {}).get("reason") == RefusedReason.SANDBOXED:
+            print(f"probe: {said}", file=sys.stderr)
             return _say_sandboxed(str(getattr(exc, "message", exc)))
-        return _say_own_exit(argv, ShimExit.UNAVAILABLE, str(exc))
+        print(f"probe: {_add_paper_find_hint(said, ShimExit.UNAVAILABLE, argv)}", file=sys.stderr)
+        return _say_own_exit(argv, ShimExit.UNAVAILABLE, _add_paper_find_hint(str(exc), ShimExit.UNAVAILABLE, argv))
     finally:
         channel.close()
     sys.stdout.write(answer.get("stdout") or "")
@@ -331,6 +347,8 @@ def _connect(version: str, *, is_finishing_uninstall: bool = False) -> Connectio
             return Connection.open(2.0)
         except OSError as exc:
             # A socket folder that is not this user's alone never heals by waiting (`require_private`).
+            if outcome == start.Ensured.UNAVAILABLE and start.is_folder_hidden():
+                raise ShimError(SANDBOX_HIDDEN.format(folder=paths.service_dir())) from None
             if outcome not in _STARTING or isinstance(exc, PermissionError) or not _can_wait(until):
                 why = _explain(outcome, exc)
                 raise ShimError(f"the Probe service is not running and did not start ({outcome}: {why}).\n"
@@ -417,7 +435,11 @@ def _get_hints() -> str:
     except OSError:
         log = "?"
     lifeboat = paths.state_dir() / "lifeboat" / "lifeboat.sh"
-    fix = LIFEBOAT_HINT.format(lifeboat=lifeboat) if lifeboat.is_file() else REINSTALL_HINT
+    try:
+        has_lifeboat = lifeboat.is_file()
+    except OSError:  # a home this process may not read (EACCES): the hints still print
+        has_lifeboat = False
+    fix = LIFEBOAT_HINT.format(lifeboat=lifeboat) if has_lifeboat else REINSTALL_HINT
     return f"  log: {log}\n  {fix}"
 
 
@@ -460,7 +482,7 @@ def _wait_until_gone() -> None:
 
 def _call_pipelined(connection: Connection, version: str, parameters: dict) -> tuple[dict, dict]:
     """`service.hello` and `cli.run` in one write; both answers (ServiceError for an error)."""
-    hello = {"client": Client.CLI, "client_version": version, "api": API_VERSION}
+    hello = build_hello(Client.CLI, version)
     connection.sock.settimeout(ANSWER_TIMEOUT_S)
     connection.sock.sendall(encode(request(1, Method.HELLO, hello)) + encode(request(2, Method.CLI_RUN, parameters)))
     connection._next_id = 2  # noqa: SLF001 -- the next call (a signal) numbers after these
@@ -652,7 +674,8 @@ def _finish(end: dict | None, argv: list[str] | None = None, *, is_unlaunched: b
     if end.get("reason") == NO_HOST:
         if is_prelaunch:
             return _say_never_started(ShimExit.UNAVAILABLE, NO_ANSWER, argv)
-        why = end.get("message") or "the Probe service could not start this command"
+        why = _add_paper_find_hint(end.get("message") or "the Probe service could not start this command",
+                                   ShimExit.UNAVAILABLE, argv)
         print(f"probe: {why}\n{_get_hints()}", file=sys.stderr)
         return _say_own_exit(argv, ShimExit.UNAVAILABLE, why)
     if end.get("message"):
@@ -702,7 +725,7 @@ PASS_THROUGH_COMMANDS: dict[tuple[str, ...], frozenset[str]] = {
         "--external-id", "--input", "--intent", "--launcher", "--name", "--output", "--outputs", "--parent",
         "--project", "--relation", "--slug", "--stage", "--tag", "--token-ttl", "--venv",
     }),
-    ("run", "resume"): frozenset({"--checkpoint", "--config", "--download-to"}),
+    ("run", "resume"): frozenset({"--checkpoint", "--config", "--download-to", "--rewind-to", "--token-ttl"}),
 }
 
 
@@ -730,6 +753,28 @@ def _has_own_json(argv: list[str] | None) -> bool:
 def _get_error_keys(message: str, code: str) -> dict:
     """The keys every `--json` failure carries (cli/commands/DESIGN.md, rule 4): `error`, `status`, `code`."""
     return {"error": message[:500], "status": None, "code": str(code)}
+
+
+def _add_paper_find_hint(message: str, status: int, argv: list[str] | None) -> str:
+    """`message` with `PAPER_FIND_ELSEWHERE` first when `probe paper find` reached no service (exit 69):
+    its own lines follow, indented."""
+    if status != ShimExit.UNAVAILABLE or not _is_paper_find(argv):
+        return message
+    return f"{PAPER_FIND_ELSEWHERE}\n  {message}"
+
+
+def _is_paper_find(argv: list[str] | None) -> bool:
+    """Is `probe <argv>` `probe paper find`? Its first two words, past options and root options' values."""
+    words: list[str] = []
+    is_value = False
+    for token in argv or ():
+        if is_value:
+            is_value = False
+        elif token.startswith("-"):
+            is_value = token in ROOT_VALUE_OPTIONS
+        elif len(words) < 2:
+            words.append(token)
+    return words == ["paper", "find"]
 
 
 def _is_launch(argv: list[str] | None) -> bool:

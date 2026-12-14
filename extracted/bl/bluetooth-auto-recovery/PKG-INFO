@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: bluetooth-auto-recovery
-Version: 1.7.0
+Version: 1.7.2
 Summary: Recover bluetooth adapters that are in a stuck state
 License-Expression: MIT
 License-File: LICENSE

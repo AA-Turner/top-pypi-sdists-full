@@ -783,12 +783,13 @@ def _subject_contract(cid, logical_vault_id, store_id, row):
     return path, source_path, layout, view_mode, manifest_meta, declared, make, metadata, version, content_hash
 
 
-def manifest_catalogue(operation, collection_ids, *, store_id, check):
+def manifest_catalogue(operation, collection_ids, *, store_id, check, text_limit=None):
     """Read the manifest subjects and exact declaration bytes in one bounded catalogue batch."""
     rows = operation.conn.execute(
-        f"SELECT c.collection_id,m.manifest_text,c.item_key_scheme,{_SUBJECT_COLUMNS} {_SUBJECT_TABLES} "
+        "SELECT c.collection_id,CASE WHEN ? IS NULL OR length(CAST(m.manifest_text AS BLOB)) <= ? "
+        f"THEN m.manifest_text END,c.item_key_scheme,{_SUBJECT_COLUMNS} {_SUBJECT_TABLES} "
         "WHERE c.collection_id IN (SELECT value FROM json_each(?)) ORDER BY c.collection_id",
-        (_json(collection_ids),),
+        (text_limit, text_limit, _json(collection_ids)),
     )
     remaining = set(collection_ids)
     logical_vault_id = operation.logical_vault_id
@@ -1270,7 +1271,9 @@ class ReleaseCache:
         #: why the kept decisions were last dropped, and a digest of the key inputs they were kept under
         #: (equal inputs give equal digests within one process only).
         self.view_decisions = self.view_hits = 0
-        self.last_drop = self.kept_key_digest = None
+        self.last_drop = self.last_whole_drop = self.kept_key_digest = None
+        #: `last_drop` is one slot that a later drop of a single collection's views overwrites; this one keeps the
+        #: reason of the last drop that cleared every kept decision, which the admission log shows beside it.
         #: The code that opened the transaction in progress (`begin`), which `last_drop` names for a write that
         #: nothing accounted, so the log shows which job left it.
         self.owner = None
@@ -1298,7 +1301,7 @@ class ReleaseCache:
             stamp = self._stamp()
             if stamp[0] != self.accounted or stamp[1:] != self.observed[1:] or self.unmanaged:
                 self.unmanaged = True
-                self.last_drop = self._moved(stamp, f"in {self.owner or 'an unnamed transaction'}")
+                self.last_drop = self.last_whole_drop = self._moved(stamp, f"in {self.owner or 'an unnamed transaction'}")
                 self.clear()
         else:
             changed = self._stamp() != self.observed
@@ -1306,7 +1309,7 @@ class ReleaseCache:
                 # total_changes does not rewind on ROLLBACK. An unknown transaction
                 # stays non-reusable until its owner leaves that transaction.
                 self.unmanaged = self.conn.in_transaction and (changed or self.unmanaged)
-                self.last_drop = self._moved(self._stamp(), "outside a managed transaction")
+                self.last_drop = self.last_whole_drop = self._moved(self._stamp(), "outside a managed transaction")
                 self.clear()
 
     def _moved(self, stamp, where):
@@ -1495,7 +1498,7 @@ class ReleaseCache:
             self.projections.clear()
             reason = ("rollback" if not committed else "unrecorded write" if not recorded
                       else "write that names no collection")
-            self.last_drop = f"{reason} in {self.owner or 'an unnamed transaction'}"
+            self.last_drop = self.last_whole_drop = f"{reason} in {self.owner or 'an unnamed transaction'}"
         elif dropped is not None:
             self._drop_views(dropped, "collection write" if self.pending else "view write")
         # The shared decisions drop by this one rule. Ahead of the bookkeeping below: a `finish` that raises
@@ -1751,12 +1754,18 @@ class OperationAuthorization:
         )
         if isinstance(self.context, authorization_session_lifecycle.AuthorizationSessionContext):
             try:
-                self.authority = store.open_authorization_session_connection(root)
-                self.authority.execute("BEGIN")
+                # A read waits for the store's lock only within its deadline, never past it as the write opener's
+                # busy timeout would. With a deadline, that opener has begun the read transaction itself.
+                self.authority = (store.open_authorization_session_connection(root) if mutation
+                                  else store.open_authorization_session_read_connection(root))
+                if not self.authority.in_transaction:
+                    self.authority.execute("BEGIN")
                 if self.purpose is None:
                     self.purpose = authority.active_session_purpose(
                         self.authority, context=self.context, audience=self.who.audience_id, now=self.now,
                     )
+                # On the transaction that the grant reads below use, so the release compares what this decided with.
+                policy.note_session_decision(self.authority, self.context, self.who.audience_id, self.now)
             except (authorization_session_lifecycle.AuthorizationSessionUnavailable,
                     FileNotFoundError, OSError, sqlite3.Error, store.UnsupportedGovernanceSchema):
                 self.failed = True
@@ -1864,6 +1873,33 @@ class OperationAuthorization:
             if getattr(self.cache, "retain_points", True):
                 self.points[identity] = subject
         return self.membership(subject) if subject else None
+
+    def released_manifests(self, collection_ids, *, store_id, limit: int):
+        """Bound the selected declaration bytes and apply their release checks in this operation's snapshot."""
+        from .. import request_budget
+
+        found = {}
+        self._load_grants()
+        for subject, _, text, _ in manifest_catalogue(
+            self, collection_ids, store_id=store_id, check=request_budget.checkpoint, text_limit=limit,
+        ):
+            cid = subject.collection_id
+            connection.track_release_collection(self.conn, cid)
+            decision = self.decision(subject, mutation=False)
+            if decision.level < egress.LEVEL_FULL or decision.release_strip:
+                self.refuse()
+            if text is None:
+                raise collections.CollectionError(collections.MANIFEST_READ_REFUSED, "the manifest exceeds the requested byte limit")
+            manifest = collections.parse_manifest_bytes(
+                self.root, subject.basis.identity, text.encode(), planning_values=PlanningValues(self.root, server_side=True),
+            )
+            declared = types.type_for_manifest(manifest)
+            if (manifest.collection_id != cid or manifest.manifest_version.hash != subject.basis.manifest_hash
+                    or (declared.name, declared.version) != (subject.basis.type_name, subject.basis.type_version)
+                    or not self.holds_every_field(manifest)):
+                self.refuse()
+            found[cid] = manifest, text
+        return found
 
     def _load_grants(self):
         if self.grants_loaded:
@@ -2491,7 +2527,7 @@ class OperationAuthorization:
         try:
             found = self.conn.execute("SELECT manifest_path FROM collections WHERE collection_id=?", (cid,)).fetchone()
             subject = None if found is None else next(
-                iter(subjects(self.conn, cid, self.logical_vault_id, identity=found[0])))
+                iter_subjects(self.conn, cid, self.logical_vault_id, identity=found[0]))
             self._load_grants()
         except (ValueError, TypeError, StopIteration, sqlite3.Error,
                 authorization_session_lifecycle.AuthorizationSessionUnavailable):

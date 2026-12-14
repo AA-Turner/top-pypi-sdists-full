@@ -72,6 +72,7 @@ import { conditionSchema } from "./conditional.ts";
 import { columnSchema } from "./column.ts";
 import { containerSchema } from "./container.ts";
 import { dashboardSchema, dashboardItemSchema } from "./dashboard.ts";
+import { treeSchema } from "./tree.ts";
 import { dataTableSchema } from "./data_table.ts";
 import { datePickerSchema } from "./date_picker.ts";
 import { dialogSchema } from "./dialog.ts";
@@ -104,6 +105,7 @@ import { mermaidSchema } from "./mermaid.ts";
 import { metricSchema } from "./metric.ts";
 import { pageSchema, pagesSchema } from "./pages.ts";
 import { popoverSchema } from "./popover.ts";
+import { dropdownMenuSchema, dropdownMenuItemSchema } from "./dropdown-menu.ts";
 import { progressSchema } from "./progress.ts";
 import { radioGroupSchema, radioSchema } from "./radio.ts";
 import { ringSchema } from "./ring.ts";
@@ -189,6 +191,7 @@ export const SCHEMA_REGISTRY: Record<string, z.ZodType> = {
   Dashboard: dashboardSchema,
   DashboardItem: dashboardItemSchema,
   DataTable: dataTableSchema,
+  Tree: treeSchema,
   DatePicker: datePickerSchema,
   Dialog: dialogSchema,
   Div: divSchema,
@@ -230,6 +233,8 @@ export const SCHEMA_REGISTRY: Record<string, z.ZodType> = {
   RadarChart: radarChartSchema,
   RadialChart: radialChartSchema,
   Popover: popoverSchema,
+  DropdownMenu: dropdownMenuSchema,
+  DropdownMenuItem: dropdownMenuItemSchema,
   Progress: progressSchema,
   Radio: radioSchema,
   RadioGroup: radioGroupSchema,

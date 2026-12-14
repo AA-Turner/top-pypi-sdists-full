@@ -1,6 +1,6 @@
 """Hand-written recursive-descent parser.
 
-Walks source via `_Scanner`, building the physical slot run and
+Walks source via `_Scanner`, streaming slots into the document and
 validating declarations against the logical views as they are opened.
 """
 
@@ -8,12 +8,18 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from tomlrt._build import _apply_header, _apply_kv, _finish_document
+from tomlrt._array import Array
+from tomlrt._build import (
+    _apply_header,
+    _apply_kv,
+    _finish_document,
+    _inline_target,
+    _inline_view,
+)
 from tomlrt._container import Document
 from tomlrt._scanner import _Scanner
-from tomlrt._slots import AoTEntry, KVSlot, StructuralHeaderSlot, stitch_run
+from tomlrt._slots import _ORDER_GAP, KVSlot, StructuralHeaderSlot
 from tomlrt._trivia import leading_has_blank_line, split_eol_section
-from tomlrt._validator import check_inline_key_conflict
 from tomlrt._values import (
     ArrayItem,
     ArrayValue,
@@ -22,13 +28,13 @@ from tomlrt._values import (
 )
 
 if TYPE_CHECKING:
-    from tomlrt._container import Container
+    from tomlrt._container import Container, DecodedValue
     from tomlrt._slots import Slot
     from tomlrt._values import CommaItem, Value
 
 
 class _Parser:
-    __slots__ = ("_doc", "_error", "_host", "_sc", "_value_depth")
+    __slots__ = ("_doc", "_error", "_host", "_next_order", "_sc")
 
     _MAX_VALUE_DEPTH = 100
 
@@ -37,19 +43,20 @@ class _Parser:
         self._error = self._sc.error
         self._doc = Document()
         self._host: Container = self._doc
-        self._value_depth = 0
+        self._next_order = _ORDER_GAP
 
     def parse(self) -> Document:
-        slots: list[Slot] = []
         trailing = ""
         sc = self._sc
         src = sc.src
         end = sc.end
+        doc = self._doc
         # The document's most recent inter-section gap is the one that
         # decides ``section_blank_separated``, so keep the gap itself
         # and classify it once at the end rather than at every header.
         latest_section_gap: str | None = None
-        seen_header = False
+        host_path: tuple[str, ...] = ()
+        prev: Slot | None = None
 
         while sc.pos < end:
             leading = sc.scan_trivia()
@@ -62,27 +69,31 @@ class _Parser:
             slot: Slot
             if ch == "[":
                 slot = self._parse_header(leading)
-                if seen_header:
+                if host_path:
                     latest_section_gap = leading
-                seen_header = True
+                host_path = slot.key_path
             elif ch == "\r":
                 msg = "stray carriage return"
                 raise sc.error(msg)
             else:
-                slot = self._parse_key_value(leading)
-            slots.append(slot)
+                slot = self._parse_key_value(leading, host_path)
+            slot._prev = prev  # noqa: SLF001
+            if prev is not None:
+                prev._next = slot  # noqa: SLF001
+            else:
+                doc._head = slot  # noqa: SLF001
+            prev = slot
 
-        stitch_run(None, slots, None)
+        doc._tail = prev  # noqa: SLF001
         _finish_document(
-            self._doc,
-            slots,
+            doc,
             trailing=trailing,
             newline=sc.detected_newline(),
             section_blank_separated=(
                 latest_section_gap is None or leading_has_blank_line(latest_section_gap)
             ),
         )
-        return self._doc
+        return doc
 
     def _parse_header(self, leading: str) -> StructuralHeaderSlot:
         """Parse a ``[a.b]`` / ``[[a.b]]`` header.
@@ -92,14 +103,13 @@ class _Parser:
         sc = self._sc
         src = sc.src
         header_at = sc.pos
-        new_entry: AoTEntry | None
         if src.startswith("[[", sc.pos):
             sc.pos += 2
-            new_entry = AoTEntry()
+            is_aot = True
             closer, what = "]]", "array-of-tables"
         else:
             sc.pos += 1
-            new_entry = None
+            is_aot = False
             closer, what = "]", "table"
 
         inner_pre = sc.scan_inline_ws_text()
@@ -113,20 +123,21 @@ class _Parser:
         eol = sc.scan_eol()
         slot = StructuralHeaderSlot(
             leading,
-            None,
             eol,
             key_parts,
             key_seps,
             path,
             inner_pre,
             inner_post,
-            new_entry,
-            synthetic=False,
+            is_aot,
+            False,  # noqa: FBT003
         )
-        self._host = _apply_header(self._doc, slot, self._error, header_at)
+        slot._order = self._next_order  # noqa: SLF001
+        self._next_order += _ORDER_GAP
+        self._host = _apply_header(self._doc, slot, (), self._error, header_at)
         return slot
 
-    def _parse_key_value(self, leading: str) -> KVSlot:
+    def _parse_key_value(self, leading: str, host_path: tuple[str, ...]) -> KVSlot:
         """Parse a ``key = value`` line.
 
         Precondition: cursor is at the start of the key.
@@ -142,15 +153,14 @@ class _Parser:
             raise sc.error(msg)
         sc.pos = pos + 1
         post_eq = sc.scan_inline_ws_text()
-        value = self._parse_value()
+        host = self._host
+        value, decoded = self._parse_value(host, key_path[-1], 0)
         eol = sc.scan_eol()
 
-        host = self._host
         slot = KVSlot(
             leading,
-            host._owner_aot_entry,  # noqa: SLF001
             eol,
-            host._path,  # noqa: SLF001
+            host_path,
             key_parts,
             key_seps,
             key_path,
@@ -158,27 +168,63 @@ class _Parser:
             post_eq,
             value,
         )
-        _apply_kv(slot, host, self._error, key_at)
+        slot._order = self._next_order  # noqa: SLF001
+        self._next_order += _ORDER_GAP
+        _apply_kv(slot, host, self._error, key_at, decoded)
         return slot
 
-    def _parse_value(self) -> Value:
+    def _parse_value(
+        self, host: Container | Array, name: str | None, depth: int
+    ) -> tuple[Value, DecodedValue]:
+        """Build the physical value and its logical view together."""
         sc = self._sc
         pos = sc.pos
-        ch = sc.src[pos] if pos < sc.end else ""
-        if ch in {'"', "'"}:
-            return sc.scan_string()
-        if ch in ("[", "{"):
-            if self._value_depth >= self._MAX_VALUE_DEPTH:
-                msg = f"value nesting exceeds maximum depth ({self._MAX_VALUE_DEPTH})"
+        src, end = sc.src, sc.end
+        ch = src[pos] if pos < end else ""
+        if ch not in ("[", "{"):
+            scalar = sc.scan_string() if ch in {'"', "'"} else sc.scan_value_atom()
+            return scalar, scalar.value
+        if depth >= self._MAX_VALUE_DEPTH:
+            msg = f"value nesting exceeds maximum depth ({self._MAX_VALUE_DEPTH})"
+            raise sc.error(msg)
+
+        sc.pos = pos + 1
+        opening = sc.scan_trivia()
+        depth += 1
+        if ch == "[":
+            array_node = ArrayValue(None, opening)
+            array = Array._view(array_node, self._doc, name, host)  # noqa: SLF001
+            while sc.pos >= end or src[sc.pos] != "]":
+                value, decoded = self._parse_value(array, None, depth)
+                item = ArrayItem(value)
+                self._finish_gap(item, "]")
+                array_node.items.append(item)
+                list.append(array, decoded)
+            sc.pos += 1
+            return array_node, array
+
+        table_node = InlineTableValue(None, opening)
+        table = _inline_view(table_node, self._doc, host, name)
+        while sc.pos >= end or src[sc.pos] != "}":
+            key_at = sc.pos
+            key_parts, key_seps, pre_eq, key_path = sc.scan_key()
+            target = _inline_target(table, key_path, self._error, key_at)
+            ch = src[sc.pos] if sc.pos < end else ""
+            if ch != "=":
+                msg = f"expected '=' in inline table, got {ch!r}"
                 raise sc.error(msg)
-            self._value_depth += 1
-            try:
-                if ch == "[":
-                    return self._parse_array()
-                return self._parse_inline_table()
-            finally:
-                self._value_depth -= 1
-        return sc.scan_value_atom()
+            sc.pos += 1
+            post_eq = sc.scan_inline_ws_text()
+            value, decoded = self._parse_value(target, key_path[-1], depth)
+            entry = InlineTableEntry(
+                value, key_parts, key_seps, key_path, pre_eq, post_eq
+            )
+            self._finish_gap(entry, "}")
+            table_node.items.append(entry)
+            table_node.record_entry(entry)
+            dict.__setitem__(target, key_path[-1], decoded)
+        sc.pos += 1
+        return table_node, table
 
     def _finish_gap(self, item: CommaItem, closer: str) -> None:
         """Read one outgoing gap, leaving the closing bracket for the caller."""
@@ -198,51 +244,6 @@ class _Parser:
             kind = "array" if closer == "]" else "inline table"
             msg = f"expected ',' or {closer!r} in {kind}, got {ch!r}"
             raise sc.error(msg)
-
-    def _parse_array(self) -> ArrayValue:
-        sc = self._sc
-        src, end = sc.src, sc.end
-        sc.pos += 1
-        node = ArrayValue()
-        node.opening = sc.scan_trivia()
-        while sc.pos >= end or src[sc.pos] != "]":
-            item = ArrayItem(self._parse_value())
-            self._finish_gap(item, "]")
-            node.items.append(item)
-        sc.pos += 1
-        return node
-
-    def _parse_inline_table(self) -> InlineTableValue:
-        sc = self._sc
-        src, end = sc.src, sc.end
-        sc.pos += 1
-        node = InlineTableValue()
-        node.opening = sc.scan_trivia()
-        seen_prefixes: set[tuple[str, ...]] = set()
-        while sc.pos >= end or src[sc.pos] != "}":
-            key_at = sc.pos
-            key_parts, key_seps, pre_eq, key_path = sc.scan_key()
-            check_inline_key_conflict(
-                key_path,
-                node._key_index,  # noqa: SLF001
-                seen_prefixes,
-                self._error,
-                at=key_at,
-            )
-            ch = src[sc.pos] if sc.pos < end else ""
-            if ch != "=":
-                msg = f"expected '=' in inline table, got {ch!r}"
-                raise sc.error(msg)
-            sc.pos += 1
-            post_eq = sc.scan_inline_ws_text()
-            entry = InlineTableEntry(
-                self._parse_value(), key_parts, key_seps, key_path, pre_eq, post_eq
-            )
-            self._finish_gap(entry, "}")
-            node.items.append(entry)
-            node.record_entry(entry)
-        sc.pos += 1
-        return node
 
 
 __all__ = ["_Parser"]

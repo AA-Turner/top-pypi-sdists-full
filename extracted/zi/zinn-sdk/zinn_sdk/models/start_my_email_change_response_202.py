@@ -15,10 +15,13 @@ class StartMyEmailChangeResponse202:
     Attributes:
         ticket (str):
         sent_to (str):
+        old_code_required (bool): False when the current address was never confirmed: the confirm step then needs only
+            the code mailed to the new address.
     """
 
     ticket: str
     sent_to: str
+    old_code_required: bool
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -26,12 +29,15 @@ class StartMyEmailChangeResponse202:
 
         sent_to = self.sent_to
 
+        old_code_required = self.old_code_required
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
                 "ticket": ticket,
                 "sent_to": sent_to,
+                "old_code_required": old_code_required,
             }
         )
 
@@ -44,9 +50,12 @@ class StartMyEmailChangeResponse202:
 
         sent_to = d.pop("sent_to")
 
+        old_code_required = d.pop("old_code_required")
+
         start_my_email_change_response_202 = cls(
             ticket=ticket,
             sent_to=sent_to,
+            old_code_required=old_code_required,
         )
 
         start_my_email_change_response_202.additional_properties = d

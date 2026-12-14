@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from sarj_python_lint.rules._runtime_registry import DEFAULT_REGISTRY as DEFAULT_REGISTRY, REGISTRY as REGISTRY
 from sarj_python_lint.rules.async_cleanup_registered_synchronously import AsyncCleanupRegisteredSynchronously
 from sarj_python_lint.rules.async_mock_call_without_await_assertion import AsyncMockCallWithoutAwaitAssertion
+from sarj_python_lint.rules.carrier_slot_comparison import NoCarrierSlotComparedToNominal
 from sarj_python_lint.rules.complex_postgres_query_requires_architecture_review import (
     ComplexPostgresQueryRequiresArchitectureReview,
 )
@@ -26,6 +27,7 @@ from sarj_python_lint.rules.iac_source_coupled_test import IacSourceCoupledTest
 from sarj_python_lint.rules.invalid_pydantic_field_default import (
     InvalidPydanticFieldDefault,
 )
+from sarj_python_lint.rules.literal_argument_erasure import NoErasedLiteralArgument
 from sarj_python_lint.rules.mock_without_spec import MockWithoutSpec
 from sarj_python_lint.rules.named_record_at_boundaries import NamedRecordAtBoundaries
 from sarj_python_lint.rules.negative_only_http_status_assertion import (
@@ -77,6 +79,7 @@ from sarj_python_lint.rules.no_frozen_after_validator_field_write import (
 )
 from sarj_python_lint.rules.no_generic_json_parser import NoGenericJsonParser
 from sarj_python_lint.rules.no_generic_single_export_module import NoGenericSingleExportModule
+from sarj_python_lint.rules.no_guarded_flag_pair import NoGuardedFlagPair
 from sarj_python_lint.rules.no_hidden_constructor_fallback import (
     NoHiddenConstructorFallback,
 )
@@ -98,8 +101,10 @@ from sarj_python_lint.rules.no_nested_pydantic_field_validator import NoNestedPy
 from sarj_python_lint.rules.no_nominal_wrap_of_raw_field import NoNominalWrapOfRawField
 from sarj_python_lint.rules.no_nullable_dependency_fallback import NoNullableDependencyFallback
 from sarj_python_lint.rules.no_offset_pagination import NoOffsetPagination
+from sarj_python_lint.rules.no_partial_zoneinfo_guard import NoPartialZoneinfoGuard
 from sarj_python_lint.rules.no_permissive_pydantic_input_config import NoPermissivePydanticInputConfig
 from sarj_python_lint.rules.no_positional_psycopg_row_escape import NoPositionalPsycopgRowEscape
+from sarj_python_lint.rules.no_presence_mirror_flag import NoPresenceMirrorFlag
 from sarj_python_lint.rules.no_psycopg_execution_outside_injected_owner import (
     NoPsycopgExecutionOutsideInjectedOwner,
 )
@@ -119,6 +124,7 @@ from sarj_python_lint.rules.no_service_behavior_in_settings import NoServiceBeha
 from sarj_python_lint.rules.no_shallow_container_type_guard import NoShallowContainerTypeGuard
 from sarj_python_lint.rules.no_sql_absence_sentinel import NoSqlAbsenceSentinel
 from sarj_python_lint.rules.no_string_concat_in_loop import NoStringConcatInLoop
+from sarj_python_lint.rules.no_stringified_nominal_id import NoStringifiedNominalId
 from sarj_python_lint.rules.no_stringified_optional import NoStringifiedOptional
 from sarj_python_lint.rules.no_swallowed_asyncio_cancellation import NoSwallowedAsyncioCancellation
 from sarj_python_lint.rules.no_task_spawn_in_constructor import NoTaskSpawnInConstructor
@@ -142,6 +148,7 @@ from sarj_python_lint.rules.no_vague_suppression_description import (
 from sarj_python_lint.rules.no_whole_request_response_payload_in_log import (
     NoWholeRequestResponsePayloadInLog,
 )
+from sarj_python_lint.rules.nominal_return_erasure import NoErasedNominalReturn
 from sarj_python_lint.rules.opaque_parametrize_case_needs_id import OpaqueParametrizeCaseNeedsId
 from sarj_python_lint.rules.over_mocked_test import OverMockedTest
 from sarj_python_lint.rules.phase_label_comment import TestPhaseLabelComment
@@ -164,6 +171,7 @@ from sarj_python_lint.rules.prefer_injected_dependency_over_monkeypatch import (
 from sarj_python_lint.rules.prefer_injected_service import PreferInjectedService
 from sarj_python_lint.rules.prefer_library_fake import PreferLibraryFake
 from sarj_python_lint.rules.prefer_literal_argument_domain import PreferLiteralArgumentDomain
+from sarj_python_lint.rules.prefer_literal_mapping_value import PreferLiteralMappingValue
 from sarj_python_lint.rules.prefer_literal_over_choice_pattern import PreferLiteralOverChoicePattern
 from sarj_python_lint.rules.prefer_match_assert_never import PreferMatchAssertNever
 from sarj_python_lint.rules.prefer_match_exception_dispatch import PreferMatchExceptionDispatch
@@ -189,6 +197,8 @@ from sarj_python_lint.rules.prefer_or_pattern import PreferOrPattern
 from sarj_python_lint.rules.prefer_pydantic_json_value import PreferPydanticJsonValue
 from sarj_python_lint.rules.prefer_pytest_fixture_contract import PreferPytestFixtureContract
 from sarj_python_lint.rules.prefer_pytest_fixture_injection import PreferPytestFixtureInjection
+from sarj_python_lint.rules.prefer_read_only_container_attribute import PreferReadOnlyContainerAttribute
+from sarj_python_lint.rules.prefer_read_only_container_parameter import PreferReadOnlyContainerParameter
 from sarj_python_lint.rules.prefer_read_only_mapping_constant import PreferReadOnlyMappingConstant
 from sarj_python_lint.rules.prefer_regex_fullmatch import PreferRegexFullmatch
 from sarj_python_lint.rules.prefer_required_constructor_parameters import PreferRequiredConstructorParameters
@@ -239,6 +249,7 @@ from sarj_python_lint.rules.require_pydantic_ordinal_lower_bound import (
     RequirePydanticOrdinalLowerBound,
 )
 from sarj_python_lint.rules.restated_test_docstring import RestatedTestDocstring
+from sarj_python_lint.rules.route_nominal_parameter import PreferNominalRouteParameter
 from sarj_python_lint.rules.shared_mutable_pydantic_factory import SharedMutablePydanticFactory
 from sarj_python_lint.rules.stepdown import Stepdown
 from sarj_python_lint.rules.store_get_delegates_to_bulk_read import StoreGetDelegatesToBulkRead
@@ -451,6 +462,17 @@ from sarj_python_lint.rules.validator_returns_witness import ValidatorReturnsWit
 
 _AUTHORING_REGISTRY: Mapping[str, type[Rule]] = MappingProxyType(
     {
+        NoGuardedFlagPair.id: NoGuardedFlagPair,
+        NoStringifiedNominalId.id: NoStringifiedNominalId,
+        NoErasedNominalReturn.id: NoErasedNominalReturn,
+        PreferReadOnlyContainerParameter.id: PreferReadOnlyContainerParameter,
+        PreferLiteralMappingValue.id: PreferLiteralMappingValue,
+        PreferReadOnlyContainerAttribute.id: PreferReadOnlyContainerAttribute,
+        NoPartialZoneinfoGuard.id: NoPartialZoneinfoGuard,
+        NoErasedLiteralArgument.id: NoErasedLiteralArgument,
+        NoPresenceMirrorFlag.id: NoPresenceMirrorFlag,
+        NoCarrierSlotComparedToNominal.id: NoCarrierSlotComparedToNominal,
+        PreferNominalRouteParameter.id: PreferNominalRouteParameter,
         PreferAwareDatetimeInput.id: PreferAwareDatetimeInput,
         NoDuplicateProtocol.id: NoDuplicateProtocol,
         PreferReadOnlyMappingConstant.id: PreferReadOnlyMappingConstant,

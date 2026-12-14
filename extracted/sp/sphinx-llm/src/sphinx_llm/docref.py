@@ -20,7 +20,7 @@ from sphinx.util import docname_join, logging
 from sphinx.util.docutils import SphinxDirective
 
 from . import summary as summary_client
-from .txt import MarkdownGenerator, SummaryOptions
+from .txt import MarkdownGenerator, SummaryOptions, _findall
 from .version import __version__
 
 logger = logging.getLogger(__name__)
@@ -45,13 +45,6 @@ LEGACY_STYLING_NAMES = {
 
 class DocrefNode(nodes.General, nodes.Element):
     """A reference awaiting summary selection during the Sphinx write phase."""
-
-
-def _findall(node: nodes.Node, condition):
-    findall = getattr(node, "findall", None)
-    if findall is not None:
-        return findall(condition)
-    return node.traverse(condition)
 
 
 def _environment_mapping(env, attribute: str) -> dict:
@@ -91,6 +84,9 @@ def _summary_id(target: str, settings: SummaryOptions) -> str:
     identity = asdict(settings)
     identity.pop("enabled")
     identity.pop("cache_path")
+    if identity["extra_body"] == summary_client.DEFAULT_EXTRA_BODY:
+        # Keep identifiers from before extra_body was configurable valid.
+        identity.pop("extra_body")
     return _stable_hash({"target": target, "settings": identity})
 
 
@@ -99,7 +95,6 @@ def _fingerprint(target: str, contents: str, settings: SummaryOptions) -> str:
         contents,
         settings,
         summary_client.SUMMARY_PROMPT_VERSION,
-        summary_client.DEFAULT_REASONING_EFFORT,
     )
 
 
@@ -121,10 +116,12 @@ def generate_summary(settings: SummaryOptions, contents: str) -> str:
             settings.model,
             base_url=settings.base_url,
             api_key_env=settings.api_key_env,
-            reasoning_effort=summary_client.DEFAULT_REASONING_EFFORT,
+            # Every request-body setting comes from extra_body.
+            reasoning_effort="",
             timeout=settings.timeout,
             use_environment_defaults=False,
             allow_insecure_auth=settings.allow_insecure_auth,
+            extra_body=settings.extra_body,
         )
     except summary_client.MissingGenerationDependenciesError:
         raise ExtensionError(
@@ -274,8 +271,8 @@ def _generated_record(
             }
         ),
         "generation_settings": {
-            "reasoning_effort": summary_client.DEFAULT_REASONING_EFFORT,
             "temperature": summary_client.SUMMARY_TEMPERATURE,
+            **settings.extra_body,
         },
     }
 
@@ -299,6 +296,9 @@ def _legacy_seed(
     fingerprint: str,
     settings: SummaryOptions,
 ) -> dict[str, Any] | None:
+    if settings.extra_body != summary_client.DEFAULT_EXTRA_BODY:
+        # Legacy summaries were generated with the default request body.
+        return None
     legacy_hashes = {
         hashlib.md5(contents.encode()).hexdigest(),
         summary_client.summary_fingerprint(
@@ -320,8 +320,21 @@ def _legacy_seed(
     return None
 
 
-def update_summaries(app: Sphinx, env) -> None:
-    """Choose effective summaries and generate each missing cache entry once."""
+def _rendered(selected: dict[str, Any] | None) -> tuple[Any, Any] | None:
+    """Return the parts of an effective summary that affect rendered output."""
+    if selected is None:
+        return None
+    return selected.get("origin"), selected.get("summary")
+
+
+def update_summaries(app: Sphinx, env) -> list[str]:
+    """Choose effective summaries and generate each missing cache entry once.
+
+    Return unchanged consumer documents whose rendered summary changed, such as
+    after a provider setting changed only in the environment, so Sphinx
+    rewrites them. Reread documents were purged and are written anyway.
+    """
+    previous = dict(_effective(env))
     requests = _requests(env)
     cache = _cache(env)
     generator = MarkdownGenerator(app)
@@ -446,6 +459,14 @@ def update_summaries(app: Sphinx, env) -> None:
                 error,
             )
     setattr(env, EFFECTIVE_ATTRIBUTE, effective)
+    return sorted(
+        {
+            requests[request_id]["source_docname"]
+            for request_id, selected in effective.items()
+            if request_id in previous
+            and _rendered(previous[request_id]) != _rendered(selected)
+        }
+    )
 
 
 def _clear_sphinx_doctree_cache(env, docnames) -> None:
@@ -633,8 +654,6 @@ def setup(app: Sphinx) -> dict[str, Any]:
     app.add_node(DocrefNode)
     app.add_directive("docref", Docref)
 
-    # Keep the old dictionary registered for legacy configuration compatibility.
-    app.add_config_value("sphinx_llm_options", {}, "env")
     app.add_config_value(
         "llms_txt_docref_style_title_prefix", DEFAULT_TITLE_PREFIX, "env"
     )

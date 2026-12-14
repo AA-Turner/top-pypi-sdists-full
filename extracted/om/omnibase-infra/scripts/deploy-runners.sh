@@ -250,11 +250,18 @@
 #                                   from the process and the host's
 #                                   `docker/.env` needs no line for it. A
 #                                   value the remote environment already sets
-#                                   is kept. The host's `docker/.env` is
-#                                   deliberately absent from SYNC_PATHS below
-#                                   so an rsync from this repo can never
-#                                   overwrite or blank it -- the same rule the
-#                                   lab credentials directory follows.
+#                                   is kept. GITHUB_ORG_URL,
+#                                   LLM_ENDPOINT_CIDR_ALLOWLIST and
+#                                   UV_HTTP_TIMEOUT come from the store the same
+#                                   way (a second reader call, so a name the
+#                                   store lacks never blanks the key), and the
+#                                   lab host table copy's path is exported
+#                                   from where the deploy puts it, so a host
+#                                   keeps no `docker/.env`: an operator env
+#                                   file is a drift item (OMN-24239). The
+#                                   host's `docker/.env` is deliberately absent
+#                                   from SYNC_PATHS below so an rsync from this
+#                                   repo can never recreate it.
 # See knowledge-base-internal:runbooks/omnibase-infra-release-train-lab.md for the full recreate procedure.
 
 set -euo pipefail
@@ -676,7 +683,14 @@ REMOTE_READ_TOKEN='RUNNER_TOKEN=$(cat); if [ -z "${RUNNER_TOKEN}" ]; then echo "
 # all a host keeps) and leaves a value the remote environment already sets. Single-quoted
 # on purpose: the REMOTE shell expands it. Before the first sync the reader is absent and
 # this does nothing; compose then refuses the unset name, naming it.
-REMOTE_STORE_ENV='r="$HOME/.omnibase/runners/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py"; if [ -f "$r" ]; then eval "$(python3 "$r" --folder /shared/env --timeout-seconds 10 --only-unset "$HOME/.omnibase/.env" LOCAL_LLM_SHARED_SECRET)"; fi; '
+# OMN-24239: the fragment's end is the other half of what the host's docker/.env used to hold. The pool settings the compose files
+# read (ModelRunnerLabHostTablePolicy.store_setting_names) come from the store in a read of their own, so a name the
+# store does not hold yet never blanks the signing key, and the lab host table copy's path is exported from where the
+# deploy puts it. The text is ModelRunnerLabHostTablePolicy.compose_env_prefix(), held equal by
+# tests/unit/handlers/test_runner_host_settings_from_store_omn24239.py. No host file carries either.
+# OMN-20266: the merge-queue pools' runner group name (MQ_RUNNER_GROUP) is read between the two, in a call of its own, so a
+# store that lacks it blanks neither the key nor the shared settings, and compose refuses the unset name, naming it.
+REMOTE_STORE_ENV='r="$HOME/.omnibase/runners/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py"; if [ -f "$r" ]; then eval "$(python3 "$r" --folder /shared/env --timeout-seconds 10 --only-unset "$HOME/.omnibase/.env" LOCAL_LLM_SHARED_SECRET)"; fi; r="$HOME"/.omnibase/runners/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py; if [ -f "$r" ]; then eval "$(python3 "$r" --folder /shared/env --timeout-seconds 10 --only-unset "$HOME"/.omnibase/.env MQ_RUNNER_GROUP)"; fi; r="$HOME"/.omnibase/runners/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py; if [ -f "$r" ]; then eval "$(python3 "$r" --folder /shared/env --timeout-seconds 10 --only-unset "$HOME"/.omnibase/.env GITHUB_ORG_URL LLM_ENDPOINT_CIDR_ALLOWLIST UV_HTTP_TIMEOUT)"; fi; export RUNNER_LAB_HOST_TABLE="$HOME"/.omnibase/runners/lab-host-table/lab_run_hosts.yaml; '
 
 # ssh_token_stdin <token> <remote script> [<prefix for the remote script>]
 ssh_token_stdin() {
@@ -738,7 +752,7 @@ rsync_artifacts() {
     log "Rsyncing runner artifacts to ${RUNNER_HOST}:${RUNNER_HOST_DIR}/ ..."
 
     # Ensure remote directory structure exists
-    run_ssh "mkdir -p ${RUNNER_HOST_DIR}/config ${RUNNER_HOST_DIR}/docker/runners ${RUNNER_HOST_DIR}/docker/runners/systemd ${RUNNER_HOST_DIR}/docker ${RUNNER_HOST_DIR}/scripts/ci ${RUNNER_HOST_DIR}/.github/actions/setup-python-uv"
+    run_ssh "mkdir -p ${RUNNER_HOST_DIR}/config ${RUNNER_HOST_DIR}/docker/runners ${RUNNER_HOST_DIR}/docker/runners/systemd ${RUNNER_HOST_DIR}/docker ${RUNNER_HOST_DIR}/scripts/ci ${RUNNER_HOST_DIR}/.github/actions/setup-python-uv ${RUNNER_HOST_DIR}/src/omnibase_infra/nodes/node_setup_local_provision_effect"
 
     if "${DRY_RUN}"; then
         log "[DRY RUN] rsync ${SYNC_PATHS[*]} -> ${RUNNER_HOST}:${RUNNER_HOST_DIR}/"
@@ -752,13 +766,14 @@ rsync_artifacts() {
         "${RUNNER_FLEET_CONFIG}" \
         "${RUNNER_HOST}:${RUNNER_HOST_DIR}/config/runner_fleet.yaml"
 
-    # OMN-24239: --relative keeps the settings store reader at its repository path on the
-    # host, where runner-monitor.sh and every remote compose command (REMOTE_STORE_ENV) run it.
-    rsync -av --checksum --relative \
-        "${REPO_ROOT}/./pyproject.toml" \
-        "${REPO_ROOT}/./uv.lock" \
-        "${REPO_ROOT}/./src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py" \
-        "${RUNNER_HOST}:${RUNNER_HOST_DIR}/"
+    # OMN-24239: the settings store reader lands at its repository path on the host, where
+    # runner-monitor.sh and every remote compose command (REMOTE_STORE_ENV) run it. Two plain
+    # copies with explicit destinations, not `rsync --relative` with a `/./` marker: the
+    # rsync that ships with macOS (openrsync) ignores the marker and recreates the operator's
+    # whole absolute path under the host directory, leaving pyproject.toml and uv.lock stale
+    # there and the reader missing, so the image build verified a stale shared-env digest.
+    rsync -av --checksum "${REPO_ROOT}/pyproject.toml" "${REPO_ROOT}/uv.lock" "${RUNNER_HOST}:${RUNNER_HOST_DIR}/"
+    rsync -av --checksum "${REPO_ROOT}/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py" "${RUNNER_HOST}:${RUNNER_HOST_DIR}/src/omnibase_infra/nodes/node_setup_local_provision_effect/"
 
     rsync -av --checksum \
         "${REPO_ROOT}/.github/actions/setup-python-uv/action.yml" \

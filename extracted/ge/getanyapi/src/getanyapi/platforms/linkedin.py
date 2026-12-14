@@ -1879,14 +1879,11 @@ class LinkedinSearchPostsInput(TypedDict, total=False):
                 "pollOptions",
                 "pollQuestion",
                 "pollTotalVotes",
-                "topComments",
-                "transcript",
-                "videoUrl",
             ]
             | str
         ]
     ]
-    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `transcript` or `authorFollowers`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `images` or `authorFollowers`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
 
@@ -2372,6 +2369,40 @@ class LinkedinSearchServicesInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
     query: Required[str]
     """The service to search for, as keywords (e.g. 'Web Development', 'Accounting', 'Photography')."""
+    source: NotRequired[list[str]]
+    """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
+
+
+class LinkedinWebSearchPostsInput(TypedDict, total=False):
+    """Input for LinkedIn Post Web Search."""
+
+    allowFallbacks: NotRequired[bool]
+    """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    cursor: NotRequired[str]
+    """Pagination cursor from a previous response."""
+    datePosted: NotRequired[
+        Literal["last-hour", "last-day", "last-week", "last-month", "last-year"]
+    ]
+    """Filter by recency. One of last-hour, last-day, last-week, last-month, last-year."""
+    ignoreSources: NotRequired[list[str]]
+    """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
+    preferLatencyUnderMs: NotRequired[int]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
+    preferQuality: NotRequired[Literal["best_value", "best_quality"]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
+    query: Required[str]
+    """The post search query."""
+    requireCursor: NotRequired[bool]
+    """Deprecated. Every source for this search returns a nextCursor, so this changes nothing about the price or which source serves you; it stays accepted so callers that already send it keep working. Name output fields in requireFields instead."""
+    requireFields: NotRequired[
+        list[
+            Literal[
+                "authorFollowers", "images", "topComments", "transcript", "videoUrl"
+            ]
+            | str
+        ]
+    ]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `transcript` or `authorFollowers`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
 
@@ -6668,6 +6699,129 @@ class LinkedinSearchServicesItem(BaseModel):
     )
 
 
+class LinkedinWebSearchPostsData(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    next_cursor: str | None = Field(
+        default=None,
+        alias="nextCursor",
+        description="Opaque cursor for the next page of posts, or null when this lane has no more. Pass it back as cursor to continue.",
+    )
+    posts: list[LinkedinWebSearchPostsPost] = Field(
+        description="Posts matching the search query. Populated whenever the provider has data for the entity."
+    )
+
+
+class LinkedinWebSearchPostsPost(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    author_followers: int | None = Field(
+        default=None,
+        alias="authorFollowers",
+        description="Follower count of the post's author at capture time. Null when the serving source does not report it.",
+    )
+    author_name: str | None = Field(
+        default=None,
+        alias="authorName",
+        description="Display name of the post's author. Empty when the upstream omits it.",
+    )
+    author_url: str | None = Field(
+        default=None,
+        alias="authorUrl",
+        description="Canonical profile URL of the post's author, with tracking query params stripped. Empty when the upstream omits it.",
+    )
+    avatar_url: str | None = Field(
+        default=None,
+        alias="avatarUrl",
+        description="URL of the post author's profile avatar image.",
+    )
+    comment_count: int | None = Field(
+        default=None,
+        alias="commentCount",
+        description="Total number of comments on the post.",
+    )
+    created_utc: float = Field(
+        alias="createdUtc",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Populated whenever the provider has data for the entity.",
+    )
+    id: str = Field(
+        description="The post's LinkedIn activity ID, as a string. Populated whenever the provider has data for the entity."
+    )
+    images: list[LinkedinWebSearchPostsImage] | None = Field(
+        default=None,
+        description="Images attached to the post, a document post's page images included. Null when the serving source does not report them.",
+    )
+    poll_options: list[LinkedinWebSearchPostsPollOption] | None = Field(
+        default=None,
+        alias="pollOptions",
+        description="Options and public vote counts for an attached poll, empty when the post has no poll. Null when the serving source does not report polls.",
+    )
+    poll_question: str | None = Field(
+        default=None,
+        alias="pollQuestion",
+        description="Question asked by an attached LinkedIn poll. Null when the post has no poll or the serving source does not report it.",
+    )
+    poll_total_votes: int | None = Field(
+        default=None,
+        alias="pollTotalVotes",
+        description="Total votes recorded by the attached poll. Null when the post has no poll or the serving source does not report it. Minimum: 0.",
+    )
+    reaction_count: int | None = Field(
+        default=None,
+        alias="reactionCount",
+        description="Total number of reactions on the post.",
+    )
+    text: str = Field(
+        description="Text content of the post. Populated whenever the provider has data for the entity."
+    )
+    top_comments: list[LinkedinWebSearchPostsTopComment] | None = Field(
+        default=None,
+        alias="topComments",
+        description="A few of the post's top comments as the serving source returns them, not every comment. Null when the serving source does not report them.",
+    )
+    transcript: str | None = Field(
+        default=None,
+        description="Transcript of the post's video. Null when the post has no video, no transcript is available, or the serving source does not report it.",
+    )
+    url: str = Field(
+        description="Canonical URL of the post. Populated whenever the provider has data for the entity."
+    )
+    video_url: str | None = Field(
+        default=None,
+        alias="videoUrl",
+        description="URL of the attached video file, when the post has one. The query string is a signed token, so keep the URL intact. Null when the post has no video or the serving source does not report it.",
+    )
+
+
+class LinkedinWebSearchPostsImage(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    url: str = Field(
+        description="URL of an attached image. The query string is a signed token, so keep the URL intact."
+    )
+
+
+class LinkedinWebSearchPostsPollOption(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    text: str = Field(description="Poll option text.")
+    votes: int = Field(description="Votes recorded for this option. Minimum: 0.")
+
+
+class LinkedinWebSearchPostsTopComment(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    author_name: str | None = Field(
+        default=None, alias="authorName", description="Display name of the commenter."
+    )
+    author_url: str | None = Field(
+        default=None,
+        alias="authorUrl",
+        description="LinkedIn profile URL of the commenter.",
+    )
+    text: str | None = Field(default=None, description="Text of the comment.")
+
+
 class LinkedinNamespace:
     """Typed methods for this platform. Attached lazily to the client."""
 
@@ -7414,9 +7568,9 @@ class LinkedinNamespace:
     ) -> RunResult[LinkedinSearchPostsData]:
         """LinkedIn Post Search
 
-        Search public LinkedIn posts by keyword (text, link, publish date). Results
-        come from search-engine matches over public LinkedIn posts and work best
-        with English keywords.
+        Search public LinkedIn posts by keyword with LinkedIn's own post search:
+        text, link, author, engagement and publish date. For web search results with
+        top comments, video links and transcripts, use linkedin.web_search_posts.
 
         Example:
             res = client.linkedin.search_posts(datePosted="last-week", query="hiring")
@@ -7586,6 +7740,51 @@ class LinkedinNamespace:
             "linkedin.search_services", dict(input), options
         )
         return parse_run_result(raw, LinkedinSearchServicesData)
+
+    def web_search_posts(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[LinkedinWebSearchPostsInput],
+    ) -> RunResult[LinkedinWebSearchPostsData]:
+        """LinkedIn Post Web Search
+
+        Search public LinkedIn posts by keyword through web search results: text,
+        link, author, engagement, publish date, top comments, video and transcript.
+        Results are the posts a search engine has indexed, not LinkedIn's own post
+        search, and work best with English keywords. For LinkedIn's own post search,
+        use linkedin.search_posts.
+
+        Example:
+            res = client.linkedin.web_search_posts(datePosted="last-week", query="hiring")
+        """
+        raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
+            "linkedin.web_search_posts", dict(input), options
+        )
+        return parse_run_result(raw, LinkedinWebSearchPostsData)
+
+    def iter_web_search_posts(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[LinkedinWebSearchPostsInput],
+    ) -> Paginator[LinkedinWebSearchPostsPost, LinkedinWebSearchPostsData]:
+        """Iterate LinkedIn Post Web Search results, following pagination cursors.
+
+        Yields validated `LinkedinWebSearchPostsPost` items from the `posts` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return paginate(
+            self._client,
+            "linkedin.web_search_posts",
+            dict(input),
+            "posts",
+            item_model=LinkedinWebSearchPostsPost,
+            data_model=LinkedinWebSearchPostsData,
+            bare=False,
+            options=options,
+        )
 
 
 class AsyncLinkedinNamespace:
@@ -8334,9 +8533,9 @@ class AsyncLinkedinNamespace:
     ) -> RunResult[LinkedinSearchPostsData]:
         """LinkedIn Post Search
 
-        Search public LinkedIn posts by keyword (text, link, publish date). Results
-        come from search-engine matches over public LinkedIn posts and work best
-        with English keywords.
+        Search public LinkedIn posts by keyword with LinkedIn's own post search:
+        text, link, author, engagement and publish date. For web search results with
+        top comments, video links and transcripts, use linkedin.web_search_posts.
 
         Example:
             res = client.linkedin.search_posts(datePosted="last-week", query="hiring")
@@ -8506,3 +8705,48 @@ class AsyncLinkedinNamespace:
             "linkedin.search_services", dict(input), options
         )
         return parse_run_result(raw, LinkedinSearchServicesData)
+
+    async def web_search_posts(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[LinkedinWebSearchPostsInput],
+    ) -> RunResult[LinkedinWebSearchPostsData]:
+        """LinkedIn Post Web Search
+
+        Search public LinkedIn posts by keyword through web search results: text,
+        link, author, engagement, publish date, top comments, video and transcript.
+        Results are the posts a search engine has indexed, not LinkedIn's own post
+        search, and work best with English keywords. For LinkedIn's own post search,
+        use linkedin.search_posts.
+
+        Example:
+            res = client.linkedin.web_search_posts(datePosted="last-week", query="hiring")
+        """
+        raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
+            "linkedin.web_search_posts", dict(input), options
+        )
+        return parse_run_result(raw, LinkedinWebSearchPostsData)
+
+    def iter_web_search_posts(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[LinkedinWebSearchPostsInput],
+    ) -> AsyncPaginator[LinkedinWebSearchPostsPost, LinkedinWebSearchPostsData]:
+        """Iterate LinkedIn Post Web Search results, following pagination cursors.
+
+        Yields validated `LinkedinWebSearchPostsPost` items from the `posts` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return apaginate(
+            self._client,
+            "linkedin.web_search_posts",
+            dict(input),
+            "posts",
+            item_model=LinkedinWebSearchPostsPost,
+            data_model=LinkedinWebSearchPostsData,
+            bare=False,
+            options=options,
+        )

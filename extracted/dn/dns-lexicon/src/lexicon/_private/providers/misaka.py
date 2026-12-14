@@ -24,7 +24,7 @@ class Provider(BaseProvider):
     """Provider class for Misaka.IO"""
 
     @staticmethod
-    def get_nameservers() -> list[str]:
+    def get_ns_domains() -> list[str]:
         return [
             # gTLDs
             "m1ns.com",
@@ -73,7 +73,7 @@ class Provider(BaseProvider):
 
         identifier = self._identifier_encode(rtype, name)
         endpoint = f"/zones/{self.domain_id}/recordsets/{name}/{rtype}"
-        ttl = self._get_lexicon_option("ttl")
+        ttl = self._get_lexicon_ttl()
         record = {"value": content}
 
         existing_recordset = self._get_recordset(name, rtype)

@@ -94,6 +94,10 @@ def sync_detailed(
     ("gamil.com") the refusal also carries `details[0] = {field: email, code: EMAIL_POSSIBLE_TYPO,
     suggestion}` (EMAILTYPO).
 
+    ZSOCIAL r84 (ledger row 347): a request from a product site's OWN sign-up form (`Origin`
+    zinnsocial.com) passes the main trial form's two gates first: the refund tick (`422
+    REFUND_TERMS_REQUIRED`) and the Turnstile human check (`422`).
+
     Args:
         body (SignupStartRequest):
 
@@ -137,6 +141,10 @@ def sync(
     ("gamil.com") the refusal also carries `details[0] = {field: email, code: EMAIL_POSSIBLE_TYPO,
     suggestion}` (EMAILTYPO).
 
+    ZSOCIAL r84 (ledger row 347): a request from a product site's OWN sign-up form (`Origin`
+    zinnsocial.com) passes the main trial form's two gates first: the refund tick (`422
+    REFUND_TERMS_REQUIRED`) and the Turnstile human check (`422`).
+
     Args:
         body (SignupStartRequest):
 
@@ -174,6 +182,10 @@ async def asyncio_detailed(
     Keycloak form path gets at its first sign-in. When the address looks like a mistyped domain
     ("gamil.com") the refusal also carries `details[0] = {field: email, code: EMAIL_POSSIBLE_TYPO,
     suggestion}` (EMAILTYPO).
+
+    ZSOCIAL r84 (ledger row 347): a request from a product site's OWN sign-up form (`Origin`
+    zinnsocial.com) passes the main trial form's two gates first: the refund tick (`422
+    REFUND_TERMS_REQUIRED`) and the Turnstile human check (`422`).
 
     Args:
         body (SignupStartRequest):
@@ -215,6 +227,10 @@ async def asyncio(
     Keycloak form path gets at its first sign-in. When the address looks like a mistyped domain
     ("gamil.com") the refusal also carries `details[0] = {field: email, code: EMAIL_POSSIBLE_TYPO,
     suggestion}` (EMAILTYPO).
+
+    ZSOCIAL r84 (ledger row 347): a request from a product site's OWN sign-up form (`Origin`
+    zinnsocial.com) passes the main trial form's two gates first: the refund tick (`422
+    REFUND_TERMS_REQUIRED`) and the Turnstile human check (`422`).
 
     Args:
         body (SignupStartRequest):

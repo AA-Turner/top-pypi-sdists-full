@@ -596,11 +596,17 @@ def _prepare_server_exit(server: Any) -> None:
     the reason was lost; ``route_uvicorn_errors_to_files`` writes it to
     agntspace.log and errors.log. The exit watchdog ends a process whose
     teardown hangs after it decided to stop (see ``infra/exit_watchdog.py``).
+    The listener guard stops a server whose listening socket the event loop
+    closed after an accept failure, so the supervisor starts a fresh one
+    instead of leaving a live process with a dead port
+    (see ``infra/listener_guard.py``).
     """
     from agntspace.infra.exit_watchdog import arm_exit_watchdog
+    from agntspace.infra.listener_guard import guard_server_listeners
     from agntspace.infra.logging import route_uvicorn_errors_to_files
 
     route_uvicorn_errors_to_files()
+    guard_server_listeners(server, record_event=_supervisor_record_event)
     arm_exit_watchdog(server, record_event=_supervisor_record_event)
 
 
@@ -2916,6 +2922,42 @@ def chat(
                 except httpx.HTTPError as e:
                     console.print(f"[red]Error: {e}[/red]")
     asyncio.run(_loop())
+
+
+# ═══════════════════════════════════════════
+# FILE INBOXES
+# ═══════════════════════════════════════════
+
+
+@app.command("file-inboxes")
+def file_inboxes_cli(
+    channel: str = typer.Option("all", "--channel"),
+    view: str = typer.Option("all", "--view", help="all, review or matched"),
+    offset: int = typer.Option(0, "--offset", min=0),
+    setup: bool = typer.Option(False, "--setup", help="Show local folders, rules and version"),
+    action: str = typer.Option("", "--action", help="save, enable, pause or disconnect"),
+    version: str = typer.Option("", "--version", help="Version from --setup"),
+    rules: Path | None = typer.Option(None, "--rules", help="JSON rules map for save"),
+) -> None:
+    """Review file queues or manage the saved preview on this computer."""
+    from urllib.parse import urlsplit
+
+    node = urlsplit(_get_base_url())
+    if node.hostname not in ("localhost", "127.0.0.1", "::1") or node.username is not None:
+        raise typer.BadParameter("Select the local device before reviewing file inboxes.")
+    endpoint = "/api/file-inboxes"
+    if action:
+        if not version or (action == "save") != bool(rules):
+            raise typer.BadParameter("Use --version and supply --rules only for save.")
+        body: dict[str, Any] = {"action": action, "version": version}
+        if rules:
+            body["rules"] = json.loads(rules.read_text(encoding="utf-8-sig"))
+        data = _put(endpoint + "/setup", body, headers={"X-AgntSpace-Inboxes": "local"})
+    elif setup:
+        data = _get(endpoint + "/setup")
+    else:
+        data = _get(endpoint, {"channel": channel, "view": view, "offset": offset})
+    typer.echo(json.dumps(data, ensure_ascii=False, indent=2))
 
 
 # ═══════════════════════════════════════════

@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "raindrop-ai"
-version = "2.0.8"
+version = "2.0.9"
 description = "Raindrop AI (Python SDK)"
 authors = ["Raindrop AI <sdk@raindrop.ai>"]
 license = "MIT"
@@ -12,7 +12,12 @@ include = ["raindrop/well-known-names.json"]
 python = ">=3.10,<3.12.1 || >3.12.1,<4.0"
 pydantic = ">=2.09,<3"
 requests = "^2.32.3"
-traceloop-sdk = ">=0.46.0"
+# ``traceloop-sdk`` 0.64.1 is the first release that imports on
+# ``opentelemetry-sdk`` 1.46+; 0.64.x requires Python >=3.11.
+traceloop-sdk = [
+    {version = ">=0.64.1", python = ">=3.11"},
+    {version = ">=0.46.0", python = "<3.11"},
+]
 # ``traceloop-sdk`` 0.61.0 imports ``httpx`` in
 # ``traceloop/sdk/evaluator/evaluator.py`` without declaring it as a
 # dependency, so fresh installs that resolve traceloop >=0.61 crash with
@@ -26,10 +31,14 @@ rfc8785 = ">=0.1.4,<1"
 quickjs = {version = ">=1.19.4,<2", optional = true}
 pytest = {version = ">=7.4,<10", optional = true}
 # ``opentelemetry-sdk`` 1.46.0 removed ``LogExporter`` from
-# ``opentelemetry.sdk._logs.export``, and ``traceloop-sdk`` (0.63.1 and
-# earlier) still imports it, so fresh installs crash with ``ImportError`` at
-# ``import raindrop.analytics``. Cap until traceloop ships a compatible release.
-opentelemetry-sdk = ">=1.36.0,<1.46"
+# ``opentelemetry.sdk._logs.export``, and ``traceloop-sdk`` 0.63.1 and earlier
+# still import it, so those installs crash with ``ImportError`` at
+# ``import raindrop.analytics``. Python 3.10 can't get traceloop 0.64.1, so the
+# cap stays there.
+opentelemetry-sdk = [
+    {version = ">=1.36.0", python = ">=3.11"},
+    {version = ">=1.36.0,<1.46", python = "<3.11"},
+]
 # ``urllib3`` is pulled in transitively by ``requests`` (>=1.26,<3). We do
 # not import it directly anywhere in the SDK, so we deliberately do not
 # add a tighter floor here — that lets downstream apps pin urllib3 to
@@ -47,11 +56,11 @@ quickjs = "^1.19.4"
 # GHSA-h35f-9h28-mq5c and GHSA-xmj3-9gf7-h52w; cap keeps the lock on the first patched major.
 setuptools = ">=84.1.0,<85"
 # Only reached through ``traceloop-sdk`` -> ``tokenizers`` -> ``huggingface-hub``
-# (``filelock = "*"``). 4.2.1 fixes GHSA-9vhv-jxww-xfm5 and GHSA-567q-5qvw-pf92 but
-# needs Python >=3.11; no 3.10-compatible release has the fix, so 3.10 keeps its locked
-# version. Cap keeps the lock on the first patched release.
+# (``filelock = "*"``). 4.3.0 fixes all 23 November advisories but needs
+# Python >=3.11; no 3.10-compatible release has those fixes. Cap keeps the
+# lock on the first release that fixes all 23.
 filelock = [
-    {version = ">=4.2.1,<4.2.2", python = ">=3.11"},
+    {version = ">=4.3.0,<4.3.1", python = ">=3.11"},
     {version = "*", python = "<3.11"},
 ]
 

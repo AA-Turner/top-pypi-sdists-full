@@ -122,8 +122,23 @@ def _is_shape_refused_for_good(op: dict, exc: Exception) -> bool:
     (`awaits_ref`, set by the op handler)."""
     return (errors.names_invalid_request(exc)
             and not getattr(exc, "awaits_ref", False)
-            and op.get("kind") not in _BUILT_AT_SEND_KINDS
+            and not _can_land_when_rebuilt(op)
             and not all(item.get("type") == _FIELD_UNKNOWN_HERE for item in exc.detail))
+
+
+def _can_land_when_rebuilt(op: dict) -> bool:
+    """Whether a later send, built from what Probe holds then (`_BUILT_AT_SEND_KINDS`), may land: never for a tag
+    change whose own tags break a cap (a `--set` over the limit, a tag over 64 characters; B3)."""
+    if op.get("kind") not in _BUILT_AT_SEND_KINDS:
+        return False
+    if op.get("kind") != TAG_CHANGE:
+        return True
+    from probe.sdk.delivery.ops import TAG_CHANGE_FIELD, TagChange
+
+    try:
+        return not TagChange.from_record(op.get(TAG_CHANGE_FIELD)).can_never_land()
+    except errors.ValidationError:
+        return True
 
 
 def _stamp_shape_refusal(op: dict, exc: Exception) -> None:

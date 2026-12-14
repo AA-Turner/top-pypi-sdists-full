@@ -7,12 +7,19 @@ tests look at the differences, so they ignore the spread between items.
   disagree count. The exact test is a binomial test on those items; it is the default.
 - ``sign_test``: the share of items where A beats B, against one half. It uses the direction of
   each difference only, so outliers do not move it, and it has low power.
+- ``paired_t_test``: the paired t test, the one-sample t test of the differences ``a - b``
+  against 0, with the t statistic, the degrees of freedom, the p-value by the survival function
+  (two-sided or one-sided) and the t interval of the mean difference. It assumes the differences
+  are about normal, which the sign test and Wilcoxon do not.
 - ``wilcoxon``: the signed-rank test. It uses direction and size of the differences, and is
   stronger than the sign test when the differences are roughly symmetric. Zero differences are
   dropped. For up to 50 non-zero differences the p-value is exact (it handles ties); above that,
   a normal approximation with a tie correction.
 - ``bootstrap_difference``: the mean difference with a bootstrap interval, no distribution
   assumed.
+- ``bayesian_sign_test``: from the number of pairs whose difference is below, inside and above
+  the region of practical equivalence (the rope), the probability that each of the three
+  outcomes has the largest share.
 
 References:
     McNemar, Q. (1947). Note on the sampling error of the difference between correlated
@@ -26,11 +33,25 @@ References:
     Dixon, W. J., & Mood, A. M. (1946). The statistical sign test. *Journal of the American
     Statistical Association* 41(236):557-566. https://doi.org/10.1080/01621459.1946.10501898.
 
+    Student (1908). The probable error of a mean. *Biometrika* 6(1):1-25.
+    https://doi.org/10.2307/2331554. The t distribution; ``paired_t_test`` is its test of a mean
+    difference.
+
     Wilcoxon, F. (1945). Individual comparisons by ranking methods. *Biometrics Bulletin*
     1(6):80-83. https://doi.org/10.2307/3001968.
 
     Hollander, M., Wolfe, D. A., & Chicken, E. (2014). *Nonparametric Statistical Methods*,
     3rd ed., chapters 3 and 5. Wiley. https://doi.org/10.1002/9781119196037.
+
+    Benavoli, A., Corani, G., Mangili, F., Zaffalon, M., & Ruggeri, F. (2014). A Bayesian
+    Wilcoxon signed-rank test based on the Dirichlet process. *Proceedings of the 31st
+    International Conference on Machine Learning* 32:1026-1034.
+    https://proceedings.mlr.press/v32/benavoli14.html. The Bayesian sign test and its prior.
+
+    Benavoli, A., Corani, G., Demsar, J., & Zaffalon, M. (2017). Time for a change: a tutorial
+    for comparing multiple classifiers through Bayesian analysis. *Journal of Machine Learning
+    Research* 18(77):1-36. https://jmlr.org/papers/v18/16-305.html. The region of practical
+    equivalence and the reference implementation (``baycomp.SignTest``).
 """
 
 from __future__ import annotations
@@ -45,7 +66,10 @@ import numpy.typing as npt
 from statsx import _accel
 from statsx._ranks import midranks
 from statsx.bootstrap import IID, IntervalMethod, bootstrap
-from statsx.result import Estimate
+from statsx.conjugate import Dirichlet
+from statsx.errors import UnfittableInput
+from statsx.result import Estimate, Interval
+from statsx.special import t_ppf, t_sf
 
 EXACT_LIMIT = 50
 """Largest number of non-zero differences for which Wilcoxon's p-value is exact."""
@@ -220,6 +244,99 @@ def wilcoxon(a: npt.ArrayLike, b: npt.ArrayLike) -> PairedTest:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class PairedTTest(PairedTest):
+    """The result of ``paired_t_test``: a ``PairedTest`` with the t distribution and the interval.
+
+    ``statistic`` is the t statistic, ``p_value`` the p-value of the stated alternative, and ``n``
+    the number of pairs.
+
+    Args:
+        df: The degrees of freedom, ``n - 1``.
+        difference: The mean of ``a - b`` with its t interval. The interval is two-sided for
+            ``"two-sided"``, ``(lower, inf)`` for ``"greater"`` and ``(-inf, upper)`` for
+            ``"less"``.
+        alternative: ``"two-sided"``, ``"greater"`` (the mean of ``a - b`` is above 0) or
+            ``"less"``.
+    """
+
+    df: float
+    difference: Estimate
+    alternative: Literal["two-sided", "greater", "less"]
+
+
+def paired_t_test(
+    a: npt.ArrayLike,
+    b: npt.ArrayLike,
+    *,
+    alternative: Literal["two-sided", "greater", "less"] = "two-sided",
+    level: float = 0.95,
+) -> PairedTTest:
+    """Test whether the mean of the paired differences ``a - b`` is 0 (the paired t test).
+
+    It is the one-sample t test of ``d = a - b`` against 0: ``t = mean(d) / (sd(d) / sqrt(n))``
+    on ``n - 1`` degrees of freedom, as ``scipy.stats.ttest_rel``. The p-value comes from the
+    survival function, so a tiny p-value keeps its digits. It assumes independent pairs and
+    differences that are about normal; the sign test and Wilcoxon do not need normality.
+
+    Args:
+        a: A measure of each item.
+        b: The other measure of the same items; ``b[i]`` is paired with ``a[i]``.
+        alternative: ``"two-sided"`` (the mean differs from 0), ``"greater"`` (it is above 0) or
+            ``"less"`` (it is below 0).
+        level: Coverage of the interval of the mean difference, in (0, 1). For a one-sided
+            alternative the interval is one-sided at this level.
+
+    Raises:
+        UnfittableInput: If the differences are all equal, so that they have no spread.
+        ValueError: If the arrays differ in length, have fewer than 2 pairs, are not finite,
+            ``alternative`` is unknown, or ``level`` is not in (0, 1).
+    """
+    if alternative not in ("two-sided", "greater", "less"):
+        raise ValueError(
+            f"alternative must be 'two-sided', 'greater' or 'less', got {alternative!r}"
+        )
+    if not 0.0 < level < 1.0:
+        raise ValueError(f"level must be in (0, 1), got {level}")
+    d = _pair(a, b)
+    n = d.size
+    if n < 2:  # noqa: PLR2004 (a spread needs 2 values)
+        raise ValueError(f"need at least 2 pairs, got {n}")
+    sd = float(d.std(ddof=1))
+    if sd == 0.0:
+        raise UnfittableInput("the differences are all equal: the t test is undefined")
+    mean, df = float(d.mean()), float(n - 1)
+    se = sd / math.sqrt(n)
+    t = mean / se
+    if alternative == "two-sided":
+        p = min(1.0, 2.0 * float(t_sf(abs(t), df)[()]))
+        half = float(t_ppf(0.5 + level / 2.0, df)[()]) * se
+        interval = Interval(mean - half, mean + half, level)
+    else:
+        sign = 1.0 if alternative == "greater" else -1.0
+        p = float(t_sf(sign * t, df)[()])
+        reach = float(t_ppf(level, df)[()]) * se
+        interval = (
+            Interval(mean - reach, math.inf, level)
+            if alternative == "greater"
+            else Interval(-math.inf, mean + reach, level)
+        )
+    assumption = (
+        "pairs are independent and the differences are about normal; one-sample t test of the "
+        f"differences against 0, {alternative}"
+    )
+    return PairedTTest(
+        test="paired t test",
+        statistic=t,
+        p_value=p,
+        n=n,
+        assumption=assumption,
+        df=df,
+        difference=Estimate(mean, interval, n, assumption),
+        alternative=alternative,
+    )
+
+
 def bootstrap_difference(  # noqa: PLR0913 (settings are keyword-only)
     a: npt.ArrayLike,
     b: npt.ArrayLike,
@@ -242,3 +359,94 @@ def bootstrap_difference(  # noqa: PLR0913 (settings are keyword-only)
         d, np.mean, IID(), n_resamples=n_resamples, level=level, method=interval_method, seed=seed
     )
     return result.estimate
+
+
+@dataclass(frozen=True, slots=True)
+class SignTestPosterior:
+    """The result of the Bayesian sign test: three probabilities that add up to 1.
+
+    The paired difference is ``d = x - y`` and the rope is the region of differences that count
+    as practically zero, ``|d| <= rope``. Each probability is the share of Dirichlet draws in
+    which that outcome has the largest share, so each has a Monte Carlo error of about
+    ``sqrt(p (1 - p) / n_samples)``.
+
+    Args:
+        p_negative: The probability that the share of pairs with ``d < -rope`` is the largest.
+            In Benavoli et al. (2017) this is the "left" outcome.
+        p_rope: The probability that the share of pairs with ``|d| <= rope`` is the largest.
+        p_positive: The probability that the share of pairs with ``d > rope`` is the largest.
+            In Benavoli et al. (2017) this is the "right" outcome.
+        counts: The counts ``(n_negative, n_rope, n_positive)``.
+        prior: The Dirichlet prior added to ``counts``, in the same order.
+        n_samples: The number of Dirichlet draws.
+        assumption: The assumption behind the probabilities, in words.
+    """
+
+    p_negative: float
+    p_rope: float
+    p_positive: float
+    counts: tuple[int, int, int]
+    prior: tuple[float, float, float]
+    n_samples: int
+    assumption: str
+
+
+def bayesian_sign_test(  # noqa: PLR0913 (settings are keyword-only)
+    n_negative: int,
+    n_rope: int,
+    n_positive: int,
+    *,
+    prior: tuple[float, float, float] = (1e-4, 1.0, 1e-4),
+    n_samples: int = 50_000,
+    seed: int = 0,
+) -> SignTestPosterior:
+    """Return the probability that each of negative, rope and positive has the largest share.
+
+    For each pair compute the difference ``d = x - y``. ``n_negative`` counts the pairs with
+    ``d < -rope``, ``n_rope`` the pairs with ``|d| <= rope`` (the region of practical
+    equivalence, which includes the exact ties), and ``n_positive`` the pairs with ``d > rope``.
+    The shares of the three outcomes are ``Dirichlet(counts + prior)``, and the result is the
+    share of draws in which each outcome is the largest. The sign convention of ``d`` is yours:
+    swap the roles of ``x`` and ``y`` and the two outer probabilities swap.
+
+    The default prior is the one of ``baycomp.SignTest`` (Benavoli et al. 2017): a weight of 1 on
+    the rope, which says the two measures are the same until the pairs show otherwise, and 1e-4
+    on each outer outcome, which only keeps the draws away from 0. ``baycomp`` also adds its 1e-4
+    to the rope (1.0001 against 1 here), a difference far below the Monte Carlo error.
+
+    Args:
+        n_negative: Pairs with ``d < -rope``.
+        n_rope: Pairs with ``|d| <= rope``.
+        n_positive: Pairs with ``d > rope``.
+        prior: Dirichlet weights for (negative, rope, positive); all above 0.
+        n_samples: Number of Dirichlet draws; the error of each probability is about
+            ``0.5 / sqrt(n_samples)`` at most.
+        seed: Seed of the draws; the same seed gives the same result.
+
+    Raises:
+        ValueError: If a count is not a whole number of at least 0, a prior weight is not above
+            0, or ``n_samples`` is below 1.
+    """
+    counts = (n_negative, n_rope, n_positive)
+    if not all(math.isfinite(c) and c >= 0 and c == int(c) for c in counts):
+        raise ValueError(f"counts must be whole numbers of at least 0, got {counts}")
+    if not all(math.isfinite(w) and w > 0.0 for w in prior):
+        raise ValueError(f"every prior weight must be above 0, got {prior}")
+    if n_samples < 1:
+        raise ValueError(f"n_samples must be at least 1, got {n_samples}")
+    whole = (int(n_negative), int(n_rope), int(n_positive))
+    alpha = tuple(float(c) + w for c, w in zip(whole, prior, strict=True))
+    shares = Dirichlet(alpha).sample(n_samples, seed=seed)
+    winners = np.bincount(np.argmax(shares, axis=1), minlength=3) / n_samples
+    return SignTestPosterior(
+        p_negative=float(winners[0]),
+        p_rope=float(winners[1]),
+        p_positive=float(winners[2]),
+        counts=whole,
+        prior=prior,
+        n_samples=n_samples,
+        assumption=(
+            "pairs are independent; the shares of pairs with a difference below, inside and above "
+            "the rope are Dirichlet(counts + prior)"
+        ),
+    )

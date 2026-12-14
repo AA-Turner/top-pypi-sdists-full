@@ -14,6 +14,7 @@ from typing import Callable
 from typing import Iterator
 from typing import NamedTuple
 from typing import cast
+import warnings
 
 import torch
 from torch._inductor.runtime.runtime_utils import next_power_of_2
@@ -644,6 +645,11 @@ class MemoryOpFact(NamedTuple):
     # store's full subscript-axis tuple (store[tile_m, tile_n] -> (id_m, id_n)); the forward
     # walk cuts at both reductions and stores. Empty == value never bypasses a reduction.
     stores_fed: tuple[tuple[int | None, ...], ...] = ()
+    # The per-dim tuples below have one entry for each subscript that indexes a dim of the
+    # accessed tensor, in the tensor's dim order, but for the bare integers (``x[3, tile]`` has
+    # one entry, for dim 1). A ``None`` in the subscript adds a dim to the op's value and indexes
+    # none of the tensor: it has no entry, and the subscripts behind it keep their dims
+    # (``bias[None, tile]`` has one entry, ``tile`` on dim 0; ``new_axes`` counts the ``None``s).
     # block-id per non-bare-int subscript, from the accessed tensor's SHAPE dims (``None`` where
     # unresolvable). Shape-resolved fallback for the gates below (the plain-slice case,
     # e.g. ``out[tile_m, :]``).
@@ -711,6 +717,19 @@ class MemoryOpFact(NamedTuple):
     # index that is not of size one, None for a dim without a block. ``(block of tile,)`` for
     # the ``ids[tile]`` of an embedding lookup: one fetch per element of the tile.
     loaded_index_block_ids: tuple[int | None, ...] = ()
+    # The ``None``s in the op's subscript: dims of the op's value that are no dim of the accessed
+    # tensor (``out[None, tile_m, tile_n]`` -> 1). The per-dim tuples have no entry for them.
+    new_axes: int = 0
+    # Per entry of the per-dim tuples: whether the subscript is a scalar index, which selects one
+    # element and adds no dim to the op's value: a 0-d index tensor, or a SymInt other than a
+    # tile's own size (``tile.begin``, ``tile.id``, a grid index, a kernel argument).
+    # ``subscript_block_ids`` names the block such a scalar comes from, as it does for the block's
+    # tile: a reader that needs the tile itself on a dim (its lanes) checks this. The transposed
+    # and batched layout readers (``transposed_stores._tile_dims``, ``_batched_blocks``) do; the
+    # other readers of the lanes of a dim read the block as before: the seed heuristics, and
+    # two rules of config normalization (``packet_store_policy.store_policy_reaches_a_packet``,
+    # ``search_surface.loads_take_packets`` through ``_reads_along``).
+    subscript_is_scalar: tuple[bool, ...] = ()
 
 
 class AccumulatorFact(NamedTuple):
@@ -792,13 +811,6 @@ def dsmem_replicated(size: int, tasks: Sequence[int | None]) -> bool:
     return len(several) > 1 or (len(several) == 1 and several[0] != size)
 
 
-def _warn_dropped(key: str, value: object, reason: str) -> None:
-    """``compile_environment.warn_dropped`` (which imports this module)."""
-    from .._compiler.compile_environment import warn_dropped
-
-    warn_dropped(key, value, reason)
-
-
 class DsmemSlabFacts(NamedTuple):
     """A dsmem candidate's slab under a config (``cross_loop_dsmem``): the
     factors of its elements (the ranges its load reads), of each store's tile
@@ -815,6 +827,8 @@ class DsmemSlabFacts(NamedTuple):
     tiles: tuple[tuple[object, ...], ...]
     axes: tuple[tuple[object, object], ...] | None = None
     refusal: str | None = None
+    # The candidate's load, which a refusal names.
+    name: str | None = None
 
     def evaluate(self, config: dict[str, object]) -> tuple[int, int] | None:
         """``(cluster size, slab bytes)`` under ``config``, or None when a
@@ -970,6 +984,9 @@ def fit_thread_count(threads: int, block_size: int) -> int:
 
 DEFAULT_NUM_WARPS = 4
 DEFAULT_NUM_STAGES = 1
+# CUDA Tile takes ``num_warps`` as its ``num_worker_warps_per_cta`` hint,
+# a power of two from 1 to 32.
+TILEIR_MAX_NUM_WARPS = 32
 # setmaxnreg's per-thread register range (``worker_registers``).
 MIN_REGISTERS, MAX_REGISTERS = 24, 256
 VALID_CROSS_LOOP_PIPELINES = ("barrier", "static", "dynamic")
@@ -1335,8 +1352,8 @@ class ConfigSpec:
         # loop region reads back storage it stores, and a tensor it stores
         # into is touched by that store only and shares no buffer with
         # another tensor it accesses).  A row held in
-        # registers on vector lanes has no place for the thread barrier such
-        # an order takes, so only these kernels keep a lane-unrolled row
+        # registers on vector lanes has a place for few of the thread barriers
+        # such an order takes, so only these kernels keep a lane-unrolled row
         # persistent beside several rows per block or carry row seeds that
         # do.
         self.cute_register_lane_rows = False
@@ -1432,12 +1449,6 @@ class ConfigSpec:
         # kernel with a matmul.  The same normalization reads a slice's
         # lanes off the blocks that are not tiles (``sliced_store_dims``).
         self.cute_sliced_store_dims: frozenset[tuple[str, int]] = frozenset()
-        # Set by DeviceIR analysis: whether a store has a ``None`` subscript,
-        # never in a kernel with a matmul.  The positions of that store's
-        # ``MemoryOpFact`` are then off its tensor's dims, and the same
-        # normalization leaves ``cute_store_policy`` alone
-        # (``new_axis_stores``).
-        self.cute_new_axis_stores = False
         # Set by DeviceIR analysis: the blocks of the device loops whose
         # reductions over their own tile are all fp32 or fp64 sums added to
         # a value the loop carries, none in a kernel with a matmul;
@@ -1465,6 +1476,19 @@ class ConfigSpec:
         # static shapes and without a matmul: ``cute_staged_load`` is tunable
         # (``transposed_load_sites``).
         self.cute_transposed_load_sites = False
+        # Set by DeviceIR analysis: a store of rank 3 or more, every dim a
+        # tile's, into the kernel's only stored tensor (which no access
+        # loads), of a dtype with 16-byte packets, beside a load over the
+        # same tiles, in a pointwise kernel with static shapes: the
+        # structure of a batched layout change, where the threads that read
+        # whole cache lines scatter the stores, so ``cute_staged_store`` is
+        # tunable, and ``cute_vloop_sink`` (several packets of the load's
+        # tile per thread), at every shape (``staged_batched_store_sites``).
+        self.cute_staged_batched_store_sites = False
+        # The tiles whose occupancy floor the CuTe staged seed lowered
+        # (``lower_staged_floors``): a later round of seeding puts these
+        # back, and no other, before the heuristics size their seeds.
+        self.cute_staged_lowered_floors: tuple[int, ...] = ()
         # Set by DeviceIR analysis under ``Settings.cute_exact_division``: an
         # fp32 quotient whose divisor is a scalar or a broadcast row value
         # (``hoist_loop_invariant_recip``'s exact hoist can apply), so
@@ -1537,6 +1561,9 @@ class ConfigSpec:
         self.cute_nvfp4_attention_available = False
         # Set by DeviceIR analysis (``bf16_kv_attention_sm120``): a proved BF16-KV pool prefill attention on SM120.
         self.cute_bf16_kv_attention_available = False
+        # Set with it when that attention reads q4_gs32_zpf16 storage (``q4_kv_attention_sm120``): its CTAs take more
+        # shared memory, which bounds the CTAs per SM.
+        self.cute_bf16_kv_attention_q4 = False
         self.cute_mxfp8_partition_key: str | None = None
         self.cute_proven_bounds_enabled = False
         self.cute_rng_packet_enabled = False
@@ -1560,8 +1587,8 @@ class ConfigSpec:
         self.range_flattens: BlockIdSequence[RangeFlattenSpec] = BlockIdSequence()
         self.static_ranges: BlockIdSequence[StaticRangeSpec] = BlockIdSequence()
         # The cross-loop K loops whose ungated weight stream may prefetch into
-        # tensor memory ahead of their task's dependency wait (``gluon_ring``):
-        # a hand-set override the search never proposes.
+        # tensor memory ahead of their task's dependency wait, a tile count each
+        # (``gluon_ring``): a hand-set override the search never proposes.
         self.cross_loop_tmem_prefetch: BlockIdSequence[CrossLoopTmemPrefetchSpec] = (
             BlockIdSequence()
         )
@@ -1813,8 +1840,11 @@ class ConfigSpec:
         self.cute_mma_dag_derived: EnumFragment | None = None
         # The tensor-memory region programs' epilogue layout
         # (``cute_mma_dag_epilogue``: one row per thread on four warps, or
-        # the row's columns split over a warp pair on eight).
+        # the row's columns split over a warp pair on eight, or ``chain``
+        # for the 6-warp persistent vertical-chain schedule).
         self.cute_mma_dag_epilogue: EnumFragment | None = None
+        # N-tile work-unit splitting for ``cute_mma_dag_epilogue='chain'``.
+        self.cute_mma_dag_chain_groups: EnumFragment | None = None
         # The region programs' ring-loop schedule (``cute_mma_dag_lookahead``:
         # the one dot of the loop issued one iteration ahead of its epilogue).
         self.cute_mma_dag_lookahead: EnumFragment | None = None
@@ -1896,6 +1926,11 @@ class ConfigSpec:
         # The reason that lowering refuses a contraction it proved, as a
         # sentence for the error of a config that asks for it.
         self.cute_ragged_k_gemm_refusal: str | None = None
+        # SM100 persistent CLC / K-gather ragged-K facts (the backend's
+        # ``RaggedKSm100Facts``, read through ``ragged_k_sm100_facts_of``).
+        self.cute_ragged_k_sm100_facts: object | None = None
+        # The reason the SM100 persistent lowering refuses a proved contraction.
+        self.cute_ragged_k_sm100_refusal: str | None = None
         # A producer loop and the consumer loop that reads its rows, bound as
         # kernels of their own (the backend's ``CompanionState``, read through
         # its ``companion_state_of``): ``cross_loop_pipeline="companion"``.
@@ -2678,7 +2713,14 @@ class ConfigSpec:
 
     def _num_stages_fragment(self) -> ConfigSpecFragment:
         if self.backend_name == "tileir":
-            return EnumFragment(choices=tuple(range(1, 11)))
+            # 0 emits no latency hint; 1 to 10 become the latency hint. The
+            # first choice is the default. 0 is not the default: without the
+            # hint a load may move past a store through an aliasing argument,
+            # which TileIR does not order.
+            default = self._default_num_stages()
+            return EnumFragment(
+                choices=(default, *(s for s in range(11) if s != default))
+            )
         if supports_amd_cdna_tunables():
             return IntegerFragment(1, 4, self._default_num_stages())
         if self.backend_name == "metal":
@@ -2814,13 +2856,14 @@ class ConfigSpec:
         config["num_threads"] = new_num_threads
 
     def _normalize_dsmem(self, config: dict[str, object]) -> None:
-        """Turn off the ``cross_loop_dsmem`` entries whose slabs break a limit
-        of the config alone (clusters of 1 to ``MAX_CLUSTER_SIZE``, one size
-        for every entry but local and replicated ones, ``MAX_DSMEM_ENTRIES``
-        entries, ``MAX_CLUSTER_SLAB`` bytes of slabs), in candidate order as
-        codegen takes them, so they never regenerate the kernel.  A candidate
-        whose slab has no value here (``DsmemSlabFacts``) keeps its entry for
-        codegen to check, and to count against the later entries' limits."""
+        """Refuse (``exc.InvalidConfig``) a config whose ``cross_loop_dsmem``
+        entries' slabs break a limit of the config alone (clusters of 1 to
+        ``MAX_CLUSTER_SIZE``, one size for every entry but local and replicated
+        ones, ``MAX_DSMEM_ENTRIES`` entries, ``MAX_CLUSTER_SLAB`` bytes of
+        slabs), in candidate order as codegen takes them, or a rule it breaks
+        under every config.  A candidate whose slab has no value here
+        (``DsmemSlabFacts``) keeps its entry for codegen to check, and to count
+        against the later entries' limits."""
         flags = list(cast("list[bool]", config["cross_loop_dsmem"]))
         # Set together from the candidates (``lower_to_device_ir``).
         assert len(self.cross_loop_dsmem_slabs) == len(flags)
@@ -2845,9 +2888,8 @@ class ConfigSpec:
             else:
                 refusal = f"C1: {refusal}"
             if refusal is not None:
-                flags[index] = False
-                _warn_dropped(f"cross_loop_dsmem[{index}]", True, refusal)
-        config["cross_loop_dsmem"] = flags
+                load = f"{facts.name}: " if facts is not None and facts.name else ""
+                raise InvalidConfig(f"cross_loop_dsmem[{index}]: {load}{refusal}")
 
     def normalize(
         self,
@@ -3200,7 +3242,7 @@ class ConfigSpec:
                 continue
             # A hand-set override only (never searched): all off is no entry.
             if name == "cross_loop_tmem_prefetch" and not any(
-                cast("list[bool]", value or [])
+                cast("list[int]", value or [])
             ):
                 value = None
             if not value:
@@ -3291,14 +3333,20 @@ class ConfigSpec:
         ):
             if not (self.supports_config_key(key) and flags.length > 0):
                 requested = config.pop(key, None)
-                # A request is an entry other than the default ("tagged" asks
-                # for nothing a kernel without candidates drops).
+                # A request (any value but a list of defaults: "tagged" or
+                # False asks for nothing) a kernel without candidates cannot
+                # honor refuses the config.
                 if (
                     self.supports_config_key(key)
-                    and isinstance(requested, (list, tuple))
-                    and any(value != flags.inner.default() for value in requested)
+                    and requested is not None
+                    and not (
+                        isinstance(requested, (list, tuple))
+                        and all(value == flags.inner.default() for value in requested)
+                    )
                 ):
-                    _warn_dropped(key, requested, f"this kernel has no {candidate}")
+                    raise InvalidConfig(
+                        f"{key}={requested!r}: this kernel has no {candidate}"
+                    )
                 continue
             values = config.setdefault(key, flags.default())
             if (
@@ -3373,20 +3421,31 @@ class ConfigSpec:
                     )
             # Only workers that own their tasks carry a dsmem transport
             # (cross_loop_dsmem's C2): the barrier pipeline and dynamic packets
-            # (no ring) keep one tune point.
+            # (no ring) refuse an enabled entry.
             pipeline = config["cross_loop_pipeline"]
-            if "cross_loop_dsmem" in config and (
+            dsmem = cast("list[bool]", config.get("cross_loop_dsmem") or [])
+            if any(dsmem) and (
                 pipeline == "barrier"
                 or (pipeline == "dynamic" and not ring_depth(config, self.backend_name))
             ):
                 reason = f"C2: cross_loop_pipeline={pipeline!r}" + (
                     " without a Gluon ring" if pipeline == "dynamic" else ""
                 )
-                dsmem = cast("list[bool]", config["cross_loop_dsmem"])
-                for index, flag in enumerate(dsmem):
-                    if flag:
-                        _warn_dropped(f"cross_loop_dsmem[{index}]", True, reason)
-                config["cross_loop_dsmem"] = self.cross_loop_dsmem.default()
+                names = [
+                    facts.name if facts is not None else None
+                    for facts in self.cross_loop_dsmem_slabs
+                ]
+                entries = ", ".join(
+                    f"cross_loop_dsmem[{index}]"
+                    + (
+                        f" ({names[index]})"
+                        if index < len(names) and names[index]
+                        else ""
+                    )
+                    for index, flag in enumerate(dsmem)
+                    if flag
+                )
+                raise InvalidConfig(f"{entries}: {reason}")
         dsmem = config.get("cross_loop_dsmem")
         if isinstance(dsmem, list) and any(dsmem):
             self._normalize_dsmem(config)
@@ -4455,8 +4514,9 @@ class ConfigSpec:
         # Scalar fields (ConfigSpecFragment)
         is_tileir = self.backend_name == "tileir"
         if is_tileir:
-            # TileIR: num_warps is unused (fixed at 4), num_stages has wider range
-            num_warps_fragment: ConfigSpecFragment = NumWarpsFragment(4, 4)
+            num_warps_fragment: ConfigSpecFragment = NumWarpsFragment(
+                1, TILEIR_MAX_NUM_WARPS, DEFAULT_NUM_WARPS
+            )
         elif supports_amd_cdna_tunables():
             num_warps_fragment = NumWarpsFragment(1, 16, DEFAULT_NUM_WARPS)
         else:
@@ -4521,14 +4581,14 @@ class ConfigSpec:
             and self.store_cache_modifiers.length > 0
         ):
             fields["store_cache_modifiers"] = self.store_cache_modifiers
-        fields.update(
-            (key, flags)
-            for key, flags in (
-                ("cross_loop_dsmem", self.cross_loop_dsmem),
-                ("cross_loop_inband_protocol", self.cross_loop_inband_protocol),
-            )
-            if self.supports_config_key(key) and flags.length > 0
-        )
+        # ``cross_loop_dsmem`` is a hand override the search never proposes:
+        # a transport is the author's structural choice, and an entry a rule
+        # rejects refuses the config.
+        if (
+            self.supports_config_key("cross_loop_inband_protocol")
+            and self.cross_loop_inband_protocol.length > 0
+        ):
+            fields["cross_loop_inband_protocol"] = self.cross_loop_inband_protocol
         if self.supports_config_key("num_threads"):
             fields["num_threads"] = self.num_threads
         if is_tileir:
@@ -5183,6 +5243,18 @@ class NumThreadsSpec(_PowerOfTwoBlockIdItem):
             return EnumFragment((0,))
         max_threads = min(max(self.size_hint, 1), 1024)
         default = next_power_of_2(max_threads)
+        low = base.search_surface.min_search_threads(base, self.block_id)
+        if low > 1 and low <= default:
+            assert_integer_power_of_two(low)
+            all_choices: tuple[object, ...] = (
+                0,
+                *(1 << e for e in range(default.bit_length())),
+            )
+            search_choices: tuple[object, ...] = (
+                0,
+                *(1 << e for e in range(low.bit_length() - 1, default.bit_length())),
+            )
+            return EnumFragment(all_choices, search_choices=search_choices)
         return NumThreadsFragment(default)
 
     def _fill_missing(self) -> int:
@@ -5654,9 +5726,32 @@ class StaticRangeSpec(_BoolSpec):
     pass
 
 
-class CrossLoopTmemPrefetchSpec(_BoolSpec):
-    """A candidate K loop (``Backend.tmem_prefetch_candidates``): True streams
-    the last steps' weight tiles into the tensor memory its accumulators leave."""
+class CrossLoopTmemPrefetchSpec(_BlockIdItem):
+    """A candidate K loop (``Backend.tmem_prefetch_candidates``): how many of its
+    last steps' weight tiles stream into tensor memory (0, False or None: none).
+    Codegen takes exactly that many: a count past the loop's steps or the tensor
+    memory the CTA has beside its accumulators is an invalid config.  True, the
+    pre-count form, still loads (saved configs keep working) as a deprecated alias
+    for as many as fit, with a FutureWarning; no shipped config states it and the
+    search never proposes the key (a hand-set override)."""
+
+    def _normalize(self, name: str, value: object) -> int | bool:
+        if value is None or value is False:
+            return 0
+        if value is True:
+            warnings.warn(
+                f"{name}=True is deprecated: state the tile count (as many as fit "
+                "is the tail_buffers count in the generated code)",
+                FutureWarning,
+                stacklevel=2,
+            )
+            return True
+        if not isinstance(value, int) or value < 0:
+            raise InvalidConfig(f"{name} must be a tile count (>= 0), got {value!r}")
+        return value
+
+    def _fill_missing(self) -> int:
+        return 0
 
 
 def _product(seq: Sequence[int]) -> int:

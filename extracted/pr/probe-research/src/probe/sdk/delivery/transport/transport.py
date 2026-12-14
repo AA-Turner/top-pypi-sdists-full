@@ -206,16 +206,17 @@ class Transport(_TransportParts):
     # -- lifecycle ----------------------------------------------------------
     def _build_http_client(self) -> httpx.Client:
         timeout = httpx.Timeout(self.timeout, connect=min(self.timeout, _DEFAULT_CONNECT_TIMEOUT))
+        base_url = get_client_base_url(self.settings.base_url)  # a refused host's spelling httpx cannot parse (C3)
         relay = pick_http_transport(self.surface)
         if relay is not None:
             # A training process sends no HTTP of its own (plan D10): the service sends it,
             # through this process's proxies and CAs (`relay.get_network_env`), or the service's
             # own when this caller is fenced (H-2), never httpx's here.
             return httpx.Client(
-                base_url=self.settings.base_url, timeout=timeout, transport=relay, trust_env=False, verify=ssl_context(),
+                base_url=base_url, timeout=timeout, transport=relay, trust_env=False, verify=ssl_context(),
             )
         return httpx.Client(
-            base_url=self.settings.base_url,
+            base_url=base_url,
             timeout=timeout,
             verify=ssl_context(),
             limits=_KEEPALIVE_LIMITS,
@@ -258,14 +259,17 @@ class Transport(_TransportParts):
         content: bytes | None = None,
         content_headers: Mapping[str, str] | None = None,
         extra_headers: Mapping[str, str] | None = None,
+        is_redirect_expected: bool = False,
     ) -> httpx.Response:
         """One request to the API. ``content`` sends raw bytes instead of a JSON body (a
         gzip catalog manifest, `Client.put_manifest`), described by ``content_headers``
         (`Content-Type`, `Content-Encoding`); signed and sent as given, never scrubbed or
-        re-encoded."""
+        re-encoded. A 3xx raises `InvalidEndpointError` unless ``is_redirect_expected`` (a route
+        that answers with a link, C3)."""
         if content is not None and json_body is not None:
             raise ValueError("pass json_body or content, not both")
         need_api_path(path)
+        refuse_non_api_endpoint(self.settings.base_url)
         _refuse_foreign_run(self.settings, method, path)
         json_body = self._prepare_json_body(method, path, json_body, params)
         # Serialize ourselves so the HMAC signs the exact sanitized bytes.
@@ -294,7 +298,7 @@ class Transport(_TransportParts):
             )
             return self._settle_response(
                 resp, method, path, attempt=attempt, started=started, override=override,
-                client_identity=client_identity, headers=headers,
+                client_identity=client_identity, headers=headers, is_redirect_expected=is_redirect_expected,
             )
         except errors.RosError as exc:
             # The bytes that left, as the server measures its key cap (T9.1, E12).
@@ -445,6 +449,7 @@ class Transport(_TransportParts):
         # Whether an earlier attempt got past connect (an answer, or a failure after sending): the
         # request may have landed, so a later connect error does not make it "never sent" (E17).
         was_sent_before = False
+        web_page_resends = 0
         while True:
             attempt += 1
             try:
@@ -460,6 +465,7 @@ class Transport(_TransportParts):
                 content=content,
                 params=params,
                 headers=headers,
+                follow_redirects=False,  # an injected client's own setting too: a redirect is never Probe's (C3)
                 **({"timeout": attempt_timeout} if attempt_timeout is not None else {}),
             )
             deadline = _request_deadline.get()
@@ -486,7 +492,7 @@ class Transport(_TransportParts):
                 # whatever the method: one blip on a metrics POST is no hard error. Anything
                 # else is gated on `retry` (the request may have landed).
                 replayable = retry or isinstance(exc, _CONNECT_ERRORS)
-                if replayable and self._may_retry(attempt) and self._retry_pause(attempt):
+                if replayable and self._may_retry(attempt, is_answered=False) and self._retry_pause(attempt):
                     was_sent_before = was_sent_before or not isinstance(exc, _CONNECT_ERRORS)
                     continue
                 self._raise_transport_error(exc, method, path, started=started, clamped=clamped,
@@ -500,6 +506,14 @@ class Transport(_TransportParts):
                 and self._may_retry(attempt)
                 and self._retry_pause(attempt, resp)
             ):
+                continue
+            if (
+                retry
+                and should_resend_web_page(resp, web_page_resends)
+                and self._may_retry(attempt)
+                and self._retry_pause(attempt, can_wait_out=False)
+            ):
+                web_page_resends += 1  # a brief CDN page in front of the API: once (C3)
                 continue
             return resp, attempt, started
 
@@ -539,6 +553,7 @@ class Transport(_TransportParts):
         override: Mapping[str, str] | None,
         client_identity: Mapping[str, str],
         headers: dict[str, str],
+        is_redirect_expected: bool = False,
     ) -> httpx.Response:
         """Record the answer, read what the server says about this client, then return it or raise
         its typed error."""
@@ -550,6 +565,10 @@ class Transport(_TransportParts):
             status=resp.status_code,
             base=self.settings.base_url,
         )
+        wrong_endpoint = get_endpoint_error(resp, self.settings.base_url, method, path, is_redirect_expected=is_redirect_expected)
+        if wrong_endpoint is not None:
+            # Not Probe's API answering: none of its headers are read (C3).
+            raise wrong_endpoint
         if override is None:
             # Only for our OWN identity: under an override (the hosted MCP)
             # the status grades someone else's client, not this process.
@@ -609,8 +628,8 @@ class Transport(_TransportParts):
         try:
             return resp.json()
         except (json.JSONDecodeError, ValueError):
-            # A 2xx with a non-JSON body (an ingress/CDN HTML interstitial) must not escape
-            # as a raw JSONDecodeError; the delete succeeded.
+            # A 2xx with a non-JSON body that is not a web page (an HTML page raised
+            # InvalidEndpointError in request(), C3) must not escape as a raw JSONDecodeError.
             return None
 
     def get_page(self, path: str, *, params: dict[str, Any] | None = None) -> Page:
@@ -678,7 +697,13 @@ def _idempotency_key(method: str, path: str) -> str | None:
 from probe.sdk.delivery.transport.deadlines import (  # noqa: E402 -- pieces need each other; the front door loads this one first
     _request_deadline,
 )
-from probe.sdk.delivery.transport.failures import _is_trash_notice  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.transport.failures import (  # noqa: E402 -- pieces need each other; the front door loads this one first
+    _is_trash_notice,
+    get_client_base_url,
+    get_endpoint_error,
+    refuse_non_api_endpoint,
+    should_resend_web_page,
+)
 from probe.sdk.delivery.transport.headers import (  # noqa: E402 -- pieces need each other; the front door loads this one first
     Attribution,
     _attribution_override,

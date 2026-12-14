@@ -4,7 +4,7 @@ import base64
 import codecs
 import io
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -142,7 +142,12 @@ def is_unlabeled(mime_type: str) -> bool:
 
 
 def content_mime_type(
-    mime_type: str, filename: str, head: bytes, *, images: bool = True
+    mime_type: str,
+    filename: str,
+    head: bytes,
+    *,
+    images: bool = True,
+    relabel_images: bool = False,
 ) -> str:
     """The type a file really is, from its declared type, its name and its first bytes.
 
@@ -150,7 +155,8 @@ def content_mime_type(
     repairs a wrong or missing declared type (:func:`normalize_mime_type`).
     A file declared with no useful type whose bytes are a PDF is a PDF whatever its
     extension, as connectors keep the source file's name; one whose extension is
-    unknown too has the image type its signature names. ``head`` is the first
+    unknown too has the image type its signature names, as has an image whose
+    declared type names another image type, with ``relabel_images``. ``head`` is the first
     :data:`CONTENT_HEAD_BYTES` bytes, or the whole file; an empty head leaves the
     normalized type. Text is not decided here: it needs the whole file
     (:func:`is_unlabeled_text`). Without ``images`` image and TIFF signatures are
@@ -161,7 +167,7 @@ def content_mime_type(
     normalized = normalize_mime_type(mime_type, filename)
     if (
         images
-        and is_unlabeled(normalized)
+        and (is_unlabeled(normalized) or (relabel_images and is_image(normalized)))
         and (image_type := _signature_image_type(head))
     ):
         return image_type
@@ -369,7 +375,9 @@ async def encode_streamed_base64(
 
 
 @asynccontextmanager
-async def _stream_download(url: str, *, max_size: int = 0):
+async def _stream_download(
+    url: str, *, headers: Mapping[str, str] | None = None, max_size: int = 0
+):
     """Stream an HTTP download with size enforcement.
 
     Yields the validated response object. Checks Content-Length upfront
@@ -377,6 +385,7 @@ async def _stream_download(url: str, *, max_size: int = 0):
 
     Args:
         url: The URL to download from.
+        headers: Headers to send with the request.
         max_size: Maximum allowed file size in bytes. 0 means unlimited.
 
     Yields:
@@ -387,7 +396,7 @@ async def _stream_download(url: str, *, max_size: int = 0):
         httpx.HTTPStatusError: If the HTTP request fails.
     """
     async with httpx.AsyncClient(**get_httpx_client_kwargs()) as client:
-        async with client.stream("GET", url) as response:
+        async with client.stream("GET", url, headers=headers) as response:
             response.raise_for_status()
 
             if max_size > 0:
@@ -411,7 +420,7 @@ async def _stream_download(url: str, *, max_size: int = 0):
 
 
 async def stream_tiff_to_content_blocks(
-    url: str, *, max_size: int = 0
+    url: str, *, headers: Mapping[str, str] | None = None, max_size: int = 0
 ) -> list[DataContentBlock]:
     """Download a TIFF via streaming and convert each page to a content block.
 
@@ -422,6 +431,7 @@ async def stream_tiff_to_content_blocks(
 
     Args:
         url: The URL to download from.
+        headers: Headers to send with the request.
         max_size: Maximum allowed file size in bytes. 0 means unlimited.
 
     Returns:
@@ -432,7 +442,7 @@ async def stream_tiff_to_content_blocks(
         FileTooLargeError: If the file exceeds max_size.
         httpx.HTTPStatusError: If the HTTP request fails.
     """
-    async with _stream_download(url, max_size=max_size) as response:
+    async with _stream_download(url, headers=headers, max_size=max_size) as response:
         buf = io.BytesIO()
         total = 0
         async for chunk in response.aiter_bytes():
@@ -467,16 +477,19 @@ def tiff_to_content_blocks(buf: io.BytesIO) -> list[DataContentBlock]:
     return blocks
 
 
-async def download_file_base64(url: str, *, max_size: int = 0) -> str:
+async def download_file_base64(
+    url: str, *, headers: Mapping[str, str] | None = None, max_size: int = 0
+) -> str:
     """Download a file from a URL and return its content as a base64 string.
 
     Args:
         url: The URL to download from.
+        headers: Headers to send with the request.
         max_size: Maximum allowed file size in bytes. 0 means unlimited.
 
     Raises:
         FileTooLargeError: If the file exceeds max_size.
         httpx.HTTPStatusError: If the HTTP request fails.
     """
-    async with _stream_download(url, max_size=max_size) as response:
+    async with _stream_download(url, headers=headers, max_size=max_size) as response:
         return await encode_streamed_base64(response.aiter_bytes(), max_size=max_size)

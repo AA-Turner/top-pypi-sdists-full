@@ -1046,6 +1046,7 @@ def test_restart_is_accepted_and_stops_the_server(serve: Any) -> None:
     app = serve()
     restart = app.state.listen["restart"]
     assert restart.server is None and not restart.asked  # _listen attaches it
+    assert _client(app).get("/api/info").json()["features"]["restart"] is True
     assert _client(app).post("/api/extensions/restart").status_code == 202
     assert restart.asked
 
@@ -1057,6 +1058,32 @@ def test_restart_is_accepted_and_stops_the_server(serve: Any) -> None:
     )
     bare = ext.Extensions(serve.home, base_url="http://127.0.0.1:9")._router()
     assert "/api/extensions/restart" not in [r.path for r in bare.routes]  # type: ignore[attr-defined]
+
+
+def test_an_app_built_in_code_loads_them_as_lovia_web_does(
+    serve: Any, tmp_path: Path
+) -> None:
+    # The recipe in docs/en/web-ui.md#in-an-app-of-your-own.
+    from lovia.web import default_app
+
+    _place(serve.home, "hello", PAGE.replace("{tool}", "greet"))
+    extensions = ext.Extensions(serve.home, base_url="http://127.0.0.1:9").load()
+    app = default_app(
+        **extensions.app_options(), home=serve.home, workspace=tmp_path, readonly=True
+    )
+    extensions.mount(app)
+    with _client(app) as c:
+        assert _rows(c)["hello"]["status"] == "running"
+        assert c.get("/ext/hello/hello").json() == {"data": "data"}
+        # No way to start it again: the page offers no Restart now.
+        assert c.get("/api/info").json()["features"]["restart"] is False
+        assert c.post("/api/extensions/restart").status_code != 202
+        # mount() took the deployment's lock: readonly installs none.
+        res = c.post("/api/extensions", json={"source": str(tmp_path)})
+        assert (res.status_code, res.json()["detail"]["code"]) == (
+            403,
+            "workspace_locked",
+        )
 
 
 async def test_restart_waits_for_an_install(tmp_path: Path) -> None:
@@ -1202,6 +1229,49 @@ def test_the_assistant_cannot_write_into_installed_extensions() -> None:
         assert write.action == "deny" and "extensions" in write.reason
     read = WorkspacePolicy.trusted().decide_path(rel=None, abs_posix=target, op="read")
     assert read.action != "deny"
+
+
+# ---------------------------------------------------------------- updates -
+
+
+async def test_updates_name_the_newer_release_of_what_came_from_pypi(
+    tmp_path: Path, release: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lovia.web import update
+
+    answers: list[str | None] = [None, "1.1", "9.9"]
+    asked: list[str] = []
+
+    async def latest(package: str) -> str | None:
+        asked.append(package)
+        return answers.pop(0)
+
+    monkeypatch.setattr(update, "fetch_latest", latest)
+    monkeypatch.delenv(update.OPT_OUT_ENV, raising=False)
+    extensions = _started(tmp_path)
+    assert await extensions.updates() == {}  # nothing installed: PyPI not asked
+    await extensions.install("hello")  # by name: from PyPI
+    # No answer: nothing said, and asked again next time.
+    assert await extensions.updates() == {}
+    assert await extensions.updates() == {"hello": "1.1"}
+    assert await extensions.updates() == {"hello": "1.1"}  # kept: not asked
+    assert asked == ["hello", "hello"]
+    # Updated to it: nothing newer, until PyPI is asked again.
+    release["version"] = "1.1"
+    await extensions.update("hello")
+    assert await extensions.updates() == {}
+    monkeypatch.setenv(update.OPT_OUT_ENV, "0")
+    monkeypatch.setattr(update, "CHECK_EVERY", 0.0)
+    assert await extensions.updates() == {} and len(asked) == 2  # opted out
+    monkeypatch.delenv(update.OPT_OUT_ENV)
+    assert await extensions.updates() == {"hello": "9.9"}
+    # One from a URL or a file has no release to ask about.
+    meta = tmp_path / "extensions" / "hello" / "extension.json"
+    meta.write_text(
+        json.dumps({**json.loads(meta.read_text("utf-8")), "source": "/tmp/x.whl"}),
+        "utf-8",
+    )
+    assert await extensions.updates() == {} and len(asked) == 3
 
 
 # ---------------------------------------------------------------- catalog -

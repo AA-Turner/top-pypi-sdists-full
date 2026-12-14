@@ -4297,6 +4297,86 @@ fn update_with_checksum_source_refreshes_checksum() {
     );
 }
 
+/// The converted checksum that the registry stores for `id`.
+fn converted_checksum(registry: &CodeUnitRegistry, id: &str) -> Option<String> {
+    let files = registry.get_by_id(id, None).unwrap().files?;
+    files.converted?.checksum.map(|c| c.as_str().to_string())
+}
+
+#[test]
+fn upsert_batch_each_takes_the_checksum_mode_of_each_unit() {
+    let dir = temp_dir();
+    let registry = CodeUnitRegistry::init(dir.path()).unwrap();
+    write_temp_source(dir.path(), "a.sql", b"SELECT 1");
+    write_temp_source(dir.path(), "b.sql", b"SELECT 2");
+    let converted = WriteOptions {
+        checksum_mode: ChecksumMode::CONVERTED,
+        ..WriteOptions::default()
+    };
+    let mut kept = make_code_unit_with_files("each2", None, Some("b.sql".into()), None);
+    registry.upsert(&mut kept, Some(&converted)).unwrap();
+    let stored = converted_checksum(&registry, "each2");
+    assert!(stored.is_some());
+    // the file changes after the registry took its checksum (a user edits it)
+    fs::write(dir.path().join("b.sql"), b"SELECT 2 -- edited").unwrap();
+
+    let mut batch = vec![
+        UnitWrite {
+            code_unit: make_code_unit_with_files("each1", None, Some("a.sql".into()), None),
+            checksum_mode: ChecksumMode::CONVERTED,
+        },
+        UnitWrite {
+            code_unit: make_code_unit_with_files("each2", None, Some("b.sql".into()), None),
+            checksum_mode: ChecksumMode::NONE,
+        },
+    ];
+    let result = registry.upsert_batch_each(&mut batch).unwrap();
+
+    assert!(result.failed.is_empty(), "{:?}", result.failed);
+    assert!(
+        converted_checksum(&registry, "each1").is_some(),
+        "a unit with a checksum mode gets the checksum of its file"
+    );
+    assert_eq!(
+        converted_checksum(&registry, "each2"),
+        stored,
+        "a unit with no checksum mode keeps its stored checksum"
+    );
+}
+
+#[test]
+fn upsert_batch_each_gives_a_failed_row_for_a_file_that_is_not_there() {
+    let dir = temp_dir();
+    let registry = CodeUnitRegistry::init(dir.path()).unwrap();
+    write_temp_source(dir.path(), "here.sql", b"SELECT 1");
+    let write = |id: &str, path: &str| UnitWrite {
+        code_unit: make_code_unit_with_files(id, None, Some(path.into()), None),
+        checksum_mode: ChecksumMode::CONVERTED,
+    };
+    let mut batch = vec![write("each3", "here.sql"), write("each4", "gone.sql")];
+
+    let result = registry.upsert_batch_each(&mut batch).unwrap();
+
+    let failed: Vec<&str> = result.failed.iter().map(|f| f.id.as_str()).collect();
+    assert_eq!(failed, ["each4"]);
+    assert!(
+        converted_checksum(&registry, "each3").is_some(),
+        "the other unit is written"
+    );
+    assert!(
+        registry.get_by_id("each4", None).is_err(),
+        "the failed unit is not written"
+    );
+
+    // the same units through `upsert_batch`: the missing file fails the whole call
+    let mut units: Vec<CodeUnit> = batch.into_iter().map(|w| w.code_unit).collect();
+    let options = WriteOptions {
+        checksum_mode: ChecksumMode::CONVERTED,
+        ..WriteOptions::default()
+    };
+    assert!(registry.upsert_batch(&mut units, Some(&options)).is_err());
+}
+
 // ── Validation ───────────────────────────────────────────────────────────
 
 use crate::checksum::ChecksumMode;

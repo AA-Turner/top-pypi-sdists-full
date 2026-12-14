@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 import socket
 from contextlib import suppress
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from functools import cached_property, partial
 from importlib.machinery import EXTENSION_SUFFIXES
 from keyword import iskeyword
@@ -286,9 +286,13 @@ class Module:
         For instance, to load a hook for PIL.Image:
         - Using ModuleHook class:
             # module and hook methods are lowercased.
-            from cx_Freeze.hooks import _pil_ as pil
-            hook = pil.Hook()
+            from cx_Freeze.hooks._pil_ import Hook
+            hook = Hook()
             hook.pil_image(...)
+            # for helper namespace like _skimage2
+            from cx_Freeze.hooks._skimage2_ import Hook_skimage2
+            hook = Hook_skimage2()
+            hook._skimage2(...) # or hook.skimage(...) if inherited
         - For functions present in hooks.__init__:
             # module and load hook functions use the original case.
             from cx_Freeze.hooks import load_PIL_Image
@@ -298,7 +302,11 @@ class Module:
             try:
                 # new style hook using ModuleHook class - top-level call
                 root_name = self.root.name.lower()
-                hook_cls = resolve_name(f"cx_Freeze.hooks._{root_name}_:Hook")
+                if root_name.startswith("_"):  # helper namespace
+                    hook_name = f"cx_Freeze.hooks.{root_name}_:Hook{root_name}"
+                else:
+                    hook_name = f"cx_Freeze.hooks._{root_name}_:Hook"
+                hook_cls = resolve_name(hook_name)
                 if issubclass(hook_cls, ModuleHook):
                     self.root.hook = hook_cls(self.root)
             except (AttributeError, ValueError, ImportError):
@@ -392,7 +400,7 @@ class ConstantsModule:
 
         It consists of declaration statements for each of the values.
         """
-        today = datetime.now(tz=timezone.utc)
+        today = datetime.now(tz=UTC)
         source_timestamp = 0
         for module in modules:
             if (
@@ -403,7 +411,7 @@ class ConstantsModule:
                 continue
             timestamp = module.file.stat().st_mtime
             source_timestamp = max(source_timestamp, timestamp)
-        stamp = datetime.fromtimestamp(source_timestamp, tz=timezone.utc)
+        stamp = datetime.fromtimestamp(source_timestamp, tz=UTC)
         self.values["BUILD_TIMESTAMP"] = today.strftime(self.time_format)
         self.values["BUILD_HOST"] = socket.gethostname().split(".")[0]
         self.values["SOURCE_TIMESTAMP"] = stamp.strftime(self.time_format)

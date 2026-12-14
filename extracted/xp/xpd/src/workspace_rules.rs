@@ -32,7 +32,7 @@ use crate::suppression::FileSuppressions;
 use crate::untangle::{self, WorkspaceFileFacts};
 use crate::zones::{is_generated_content, is_minified_js};
 
-const CACHE_SUBDIR: &str = "workspace-facts-v9";
+const CACHE_SUBDIR: &str = "workspace-facts-v11";
 const MAX_FACT_ENTRIES: usize = 8192;
 
 /// Output of the Stage B workspace pass: emitted issues and suppression directive lines consumed.
@@ -695,6 +695,20 @@ fn untangle_fix_feasible(
                 .and_then(|(_, line)| *line)
                 .unwrap_or(1);
             crate::codemod::untangle_fixes::can_plan_default_argument(src, line, kw_name)
+        }
+        "bypassed-package-facade" => {
+            let (Some(src), Some(facade)) = (
+                ctx.sources[primary_idx].as_deref(),
+                diagnostic.symbol.as_deref(),
+            ) else {
+                return false;
+            };
+            let line = diagnostic
+                .places
+                .first()
+                .and_then(|(_, line)| *line)
+                .unwrap_or(1);
+            crate::codemod::untangle_fixes::can_plan_facade_import(src, line, facade)
         }
         "import-cycle" => {
             let candidates: Vec<(&str, Option<usize>)> = diagnostic

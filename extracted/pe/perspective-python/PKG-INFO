@@ -1,6 +1,6 @@
 Metadata-Version: 2.3
 Name: perspective-python
-Version: 5.12.0
+Version: 5.13.0
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Intended Audience :: Financial and Insurance Industry
@@ -26,10 +26,12 @@ Requires-Dist: anywidget>=0.9 ; extra == 'jupyter'
 Requires-Dist: tornado>=5,<7 ; extra == 'tornado'
 Requires-Dist: aiohttp>=2,<4 ; extra == 'aiohttp'
 Requires-Dist: starlette<2 ; extra == 'starlette'
+Requires-Dist: robyn>=0.88,<1 ; extra == 'robyn'
 Provides-Extra: jupyter
 Provides-Extra: tornado
 Provides-Extra: aiohttp
 Provides-Extra: starlette
+Provides-Extra: robyn
 Summary: Interactive data grid, pivot table and charts for large, real-time and streaming datasets, with a Jupyter widget and WebSocket server.
 Keywords: datagrid,pivot,visualization,analytics,dashboard,jupyter,anywidget,streaming,real-time,arrow,pandas,polars,duckdb,webassembly
 Home-page: https://perspective-dev.github.io

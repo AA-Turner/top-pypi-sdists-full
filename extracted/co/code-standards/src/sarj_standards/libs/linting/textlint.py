@@ -60,7 +60,7 @@ _SHELL_COMMENT_HEADER_LINES = 12
 
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Mapping, Sequence, Set as AbstractSet
 
     from yaml.error import Mark
 
@@ -178,7 +178,7 @@ _TEXT_SUFFIXES: Final = frozenset(
     }
 )
 _TEXT_NAMES: Final = frozenset({"dockerfile", "gnumakefile", "justfile", "makefile"})
-_TEXT_ENCODINGS: Final[dict[str, str]] = dict.fromkeys(
+_TEXT_ENCODINGS: Final[Mapping[str, str]] = dict.fromkeys(
     (".md", ".markdown", ".json", ".jsonc", ".yaml", ".yml"), "utf-8-sig"
 )
 _OPERATIONAL_ROOTS: Final = frozenset(
@@ -209,7 +209,6 @@ _GCLOUD_MUTATIONS: Final = frozenset(
         ("builds", "triggers", "update"),
         ("compute", "instances", "create"),
         ("compute", "instances", "delete"),
-        ("deploy", "releases", "create"),
         ("functions", "delete"),
         ("functions", "deploy"),
         ("iam", "service-accounts", "add-iam-policy-binding"),
@@ -237,7 +236,6 @@ _GCLOUD_MUTATIONS: Final = frozenset(
         ("scheduler", "jobs", "update"),
         ("secrets", "create"),
         ("secrets", "delete"),
-        ("secrets", "versions", "add"),
         ("secrets", "versions", "destroy"),
         ("secrets", "versions", "disable"),
         ("secrets", "versions", "enable"),
@@ -770,6 +768,7 @@ REGISTRY: Final[Mapping[str, RuleMeta]] = MappingProxyType(
                 "Wrangler deploy and versions deploy publish application artifacts and are intentionally not treated as infrastructure mutation; Wrangler resource-creation commands remain reportable.",
                 "Cloud Run image/source-only deploys and updates publish application artifacts; configuration, identity, scaling, networking, secret, and other infrastructure flags remain reportable.",
                 "kubectl set image publishes application artifacts; other set commands and infrastructure mutations remain reportable.",
+                "Secret Manager version uploads and Cloud Deploy release creation publish data and artifacts; secret creation, deletion and version state changes remain reportable.",
                 "Read-only diagnostics such as terraform show, gcloud describe/list, and kubectl get are allowed.",
                 "Structured configuration keys are not mutation evidence; deployment authorization policies such as plan-address allowlists remain allowed.",
             ),
@@ -839,7 +838,7 @@ REGISTRY: Final[Mapping[str, RuleMeta]] = MappingProxyType(
                     title="An executable mise task retains its own source location",
                     outcome=ExpectedOutcome.MATCH,
                     path="mise.toml",
-                    source="[vars]\ntext = '''\nrun = \"printf inert; printf data\"\n'''\n[tasks.probe]\n\"run\" = \"printf first && printf second\"\n",
+                    source="[vars]\ntext = '''\nrun = \"printf inert; printf data\"\n'''\n[tasks.probe]\n\"run\" = \"python3 -c 'print(1)'\"\n",
                     expected_count=1,
                 ),
                 "mise-inert-command-data": _public_example(
@@ -858,7 +857,7 @@ REGISTRY: Final[Mapping[str, RuleMeta]] = MappingProxyType(
                     source=(
                         "services:\n  app:\n    image: fixture\n    healthcheck:\n"
                         "      disable: false\n"
-                        '      test: [CMD-SHELL, "printf first && printf second"]\n'
+                        '      test: [CMD-SHELL, "python3 -c pass"]\n'
                     ),
                     expected_count=1,
                 ),
@@ -870,7 +869,7 @@ REGISTRY: Final[Mapping[str, RuleMeta]] = MappingProxyType(
                     source=(
                         "services:\n  app:\n    image: fixture\n    healthcheck:\n"
                         '      disable: "true"\n'
-                        '      test: [CMD-SHELL, "printf first && printf second"]\n'
+                        '      test: [CMD-SHELL, "python3 -c pass"]\n'
                     ),
                     expected_count=0,
                 ),
@@ -910,7 +909,7 @@ REGISTRY: Final[Mapping[str, RuleMeta]] = MappingProxyType(
             limitations=(
                 "Only semantic execution fields are analyzed: Actions/composite steps, Cloud Build steps, Skaffold hooks and containers, Kubernetes containers/probes/hooks, Compose commands, mise tasks, Docker instructions and Make recipe units.",
                 "Compose healthchecks disabled by a constant native boolean value are inert; unresolved disable interpolation fails analysis coverage.",
-                "Inline interpreter source, jq/awk filters, shell control flow, logical chains, pipelines and command substitutions are rejected regardless of program size. Sequential direct invocations, external files/modules and recursively verified shell wrappers are allowed; every invocation is checked.",
+                "Inline interpreter source, jq/awk filters, shell control flow, interpreters fed by a pipeline and command substitutions are rejected regardless of program size. Sequential direct invocations, `&&`/`||` chains, brace groups and pipelines of them, external files/modules and recursively verified shell wrappers are allowed; every invocation is checked.",
                 "Unknown external-image ENTRYPOINT defaults and dynamic executable identities are not inferred; runtime CMD is analyzed only when its entrypoint ownership is proven. Unsupported selected interpreter option grammars or unprovable shell payloads fail analysis coverage instead of passing silently.",
                 "Literal dumb-init child forwarding is verified against its upstream source; signal-rewrite and ambiguous option forms fail analysis coverage.",
                 "Make target/pattern variables and prerequisite inheritance require statically provable names; conflicting pattern values with version-dependent precedence fail analysis coverage.",
@@ -1368,7 +1367,7 @@ def _allows_text_fix(
 def _hidden_heading_edits(
     path: Path,
     source: str,
-    lines: list[str],
+    lines: Sequence[str],
     offsets: list[int],
     *,
     comment_facts: _MarkdownCommentFacts | None = None,
@@ -1410,7 +1409,7 @@ def _plain_markdown_fix_context(source: str) -> bool:
     return opening is None or "\n" not in prose[opening[1] :]
 
 
-def _blank_text_lines(lines: list[str], offsets: list[int], first: int, last: int) -> TextEdit:
+def _blank_text_lines(lines: Sequence[str], offsets: list[int], first: int, last: int) -> TextEdit:
     for index in range(len(offsets) - 1, first - 1):
         offsets.append(offsets[-1] + len(lines[index]))
     start = offsets[first - 1]
@@ -1444,7 +1443,7 @@ def _config_comment_edits(
     return edits
 
 
-def _disabled_config_group_edit(path: Path, lines: list[str], offsets: list[int], first: int) -> TextEdit | None:
+def _disabled_config_group_edit(path: Path, lines: Sequence[str], offsets: list[int], first: int) -> TextEdit | None:
     leader = _standalone_comment(path, lines[first - 1])
     if leader is None:
         return None
@@ -1468,7 +1467,7 @@ def _disabled_config_group_edit(path: Path, lines: list[str], offsets: list[int]
 
 
 def _config_wall_edits(
-    path: Path, lines: list[str], offsets: list[int], attached: list[_AttachedComment], first: int
+    path: Path, lines: list[str], offsets: list[int], attached: Sequence[_AttachedComment], first: int
 ) -> list[TextEdit]:
     edits: list[TextEdit] = []
     for group in _attached_groups(attached, lines, path=path):
@@ -1483,7 +1482,7 @@ def _config_wall_edits(
     return edits
 
 
-def _restated_config_comment(path: Path, lines: list[str], number: int) -> bool:
+def _restated_config_comment(path: Path, lines: Sequence[str], number: int) -> bool:
     comment = _standalone_comment(path, lines[number - 1])
     next_index = _next_content_line(lines, number)
     return (
@@ -2078,7 +2077,7 @@ def _relative(path: Path, root: Path) -> str:
 
 
 def _selected_text_findings(
-    path_findings: list[Finding], path: Path, source: str, enabled_codes: frozenset[str] | None
+    path_findings: Sequence[Finding], path: Path, source: str, enabled_codes: frozenset[str] | None
 ) -> list[Finding]:
     return [
         finding
@@ -2280,7 +2279,7 @@ def _shell_command(token: str) -> str:
     return PurePosixPath(token.casefold()).name
 
 
-def _shell_has_iac_path(tokens: Sequence[str], path_names: set[str]) -> bool:
+def _shell_has_iac_path(tokens: Sequence[str], path_names: AbstractSet[str]) -> bool:
     return any(_iac_source_token(token) for token in tokens) or any(
         _shell_uses_variable(tokens, name) for name in path_names
     )
@@ -2290,7 +2289,7 @@ def _iac_source_token(token: str) -> bool:
     return token.strip("'\"),;:[]{}>").casefold().endswith(_IAC_SOURCE_SUFFIXES)
 
 
-def _shell_asserts_source(tokens: list[str], path_names: set[str], tainted: set[str]) -> bool:
+def _shell_asserts_source(tokens: Sequence[str], path_names: set[str], tainted: AbstractSet[str]) -> bool:
     direct_assert = False
     pipeline_iac = False
     for separator, raw_segment in _shell_segments(tokens):
@@ -2658,7 +2657,7 @@ def _hidden_markdown_heading(body: str) -> bool:
     return any(_MARKDOWN_ATX_HEADING_RE.match(line) for line in lines)
 
 
-def _artifact_content_findings(path: Path, prose: str, source_lines: list[str]) -> list[Finding]:
+def _artifact_content_findings(path: Path, prose: str, source_lines: Sequence[str]) -> list[Finding]:
     headings = [
         number for number, line in enumerate(source_lines, start=1) if _EPHEMERAL_HEADING_RE.match(line.strip())
     ]
@@ -2692,7 +2691,7 @@ def _artifact_content_findings(path: Path, prose: str, source_lines: list[str]) 
     return []
 
 
-def _large_artifact(source: str, path: Path, lines: list[str]) -> bool:
+def _large_artifact(source: str, path: Path, lines: Sequence[str]) -> bool:
     if len(lines) < _LARGE_ARTIFACT_MIN_LINES and not _has_word_count(source, _LARGE_ARTIFACT_MIN_WORDS):
         return False
     title = next((line.removeprefix("#").strip() for line in lines if line.startswith("#")), "")
@@ -2846,7 +2845,12 @@ def _comment_findings(
 
 
 def _suppresses_previous_line(
-    lines: list[str], index: int, code: str, *, path: Path = Path("workflow.yml"), literal_lines: set[int] | None = None
+    lines: Sequence[str],
+    index: int,
+    code: str,
+    *,
+    path: Path = Path("workflow.yml"),
+    literal_lines: AbstractSet[int] | None = None,
 ) -> bool:
     if index == 0 or (literal_lines is not None and index - 1 in literal_lines):
         return False
@@ -2857,7 +2861,7 @@ def _suppresses_previous_line(
     return match is not None and code in {item.strip().upper() for item in match.group("codes").split(",")}
 
 
-def _commented_config_runs(path: Path, lines: list[str], *, literal_lines: set[int] | None) -> set[int]:
+def _commented_config_runs(path: Path, lines: Sequence[str], *, literal_lines: set[int] | None) -> set[int]:
     if path.suffix.lower() not in {".yaml", ".yml", ".toml", ".jsonc"}:
         return set()
     if literal_lines is None:
@@ -2891,7 +2895,7 @@ _CONFIG_TOOL_DIRECTIVE_RE = re.compile(
 )
 
 
-def _config_literal_lines(path: Path, lines: list[str]) -> set[int]:
+def _config_literal_lines(path: Path, lines: Sequence[str]) -> set[int]:
     source = "\n".join(lines)
     if path.suffix.lower() in {".yaml", ".yml"}:
         try:
@@ -2921,7 +2925,7 @@ def _config_literal_lines(path: Path, lines: list[str]) -> set[int]:
     }
 
 
-def _validated_config_literal_lines(path: Path, source: str, lines: list[str]) -> set[int] | None:
+def _validated_config_literal_lines(path: Path, source: str, lines: Sequence[str]) -> set[int] | None:
     suffix = path.suffix.lower()
     match suffix:
         case ".yaml" | ".yml":
@@ -2942,7 +2946,7 @@ def _validated_config_literal_lines(path: Path, source: str, lines: list[str]) -
             return None
 
 
-def _has_generated_config_header(path: Path, lines: list[str]) -> bool:
+def _has_generated_config_header(path: Path, lines: Sequence[str]) -> bool:
     if path.suffix.lower() not in {".yaml", ".yml", ".toml", ".jsonc"}:
         return False
     comments: list[str] = []
@@ -3010,7 +3014,7 @@ def _commented_config_key(path: Path, body: str) -> str | None:
     return _scalar_value(key)
 
 
-def _exact_config_restatement(path: Path, body: str, lines: list[str], index: int) -> bool:
+def _exact_config_restatement(path: Path, body: str, lines: Sequence[str], index: int) -> bool:
     if path.suffix.casefold() not in {".toml", ".yaml", ".yml"} or index + 1 >= len(lines):
         return False
     if (
@@ -3054,7 +3058,7 @@ def _config_value(text: str) -> str:
     return value
 
 
-def _inside_yaml_block_scalar(lines: list[str], index: int, indent: int) -> bool:
+def _inside_yaml_block_scalar(lines: Sequence[str], index: int, indent: int) -> bool:
     for previous in range(index - 1, -1, -1):
         candidate = lines[previous]
         if not candidate.strip():
@@ -3067,8 +3071,8 @@ def _inside_yaml_block_scalar(lines: list[str], index: int, indent: int) -> bool
 
 
 def _attached_groups(
-    attached: list[_AttachedComment],
-    lines: list[str],
+    attached: Sequence[_AttachedComment],
+    lines: Sequence[str],
     *,
     path: Path,
 ) -> list[list[_AttachedComment]]:
@@ -3087,7 +3091,7 @@ def _attached_groups(
     return groups
 
 
-def _comment_wall_boundary(lines: list[str], previous: int, current: int, *, indent: int, path: Path) -> bool:
+def _comment_wall_boundary(lines: Sequence[str], previous: int, current: int, *, indent: int, path: Path) -> bool:
     suffix = path.suffix.lower()
     for index in range(previous, current - 1):
         line = lines[index]
@@ -3101,7 +3105,7 @@ def _comment_wall_boundary(lines: list[str], previous: int, current: int, *, ind
     return False
 
 
-def _next_content_line(lines: list[str], start: int) -> int | None:
+def _next_content_line(lines: Sequence[str], start: int) -> int | None:
     for index in range(start, len(lines)):
         stripped = lines[index].strip()
         if not stripped:
@@ -3184,7 +3188,7 @@ def _read_heredoc_word(line: str, cursor: int, *, strip_tabs: bool) -> _HeredocW
     return _HeredocWordResult(cursor=cursor, spec=None)
 
 
-def _unique_workflow_steps(steps: list[MappingNode]) -> list[MappingNode]:
+def _unique_workflow_steps(steps: Sequence[MappingNode]) -> list[MappingNode]:
     unique: list[MappingNode] = []
     seen: set[int] = set()
     for step in steps:
@@ -3212,12 +3216,12 @@ def _skip_quoted_shell_character(line: str, index: int, quote: str | None) -> _Q
     return _QuotedShellPosition(index=index, quote=quote)
 
 
-def _has_attached_pattern_value(item: str, pattern_options: set[str]) -> bool:
+def _has_attached_pattern_value(item: str, pattern_options: AbstractSet[str]) -> bool:
     return any(item.startswith(prefix) and len(item) > len(prefix) for prefix in pattern_options)
 
 
 def _inactive_config_run_leader(
-    path: Path, lines: list[str], first: _StandaloneComment, run: list[tuple[int, str]], *, start: int, end: int
+    path: Path, lines: Sequence[str], first: _StandaloneComment, run: Sequence[tuple[int, str]], *, start: int, end: int
 ) -> int | None:
     if "SARJ301" in _comment_run_suppressions(run):
         return None
@@ -3254,7 +3258,7 @@ def _heredoc_word_start(line: str, index: int) -> _HeredocWordStart:
 
 
 def _has_adjacent_config_key(
-    path: Path, lines: list[str], indent: int, shaped_key: str | None, *, start: int, end: int, single_key: bool
+    path: Path, lines: Sequence[str], indent: int, shaped_key: str | None, *, start: int, end: int, single_key: bool
 ) -> bool:
     return (
         any(
@@ -3269,7 +3273,7 @@ def _has_adjacent_config_key(
     )
 
 
-def _comment_run_suppressions(run: list[tuple[int, str]]) -> set[str]:
+def _comment_run_suppressions(run: Sequence[tuple[int, str]]) -> set[str]:
     return {
         code.upper()
         for _line, body in run

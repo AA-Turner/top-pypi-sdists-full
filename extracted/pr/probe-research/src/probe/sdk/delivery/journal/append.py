@@ -125,6 +125,9 @@ class AppendMixin:
         started = time.monotonic()
         if timeout is not None and started < self._append_lock_busy_until:
             timeout = min(timeout, APPEND_LOCK_RETRY_SECONDS)
+        left = get_time_left()
+        if timeout is not None and left is not None:
+            timeout = min(timeout, left)  # the work before the lock spent part of the one bound (T2)
         with ExitStack() as stack:
             try:
                 stack.enter_context(file_lock(self.append_lock, timeout=timeout))
@@ -284,7 +287,14 @@ class AppendMixin:
 
     def _append(self, op: dict, **kw: Any) -> str:
         """`_append_op`, inside the journal's ``append_watch`` when it has one: the watch sees each op before it is
-        queued and whether it was (a tokenless Ray worker's note of what it leaves here, `offline.worker_token`)."""
+        queued and whether it was (a tokenless Ray worker's note of what it leaves here, `offline.worker_token`).
+        An unbounded append (a run's terminal status, an upload) says once after 30 s what it waits on (T2)."""
+        if kw.get("should_bound_lock") and append_lock_timeout() is not None:
+            return self._append_watched(op, **kw)
+        with watch_slow_wait(self.dir):
+            return self._append_watched(op, **kw)
+
+    def _append_watched(self, op: dict, **kw: Any) -> str:
         watch = self.append_watch
         if watch is None:
             return self._append_op(op, **kw)
@@ -407,6 +417,7 @@ class AppendMixin:
         if op.get("queue_filename") and not is_plain_name(op["queue_filename"]):
             raise ValueError("an op's queue file is not one plain name")  # never written outside `ops/` (N1)
         with self._lock_append_bounded() if should_bound_lock else file_lock(self.append_lock):
+            claim_write()  # a `log()` whose caller already dropped it writes nothing from here (T2)
             # A waiting upload was stamped when it was QUEUED, by the producer that queued it; its
             # promoter is someone else.
             stamping = "producer_id" not in op
@@ -725,7 +736,14 @@ class AppendMixin:
         """Append within the `log()` bound, or spill the op to disk for this process's backlog when the lock stays
         busy or earlier writes already wait there (order kept): on disk before this returns, so never dropped for
         a busy lock (T20). Raises OSError when the spill cannot be written, and `OutboxFull` when the queue and the
-        writes already spilled reach its ceiling or the disk its floor (spilled writes count as queued)."""
+        writes already spilled reach its ceiling or the disk its floor (spilled writes count as queued).
+        All of it, the work before the lock included, runs on the outbox's helper thread within the one bound:
+        an outbox that does not answer (a dead hard NFS mount) raises `OutboxNotAnswering`, a drop (T2)."""
+        return run_bounded(self.dir, lambda: self._append_or_park_now(op, on_late_drop),
+                           bound=append_lock_timeout(), landing=op["op_id"],
+                           on_late_error=lambda exc: report_drop(self, exc, on_late_drop))
+
+    def _append_or_park_now(self, op: dict, on_late_drop: Callable[[BaseException], None] | None) -> str:
         backlog = get_backlog(self.dir)
         if backlog is None or not backlog.is_holding():
             try:
@@ -736,6 +754,7 @@ class AppendMixin:
             refusal = self._append_headroom(extra=backlog.count_held())
             if refusal is not None:
                 raise OutboxFull(refusal)
+        claim_write()
         backlog.hold(self, op, on_late_drop)
         return op["op_id"]
 
@@ -945,7 +964,8 @@ from probe.sdk.delivery.ops.ops import AFTER_KEY, BUNDLE_UPLOADED_KEY, CATALOG_H
 from probe.sdk.delivery.journal.headroom import OutboxFull  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import SCHEMA  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk import routes  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.journal.flusher import get_backlog, get_lock_wait_seconds  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.flusher import get_backlog, get_lock_wait_seconds, report_drop  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.flusher import get_journal_flusher  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.window import stamp_send_after  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.foundation.idempotency import is_covered  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.hung_mount import claim_write, get_time_left, run_bounded, watch_slow_wait  # noqa: E402 -- pieces need each other; the front door loads this one first

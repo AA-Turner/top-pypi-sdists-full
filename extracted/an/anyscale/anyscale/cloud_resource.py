@@ -25,10 +25,8 @@ from anyscale.client.openapi_client.models.subnet_id_with_availability_zone_aws 
     SubnetIdWithAvailabilityZoneAWS,
 )
 from anyscale.shared_anyscale_utils.aws import AwsRoleArn
-from anyscale.shared_anyscale_utils.conf import (
-    ANYSCALE_CORS_EXPOSE_HEADERS,
-    ANYSCALE_CORS_ORIGIN,
-)
+import anyscale.shared_anyscale_utils.conf as shared_anyscale_conf
+from anyscale.shared_anyscale_utils.conf import ANYSCALE_CORS_EXPOSE_HEADERS
 from anyscale.util import (  # pylint:disable=private-import
     _get_subnet,
     contains_control_plane_role,
@@ -71,12 +69,13 @@ def check_aws_cors_rules(cors_rules: List[Any]) -> Tuple[bool, str]:
     if not cors_rules:
         return False, "No CORS configuration exists"
 
+    cors_origin = shared_anyscale_conf.get_cors_origin()
     for rule in cors_rules:
         if not isinstance(rule, dict):
             return False, f"Malformed CORS rule: {rule}"
         expose_headers = rule.get("ExposeHeaders", [])
         if (
-            ANYSCALE_CORS_ORIGIN in rule.get("AllowedOrigins", [])
+            cors_origin in rule.get("AllowedOrigins", [])
             and "*" in rule.get("AllowedHeaders", [])
             and "GET" in rule.get("AllowedMethods", [])
             and all(h in expose_headers for h in ANYSCALE_CORS_EXPOSE_HEADERS)

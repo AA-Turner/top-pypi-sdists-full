@@ -12,10 +12,8 @@ if TYPE_CHECKING:
     import boto3
 
 from anyscale.cloud_resource import check_aws_cors_rules
-from anyscale.shared_anyscale_utils.conf import (
-    ANYSCALE_CORS_EXPOSE_HEADERS,
-    ANYSCALE_CORS_ORIGIN,
-)
+import anyscale.shared_anyscale_utils.conf as shared_anyscale_conf
+from anyscale.shared_anyscale_utils.conf import ANYSCALE_CORS_EXPOSE_HEADERS
 from anyscale.util import AWS_PRM_USER_AGENT_STRING
 
 
@@ -93,7 +91,7 @@ def update_aws_cors(
                 {
                     "AllowedHeaders": ["*"],
                     "AllowedMethods": ["GET", "PUT", "POST", "HEAD", "DELETE"],
-                    "AllowedOrigins": [ANYSCALE_CORS_ORIGIN],
+                    "AllowedOrigins": [shared_anyscale_conf.get_cors_origin()],
                     "ExposeHeaders": ANYSCALE_CORS_EXPOSE_HEADERS,
                     "MaxAgeSeconds": 3600,
                 }
@@ -150,7 +148,7 @@ def update_gcp_cors(bucket_name: str, project_id: Optional[str]) -> None:
     bucket = client.get_bucket(bucket_name)
     bucket.cors = [
         {
-            "origin": [ANYSCALE_CORS_ORIGIN],
+            "origin": [shared_anyscale_conf.get_cors_origin()],
             "responseHeader": ["*"],
             "method": ["GET", "PUT", "POST", "HEAD", "DELETE"],
             "maxAgeSeconds": 3600,
@@ -174,8 +172,9 @@ def check_azure_cors_rules(cors_rules: List) -> Tuple[bool, str]:
     if not cors_rules:
         return False, "No CORS configuration exists"
 
+    cors_origin = shared_anyscale_conf.get_cors_origin()
     for rule in cors_rules:
-        if ANYSCALE_CORS_ORIGIN in rule.allowed_origins and "*" in rule.exposed_headers:
+        if cors_origin in rule.allowed_origins and "*" in rule.exposed_headers:
             return True, "CORS already configured correctly"
 
     return False, "CORS missing required exposedHeaders for file viewer"
@@ -232,7 +231,7 @@ def update_azure_cors(storage_account_name: str) -> None:
     blob_service = BlobServiceClient(account_url=account_url, credential=credential)
 
     cors_rule = CorsRule(
-        allowed_origins=[ANYSCALE_CORS_ORIGIN],
+        allowed_origins=[shared_anyscale_conf.get_cors_origin()],
         allowed_methods=["GET", "HEAD", "PUT"],
         allowed_headers=["*"],
         exposed_headers=["*"],

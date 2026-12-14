@@ -67,6 +67,7 @@ from anyscale.commands import (
     task_commands,
     user_commands,
     user_group_commands,
+    warm_pool_commands,
     workspace_commands_v2,
 )
 from anyscale.compute_config.models import (
@@ -227,6 +228,13 @@ from anyscale.user.models import (
     User,
 )
 from anyscale.user_group.models import UserGroup
+from anyscale.warm_pool.models import (
+    WarmPool,
+    WarmPoolConfig,
+    WarmPoolHost,
+    WarmPoolHostState,
+    WarmPoolMarket,
+)
 from anyscale.workspace.models import (
     UpdateWorkspaceConfig,
     Workspace,
@@ -276,6 +284,7 @@ ALL_MODULES = [
             project_commands.get,
             project_commands.list,
             project_commands.create,
+            project_commands.update,
             project_commands.delete,
             project_commands.get_default,
             project_commands.add_collaborators,
@@ -285,6 +294,7 @@ ALL_MODULES = [
             anyscale.project.get,
             anyscale.project.list,
             anyscale.project.create,
+            anyscale.project.update,
             anyscale.project.delete,
             anyscale.project.get_default,
             anyscale.project.add_collaborators,
@@ -621,6 +631,8 @@ ALL_MODULES = [
             cloud_commands.cloud_resource_create,
             cloud_commands.cloud_resource_setup,
             cloud_commands.cloud_resource_delete,
+            cloud_commands.cloud_resource_cordon,
+            cloud_commands.cloud_resource_uncordon,
             cloud_commands.cloud_config_get,
             cloud_commands.cloud_config_update,
             cloud_commands.cloud_set_default,
@@ -657,6 +669,8 @@ ALL_MODULES = [
             cloud_commands.cloud_resource_create: "resource",
             cloud_commands.cloud_resource_setup: "resource",
             cloud_commands.cloud_resource_delete: "resource",
+            cloud_commands.cloud_resource_cordon: "resource",
+            cloud_commands.cloud_resource_uncordon: "resource",
             cloud_commands.cloud_config_get: "config",
             cloud_commands.cloud_config_update: "config",
         },
@@ -945,6 +959,27 @@ ALL_MODULES = [
             anyscale.resource_quota.disable,
         ],
         models=[CreateResourceQuota, Quota, ResourceQuota],
+    ),
+    Module(
+        title="Warm pools",
+        filename="warm-pools.md",
+        cli_prefix="anyscale warm-pool",
+        cli_commands=[
+            warm_pool_commands.apply,
+            warm_pool_commands.get,
+            warm_pool_commands.list_warm_pools,
+            warm_pool_commands.hosts,
+            warm_pool_commands.delete,
+        ],
+        sdk_prefix="anyscale.warm_pool",
+        sdk_commands=[
+            anyscale.warm_pool.apply,
+            anyscale.warm_pool.get,
+            anyscale.warm_pool.list,
+            anyscale.warm_pool.hosts,
+            anyscale.warm_pool.delete,
+        ],
+        models=[WarmPoolConfig, WarmPool, WarmPoolMarket, WarmPoolHost, WarmPoolHostState],
     ),
     Module(
         title="Organization Invitation",

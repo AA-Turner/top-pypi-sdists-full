@@ -48,6 +48,9 @@ INLINE_SHOWN_SUFFIX = ".inline-shown"
 INLINE_FROM = (STATE_DAEMON, STATE_READ_ONLY, STATE_OFF)
 #: The marker `reason` of a stretch a spent daemon allowance opened (`inline_on_budget`, `_publish_budget_marker`).
 BUDGET_INLINE_REASON = "budget_exhausted"
+#: The marker `reason` of a stretch a headless chat opened at its start (`seed_started`, Q3 audit 12-13): its
+#: harness says no person is present, so nobody could type `/probe inline`.
+HEADLESS_INLINE_REASON = "headless"
 INLINE_DISPLAY = INLINE_STATE_DISPLAY[STATE_FULL]
 #: The skills an inline agent records by (the main agent's versions), shipped as
 #: plain files in the lean plugin's `inline/` folder (`make sync-daemon-plugin`;
@@ -157,8 +160,8 @@ def inline_marker(session_id: str) -> "dict | None":
         if data["mode"] not in (STATE_FULL, STATE_READ_ONLY):
             return None
         marker["mode"] = data["mode"]
-    if data.get("reason") == BUDGET_INLINE_REASON:
-        marker["reason"] = BUDGET_INLINE_REASON
+    if data.get("reason") in (BUDGET_INLINE_REASON, HEADLESS_INLINE_REASON):
+        marker["reason"] = data["reason"]
     if "until" in data:
         until = _finite(data.get("until"))
         if until is None or until < since:
@@ -273,6 +276,21 @@ def seed_inline(session_id: str, default: "str | None" = None, now: "float | Non
         return False
 
 
+def repair_switch(session_id: "str | None") -> bool:
+    """Give a chat's stored switch the source file today's client writes (anthrogen T15): a missing
+    `.state-source` becomes `explicit`, what `state_source` already reads for it. Never an inline marker:
+    only the researcher opens inline (D7b, #2323). True when it wrote; never raises. The CLI and the guard
+    hook run it before they judge a command, so no person runs anything."""
+    try:
+        if not valid_session_id(session_id) or state_source_path(session_id).exists() or (
+                session_state(session_id) is None):
+            return False
+        with _StateLock(session_id):  # a switch forgotten meanwhile is undecided: its next seed claims `default`
+            return session_state(session_id) is not None and _claim_source(session_id, SOURCE_EXPLICIT)
+    except Exception:  # noqa: BLE001 -- a repair never costs the command or the hook
+        return False
+
+
 def inline_on_budget(session_id: str, expected_state: str, now: "float | None" = None) -> bool:
     """Trusted daemon handoff after a structured monthly-quota refusal.
 
@@ -307,13 +325,18 @@ def inline_on_budget(session_id: str, expected_state: str, now: "float | None" =
         return True
 
 
-def seed_started(session_id: str, default: str, where: str, agent: "str | None" = None) -> bool:
+def seed_started(session_id: str, default: str, where: str, agent: "str | None" = None,
+                 headless: "dict | None" = None) -> bool:
     """Seed a chat Probe's hooks started (the session-start hook, `probe session initialize`): its state from
     `default` by who records (`seed_state`), its source by where that default came from (`seed_source(where)`).
     While the team's daemon allowance is spent a daemon seed starts inline (`get_budget_inline_state`), marker
-    first. True when this call seeded it."""
+    first. A chat no person attends (`headless`, `find_headless_start`) opens inline by itself, or takes the
+    switch of the chat it was started from (`_seed_headless_locked`). True when this call seeded it."""
     state = seed_state(session_id, default, agent)
     source = seed_source(where)
+    if headless is not None:
+        with _StateLock(session_id):
+            return _seed_headless_locked(session_id, state, source, headless)
     if get_budget_inline_state(session_id, state) is None:
         return set_session_state_if_absent(session_id, state, source=source)
     with _StateLock(session_id):
@@ -334,6 +357,66 @@ def _seed_started_locked(session_id: str, state: str, source: "str | None") -> b
     if not _publish_budget_marker(session_id, state, budget, None):
         return set_session_state_if_absent(session_id, state, source=source)
     if set_session_state_if_absent(session_id, budget, source=source):
+        return True
+    _remove_inline_marker(session_id)
+    return False
+
+
+def _seed_headless_locked(session_id: str, state: str, source: "str | None", headless: dict) -> bool:
+    """`seed_started` for a chat no person attends (Q3, audit 12-13), the chat's `_StateLock` held.
+
+    Started from inside another chat (`nested`): its switch, as `_seed_child_locked` takes it, when Probe reads
+    the parent's; else seeded as any chat, never opened by itself. Else, in the daemon profile, a seed that
+    records or reads opens inline at that level, as `/probe inline` would: nobody is there to type it. The agent
+    profile's own `full` already records."""
+    if session_state(session_id) is not None:
+        return False
+    parent = headless.get("parent")
+    parent_state = session_state(parent) if parent else None
+    if parent_state is not None:
+        return _seed_child_locked(session_id, state, source, parent, parent_state)
+    if parent or headless.get("nested"):
+        return _seed_started_locked(session_id, state, source)
+    if session_profile(session_id) != RECORDER_DAEMON or state not in (STATE_DAEMON, STATE_FULL, STATE_READ_ONLY):
+        return _seed_started_locked(session_id, state, source)
+    return _open_headless_locked(session_id, state, STATE_READ_ONLY if state == STATE_READ_ONLY else STATE_FULL,
+                                 source)
+
+
+def _seed_child_locked(session_id: str, state: str, source: "str | None", parent: str, parent_state: str) -> bool:
+    """A headless chat started from inside `parent` (R5, audit 12-13): the parent's stored state and its open
+    inline stretch, or the child's own state when its launch named one that records less (`PROBE_SESSION_STATE`
+    `off`, or `read-only` under a parent that isn't off): a daemon or quota handoff never takes it past the parent.
+    Never more writing than the parent has, decided before anything is published, and the agent moves the
+    child's switch only where the parent's agent may move the parent's: a closed chat can't write through a child."""
+    parent_access = get_agent_access(parent, parent_state)
+    if source == SOURCE_EXPLICIT and (state == STATE_OFF or (state == STATE_READ_ONLY and parent_state != STATE_OFF)):
+        seed, mode = state, None  # the child's own launch records less: kept (more is never the child's to take)
+    else:
+        seed = parent_state
+        mode = parent_state if parent_access.is_recording and parent_state in (STATE_FULL, STATE_READ_ONLY) else None
+    if not parent_access.can_move_switch:
+        source = SOURCE_EXPLICIT  # the parent's agent may not move its switch, so the child's may not either
+    if mode is not None:
+        return _open_headless_locked(session_id, parent_state, mode, source)
+    if get_agent_access(session_id, seed).can_write and not parent_access.can_write:
+        seed = STATE_READ_ONLY  # this chat's profile would write where the parent can't
+    return set_session_state_if_absent(session_id, seed, source=source)
+
+
+def _open_headless_locked(session_id: str, from_state: str, mode: str, source: "str | None") -> bool:
+    """Seed `mode` (`full` or `read-only`) as an open inline stretch from `from_state`, reason headless: the marker
+    first, as every inline move. Outside the daemon profile the state alone (no marker: nothing reserves it)."""
+    if session_profile(session_id) != RECORDER_DAEMON:
+        return set_session_state_if_absent(session_id, mode, source=source)
+    stale = inline_marker(session_id)
+    if stale is not None and "until" in stale and not _log_inline_interval(session_id, stale, stale["until"]):
+        return False  # overwriting it would hand that stretch back to the daemon
+    marker = {"from": from_state if from_state in INLINE_FROM else STATE_OFF, "since": time.time(), "mode": mode,
+              "reason": HEADLESS_INLINE_REASON}
+    if not _publish_atomically(inline_path(session_id), json.dumps(marker) + "\n"):
+        return set_session_state_if_absent(session_id, from_state, source=source)
+    if set_session_state_if_absent(session_id, mode, source=source):
         return True
     _remove_inline_marker(session_id)
     return False

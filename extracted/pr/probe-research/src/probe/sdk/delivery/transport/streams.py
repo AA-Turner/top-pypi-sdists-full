@@ -21,11 +21,18 @@ STREAM_CONNECT_SECONDS = 5.0
 class StreamsMixin:
     """Part of Transport: its methods run with `self` the Transport; fold_parts() copies them into Transport."""
 
-    def make_headers(self, method: str, path: str) -> dict[str, str]:
-        """The headers `request()` sends for a bodyless call: identity, auth, workspace limit, surface, tool."""
+    def make_headers(
+        self, method: str, path: str, *, base_url: str | None = None, setting: str | None = None
+    ) -> dict[str, str]:
+        """The headers `request()` sends for a bodyless call: identity, auth, workspace limit, surface, tool.
+        ``base_url`` is where they go when not the API's address (the MCP's live poll): it is checked instead, and
+        a refusal names ``setting``, the setting that chose it."""
+        from .failures import refuse_non_api_endpoint
         from .transport import need_api_path  # defined below the parts transport.py folds in
 
         need_api_path(path)
+        # No key to Probe's dashboard, website or MCP (C3).
+        refuse_non_api_endpoint(base_url or self.settings.base_url, setting=setting if base_url else None)
         override = current_client_headers()
         identity = self._client_headers if override is None else override
         return self._build_headers(
@@ -33,10 +40,24 @@ class StreamsMixin:
             override=override, client_identity=identity,
         )
 
-    def check_answer(self, response: httpx.Response) -> None:
-        """Raise the typed error `request()` raises for a refused answer (the body must be read)."""
+    def check_answer(
+        self, response: httpx.Response, path: str, *, base_url: str | None = None, setting: str | None = None
+    ) -> None:
+        """Raise the typed error `request()` raises for a refused answer, or for a redirect or web page Probe's API
+        never sends to the GET of ``path`` at ``base_url`` (the API's address by default) (`InvalidEndpointError`,
+        C3), naming ``setting`` as in `make_headers`. The body must be read."""
+        self._raise_if_not_api(response, path, base_url, setting if base_url else None)
         if response.status_code >= 400:
             raise self._to_error(response)
+
+    def _raise_if_not_api(
+        self, response: httpx.Response, path: str, base_url: str | None = None, setting: str | None = None
+    ) -> None:
+        from .failures import get_endpoint_error
+
+        error = get_endpoint_error(response, base_url or self.settings.base_url, "GET", path, setting=setting)
+        if error is not None:
+            raise error
 
     @contextlib.contextmanager
     def open_stream(
@@ -54,7 +75,8 @@ class StreamsMixin:
         sent = {**self.make_headers("GET", path), **(headers or {})}
         timeout = httpx.Timeout(read_timeout, connect=STREAM_CONNECT_SECONDS)
         with self._client.stream("GET", path, params=dict(parameters or {}), headers=sent, timeout=timeout,
-                                 extensions={STREAM_EXTENSION: True}) as response:
+                                 follow_redirects=False, extensions={STREAM_EXTENSION: True}) as response:
+            self._raise_if_not_api(response, path)
             if response.status_code >= 400:
                 response.read()
                 raise self._to_error(response)

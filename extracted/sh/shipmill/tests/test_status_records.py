@@ -14,14 +14,14 @@ import pytest
 from shipmill.agents import Login, Team
 from shipmill.cli import main
 from shipmill.errors import ReleaseError
+from shipmill.item_records import items
 from shipmill.launchd import label
 from shipmill.model import Condition, Holder, Item, ItemRef, Who, own_holder
 from shipmill.model import Holder as SummaryHolder
-from shipmill.queue import items
+from shipmill.state import triage
 from shipmill.status import Facts, Issue, Pull, Row, parse_issues
 from shipmill.status_summary import split
-from shipmill.triage_states import script
-from tests.test_status_item import NONE, OPEN, WRITES
+from tests.test_status_item import NONE
 from tests.test_status_picture import REPO, facts, host, repo_with_release
 from tests.test_status_summary import SummaryFake, configured
 from tests.test_triage_off_milestone import FAKE_GH
@@ -30,7 +30,7 @@ from tests.test_triage_state import first_page, open_issue
 from tests.triage_out import answer_triage_out
 
 OTHER = "other/lib"
-TS = script()  # the wheel's triage_state.py, whose held_by computes S-094-4 (#2485)
+TS = triage  # triage_state.py's logic, whose held_by computes S-094-4 (#2485)
 
 
 def records(found: Facts) -> dict[int, Item]:
@@ -52,33 +52,6 @@ class LinkedFake(SummaryFake):
             self.seen.append(cmd)
             return subprocess.CompletedProcess(cmd, 0, "open\n", "")
         return super().__call__(cmd)
-
-
-def run_queue(root: Path, capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str, SummaryFake]:
-    fake = SummaryFake()
-    code = main(["--repo", str(root), "queue", *args], state=fake, login=host)
-    return code, capsys.readouterr().out, fake
-
-
-# proves: S-094-9
-def test_s094_1_every_open_item_has_one_record_on_its_split_line(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    root = configured(repo_with_release(tmp_path / "repo"))
-    code, out, _ = run_queue(root, capsys, "--json")
-    found = json.loads(out)
-    assert code == 0 and out.count("\n") == 1
-    assert list(found) == ["schema", "repo", "totals", "split", "items"]  # S-094-9: the schema first
-    assert found["schema"] == 1 and found["repo"] == REPO and found["totals"] == {"issues": 1, "pulls": 1}
-    assert list(found["split"]) == ["maintainer", "agent", "attention", "people", "elsewhere", "postponed", "nobody"]
-    assert [i["number"] for i in found["items"]] == sorted(OPEN)
-    keys = {"number", "kind", "holder", "via", "accept", "why", "clears", "waits_on", "parent", "blocks", "conditions"}
-    keys |= {"step_kind"}  # S-117-3
-    keys |= {"answer_by"}  # S-094-17
-    assert all(set(i) == keys for i in found["items"])
-    for record in found["items"]:
-        line = found["split"][record["holder"]]
-        assert record["number"] in line["issues" if record["kind"] == "issue" else "pulls"]
 
 
 def test_s094_2_own_conditions_or_the_item_it_counts_with_give_why_and_clears() -> None:
@@ -104,8 +77,8 @@ def test_s094_3_waits_on_names_the_open_targets() -> None:
         ]
     )
     got = records(found)
-    assert got[3].waits_on == (f"{REPO}#11", f"{OTHER}#2")
-    assert got[2].waits_on == (f"{REPO}#9",)
+    assert got[3].waits_on == (ItemRef(REPO, 11), ItemRef(OTHER, 2))
+    assert got[2].waits_on == (ItemRef(REPO, 9),)
     assert got[11].waits_on == ()
 
 
@@ -178,20 +151,17 @@ class PersonFake(SummaryFake):
 
 
 # proves: S-094-8, S-094-13
-def test_s094_4_queue_summary_and_item_put_the_maintainers_item_on_waits_on_you(
+def test_s094_4_summary_and_item_put_the_maintainers_item_on_waits_on_you(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = configured(repo_with_release(tmp_path / "repo"))
-    main(["--repo", str(root), "queue", "--json"], state=PersonFake(), login=host)
-    found = json.loads(capsys.readouterr().out)
-    queued = {i["number"]: i for i in found["items"]}
-    assert queued[2]["holder"] == "maintainer"
-    assert queued[2]["why"] == "assigned to you: a person's item: waits on @octocat"
-    assert queued[3]["holder"] == "people"
-    assert found["split"]["maintainer"]["issues"] == [2] and found["split"]["people"]["issues"] == [3]
     main(["--repo", str(root), "status", "--item", "2", "--json"], state=PersonFake(), login=host)
     item = json.loads(capsys.readouterr().out)
-    assert {k: item[k] for k in queued[2] if k != "number"} == {k: v for k, v in queued[2].items() if k != "number"}
+    assert (
+        item["holder"] == "maintainer" and "via" not in item and "why" not in item and "clears" not in item
+    )  # S-141-11
+    main(["--repo", str(root), "status", "--item", "3", "--json"], state=PersonFake(), login=host)
+    assert json.loads(capsys.readouterr().out)["holder"] == "people"
     main(["--repo", str(root), "status", "--summary", "--json"], state=PersonFake(), login=host)
     summary = json.loads(capsys.readouterr().out)
     assert 2 in summary["split"]["maintainer"]["issues"] and 3 in summary["split"]["nobody"]["issues"]
@@ -239,50 +209,14 @@ def test_s094_6_opportunities_and_plans_are_marked_to_accept() -> None:
     assert got[3].accept is None and got[4].accept is None
 
 
-def test_s094_7_the_text_names_each_item_under_its_holder(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    root = configured(repo_with_release(tmp_path / "repo"))
-    code, out, _ = run_queue(root, capsys)
-    assert code == 0
-    assert out.splitlines() == [
-        f"{REPO}: 1 open issue, 1 pull request",
-        "  waits on you",
-        "    #4 issue: triaged as opportunity: waits on the maintainer to accept or decline it"
-        " (clears: accept or decline the opportunity)",
-        "  agent takes it",
-        "    #9 pull: check check failed (clears: a session fixes the cause or reruns a flake)",
-        "  needs attention: none",
-        "  waits on people: none",
-        "  waits elsewhere: none",
-        "  postponed: none",
-        "  waits on nobody: none",
-    ]
-
-
-def test_s094_10_one_read_of_the_facts_and_no_read_per_item(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    root = configured(repo_with_release(tmp_path / "repo"))
-    _, _, fake = run_queue(root, capsys, "--json")
-    gh = [c for c in fake.seen if c[0] == "gh"]
-    detail = ["gh", "pr", "list", "-R", REPO, "--json", "number,statusCheckRollup,reviewDecision,labels", "-L", "1000"]
-    assert gh.count(detail) == 1
-    assert not any(c[1:3] == ["pr", "view"] for c in gh)  # no read per item
-    assert not any(c[1:3] == ["api", f"repos/{REPO}/issues/4"] for c in gh)
-    assert not any(set(c) & WRITES for c in gh)
-    assert not any(Path(c[0]).name == "shipmill" or c[1:2] == ["gh"] for c in fake.seen)  # no shipmill gh
-
-
 # proves: S-094-9
-def test_s094_8_item_json_agrees_with_the_queues_record(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_s094_8_item_json_carries_its_record(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     root = configured(repo_with_release(tmp_path / "repo"))
-    main(["--repo", str(root), "queue", "--json"], state=LinkedFake(), login=host)
-    summary = {i["number"]: i for i in json.loads(capsys.readouterr().out)["items"]}
-    assert summary[2]["via"] == 9  # counts with its pull request
     for number in (2, 4, 9):
         main(["--repo", str(root), "status", "--item", str(number), "--json"], state=LinkedFake(), login=host)
         item = json.loads(capsys.readouterr().out)
-        assert next(iter(item)) == "schema" and item["schema"] == 1  # S-094-9
-        assert {k: item[k] for k in summary[number] if k != "number"} == {
-            k: v for k, v in summary[number].items() if k != "number"
-        }
+        assert next(iter(item)) == "schema" and item["schema"] == 2  # S-094-9, S-141-11
+        assert "via" not in item and "why" not in item and "clears" not in item  # S-141-11
 
 
 class RetryFake(LinkedFake):
@@ -315,13 +249,12 @@ def test_s094_8_item_json_reads_the_rows_of_the_items_it_counts_with(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = configured(repo_with_release(tmp_path / "repo"))
-    main(["--repo", str(root), "queue", "--json"], state=RetryFake(), login=host)
-    summary = {i["number"]: i for i in json.loads(capsys.readouterr().out)["items"]}
-    assert summary[2]["holder"] == "attention" and summary[2]["via"] == 9
     fake = RetryFake()
     main(["--repo", str(root), "status", "--item", "2", "--json"], state=fake, login=host)
     item = json.loads(capsys.readouterr().out)
-    assert {k: item[k] for k in summary[2] if k != "number"} == {k: v for k, v in summary[2].items() if k != "number"}
+    assert (
+        item["holder"] == "attention" and "via" not in item and "why" not in item and "clears" not in item
+    )  # S-141-11
     # without --json, --item keeps reading only the rows that can name it (#1469)
     main(["--repo", str(root), "status", "--item", "2"], state=(text := RetryFake()), login=host)
     capsys.readouterr()
@@ -338,13 +271,6 @@ def gate_job(home: Path, repo: str, checkout: Path) -> None:
     (agents / f"{label(repo)}.plist").write_bytes(plistlib.dumps(job))
 
 
-def run_fleet(
-    home: Path, capsys: pytest.CaptureFixture[str], *args: str, fake: SummaryFake | None = None
-) -> tuple[int, str]:
-    code = main(["queue", "--fleet", *args], state=fake or SummaryFake(), login=host, home=home)
-    return code, capsys.readouterr().out
-
-
 class LimitedFake(SummaryFake):
     """SummaryFake's picture, whose reads of one repo GitHub refuses for its rate limit"""
 
@@ -357,55 +283,6 @@ class LimitedFake(SummaryFake):
             self.seen.append(cmd)
             return subprocess.CompletedProcess(cmd, 1, "", "GraphQL: API rate limit already exceeded for user ID 1.\n")
         return super().__call__(cmd)
-
-
-def test_s094_11_the_fleet_form_reads_every_gate_job(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    home = tmp_path / "home"
-    gate_job(home, REPO, configured(repo_with_release(tmp_path / "web")))
-    gate_job(home, "acme/api", configured(repo_with_release(tmp_path / "api", "acme/api")))
-    code, out = run_fleet(home, capsys, "--json")
-    found = json.loads(out)
-    assert code == 0 and out.count("\n") == 1
-    assert found["schema"] == 1 and [r["repo"] for r in found["repos"]] == ["acme/api", REPO]  # plist order
-    assert all(list(r) == ["schema", "repo", "totals", "split", "items"] for r in found["repos"])
-    code, text = run_fleet(home, capsys)
-    assert code == 0 and text.startswith("acme/api: 1 open issue") and f"\n\n{REPO}: 1 open issue" in text
-    empty = tmp_path / "nobody"
-    assert run_fleet(empty, capsys, "--json") == (0, '{"schema": 1, "repos": []}\n')
-    assert run_fleet(empty, capsys) == (0, "no gate job on this host\n")
-
-
-def test_s094_12_a_failed_repo_is_its_entry_and_the_rest_print(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    home = tmp_path / "home"
-    gate_job(home, REPO, configured(repo_with_release(tmp_path / "web")))
-    gate_job(home, "acme/api", repo_with_release(tmp_path / "api", "acme/elsewhere"))  # another repo's checkout
-    code, out = run_fleet(home, capsys, "--json")
-    api, web = json.loads(out)["repos"]
-    assert code == 2
-    assert api["repo"] == "acme/api" and set(api) == {"schema", "repo", "error"} and "not acme/api" in api["error"]
-    assert web["repo"] == REPO and "items" in web
-    code, text = run_fleet(home, capsys)
-    assert code == 2 and text.startswith("acme/api: unread: ") and f"{REPO}: 1 open issue" in text
-
-
-def test_s094_12_a_rate_limit_stops_the_fleet_read(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    home = tmp_path / "home"
-    gate_job(home, "acme/api", configured(repo_with_release(tmp_path / "api", "acme/api")))
-    gate_job(home, "acme/cli", configured(repo_with_release(tmp_path / "cli", "acme/cli")))
-    gate_job(home, REPO, configured(repo_with_release(tmp_path / "web")))
-    fake = LimitedFake("acme/api")
-    code, out = run_fleet(home, capsys, "--json", fake=fake)
-    api, cli, web = json.loads(out)["repos"]
-    assert code == 2 and "rate limit" in str(api["error"])
-    for entry, repo in ((cli, "acme/cli"), (web, REPO)):
-        assert entry == {
-            "schema": 1,
-            "repo": repo,
-            "error": "not read: GitHub's rate limit was reached on an earlier repo",
-        }
-    assert not any(repo in c for c in fake.seen for repo in ("acme/cli", REPO))  # nothing of theirs was read
 
 
 class StateLimitedFake(SummaryFake):
@@ -422,45 +299,6 @@ class StateLimitedFake(SummaryFake):
             said = f"error: gh repo view {self.limited}: GraphQL: API rate limit already exceeded for user ID 1.\n"
             return subprocess.CompletedProcess(cmd, 2, "", said)
         return super().__call__(cmd)
-
-
-def test_s094_12_a_rate_limit_in_watch_state_stops_the_fleet_read(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    home = tmp_path / "home"
-    gate_job(home, "acme/api", configured(repo_with_release(tmp_path / "api", "acme/api")))
-    gate_job(home, REPO, configured(repo_with_release(tmp_path / "web")))
-    fake = StateLimitedFake("acme/api")
-    code, out = run_fleet(home, capsys, "--json", fake=fake)
-    api, web = json.loads(out)["repos"]
-    assert code == 2 and "watch_state.py failed (exit 2)" in str(api["error"]) and "rate limit" in str(api["error"])
-    assert web["error"] == "not read: GitHub's rate limit was reached on an earlier repo"
-    assert not any(REPO in c for c in fake.seen)
-
-
-def test_s094_10_a_pull_request_missing_from_the_detail_list_reads_no_view(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    class NewPull(SummaryFake):
-        def __call__(self, cmd: list[str]) -> subprocess.CompletedProcess[str]:
-            if cmd[:3] == ["gh", "pr", "list"] and "statusCheckRollup" in cmd[cmd.index("--json") + 1]:
-                self.seen.append(cmd)
-                return subprocess.CompletedProcess(cmd, 0, "[]", "")  # #9 opened between the two lists
-            return super().__call__(cmd)
-
-    root = configured(repo_with_release(tmp_path / "repo"))
-    fake = NewPull()
-    assert main(["--repo", str(root), "queue", "--json"], state=fake, login=host) == 0
-    record = {i["number"]: i for i in json.loads(capsys.readouterr().out)["items"]}[9]
-    assert not any(c[1:3] == ["pr", "view"] for c in fake.seen)
-    assert "check" not in record["why"]  # no checks read for it yet
-
-
-def test_s094_12_fleet_with_a_repo_exits_2(tmp_path: Path) -> None:
-    fake = SummaryFake()
-    with pytest.raises(ReleaseError, match="--fleet reads every gate job on this host"):
-        main(["queue", "--fleet", REPO], state=fake, login=host, home=tmp_path)
-    assert fake.seen == []
 
 
 def test_s094_13_the_summary_keeps_its_four_lines_and_folds_the_finer_holders() -> None:
@@ -505,7 +343,7 @@ WEB: list[dict[str, object]] = [
 def test_s094_14_blocks_and_parent_come_from_the_facts() -> None:
     found = facts(
         issues=[
-            Issue(4, "NEEDS_PR", parent=f"{OTHER}#7"),
+            Issue(4, "NEEDS_PR", parent=ItemRef(OTHER, 7)),
             Issue(5, "BLOCKED", note=f"waits on {REPO}#4:open"),
             Issue(6, "BLOCKED", note=f"waits on {REPO}#5:open, {REPO}#4:closed"),
             Issue(8, "NEEDS_PR"),
@@ -516,7 +354,7 @@ def test_s094_14_blocks_and_parent_come_from_the_facts() -> None:
         (f"{REPO}#5", (ItemRef(REPO, 4),)),  # nearest first, as --item's walk lists them
         (f"{REPO}#6", (ItemRef(REPO, 5),)),  # a closed hold holds nothing
     ]
-    assert got[4].parent == f"{OTHER}#7" and got[5].parent is None
+    assert got[4].parent == ItemRef(OTHER, 7) and got[5].parent is None
     assert got[8].blocks == () and got[6].blocks == ()
     assert got[4].record()["blocks"] == [
         {"ref": f"{REPO}#5", "bucket": "parked", "waits_on": [f"{REPO}#4"], "title": None},
@@ -524,32 +362,9 @@ def test_s094_14_blocks_and_parent_come_from_the_facts() -> None:
     ]
 
 
-# proves: S-094-10, S-094-9
-def test_s094_14_queue_prints_blocks_and_parent_with_no_read_per_item(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    root = configured(repo_with_release(tmp_path / "repo"))
-    fake = ChainFake()
-    main(["--repo", str(root), "queue", "--json"], state=fake, login=host)
-    found = json.loads(capsys.readouterr().out)
-    assert found["schema"] == 1
-    got = {i["number"]: i for i in found["items"]}
-    assert got[4]["parent"] == f"{REPO}#7" and got[5]["parent"] is None and got[9]["parent"] is None
-    assert [b["ref"] for b in got[4]["blocks"]] == [
-        f"{REPO}#5",
-        f"{REPO}#7",
-        f"{REPO}#6",
-    ]  # a parent waits on its child
-    assert got[6]["blocks"] == [] and got[9]["blocks"] == []
-    gh = [c for c in fake.seen if c[0] == "gh"]
-    assert not any(c[1:3] in (["pr", "view"], ["issue", "view"]) for c in gh)
-    assert not any(c[1:3] == ["api", "graphql"] and "issueOrPullRequest" in c[4] for c in gh)  # no item's own read
-    assert not any(c[1].endswith("chains.py") for c in fake.seen)  # no walk per item
-
-
 def test_s094_14_triage_states_parent_is_strict() -> None:
     line = {"number": 4, "state": "NEW", "title": "t", "note": "", "parent": "acme/web#7"}
-    assert parse_issues(json.dumps(line))[0].parent == "acme/web#7"
+    assert parse_issues(json.dumps(line))[0].parent == ItemRef("acme/web", 7)
     assert parse_issues(json.dumps({k: v for k, v in line.items() if k != "parent"}))[0].parent is None
     for bad in ("#7", "acme/web", 7, "acme/web#0"):
         with pytest.raises(ReleaseError, match="parent"):
@@ -582,40 +397,11 @@ def test_s094_14_triage_state_prints_an_open_parent(tmp_path: Path, state: str, 
     assert line.get("parent") == shown
 
 
-def test_s094_15_the_fleet_lists_another_repos_waiters(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    home = tmp_path / "home"
-    gate_job(home, "acme/api", configured(repo_with_release(tmp_path / "api", "acme/api")))
-    gate_job(home, REPO, configured(repo_with_release(tmp_path / "web")))
-    api = [
-        {"number": 2, "state": "BLOCKED", "title": "t", "note": f"waits on {REPO}#4:open"},
-        {"number": 4, "state": "NEEDS_PR", "title": "t", "note": ""},
-    ]
-    fake = ChainFake({"acme/api": api, REPO: WEB})
-    code, out = run_fleet(home, capsys, "--json", fake=fake)
-    assert code == 0
-    by = {r["repo"]: {i["number"]: i for i in r["items"]} for r in json.loads(out)["repos"]}
-    web = by[REPO][4]["blocks"]
-    assert {"ref": "acme/api#2", "bucket": "parked", "waits_on": [f"{REPO}#4"], "title": "t"} in web
-    assert [b["ref"] for b in web] == ["acme/api#2", f"{REPO}#5", f"{REPO}#7", f"{REPO}#6"]
-    assert by["acme/api"][4]["blocks"] == []  # acme/api#4 is not acme/web#4
-    triage = [c for c in fake.seen if c[1].endswith("triage_state.py")]
-    assert sorted(c[2] for c in triage) == ["acme/api", REPO]  # one read of each repo
-
-
-def test_s094_16_item_json_carries_the_queues_parent_and_blocks(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_s094_16_item_json_carries_its_parent_and_blocks(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     root = configured(repo_with_release(tmp_path / "repo"))
-    main(["--repo", str(root), "queue", "--json"], state=ChainFake(), login=host)
-    summary = {i["number"]: i for i in json.loads(capsys.readouterr().out)["items"]}
-    for number in (4, 9):  # the fake's open items
-        main(["--repo", str(root), "status", "--item", str(number), "--json"], state=ChainFake(), login=host)
-        item = json.loads(capsys.readouterr().out)
-        assert item["schema"] == 1
-        assert {k: item[k] for k in summary[number] if k != "number"} == {
-            k: v for k, v in summary[number].items() if k != "number"
-        }
-    assert summary[4]["parent"] == f"{REPO}#7" and len(summary[4]["blocks"]) == 3
+    main(["--repo", str(root), "status", "--item", "4", "--json"], state=ChainFake(), login=host)
+    item = json.loads(capsys.readouterr().out)
+    assert item["schema"] == 2 and item["parent"] == f"{REPO}#7" and len(item["blocks"]) == 3
 
 
 # #1643: #1 an opportunity issue (labelled opportunity), #2 a request handed to intake that no
@@ -640,7 +426,7 @@ def test_s094_6_a_request_waits_on_intake_or_its_opportunity_not_on_the_maintain
     assert (got[2].accept, got[2].holder, got[2].via, got[2].waits_on) == (None, Holder.AGENT, None, ())
     assert (got[2].why, got[2].clears) == (INTAKE, "a product intake pass groups it")
     assert (got[3].accept, got[3].holder, got[3].via) == (None, Holder.NOBODY, None)  # counted once, through #1
-    assert got[3].waits_on == (f"{REPO}#1",) and got[3].why == GROUPED
+    assert got[3].waits_on == (ItemRef(REPO, 1),) and got[3].why == GROUPED
     assert got[3].clears.startswith("#1 accepted or declined; ")
     assert split(facts(issues=issues), lambda _: NONE, None).issues[SummaryHolder.MAINTAINER] == (1, 5)
 
@@ -666,23 +452,17 @@ class IntakeFake(SummaryFake):
 
 
 # proves: S-094-6, S-094-8, S-094-13
-def test_s094_6_queue_item_and_summary_agree_on_a_request_handed_to_intake(
+def test_s094_6_item_and_summary_agree_on_a_request_handed_to_intake(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = configured(repo_with_release(tmp_path / "repo"))
-    main(["--repo", str(root), "queue", "--json"], state=IntakeFake(), login=host)
-    found = json.loads(capsys.readouterr().out)
-    queued = {i["number"]: i for i in found["items"]}
-    assert found["split"]["maintainer"]["issues"] == [4]
-    assert found["split"]["agent"]["issues"] == [2] and found["split"]["nobody"]["issues"] == [3]
-    assert [queued[n]["accept"] for n in (2, 3, 4)] == [None, None, "opportunity"]
-    assert queued[3]["waits_on"] == [f"{REPO}#4"] and queued[3]["via"] is None
+    found = {}
     for number in (2, 3, 4):
         main(["--repo", str(root), "status", "--item", str(number), "--json"], state=IntakeFake(), login=host)
-        item = json.loads(capsys.readouterr().out)
-        assert {k: item[k] for k in queued[number] if k != "number"} == {
-            k: v for k, v in queued[number].items() if k != "number"
-        }
+        found[number] = json.loads(capsys.readouterr().out)
+    assert [found[n]["holder"] for n in (2, 3, 4)] == ["agent", "nobody", "maintainer"]
+    assert [found[n]["accept"] for n in (2, 3, 4)] == [None, None, "opportunity"]
+    assert found[3]["waits_on"] == [f"{REPO}#4"] and "via" not in found[3]  # S-141-11
     main(["--repo", str(root), "status", "--summary", "--json"], state=IntakeFake(), login=host)
     summary = json.loads(capsys.readouterr().out)
     assert summary["split"]["maintainer"]["issues"] == [4]

@@ -11,6 +11,9 @@ from probe.foundation.compat.compat import StrEnum
 
 from .... import errors
 
+#: The server's caps on one entity's tags (`app/core/http/limits.py` `MAX_TAG_LENGTH`, `MAX_TAGS_PER_ENTITY`).
+MAX_TAG_LENGTH, MAX_TAGS_PER_ENTITY = 64, 32
+
 
 class TagTarget(StrEnum):
     """What a queued tag change tags."""
@@ -46,6 +49,15 @@ class TagChange:
         out = [tag for tag in canonical_tags(list(current)) if tag not in removed]
         out.extend(tag for tag in canonical_tags(list(self.add)) if tag not in out)
         return out
+
+    def can_never_land(self) -> bool:
+        """Whether every send is refused whatever the entity holds then (B3): a tag it writes over the length cap, or
+        more tags than one entity holds in `--set`'s list or among the adds. An add refused only because the entity's
+        list is full may land once a tag is freed, so it is not."""
+        from ....values.tags import canonical_tags
+
+        written = canonical_tags(list(self.add if self.replace is None else self.replace))
+        return len(written) > MAX_TAGS_PER_ENTITY or any(len(tag) > MAX_TAG_LENGTH for tag in written)
 
     def to_record(self) -> dict[str, Any]:
         """The op file's `tag_change` field."""

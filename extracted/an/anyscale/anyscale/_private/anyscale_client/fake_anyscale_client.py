@@ -1,6 +1,7 @@
 from collections import defaultdict
 import copy
 from datetime import date, datetime, timezone
+import itertools
 import logging
 import os
 from typing import (
@@ -61,6 +62,7 @@ from anyscale.client.openapi_client.models import (
     ExperimentalWorkspace,
     FineTunedModel,
     FineTuneType,
+    FreePodShapePreview,
     GpuDetail,
     HaJobGoalStates,
     HaJobStates,
@@ -100,8 +102,12 @@ from anyscale.client.openapi_client.models import (
     UnifiedEvent,
     UnifiedeventListResponse,
     UpdatePolicyRequest,
+    UpdateProject,
     UserGroup,
     UsergroupListResponse,
+    WarmPool,
+    WarmPoolHosts,
+    WarmPoolSettings,
     WorkspaceDataplaneProxiedArtifacts,
     WriteProject,
 )
@@ -256,6 +262,7 @@ class FakeAnyscaleClient(AnyscaleClientInterface):
     SCHEDULE_NEXT_TRIGGER_AT_TIME = datetime.utcnow()
 
     def __init__(self) -> None:
+        self._free_pod_shape_previews: List[FreePodShapePreview] = []
         # Events seeded with `add_event`, keyed by entity id, plus a record of every
         # `get_unified_events` call and the largest page the fake will hand back.
         # The declarative role binding state of every resource, keyed by
@@ -401,6 +408,10 @@ class FakeAnyscaleClient(AnyscaleClientInterface):
         self._organization_collaborators: List[OrganizationCollaborator] = []
         self._organization_invitations: Dict[str, OrganizationInvitation] = {}
         self._resource_quotas: Dict[str, ResourceQuota] = {}
+        # Keyed by cloud id and pool name.
+        self._warm_pools: Dict[Tuple[str, str], WarmPool] = {}
+        self._warm_pool_hosts: Dict[Tuple[str, str], WarmPoolHosts] = {}
+        self._warm_pool_ids = itertools.count(1)
         # Scheduler config version history (newest at index 0).
         self._scheduler_configs: List[SchedulerConfigResponse] = []
         # Live scheduler state. Tests fill these in; every read is recorded in
@@ -1416,9 +1427,21 @@ class FakeAnyscaleClient(AnyscaleClientInterface):
 
         return compute_config.version
 
+    def set_free_pod_shape_previews(self, previews: List[FreePodShapePreview]) -> None:
+        """The previews every later create_compute_config_with_previews returns."""
+        self._free_pod_shape_previews = previews
+
     def create_compute_config(
         self, config: ComputeTemplateConfig, *, name: Optional[str] = None
     ) -> Tuple[str, str]:
+        full_name, compute_config_id, _ = self.create_compute_config_with_previews(
+            config, name=name
+        )
+        return full_name, compute_config_id
+
+    def create_compute_config_with_previews(
+        self, config: ComputeTemplateConfig, *, name: Optional[str] = None
+    ) -> Tuple[str, str, List[FreePodShapePreview]]:
         unique_id = str(uuid.uuid4())
         compute_config_id = f"compute-config-id-{unique_id}"
         if name is None:
@@ -1439,7 +1462,7 @@ class FakeAnyscaleClient(AnyscaleClientInterface):
                 local_vars_configuration=OPENAPI_NO_VALIDATION,
             ),
         )
-        return f"{name}:{version}", compute_config_id
+        return f"{name}:{version}", compute_config_id, list(self._free_pod_shape_previews)
 
     def get_compute_config(self, compute_config_id: str) -> Optional[DecoratedComputeTemplate]:
         if compute_config_id in self._compute_configs:
@@ -2039,6 +2062,17 @@ class FakeAnyscaleClient(AnyscaleClientInterface):
         if project_id not in self._projects:
             raise ValueError(f"Project {project_id} not found")
         self._projects.pop(project_id)
+
+    def update_project(self, project_id: str, update_project: UpdateProject) -> Project:
+        """Set the description. Refuse an unknown ID or a default project, as the backend does."""
+        project = self._projects.get(project_id)
+        if project is None:
+            raise ValueError(f"Project {project_id} not found")
+        # Mirrors the backend's 403 text, which the CLI prints verbatim.
+        if project.is_default:
+            raise ValueError("A default project cannot be modified.")
+        project.description = update_project.description
+        return project
 
     def get_default_project(self, parent_cloud_id: str) -> Project:
         for project in self._projects.values():
@@ -3101,6 +3135,51 @@ class FakeAnyscaleClient(AnyscaleClientInterface):
             raise ValueError(f"Resource Quota with id '{resource_quota_id}' not found.")
 
         resource_quota.is_enabled = is_enabled
+
+    def apply_warm_pool(self, cloud_id: str, name: str, settings: WarmPoolSettings) -> WarmPool:
+        existing = self._warm_pools.get((cloud_id, name))
+        now = datetime.now(timezone.utc)
+        pool = WarmPool(
+            id=existing.id if existing else f"wp_{next(self._warm_pool_ids)}",
+            name=name,
+            cloud_id=cloud_id,
+            cloud_resource_id="cldrsrc_fake",
+            cloud_resource_name=settings.cloud_resource,
+            instance_type=settings.instance_type,
+            market=settings.market,
+            zones=settings.zones or [],
+            advanced_instance_config=settings.advanced_instance_config,
+            idle_timeout_seconds=settings.idle_timeout_seconds,
+            max_host_age_seconds=settings.max_host_age_seconds,
+            creator_id="usr_fake",
+            created_at=existing.created_at if existing else now,
+            updated_at=now,
+        )
+        self._warm_pools[(cloud_id, name)] = pool
+        return pool
+
+    def get_warm_pool(self, cloud_id: str, name: str) -> WarmPool:
+        if (cloud_id, name) not in self._warm_pools:
+            raise ValueError(f"Warm pool '{name}' not found.")
+        return self._warm_pools[(cloud_id, name)]
+
+    def list_warm_pools(self, cloud_id: str) -> List[WarmPool]:
+        pools = [
+            pool for (pool_cloud, _), pool in self._warm_pools.items() if pool_cloud == cloud_id
+        ]
+        return pools[::-1]
+
+    def set_warm_pool_hosts(self, cloud_id: str, name: str, hosts: WarmPoolHosts) -> None:
+        self._warm_pool_hosts[(cloud_id, name)] = hosts
+
+    def list_warm_pool_hosts(self, cloud_id: str, name: str) -> WarmPoolHosts:
+        self.get_warm_pool(cloud_id, name)
+        return self._warm_pool_hosts.get((cloud_id, name), WarmPoolHosts(available=True, hosts=[]))
+
+    def delete_warm_pool(self, cloud_id: str, name: str) -> None:
+        self.get_warm_pool(cloud_id, name)
+        del self._warm_pools[(cloud_id, name)]
+        self._warm_pool_hosts.pop((cloud_id, name), None)
 
     def get_service_by_id(self, service_id: str) -> Optional[DecoratedProductionServiceV2APIModel]:
         if service_id in self._services:

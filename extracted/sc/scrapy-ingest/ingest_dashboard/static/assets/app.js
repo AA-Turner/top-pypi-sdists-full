@@ -54,16 +54,29 @@ const CARD_ICONS = {
     rate: '<path d="M4 14c2.5-4 5.5-6 8-6s5.5 2 8 6"/><path d="M12 8v8"/><path d="M9 11l3-3 3 3"/>',
 };
 
-const DASHBOARD_CARDS = [["Total jobs", "total_jobs", "jobs"], ["Running", "running", "running"], ["Finished", "finished", "finished"], ["Spiders", "spider_count", "spiders"],];
+const HOME_METRICS = [
+    {label: "Total jobs", key: "total_jobs", variant: "jobs"},
+    {label: "Running", key: "running", variant: "running"},
+    {label: "Finished", key: "finished", variant: "finished"},
+    {label: "Spiders", key: "spider_count", variant: "spiders"},
+];
 
 const JOB_METRICS = [
-    ["Items", "items_count", "items"],
-    ["Requests", "requests_count", "requests"],
-    ["Errors", "errors_count", "errors"],
-    ["Logs", "logs_count", "logs"],
+    {label: "Items", key: "items_count", variant: "items"},
+    {label: "Requests", key: "requests_count", variant: "requests"},
+    {label: "Errors", key: "errors_count", variant: "errors"},
+    {label: "Logs", key: "logs_count", variant: "logs"},
 ];
-const JOB_LIST_METRICS = JOB_METRICS;
-const JOBS_TABLE_COLSPAN = 2 + JOB_LIST_METRICS.length + 4;
+
+const METRIC_VIEWS = {
+    home: {ariaLabel: "Job statistics", cols6: false},
+    job: {ariaLabel: "Job metrics", cols6: true},
+};
+
+const CARD_ICON_SVG_OPEN =
+    '<span class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">';
+
+const JOBS_TABLE_COLSPAN = 2 + JOB_METRICS.length + 3;
 const METRIC_NAV = {
     items: {tab: "items"},
     requests: {tab: "requests"},
@@ -72,7 +85,7 @@ const METRIC_NAV = {
 };
 
 const jobsTableColgroup = () =>
-    `<col style="width:8%"><col style="width:13%">${JOB_LIST_METRICS.map(() => `<col style="width:7%">`).join("")}<col style="width:8%"><col style="width:13%"><col style="width:13%"><col style="width:10%">`;
+    `<col style="width:8%"><col style="width:13%">${JOB_METRICS.map(() => `<col style="width:7%">`).join("")}<col style="width:8%"><col style="width:13%"><col style="width:12%">`;
 
 const jobNavLink = (jobId, label, nav = {tab: "overview"}, extraClass = "") => {
     const cls = extraClass ? `job-count-link ${extraClass}` : "job-count-link";
@@ -85,30 +98,26 @@ const jobCountLink = (jobId, count, navKey) => {
 };
 
 const jobsTableShell = (bodyRows) => {
-    const metricHead = JOB_LIST_METRICS.map(([label, , nav]) => `<th scope="col" class="col-num col-metric-${nav}">${label}</th>`).join("");
-    return `<table class="data jobs-table"><colgroup>${jobsTableColgroup()}</colgroup><thead><tr><th scope="col" class="col-text col-job">Job</th><th scope="col" class="col-text col-spider">Spider</th>${metricHead}<th scope="col" class="col-text col-runtime">Runtime</th><th scope="col" class="col-text col-started">Started</th><th scope="col" class="col-text col-activity">Last activity</th><th scope="col" class="col-text col-outcome">Status</th></tr></thead><tbody>${bodyRows}</tbody></table>`;
+    const metricHead = JOB_METRICS.map(({label, variant}) => `<th scope="col" class="col-num col-metric-${variant}">${label}</th>`).join("");
+    return `<table class="data jobs-table"><colgroup>${jobsTableColgroup()}</colgroup><thead><tr><th scope="col" class="col-text col-job">Job</th><th scope="col" class="col-text col-spider">Spider</th>${metricHead}<th scope="col" class="col-text col-runtime">Runtime</th><th scope="col" class="col-text col-started">Initialized</th><th scope="col" class="col-text col-outcome">Outcome</th></tr></thead><tbody data-infinite-list="jobs">${bodyRows}</tbody></table>`;
 };
 
 const jobRowHtml = (j) => {
     const id = esc(j.job_id);
-    const metrics = JOB_LIST_METRICS.map(([label, key, nav]) => `<td class="col-num col-metric-${nav}" data-label="${esc(label)}">${jobCountLink(j.job_id, j[key], nav)}</td>`).join("");
-    const activity = j.finished_at || j.started_at;
-    return `<tr data-job-id="${id}"><td class="col-text col-job" data-label="Job">${jobNavLink(j.job_id, id, {tab: "overview"}, "mono")}</td><td class="col-text col-spider" data-label="Spider" title="${esc(j.spider_name)}">${esc(j.spider_name)}</td>${metrics}<td class="col-text col-runtime mono" data-label="Runtime">${esc(fmtRuntimeHms(j))}</td><td class="col-text col-started" data-label="Started">${fmtTime(j.started_at)}</td><td class="col-text col-activity" data-label="Last activity">${fmtTime(activity)}</td><td class="col-text col-outcome" data-label="Status">${statusPill(j.status)}</td></tr>`;
+    const metrics = JOB_METRICS.map(({label, key, variant}) => `<td class="col-num col-metric-${variant}" data-label="${esc(label)}">${jobCountLink(j.job_id, j[key], variant)}</td>`).join("");
+    return `<tr data-job-id="${id}"><td class="col-text col-job" data-label="Job">${jobNavLink(j.job_id, id, {tab: "overview"}, "mono")}</td><td class="col-text col-spider" data-label="Spider" title="${esc(j.spider_name)}">${esc(j.spider_name)}</td>${metrics}<td class="col-text col-runtime mono" data-label="Runtime">${esc(fmtRuntimeHms(j))}</td><td class="col-text col-started" data-label="Initialized">${fmtTime(j.started_at)}</td><td class="col-text col-outcome" data-label="Outcome">${outcomePill(j.finish_reason, j.status)}</td></tr>`;
 };
 
 const jobsTableBody = (jobs) =>
     jobs.items.map(jobRowHtml).join("") ||
     `<tr class="row-static"><td colspan="${JOBS_TABLE_COLSPAN}">${emptyState("📭", "No jobs yet", "Run a spider with ingest enabled, then refresh.")}</td></tr>`;
 
-const patchPager = (root, jobs) => {
-    root.querySelector(".pager > span")?.replaceChildren(
-        document.createTextNode(`${fmtNum(jobs.total)} row(s) · page ${jobs.page} of ${jobs.pages}`)
-    );
-    const prev = root.querySelector('[data-page="prev"]');
-    const next = root.querySelector('[data-page="next"]');
-    if (prev) prev.disabled = jobs.page <= 1;
-    if (next) next.disabled = jobs.page >= jobs.pages;
-};
+const HOME_JOBS_LIST_KEY = "jobs";
+
+function homeJobsLoadedPages() {
+    const container = view.querySelector("[data-infinite-container]");
+    return Math.max(1, Number(container?.dataset?.[`${HOME_JOBS_LIST_KEY}Page`] || state.jobsPage || 1));
+}
 
 const HOME_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10.5L12 4l8 6.5V19a1 1 0 0 1-1 1h-5v-5.5H10V20H5a1 1 0 0 1-1-1v-8.5z"/></svg>';
 
@@ -176,21 +185,26 @@ const fmtJobRate = (job) => {
     return `${text} /min`;
 };
 
-const cardIcon = (name) => {
-    const body = CARD_ICONS[name];
-    return body ? `<span class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${body}</svg></span>` : "";
+const renderMetricCards = (data, mode) => {
+    const {ariaLabel, cols6} = METRIC_VIEWS[mode];
+    const specs =
+        mode === "home"
+            ? HOME_METRICS.map(({label, key, variant}) => ({label, value: data[key], variant}))
+            : [
+                ...JOB_METRICS.map(({label, key, variant}) => ({label, value: data[key], variant})),
+                {label: "Elapsed", value: fmtJobElapsed(data), variant: "runtime"},
+                {label: "Rate", value: fmtJobRate(data), variant: "rate"},
+            ];
+    const cards = specs
+        .map(({label, value, variant}) => {
+            const text = typeof value === "number" ? fmtNum(value) : esc(value);
+            const icon = CARD_ICONS[variant] ? `${CARD_ICON_SVG_OPEN}${CARD_ICONS[variant]}</svg></span>` : "";
+            return `<div class="dash-card dash-card--${variant}"><div class="dash-card-header">${icon}<label>${esc(label)}</label></div><strong>${text}</strong></div>`;
+        })
+        .join("");
+    const cols = cols6 ? " dash-grid--cols-6" : "";
+    return `<div class="dash-grid dash-grid--glass${cols}" role="region" aria-label="${esc(ariaLabel)}">${cards}</div>`;
 };
-
-const dashCardBody = (label, value, variant) => `<div class="dash-card-header">${cardIcon(variant)}<label>${esc(label)}</label></div><strong>${typeof value === "number" ? fmtNum(value) : esc(value)}</strong>`;
-
-const dashCard = (label, value, variant) => `<div class="dash-card dash-card--${variant}">${dashCardBody(label, value, variant)}</div>`;
-
-const jobDetailMetricsHtml = (job) =>
-    [
-        ...JOB_METRICS.map(([label, key, variant]) => dashCard(label, job[key], variant)),
-        dashCard("Elapsed", fmtJobElapsed(job), "runtime"),
-        dashCard("Rate", fmtJobRate(job), "rate"),
-    ].join("");
 
 const jobIdPath = (jobId) => String(jobId ?? "")
     .split("/")
@@ -219,6 +233,44 @@ const statusPill = (status) => {
     return `<span class="pill ${cls}">${esc(s)}</span>`;
 };
 
+const OUTCOME_OK = new Set(["finished", "closespider_itemcount", "closespider_pagecount"]);
+const OUTCOME_WARN = new Set([
+    "shutdown",
+    "cancelled",
+    "closespider_timeout",
+    "closespider_timeout_no_item",
+    "closespider_pagecount_no_item",
+]);
+const OUTCOME_BAD = new Set([
+    "memusage_exceeded",
+    "closespider_errorcount",
+    "start_error",
+    "robotstxt_denied",
+]);
+
+const outcomeTone = (reason) => {
+    const r = String(reason).toLowerCase();
+    if (OUTCOME_OK.has(r)) return "finished";
+    if (OUTCOME_WARN.has(r)) return "warn";
+    if (OUTCOME_BAD.has(r)) return "bad";
+    if (/memusage|oom|kill|exceeded|denied|errorcount|start_error|failed/.test(r)) return "bad";
+    if (/timeout|cancel|shutdown/.test(r)) return "warn";
+    return "muted";
+};
+
+const outcomePill = (reason, status) => {
+    if (reason == null || reason === "") {
+        const s = (status || "running").toLowerCase();
+        if (s === "finished") {
+            return `<span class="pill finished">finished</span>`;
+        }
+        return `<span class="pill running">running</span>`;
+    }
+    const r = String(reason).toLowerCase();
+    const cls = outcomeTone(r);
+    return `<span class="pill ${cls}" title="${esc(r)}">${esc(r)}</span>`;
+};
+
 const skeletonHtml = () => `<div class="panel skeleton-panel"><div class="skeleton-line w40"></div><div class="skeleton-line w60"></div><div class="skeleton-line w80"></div></div>`;
 
 const emptyState = (icon, title, hint) => `<div class="empty-state"><div class="empty-state-icon">${icon}</div><p><strong>${esc(title)}</strong></p>${hint ? `<p>${esc(hint)}</p>` : ""}</div>`;
@@ -241,6 +293,48 @@ const jobListQuery = (page, pageSize, extra = {}) => {
     return q;
 };
 
+const jobsPanelFiltersHtml = () => `<div class="panel-head"><div><h2>Recent jobs</h2></div><div class="toolbar"><div class="field"><label for="filter-spider">Spider</label><input type="search" id="filter-spider" placeholder="Filter by name…" value="${esc(state.jobsFilter.spider)}" autocomplete="off" /></div><div class="field"><label for="filter-status">Status</label><select id="filter-status"><option value="">All</option><option value="running" ${state.jobsFilter.status === "running" ? "selected" : ""}>Running</option><option value="finished" ${state.jobsFilter.status === "finished" ? "selected" : ""}>Finished</option></select></div></div></div>`;
+
+const HOME_JOBS_CFG = {
+    key: HOME_JOBS_LIST_KEY,
+    pageSize: JOBS_PAGE_SIZE,
+    loadingLabel: "jobs",
+    url(ctx, page) {
+        const {q} = filterParams({page: String(page), page_size: String(JOBS_PAGE_SIZE)});
+        return `/api/jobs?${q}`;
+    },
+    renderChunk(data) {
+        return data.items.map(jobRowHtml).join("");
+    },
+    buildShell(chunk, _data, footer) {
+        const body = chunk || jobsTableBody({items: []});
+        return `<div class="table-wrap">${jobsTableShell(body)}</div>${footer}`;
+    },
+    afterPage() {
+        syncLive();
+    },
+};
+
+function bindJobsFilters(onChange) {
+    const spiderInput = view.querySelector("#filter-spider");
+    let spiderTimer;
+    spiderInput?.addEventListener("keyup", () => {
+        clearTimeout(spiderTimer);
+        spiderTimer = setTimeout(() => {
+            const v = spiderInput.value.trim();
+            if (v === state.jobsFilter.spider) return;
+            state.jobsFilter.spider = v;
+            state.jobsPage = 1;
+            onChange({keepSpiderFocus: true});
+        }, 300);
+    });
+    view.querySelector("#filter-status")?.addEventListener("change", (e) => {
+        state.jobsFilter.status = e.target.value;
+        state.jobsPage = 1;
+        onChange();
+    });
+}
+
 const bindOnReset = (container, reset, pairs) => {
     if (!reset) return;
     pairs.forEach(([sel, type, fn]) => container.querySelector(sel)?.addEventListener(type, fn));
@@ -250,11 +344,12 @@ function liveSubscribePayload() {
     if (state.jobsLoadError || document.hidden || !modal.hidden) return null;
     const route = parseRoute();
     if (route.name === "jobs") {
+        const loadedPages = homeJobsLoadedPages();
         return {
             op: "subscribe",
             channel: "home",
-            page: state.jobsPage,
-            page_size: JOBS_PAGE_SIZE,
+            page: 1,
+            page_size: JOBS_PAGE_SIZE * loadedPages,
             status: state.jobsFilter.status || null,
             spider: state.jobsFilter.spider || null,
         };
@@ -288,12 +383,19 @@ function patchJobLive(job) {
 
 function patchHomeLive(jobs, dashboard) {
     const board = view.querySelector(".jobs-board:not(.job-board)");
-    const dashGrid = board?.querySelector(".dash-grid");
-    const tbody = board?.querySelector(".jobs-table tbody");
-    if (!dashGrid || !tbody) return;
-    dashGrid.outerHTML = dashboardCards(dashboard);
-    tbody.innerHTML = jobsTableBody(jobs);
-    patchPager(board, jobs);
+    const dashGrid = board?.querySelector(".dash-grid--glass");
+    const container = board?.querySelector("[data-infinite-container]");
+    const tbody = container?.querySelector('[data-infinite-list="jobs"]');
+    if (!dashGrid || !tbody || !container) return;
+    dashGrid.outerHTML = renderMetricCards(dashboard, "home");
+    tbody.innerHTML = jobs.items.length ? jobs.items.map(jobRowHtml).join("") : jobsTableBody({items: []});
+    const loaded = jobs.items.length;
+    const done = loaded >= jobs.total;
+    container.dataset[`${HOME_JOBS_LIST_KEY}Page`] = String(Math.ceil(loaded / JOBS_PAGE_SIZE) || 1);
+    container.dataset[`${HOME_JOBS_LIST_KEY}Done`] = done ? "1" : "";
+    state.jobsPage = Number(container.dataset[`${HOME_JOBS_LIST_KEY}Page`]);
+    patchInfiniteFooter(container, loaded, jobs.total, done);
+    setupInfiniteScroll(container, !done, () => loadInfinitePage(container, null, HOME_JOBS_CFG, false));
 }
 
 function onLiveMessage(msg) {
@@ -390,7 +492,7 @@ function patchInfiniteFooter(container, loaded, total, done) {
     if (foot) foot.outerHTML = html; else if (total) container.insertAdjacentHTML("beforeend", html);
 }
 
-async function loadPagedTab(container, jobId, cfg, reset = false) {
+async function loadInfinitePage(container, ctx, cfg, reset = false) {
     const {key, pageSize, url, loadingLabel, renderChunk, buildShell, afterPage} = cfg;
     if (state.scrollLoading || (!reset && container.dataset[`${key}Done`] === "1")) return;
 
@@ -404,7 +506,7 @@ async function loadPagedTab(container, jobId, cfg, reset = false) {
     setInfiniteLoading(container, true);
     let data;
     try {
-        data = await api(url(jobId, page));
+        data = await api(url(ctx, page));
     } catch (err) {
         if (reset) container.innerHTML = `<div class="error-banner">${esc(err.message)}</div>`;
         setInfiniteLoading(container, false);
@@ -428,15 +530,16 @@ async function loadPagedTab(container, jobId, cfg, reset = false) {
     container.dataset[`${key}Page`] = String(data.page);
     container.dataset[`${key}Done`] = done ? "1" : "";
     state.jobPage[key] = data.page;
-    afterPage?.(container, jobId, {reset, data});
+    if (key === HOME_JOBS_LIST_KEY) state.jobsPage = data.page;
+    afterPage?.(container, ctx, {reset, data});
     setInfiniteLoading(container, false);
-    setupInfiniteScroll(container, !done, () => loadPagedTab(container, jobId, cfg, false));
+    setupInfiniteScroll(container, !done, () => loadInfinitePage(container, ctx, cfg, false));
 }
 
 function patchJobSummary(job) {
-    const grid = view.querySelector(".dash-grid.job-metrics");
+    const grid = view.querySelector(".job-board .dash-grid--glass");
     if (grid) {
-        grid.innerHTML = jobDetailMetricsHtml(job);
+        grid.outerHTML = renderMetricCards(job, "job");
     }
     view.querySelectorAll(".tab[data-tab]").forEach((btn) => {
         const countKey = TAB_COUNT_KEYS[btn.dataset.tab];
@@ -457,18 +560,6 @@ const LOG_LEVEL_OPTS = [["", "All levels"], ["ERROR", "ERROR"], ["WARNING", "WAR
 
 const REQ_FILTER_OPTS = [["", "All requests"], ["ok", "Successful only"], ["fail", "Failed only"],];
 
-const pagerHtml = (page, pages, total) => `<div class="pager"><span>${fmtNum(total)} row(s) · page ${page} of ${pages}</span><div class="pager-actions"><button type="button" class="btn" data-page="prev" ${page <= 1 ? "disabled" : ""}>← Prev</button><button type="button" class="btn" data-page="next" ${page >= pages ? "disabled" : ""}>Next →</button></div></div>`;
-
-const bindPager = (container, page, pages, cb) => {
-    container.querySelectorAll("[data-page]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-            const dir = btn.getAttribute("data-page");
-            if (dir === "prev" && page > 1) cb(page - 1);
-            if (dir === "next" && page < pages) cb(page + 1);
-        });
-    });
-};
-
 const filterParams = (base = {}) => {
     const q = new URLSearchParams(base);
     const dq = new URLSearchParams();
@@ -486,8 +577,10 @@ const breadcrumbHomeOnly = () => `<nav class="breadcrumb" aria-label="Breadcrumb
 const breadcrumbForJob = (spiderName, jobId) => {
     const spider = spiderName || "Job";
     const spiderQ = encodeURIComponent(spider);
-    return `<nav class="breadcrumb" aria-label="Breadcrumb"><a href="#/" class="breadcrumb-home" aria-label="Home" title="Home">${HOME_ICON}</a><span class="breadcrumb-sep">/</span><a href="#/?spider=${spiderQ}" class="breadcrumb-parent breadcrumb-link">${esc(spider)}</a><span class="breadcrumb-sep">/</span><button type="button" class="job-id-copy breadcrumb-job-id" data-copy="${esc(jobId)}" title="Click to copy">${esc(jobId)}</button></nav>`;
+    return `<nav class="breadcrumb" aria-label="Breadcrumb"><a href="#/" class="breadcrumb-home" aria-label="Home" title="Home">${HOME_ICON}</a><span class="breadcrumb-sep">/</span><a href="#/?spider=${spiderQ}" class="breadcrumb-parent breadcrumb-link">${esc(spider)}</a><span class="breadcrumb-sep">/</span><button type="button" class="job-id-copy breadcrumb-job-id" data-copy="${esc(jobId)}" title="Click to copy job id">${esc(jobId)}</button></nav>`;
 };
+
+const jobsBoardStack = (inner) => `<div class="jobs-board__stack">${inner}</div>`;
 
 const highlightJson = (obj) => JSON.stringify(obj, null, 2).replace(/("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g, (match, str, colon, bool) => {
     if (colon) return `<span class="json-key">${str}</span>${colon}`;
@@ -695,10 +788,8 @@ const statusCodeClass = (code) => {
     return "bad";
 };
 
-const dashboardCards = (d) => `<div class="dash-grid" role="region" aria-label="Job statistics">${DASHBOARD_CARDS.map(([label, key, variant]) => dashCard(label, d[key], variant)).join("")}</div>`;
-
 async function renderJobs({keepSpiderFocus = false} = {}) {
-    view.classList.add("view--dash");
+    teardownInfiniteScroll();
     let spiderCaret = null;
     if (keepSpiderFocus) {
         const active = view.querySelector("#filter-spider");
@@ -708,24 +799,12 @@ async function renderJobs({keepSpiderFocus = false} = {}) {
     } else {
         view.innerHTML = skeletonHtml();
     }
-    const {q, dq} = filterParams({page: String(state.jobsPage), page_size: String(JOBS_PAGE_SIZE)});
+    const {dq} = filterParams();
     try {
-        const [data, dash] = await Promise.all([api(`/api/jobs?${q}`), api(`/api/dashboard?${dq}`)]);
+        const dash = await api(`/api/dashboard?${dq}`);
         state.jobsLoadError = null;
-        const body = jobsTableBody(data);
-        view.innerHTML = `<div class="jobs-board">${breadcrumbHomeOnly()}${dashboardCards(dash)}<div class="panel jobs-panel"><div class="panel-head"><div><h2>Recent jobs</h2></div><div class="toolbar"><div class="field"><label for="filter-spider">Spider</label><input type="search" id="filter-spider" placeholder="Filter by name…" value="${esc(state.jobsFilter.spider)}" autocomplete="off" /></div><div class="field"><label for="filter-status">Status</label><select id="filter-status"><option value="">All</option><option value="running" ${state.jobsFilter.status === "running" ? "selected" : ""}>Running</option><option value="finished" ${state.jobsFilter.status === "finished" ? "selected" : ""}>Finished</option></select></div></div></div><div class="table-wrap">${jobsTableShell(body)}</div>${pagerHtml(data.page, data.pages, data.total)}</div></div>`;
-        const spiderInput = view.querySelector("#filter-spider");
-        let spiderTimer;
-        spiderInput.addEventListener("keyup", () => {
-            clearTimeout(spiderTimer);
-            spiderTimer = setTimeout(() => {
-                const v = spiderInput.value.trim();
-                if (v === state.jobsFilter.spider) return;
-                state.jobsFilter.spider = v;
-                state.jobsPage = 1;
-                renderJobs({keepSpiderFocus: true});
-            }, 300);
-        });
+        view.innerHTML = `<div class="jobs-board">${breadcrumbHomeOnly()}${jobsBoardStack(`${renderMetricCards(dash, "home")}<div class="panel jobs-panel">${jobsPanelFiltersHtml()}<div class="jobs-infinite" data-infinite-container></div></div>`)}</div>`;
+        bindJobsFilters((opts) => renderJobs(opts));
         if (spiderCaret) {
             const el = view.querySelector("#filter-spider");
             if (el) {
@@ -733,15 +812,8 @@ async function renderJobs({keepSpiderFocus = false} = {}) {
                 el.setSelectionRange(spiderCaret.start, spiderCaret.end);
             }
         }
-        view.querySelector("#filter-status").addEventListener("change", (e) => {
-            state.jobsFilter.status = e.target.value;
-            state.jobsPage = 1;
-            renderJobs();
-        });
-        bindPager(view, data.page, data.pages, (p) => {
-            state.jobsPage = p;
-            renderJobs();
-        });
+        const listRoot = view.querySelector("[data-infinite-container]");
+        await loadInfinitePage(listRoot, null, HOME_JOBS_CFG, true);
         syncLive();
     } catch (err) {
         const message = err?.message || "Request failed";
@@ -759,13 +831,11 @@ const jobTabHtml = (name, active, job) => {
 
 async function renderJob(jobId, tab) {
     teardownInfiniteScroll();
-    view.classList.remove("view--dash");
     view.innerHTML = skeletonHtml();
     try {
         const job = await api(jobApiPath(jobId));
         const tabs = JOB_TAB_ORDER.map((t) => jobTabHtml(t, t === tab, job)).join("");
-        const metrics = jobDetailMetricsHtml(job);
-        view.innerHTML = `<div class="jobs-board job-board">${breadcrumbForJob(job.spider_name || "Job", job.job_id)}<div class="dash-grid job-metrics">${metrics}</div><div class="panel panel--tabs job-detail-panel"><div class="tab-frame"><div class="tabs-row"><nav class="tabs" role="tablist" aria-label="Job sections">${tabs}</nav><div class="tabs-status">${statusPill(job.status)}</div></div><div id="tab-body" class="tab-body" role="tabpanel"></div></div></div></div>`;
+        view.innerHTML = `<div class="jobs-board job-board">${breadcrumbForJob(job.spider_name || "Job", job.job_id)}${jobsBoardStack(`${renderMetricCards(job, "job")}<div class="panel panel--tabs job-detail-panel"><div class="tab-frame"><div class="tabs-row"><nav class="tabs" role="tablist" aria-label="Job sections">${tabs}</nav><div class="tabs-status">${statusPill(job.status)}</div></div><div id="tab-body" class="tab-body" role="tabpanel"></div></div></div>`)}</div>`;
         bindJobIdCopy(view);
         view.querySelectorAll(".tab").forEach((btn) => {
             btn.addEventListener("click", () => goJobTab(jobId, btn.dataset.tab));
@@ -935,7 +1005,7 @@ const ITEMS_TAB = {
     key: "items",
     pageSize: ITEMS_PAGE_SIZE,
     loadingLabel: "items",
-    url: (jobId, page) => `${jobApiPath(jobId)}/items?page=${page}&page_size=${ITEMS_PAGE_SIZE}`,
+    url: (ctx, page) => `${jobApiPath(ctx)}/items?page=${page}&page_size=${ITEMS_PAGE_SIZE}`,
     renderChunk(data, base, container) {
         if (!container._itemsData) container._itemsData = [];
         return data.items
@@ -955,7 +1025,7 @@ const ITEMS_TAB = {
 async function renderItemsTab(container, jobId) {
     state.expandedItemNests.clear();
     container._itemsData = [];
-    await loadPagedTab(container, jobId, ITEMS_TAB, true);
+    await loadInfinitePage(container, jobId, ITEMS_TAB, true);
 }
 
 function formatDurationMs(secs) {
@@ -984,7 +1054,7 @@ function overviewSectionRow(label) {
 }
 
 function renderOverviewTab(body, job) {
-    const rows = [requestFieldRow("Started", fmtTime(job.started_at)), requestFieldRow("Finished", fmtTime(job.finished_at)), requestFieldRow("Finish reason", esc(job.finish_reason || "—")), requestFieldRow("Elapsed", esc(job.elapsed_seconds != null ? `${job.elapsed_seconds}s` : "—")), requestFieldRow("Scrape rate", esc(job.items_per_min != null ? `${job.items_per_min}/min` : "—")), overviewSectionRow("Spider args"),];
+    const rows = [requestFieldRow("Started", fmtTime(job.started_at)), requestFieldRow("Finished", fmtTime(job.finished_at)), requestFieldRow("Outcome", outcomePill(job.finish_reason, job.status)), requestFieldRow("Elapsed", esc(job.elapsed_seconds != null ? `${job.elapsed_seconds}s` : "—")), requestFieldRow("Scrape rate", esc(job.items_per_min != null ? `${job.items_per_min}/min` : "—")), overviewSectionRow("Spider args"),];
 
     const args = job.spider_args && typeof job.spider_args === "object" ? job.spider_args : null;
     const argKeys = args ? Object.keys(args) : [];
@@ -1011,17 +1081,17 @@ function formatStatValue(v) {
 function renderStatsTab(container, job) {
     const stats = job.stats;
     const keys = stats && typeof stats === "object" ? Object.keys(stats) : [];
-    let panel;
-    if (!keys.length) {
-        panel = detailPanelHtml("Stats", "—", fmtTime(job.finished_at), '<p class="panel-empty">Scrapy crawl stats appear here when the job finishes or while stats are being collected.</p>', "stats-panel");
-    } else {
-        const rows = keys
-            .sort((a, b) => a.localeCompare(b))
-            .map((k) => requestFieldRow(k, formatStatValue(stats[k])))
-            .join("");
-        panel = detailPanelHtml("Stats", keys.length, fmtTime(job.finished_at || job.started_at), fieldsTableHtml(rows), "stats-panel");
+    if (!keys.length || Number(job.stats_count) === 0) {
+        container.innerHTML = `${tabToolbarSpacer()}<div class="items-list">${emptyState("📊", "No stats", "Scrapy crawl stats appear here when the job finishes or while stats are being collected.")}</div>`;
+        return;
     }
-    container.innerHTML = jobStaticTabHtml(panel);
+    const rows = keys
+        .sort((a, b) => a.localeCompare(b))
+        .map((k) => requestFieldRow(k, formatStatValue(stats[k])))
+        .join("");
+    container.innerHTML = jobStaticTabHtml(
+        detailPanelHtml("Stats", keys.length, fmtTime(job.finished_at || job.started_at), fieldsTableHtml(rows), "stats-panel")
+    );
 }
 
 function requestFieldsTable(r) {
@@ -1068,11 +1138,11 @@ const REQUESTS_TAB = {
     key: "requests",
     pageSize: REQUESTS_PAGE_SIZE,
     loadingLabel: "requests",
-    url(jobId, page) {
+    url(ctx, page) {
         const extra = {};
         if (state.requestFilter === "ok") extra.success = "true"; else if (state.requestFilter === "fail") extra.success = "false";
         if (state.requestIdFilter != null) extra.request_id = state.requestIdFilter;
-        return `${jobApiPath(jobId)}/requests?${jobListQuery(page, REQUESTS_PAGE_SIZE, extra)}`;
+        return `${jobApiPath(ctx)}/requests?${jobListQuery(page, REQUESTS_PAGE_SIZE, extra)}`;
     },
     renderChunk: (data, base) => data.items.map((r, i) => requestPanelHtml(r, base + i)).join(""),
     buildShell: (chunk, _data, footer) => `${requestsToolbarHtml()}${infiniteListBody("requests", chunk, ["🌐", "No requests", "Request logging may be disabled for this crawl."])}${footer}`,
@@ -1088,7 +1158,7 @@ const REQUESTS_TAB = {
     },
 };
 
-const renderRequestsTab = (container, jobId) => loadPagedTab(container, jobId, REQUESTS_TAB, true);
+const renderRequestsTab = (container, jobId) => loadInfinitePage(container, jobId, REQUESTS_TAB, true);
 
 const logLineText = (log) => {
     const head = log.logger ? `[${log.logger}] ${log.message ?? ""}` : (log.message ?? "");
@@ -1155,7 +1225,7 @@ const LOGS_TAB = {
     key: "logs",
     pageSize: LOGS_PAGE_SIZE,
     loadingLabel: "logs",
-    url: (jobId, page) => `${jobApiPath(jobId)}/logs?${jobListQuery(page, LOGS_PAGE_SIZE, {level: state.logLevel || null})}`,
+    url: (ctx, page) => `${jobApiPath(ctx)}/logs?${jobListQuery(page, LOGS_PAGE_SIZE, {level: state.logLevel || null})}`,
     renderChunk: (data, base) => data.items.map((log, i) => logRowHtml(log, base + i)).join(""),
     buildShell(chunk, data, footer) {
         if (!data.items.length) {
@@ -1171,7 +1241,7 @@ const LOGS_TAB = {
     },],]),
 };
 
-const renderLogsTab = (container, jobId) => loadPagedTab(container, jobId, LOGS_TAB, true);
+const renderLogsTab = (container, jobId) => loadInfinitePage(container, jobId, LOGS_TAB, true);
 
 async function render() {
     const route = parseRoute();

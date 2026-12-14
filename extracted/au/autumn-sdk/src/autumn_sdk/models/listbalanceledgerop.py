@@ -117,7 +117,7 @@ ListBalanceLedgerTypeRequestBody = Literal[
     "plan_changes",
     "adjustments",
 ]
-r"""A kind of ledger entry. usage: tracks, track groups and finalized locks. top_ups: a plan change whose action is manual_topup or auto_topup, a plan change that only adds one-off add-on plans and only raises the balance, and an update that adds to the balance. resets: resets. plan_changes: every other plan change. adjustments: adjustments, every other update, deletes and recalculations. missing_history and history_started entries belong to no type."""
+r"""A kind of ledger entry. usage: tracks, track groups and finalized locks. top_ups: a plan change whose action is manual_topup or auto_topup, a plan change that only adds one-off add-on plans and only raises the balance, and an update that adds to the balance. resets: resets. plan_changes: every other plan change. adjustments: adjustments, rerates, every other update, deletes and recalculations. missing_history and history_started entries belong to no type."""
 
 
 Tracks = Literal[
@@ -215,11 +215,11 @@ class ListBalanceLedgerParams(BaseModel):
         return m
 
 
-class Why11TypedDict(TypedDict):
+class Why12TypedDict(TypedDict):
     type: Literal["history_started"]
 
 
-class Why11(BaseModel):
+class Why12(BaseModel):
     type: Annotated[
         Annotated[
             Literal["history_started"],
@@ -229,13 +229,13 @@ class Why11(BaseModel):
     ] = "history_started"
 
 
-class Why10TypedDict(TypedDict):
+class Why11TypedDict(TypedDict):
     final_value: Nullable[float]
     r"""The value the lock was finalized at, if one was given."""
     type: Literal["finalize"]
 
 
-class Why10(BaseModel):
+class Why11(BaseModel):
     final_value: Nullable[float]
     r"""The value the lock was finalized at, if one was given."""
 
@@ -259,11 +259,11 @@ class Why10(BaseModel):
         return m
 
 
-class Why9TypedDict(TypedDict):
+class Why10TypedDict(TypedDict):
     type: Literal["recalculate"]
 
 
-class Why9(BaseModel):
+class Why10(BaseModel):
     type: Annotated[
         Annotated[
             Literal["recalculate"], AfterValidator(validate_const("recalculate"))
@@ -272,15 +272,80 @@ class Why9(BaseModel):
     ] = "recalculate"
 
 
-class Why8TypedDict(TypedDict):
+class Why9TypedDict(TypedDict):
     type: Literal["delete"]
 
 
-class Why8(BaseModel):
+class Why9(BaseModel):
     type: Annotated[
         Annotated[Literal["delete"], AfterValidator(validate_const("delete"))],
         pydantic.Field(alias="type"),
     ] = "delete"
+
+
+class Why8TypedDict(TypedDict):
+    rerate_id: str
+    r"""The rerate that made this correction (rerates.get)."""
+    kind: str
+    r"""rate_change: a credit rate changed from a past date. plan_backdate: a plan's start moved into the past, so usage since then is priced at its rates."""
+    metered_feature_id: str
+    r"""The feature whose usage was re-priced."""
+    credit_cost_before: Nullable[float]
+    r"""Credits one unit cost before the change, for a flat rate; null when the rate is tiered, inherited or unknown."""
+    credit_cost_after: Nullable[float]
+    r"""Credits one unit costs after the change, for a flat rate; null when the rate is tiered, inherited or unknown."""
+    starts_at: float
+    r"""Usage from here on (epoch milliseconds) was re-priced: the rate's start date, or the plan's new start."""
+    events: float
+    r"""How many usage events this correction re-priced."""
+    add_to_balance: Nullable[float]
+    r"""What the correction did to the balance: negative when it took credits, positive when it gave them back."""
+    type: Literal["rerate"]
+
+
+class Why8(BaseModel):
+    rerate_id: str
+    r"""The rerate that made this correction (rerates.get)."""
+
+    kind: str
+    r"""rate_change: a credit rate changed from a past date. plan_backdate: a plan's start moved into the past, so usage since then is priced at its rates."""
+
+    metered_feature_id: str
+    r"""The feature whose usage was re-priced."""
+
+    credit_cost_before: Nullable[float]
+    r"""Credits one unit cost before the change, for a flat rate; null when the rate is tiered, inherited or unknown."""
+
+    credit_cost_after: Nullable[float]
+    r"""Credits one unit costs after the change, for a flat rate; null when the rate is tiered, inherited or unknown."""
+
+    starts_at: float
+    r"""Usage from here on (epoch milliseconds) was re-priced: the rate's start date, or the plan's new start."""
+
+    events: float
+    r"""How many usage events this correction re-priced."""
+
+    add_to_balance: Nullable[float]
+    r"""What the correction did to the balance: negative when it took credits, positive when it gave them back."""
+
+    type: Annotated[
+        Annotated[Literal["rerate"], AfterValidator(validate_const("rerate"))],
+        pydantic.Field(alias="type"),
+    ] = "rerate"
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                m[k] = val
+
+        return m
 
 
 class Why7TypedDict(TypedDict):
@@ -1009,18 +1074,19 @@ WhyUnionTypedDict = TypeAliasType(
     Union[
         Why5TypedDict,
         Why6TypedDict,
-        Why8TypedDict,
         Why9TypedDict,
-        Why11TypedDict,
         Why10TypedDict,
+        Why12TypedDict,
+        Why11TypedDict,
         Why3TypedDict,
         Why4TypedDict,
         Why1TypedDict,
         Why7TypedDict,
         Why2TypedDict,
+        Why8TypedDict,
     ],
 )
-r"""What changed the balance. track: one balances.track call. track_group: the tracks between two other entries, one group per UTC day. plan_change: a plan was attached, changed or removed. adjustment: a change made outside Autumn's usual flow, for example by a license update or a cleanup; source says what made it, from the same list as plan_change's action, and over time these changes will appear as regular entries with the same value. missing_history: some history was lost here. reset, update, delete, recalculate and finalize: the balances operation of that name. history_started: the balance as it was when Autumn began recording it."""
+r"""What changed the balance. track: one balances.track call. track_group: the tracks between two other entries, one group per UTC day. plan_change: a plan was attached, changed or removed. adjustment: a change made outside Autumn's usual flow, for example by a license update or a cleanup; source says what made it, from the same list as plan_change's action, and over time these changes will appear as regular entries with the same value. missing_history: some history was lost here. reset, update, delete, recalculate and finalize: the balances operation of that name. rerate: a correction from a backdated rate change or plan start, re-pricing past usage. history_started: the balance as it was when Autumn began recording it."""
 
 
 class UnknownWhyUnion(BaseModel):
@@ -1041,10 +1107,11 @@ _WHY_UNION_VARIANTS: dict[str, Any] = {
     "missing_history": Why5,
     "reset": Why6,
     "update": Why7,
-    "delete": Why8,
-    "recalculate": Why9,
-    "finalize": Why10,
-    "history_started": Why11,
+    "rerate": Why8,
+    "delete": Why9,
+    "recalculate": Why10,
+    "finalize": Why11,
+    "history_started": Why12,
 }
 
 
@@ -1061,6 +1128,7 @@ WhyUnion = Annotated[
         Why9,
         Why10,
         Why11,
+        Why12,
         UnknownWhyUnion,
     ],
     BeforeValidator(
@@ -1073,7 +1141,7 @@ WhyUnion = Annotated[
         )
     ),
 ]
-r"""What changed the balance. track: one balances.track call. track_group: the tracks between two other entries, one group per UTC day. plan_change: a plan was attached, changed or removed. adjustment: a change made outside Autumn's usual flow, for example by a license update or a cleanup; source says what made it, from the same list as plan_change's action, and over time these changes will appear as regular entries with the same value. missing_history: some history was lost here. reset, update, delete, recalculate and finalize: the balances operation of that name. history_started: the balance as it was when Autumn began recording it."""
+r"""What changed the balance. track: one balances.track call. track_group: the tracks between two other entries, one group per UTC day. plan_change: a plan was attached, changed or removed. adjustment: a change made outside Autumn's usual flow, for example by a license update or a cleanup; source says what made it, from the same list as plan_change's action, and over time these changes will appear as regular entries with the same value. missing_history: some history was lost here. reset, update, delete, recalculate and finalize: the balances operation of that name. rerate: a correction from a backdated rate change or plan start, re-pricing past usage. history_started: the balance as it was when Autumn began recording it."""
 
 
 ActorType = Union[
@@ -1309,7 +1377,7 @@ class ListBalanceLedgerListTypedDict(TypedDict):
     entity_id: Nullable[str]
     r"""The entity the change was for, or null for the customer."""
     why: WhyUnionTypedDict
-    r"""What changed the balance. track: one balances.track call. track_group: the tracks between two other entries, one group per UTC day. plan_change: a plan was attached, changed or removed. adjustment: a change made outside Autumn's usual flow, for example by a license update or a cleanup; source says what made it, from the same list as plan_change's action, and over time these changes will appear as regular entries with the same value. missing_history: some history was lost here. reset, update, delete, recalculate and finalize: the balances operation of that name. history_started: the balance as it was when Autumn began recording it."""
+    r"""What changed the balance. track: one balances.track call. track_group: the tracks between two other entries, one group per UTC day. plan_change: a plan was attached, changed or removed. adjustment: a change made outside Autumn's usual flow, for example by a license update or a cleanup; source says what made it, from the same list as plan_change's action, and over time these changes will appear as regular entries with the same value. missing_history: some history was lost here. reset, update, delete, recalculate and finalize: the balances operation of that name. rerate: a correction from a backdated rate change or plan start, re-pricing past usage. history_started: the balance as it was when Autumn began recording it."""
     actor: ActorTypedDict
     request_id: Nullable[str]
     r"""The id of the request or job that made this change, or null when there isn't one."""
@@ -1341,7 +1409,7 @@ class ListBalanceLedgerList(BaseModel):
     r"""The entity the change was for, or null for the customer."""
 
     why: WhyUnion
-    r"""What changed the balance. track: one balances.track call. track_group: the tracks between two other entries, one group per UTC day. plan_change: a plan was attached, changed or removed. adjustment: a change made outside Autumn's usual flow, for example by a license update or a cleanup; source says what made it, from the same list as plan_change's action, and over time these changes will appear as regular entries with the same value. missing_history: some history was lost here. reset, update, delete, recalculate and finalize: the balances operation of that name. history_started: the balance as it was when Autumn began recording it."""
+    r"""What changed the balance. track: one balances.track call. track_group: the tracks between two other entries, one group per UTC day. plan_change: a plan was attached, changed or removed. adjustment: a change made outside Autumn's usual flow, for example by a license update or a cleanup; source says what made it, from the same list as plan_change's action, and over time these changes will appear as regular entries with the same value. missing_history: some history was lost here. reset, update, delete, recalculate and finalize: the balances operation of that name. rerate: a correction from a backdated rate change or plan start, re-pricing past usage. history_started: the balance as it was when Autumn began recording it."""
 
     actor: Actor
 
@@ -1546,6 +1614,10 @@ class ListBalanceLedgerResponse(BaseModel):
         return m
 
 
+try:
+    Why12.model_rebuild()
+except NameError:
+    pass
 try:
     Why11.model_rebuild()
 except NameError:

@@ -245,9 +245,11 @@ def wrap_aiohttp_request(original: Any, only: Route | None = None) -> Any:
             _refuse_named_hosts(str_or_url, str(method), original, only)
             raise
         route = _owner(host, "aiohttp_request", original, only)
-        if route is not None:
-            _refuse_if_watched(route, host, path, str(method))
-        return await original(self, method, str_or_url, *args, **kwargs)
+        if route is None:
+            return await original(self, method, str_or_url, *args, **kwargs)
+        _refuse_if_watched(route, host, path, str(method))
+        with service_calls.connecting_to(host):
+            return await original(self, method, str_or_url, *args, **kwargs)
 
     _mark_wrapper(request, only)
     return request

@@ -1,16 +1,11 @@
 Metadata-Version: 2.4
 Name: qutip
-Version: 5.3.1
+Version: 5.4.0
 Summary: QuTiP: The Quantum Toolbox in Python
-Author: Alexander Pitchford, Paul D. Nation, Robert J. Johansson, Chris Granade, Arne Grimsmo, Nathan Shammah, Shahnawaz Ahmed, Neill Lambert, Eric Giguère, Boxi Li, Jake Lishman, Simon Cross
-Author-email: qutip-admin@googlegroups.com
-License-Expression: BSD-3-Clause
-Project-URL: Homepage, https://qutip.org
-Project-URL: Issues, https://github.com/qutip/qutip/issues
-Project-URL: Documentation, https://qutip.readthedocs.io/en/stable/
-Project-URL: Source Code, https://github.com/qutip/qutip
-Project-URL: Funding, https://github.com/sponsors/qutip
 Keywords: quantum,physics,dynamics
+Author: Alexander Pitchford, Paul D. Nation, Robert J. Johansson, Chris Granade, Arne Grimsmo, Nathan Shammah, Shahnawaz Ahmed, Neill Lambert, Eric Giguère, Boxi Li, Jake Lishman, Simon Cross
+Author-Email: Unknown <qutip-admin@googlegroups.com>
+License-Expression: BSD-3-Clause
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Science/Research
 Classifier: Programming Language :: Python
@@ -20,24 +15,25 @@ Classifier: Operating System :: MacOS
 Classifier: Operating System :: POSIX
 Classifier: Operating System :: Unix
 Classifier: Operating System :: Microsoft :: Windows
-Requires-Python: >=3.11
-Description-Content-Type: text/markdown
-License-File: LICENSE.txt
-Requires-Dist: numpy>=1.23.2
-Requires-Dist: scipy!=1.16.0,!=1.17.0,>=1.9.2
+Project-URL: Homepage, https://qutip.org
+Project-URL: Issues, https://github.com/qutip/qutip/issues
+Project-URL: Documentation, https://qutip.readthedocs.io/en/stable/
+Project-URL: Source Code, https://github.com/qutip/qutip
+Project-URL: Funding, https://github.com/sponsors/qutip
+Requires-Python: >=3.12
+Requires-Dist: numpy>=1.26.0
+Requires-Dist: scipy!=1.16.0,!=1.17.0,>=1.13
 Requires-Dist: packaging
 Provides-Extra: graphics
-Requires-Dist: matplotlib>=3.6; extra == "graphics"
+Requires-Dist: matplotlib>=3.9; extra == "graphics"
 Provides-Extra: runtime-compilation
-Requires-Dist: cython>=0.29.34; extra == "runtime-compilation"
+Requires-Dist: cython>=0.29.37; extra == "runtime-compilation"
 Requires-Dist: filelock; extra == "runtime-compilation"
 Requires-Dist: setuptools; extra == "runtime-compilation"
+Requires-Dist: platformdirs; extra == "runtime-compilation"
 Provides-Extra: semidefinite
-Requires-Dist: cvxpy>=1.3; extra == "semidefinite"
+Requires-Dist: cvxpy>=1.4; extra == "semidefinite"
 Requires-Dist: cvxopt; extra == "semidefinite"
-Provides-Extra: tests
-Requires-Dist: pytest>=7.2; extra == "tests"
-Requires-Dist: pytest-rerunfailures; extra == "tests"
 Provides-Extra: ipython
 Requires-Dist: ipython; extra == "ipython"
 Provides-Extra: extras
@@ -46,9 +42,11 @@ Requires-Dist: tqdm; extra == "extras"
 Requires-Dist: mpmath; extra == "extras"
 Provides-Extra: mpi
 Requires-Dist: mpi4py; extra == "mpi"
+Provides-Extra: mkl
+Requires-Dist: pydiso>=0.3.1; extra == "mkl"
 Provides-Extra: full
-Requires-Dist: qutip[extras,graphics,ipython,runtime_compilation,semidefinite,tests]; extra == "full"
-Dynamic: license-file
+Requires-Dist: qutip[extras,graphics,ipython,mkl,runtime_compilation,semidefinite]; extra == "full"
+Description-Content-Type: text/markdown
 
 QuTiP: Quantum Toolbox in Python
 ================================
@@ -140,6 +138,9 @@ You can also help out with users' questions, or discuss proposed changes in the 
 All code contributions are acknowledged in the [contributors](https://qutip.readthedocs.io/en/stable/contributors.html) section in the documentation.
 
 For more information, including technical advice, please see the ["contributing to QuTiP development" section of the documentation](https://qutip.readthedocs.io/en/stable/development/contributing.html).
+
+**Working on an issue—with or without AI?**\
+Start with [How to work on an issue](doc/development/working_on_an_issue.rst). It explains how to explore the code, make design decisions, and contribute a change you understand.
 
 
 Citing QuTiP

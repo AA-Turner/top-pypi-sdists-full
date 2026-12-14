@@ -52,7 +52,8 @@ class DecoratedCloudResource(object):
         'operator_status': 'OperatorStatus',
         'operator_status_details': 'OperatorStatusDetails',
         'connector_status': 'ConnectorStatus',
-        'connector_status_details': 'ConnectorStatusDetails'
+        'connector_status_details': 'ConnectorStatusDetails',
+        'cordoned_at': 'datetime'
     }
 
     attribute_map = {
@@ -75,10 +76,11 @@ class DecoratedCloudResource(object):
         'operator_status': 'operator_status',
         'operator_status_details': 'operator_status_details',
         'connector_status': 'connector_status',
-        'connector_status_details': 'connector_status_details'
+        'connector_status_details': 'connector_status_details',
+        'cordoned_at': 'cordoned_at'
     }
 
-    def __init__(self, cloud_resource_id=None, cloud_deployment_id=None, name=None, provider=None, compute_stack=None, region=None, networking_mode=None, object_storage=None, file_storage=None, aws_config=None, gcp_config=None, azure_config=None, kubernetes_config=None, connector_config=None, created_at=None, is_default=False, operator_status=None, operator_status_details=None, connector_status=None, connector_status_details=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, cloud_resource_id=None, cloud_deployment_id=None, name=None, provider=None, compute_stack=None, region=None, networking_mode=None, object_storage=None, file_storage=None, aws_config=None, gcp_config=None, azure_config=None, kubernetes_config=None, connector_config=None, created_at=None, is_default=False, operator_status=None, operator_status_details=None, connector_status=None, connector_status_details=None, cordoned_at=None, local_vars_configuration=None):  # noqa: E501
         """DecoratedCloudResource - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -104,6 +106,7 @@ class DecoratedCloudResource(object):
         self._operator_status_details = None
         self._connector_status = None
         self._connector_status_details = None
+        self._cordoned_at = None
         self.discriminator = None
 
         if cloud_resource_id is not None:
@@ -134,6 +137,7 @@ class DecoratedCloudResource(object):
         self.operator_status_details = operator_status_details
         self.connector_status = connector_status
         self.connector_status_details = connector_status_details
+        self.cordoned_at = cordoned_at
 
     @property
     def cloud_resource_id(self):
@@ -596,6 +600,29 @@ class DecoratedCloudResource(object):
         """
 
         self._connector_status_details = connector_status_details
+
+    @property
+    def cordoned_at(self):
+        """Gets the cordoned_at of this DecoratedCloudResource.  # noqa: E501
+
+        When the cloud resource was cordoned. No new clusters start on a cordoned cloud resource. Null when it is not cordoned.  # noqa: E501
+
+        :return: The cordoned_at of this DecoratedCloudResource.  # noqa: E501
+        :rtype: datetime
+        """
+        return self._cordoned_at
+
+    @cordoned_at.setter
+    def cordoned_at(self, cordoned_at):
+        """Sets the cordoned_at of this DecoratedCloudResource.
+
+        When the cloud resource was cordoned. No new clusters start on a cordoned cloud resource. Null when it is not cordoned.  # noqa: E501
+
+        :param cordoned_at: The cordoned_at of this DecoratedCloudResource.  # noqa: E501
+        :type: datetime
+        """
+
+        self._cordoned_at = cordoned_at
 
     def to_dict(self):
         """Returns the model properties as a dict"""

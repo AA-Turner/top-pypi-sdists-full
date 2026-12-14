@@ -21,6 +21,12 @@ pub(super) enum Reading {
     /// A mapping of `str` keys to `int` values read by the loop over those
     /// two type tests.
     StrIntMap,
+    /// A mapping of `str` keys to `str` values read by the loop over those
+    /// two type tests.
+    StrStrMap,
+    /// A mapping of `str` keys to a value no leaf reads, each key's type test
+    /// and each value's walk asked in place of the clause.
+    StrKeyedMap,
     /// A mapping whose `str` keys a pattern narrows read with the program
     /// found once for the dict.
     NarrowedKeyMap,
@@ -29,6 +35,9 @@ pub(super) enum Reading {
     PlannedRecord,
     /// An explained record's scan for the keys it does not declare.
     UndeclaredScan,
+    /// A parsed object's keys found among a small record's names by comparing
+    /// them in turn, rather than through the plan's map.
+    NamesScanned,
     /// The reader of a list of leaves, asked.
     LeafList,
     /// The reader of a list of a tree's reference, asked.
@@ -36,6 +45,37 @@ pub(super) enum Reading {
     /// A scalar of a list or a mapping of a tree, in a walk a memo keeps, read
     /// by its type.
     KeptScalar,
+    /// The record a tagged union's tag names, decided before the other
+    /// branches in a walk that explains.
+    NamedRecord,
+    /// A tagged union's tag found by its address among the plan's pooled
+    /// constants, rather than by its text.
+    PooledTag,
+    /// A parsed string or machine integer answered by a union of literals'
+    /// table, rather than built and compared with each literal.
+    ParsedLiteral,
+    /// A parsed array of a union of literals read by the union's table, found
+    /// once for the array, rather than each item walked to the union.
+    ParsedLiteralArray,
+    /// A parsed object wider than the look forward, its every undeclared value
+    /// held by a scalar's test, answered without finding the entries it means.
+    ScalarEntries,
+    /// A narrow parsed object's undeclared values, under a clause whose value is
+    /// no scalar, walked by a loop of their own rather than asked a scalar's
+    /// test first.
+    WalkedEntries,
+    /// A tagged union's record found by a parsed object's tag, rather than by
+    /// walking the records in turn.
+    ParsedTag,
+    /// A tagged union's record found by a list element's tag, read across the
+    /// list, rather than each element walked to the union.
+    ListTag,
+    /// A pair of a list of tuples of scalar positions tested by the two kinds
+    /// read once for the list, rather than by each position's schema.
+    PairKinds,
+    /// A tuple of a list of tuples of scalar positions, of another arity than
+    /// two, tested by each position's kind rather than walked.
+    PositionKinds,
 }
 
 thread_local! {

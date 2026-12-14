@@ -7,33 +7,28 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.cart_line_create_aged_destination_kind import CartLineCreateAgedDestinationKind
-from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="CartLineCreateAgedDestination")
 
 
 @_attrs_define
 class CartLineCreateAgedDestination:
-    """Where the bought aged domain goes, asked in the checkout so staff never have to ask: `registrar` (pushed to your own
-    account there — `registrar` and `account` required) or `zinn` (registered with us in your name).
+    """Where the bought aged domain goes, asked in the checkout so staff never have to ask: `zinn` (moved into your Zinn®
+    account automatically with the transfer code; the default; the basket adds an `aged_domain_transfer` fee line at our
+    standard transfer-in price for the TLD, which includes a year's renewal) or `code` (the transfer code is sent to
+    you; no fee). A TLD with no transfer price is switched to `code` on the next basket read and its line metadata
+    carries `code_only: true`. AGEDORDER r6 (owner 2026-12-14): `registrar` (your own registrar account) is refused with
+    a 422.
 
         Attributes:
             kind (CartLineCreateAgedDestinationKind):
-            registrar (str | Unset):
-            account (str | Unset):
     """
 
     kind: CartLineCreateAgedDestinationKind
-    registrar: str | Unset = UNSET
-    account: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         kind = self.kind.value
-
-        registrar = self.registrar
-
-        account = self.account
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -42,10 +37,6 @@ class CartLineCreateAgedDestination:
                 "kind": kind,
             }
         )
-        if registrar is not UNSET:
-            field_dict["registrar"] = registrar
-        if account is not UNSET:
-            field_dict["account"] = account
 
         return field_dict
 
@@ -54,14 +45,8 @@ class CartLineCreateAgedDestination:
         d = dict(src_dict)
         kind = CartLineCreateAgedDestinationKind(d.pop("kind"))
 
-        registrar = d.pop("registrar", UNSET)
-
-        account = d.pop("account", UNSET)
-
         cart_line_create_aged_destination = cls(
             kind=kind,
-            registrar=registrar,
-            account=account,
         )
 
         cart_line_create_aged_destination.additional_properties = d

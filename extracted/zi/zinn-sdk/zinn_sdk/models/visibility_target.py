@@ -79,6 +79,8 @@ class VisibilityTarget:
             allowance.
         mention_phrases (list[MentionPhraseState] | Unset): The phrases this organisation listens for on this domain
             (brand mentions), each with its own schedule as the checks actually left it.
+        own_pages (list[str] | Unset): The brand's own pages on other people's sites, as bare host/path prefixes
+            (`wordpress.org/plugins/zinn-cache`). A mention on one is not stored.
     """
 
     id: UUID
@@ -105,6 +107,7 @@ class VisibilityTarget:
     prompts: list[str] | Unset = UNSET
     watched_links: list[WatchedLink] | Unset = UNSET
     mention_phrases: list[MentionPhraseState] | Unset = UNSET
+    own_pages: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -219,6 +222,10 @@ class VisibilityTarget:
                 mention_phrases_item = mention_phrases_item_data.to_dict()
                 mention_phrases.append(mention_phrases_item)
 
+        own_pages: list[str] | Unset = UNSET
+        if not isinstance(self.own_pages, Unset):
+            own_pages = self.own_pages
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -268,6 +275,8 @@ class VisibilityTarget:
             field_dict["watched_links"] = watched_links
         if mention_phrases is not UNSET:
             field_dict["mention_phrases"] = mention_phrases
+        if own_pages is not UNSET:
+            field_dict["own_pages"] = own_pages
 
         return field_dict
 
@@ -437,6 +446,8 @@ class VisibilityTarget:
 
                 mention_phrases.append(mention_phrases_item)
 
+        own_pages = cast(list[str], d.pop("own_pages", UNSET))
+
         visibility_target = cls(
             id=id,
             domain=domain,
@@ -462,6 +473,7 @@ class VisibilityTarget:
             prompts=prompts,
             watched_links=watched_links,
             mention_phrases=mention_phrases,
+            own_pages=own_pages,
         )
 
         visibility_target.additional_properties = d

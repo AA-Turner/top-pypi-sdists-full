@@ -33,6 +33,7 @@ from uncountable.integration.queue_runner.command_server.types import (
 )
 from uncountable.integration.queue_runner.datastore import Datastore
 from uncountable.integration.queue_runner.job_dispatcher import JobDispatcher
+from uncountable.integration.queue_runner.job_locks import JobLocks
 from uncountable.integration.queue_runner.job_process import (
     preloaded_job_process_context,
 )
@@ -51,7 +52,7 @@ from uncountable.integration.scan_profiles import load_profiles
 from uncountable.integration.telemetry import Logger
 from uncountable.types import job_definition_t, queued_job_t
 
-from .types import ResultQueue, ResultTask
+from .types import ResultQueue, ResultTask, get_job_process_shutdown_timeout_secs
 
 QUEUED_JOB_POLL_INTERVAL_SECS = 1
 _PROCESS_EXIT_WAITER_THREAD_NAME_PREFIX: typing.Final = "job_process_exit_waiter"
@@ -70,6 +71,8 @@ class JobScheduler(Protocol):
         command_queue: CommandQueue,
         datastore: Datastore,
         shutdown_event: asyncio.Event,
+        scheduler_stopped: asyncio.Event,
+        job_locks: JobLocks,
     ) -> None: ...
 
 
@@ -123,7 +126,9 @@ def _start_workers(
     worker_tasks: list[asyncio.Task[None]],
     running_jobs: dict[str, RunningJob],
     job_state_lock: asyncio.Lock,
+    shutdown_event: asyncio.Event,
     job_ref_name_selection: JobRefNameSelection,
+    job_locks: JobLocks,
 ) -> dict[str, Worker]:
     profiles = load_profiles()
     job_queue_worker_lookup: dict[JobListenerKey, Worker] = {}
@@ -148,6 +153,8 @@ def _start_workers(
                     datastore=datastore,
                     running_jobs=running_jobs,
                     job_state_lock=job_state_lock,
+                    shutdown_event=shutdown_event,
+                    job_locks=job_locks,
                 )
                 task = asyncio.create_task(worker.run_worker_loop())
                 task.add_done_callback(on_worker_crash(worker_key=job_worker_key))
@@ -165,19 +172,113 @@ def _kill_running_job_processes(*, running_jobs: dict[str, RunningJob]) -> None:
             running_job.job_process.process.kill()
 
 
+async def _record_job_result(
+    *,
+    queued_job_result: queued_job_t.QueuedJobResult,
+    datastore: Datastore,
+    job_dispatcher: JobDispatcher,
+    running_jobs: dict[str, RunningJob],
+    job_locks: JobLocks,
+) -> None:
+    job_status = (
+        queued_job_t.JobStatus.SUCCESS
+        if queued_job_result.job_result.success
+        else queued_job_t.JobStatus.FAILED
+    )
+    await run_blocking_operation(
+        operation=partial(
+            datastore.update_job_status,
+            queued_job_result.queued_job_uuid,
+            job_status,
+        )
+    )
+    await run_blocking_operation(
+        operation=partial(
+            job_locks.release, queued_job_uuid=queued_job_result.queued_job_uuid
+        )
+    )
+    job_dispatcher.dispatched_job_uuids.discard(queued_job_result.queued_job_uuid)
+    del running_jobs[queued_job_result.queued_job_uuid]
+
+
+async def _record_results_until_shutdown_deadline(
+    *,
+    result_task: ResultTask,
+    result_queue: ResultQueue,
+    datastore: Datastore,
+    job_dispatcher: JobDispatcher,
+    running_jobs: dict[str, RunningJob],
+    job_locks: JobLocks,
+) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + get_job_process_shutdown_timeout_secs()
+    while running_jobs:
+        finished, _ = await asyncio.wait(
+            [result_task], timeout=max(0.0, deadline - loop.time())
+        )
+        if not finished:
+            break
+        await _record_job_result(
+            queued_job_result=result_task.result(),
+            datastore=datastore,
+            job_dispatcher=job_dispatcher,
+            running_jobs=running_jobs,
+            job_locks=job_locks,
+        )
+        result_task = asyncio.create_task(result_queue.get())
+    result_task.cancel()
+
+
+async def _stop_scheduler(
+    *,
+    worker_tasks: list[asyncio.Task[None]],
+    result_task: ResultTask,
+    result_queue: ResultQueue,
+    datastore: Datastore,
+    job_dispatcher: JobDispatcher,
+    running_jobs: dict[str, RunningJob],
+    job_locks: JobLocks,
+) -> None:
+    await _record_results_until_shutdown_deadline(
+        result_task=result_task,
+        result_queue=result_queue,
+        datastore=datastore,
+        job_dispatcher=job_dispatcher,
+        running_jobs=running_jobs,
+        job_locks=job_locks,
+    )
+    for worker_task in worker_tasks:
+        worker_task.cancel()
+    _kill_running_job_processes(running_jobs=running_jobs)
+    await run_blocking_operation(
+        operation=partial(
+            datastore.decrement_num_attempts,
+            queued_job_uuids=list(running_jobs),
+        )
+    )
+    for queued_job_uuid in running_jobs:
+        await run_blocking_operation(
+            operation=partial(job_locks.release, queued_job_uuid=queued_job_uuid)
+        )
+
+
 async def start_scheduler(
     *,
     command_queue: CommandQueue,
     datastore: Datastore,
     shutdown_event: asyncio.Event,
+    scheduler_stopped: asyncio.Event,
+    job_locks: JobLocks,
 ) -> None:
     await _start_scheduler(
         command_queue=command_queue,
         datastore=datastore,
         shutdown_event=shutdown_event,
+        scheduler_stopped=scheduler_stopped,
         job_ref_name_selection=ExcludedJobRefNameSelection(
             job_ref_names=_list_dedicated_job_ref_names(),
         ),
+        job_locks=job_locks,
     )
 
 
@@ -186,14 +287,18 @@ async def start_dedicated_scheduler(
     command_queue: CommandQueue,
     datastore: Datastore,
     shutdown_event: asyncio.Event,
+    scheduler_stopped: asyncio.Event,
+    job_locks: JobLocks,
 ) -> None:
     await _start_scheduler(
         command_queue=command_queue,
         datastore=datastore,
         shutdown_event=shutdown_event,
+        scheduler_stopped=scheduler_stopped,
         job_ref_name_selection=IncludedJobRefNameSelection(
             job_ref_names=_list_dedicated_job_ref_names(),
         ),
+        job_locks=job_locks,
     )
 
 
@@ -202,7 +307,9 @@ async def _start_scheduler(
     command_queue: CommandQueue,
     datastore: Datastore,
     shutdown_event: asyncio.Event,
+    scheduler_stopped: asyncio.Event,
     job_ref_name_selection: JobRefNameSelection,
+    job_locks: JobLocks,
 ) -> None:
     logger = Logger(get_current_span())
     result_queue: ResultQueue = asyncio.Queue()
@@ -226,7 +333,9 @@ async def _start_scheduler(
             worker_tasks=worker_tasks,
             running_jobs=running_jobs,
             job_state_lock=job_state_lock,
+            shutdown_event=shutdown_event,
             job_ref_name_selection=job_ref_name_selection,
+            job_locks=job_locks,
         )
 
         job_dispatcher = JobDispatcher(
@@ -253,16 +362,17 @@ async def _start_scheduler(
             for task in finished:
                 if task == shutdown_task:
                     logger.log_debug("shutdown signal received, stopping scheduler")
-                    for worker_task in worker_tasks:
-                        worker_task.cancel()
                     command_task.cancel()
-                    result_task.cancel()
                     poll_task.cancel()
-                    await run_blocking_operation(
-                        operation=partial(
-                            datastore.decrement_num_attempts,
-                            queued_job_uuids=list(running_jobs),
-                        )
+                    scheduler_stopped.set()
+                    await _stop_scheduler(
+                        worker_tasks=worker_tasks,
+                        result_task=result_task,
+                        result_queue=result_queue,
+                        datastore=datastore,
+                        job_dispatcher=job_dispatcher,
+                        running_jobs=running_jobs,
+                        job_locks=job_locks,
                     )
                     return
                 if task == command_task:
@@ -291,23 +401,13 @@ async def _start_scheduler(
                             typing.assert_never(command)
                     command_task = asyncio.create_task(command_queue.get())
                 elif task == result_task:
-                    queued_job_result = result_task.result()
-                    job_status = (
-                        queued_job_t.JobStatus.SUCCESS
-                        if queued_job_result.job_result.success
-                        else queued_job_t.JobStatus.FAILED
+                    await _record_job_result(
+                        queued_job_result=result_task.result(),
+                        datastore=datastore,
+                        job_dispatcher=job_dispatcher,
+                        running_jobs=running_jobs,
+                        job_locks=job_locks,
                     )
-                    await run_blocking_operation(
-                        operation=partial(
-                            datastore.update_job_status,
-                            queued_job_result.queued_job_uuid,
-                            job_status,
-                        )
-                    )
-                    job_dispatcher.dispatched_job_uuids.discard(
-                        queued_job_result.queued_job_uuid
-                    )
-                    del running_jobs[queued_job_result.queued_job_uuid]
                     result_task = asyncio.create_task(result_queue.get())
                 elif task == poll_task:
                     await job_dispatcher.dispatch_undispatched_queued_jobs()
@@ -315,6 +415,11 @@ async def _start_scheduler(
                         asyncio.sleep(QUEUED_JOB_POLL_INTERVAL_SECS)
                     )
     finally:
-        if not shutdown_event.is_set():
-            _kill_running_job_processes(running_jobs=running_jobs)
-        process_exit_waiter.shutdown(wait=False, cancel_futures=True)
+        for worker_task in worker_tasks:
+            worker_task.cancel()
+        _kill_running_job_processes(running_jobs=running_jobs)
+        await run_blocking_operation(
+            operation=partial(
+                process_exit_waiter.shutdown, wait=True, cancel_futures=True
+            )
+        )

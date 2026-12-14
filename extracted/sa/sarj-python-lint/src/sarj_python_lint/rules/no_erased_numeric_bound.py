@@ -1,5 +1,7 @@
 import ast
-from typing import TYPE_CHECKING, Final, final, override
+from collections.abc import Sequence
+import re
+from typing import TYPE_CHECKING, Final, NamedTuple, final, override
 
 from sarj_python_lint.rule_base import (
     AutofixPolicy,
@@ -13,22 +15,33 @@ from sarj_python_lint.rule_base import (
 )
 from sarj_python_lint.rules._annotation_origins import AnnotationOrigins
 from sarj_python_lint.rules._annotation_semantics import AnnotationSemantics, bit_or_members
+from sarj_python_lint.rules._ast_index import nodes
 from sarj_python_lint.rules._ast_names import is_none
 from sarj_python_lint.rules._binding_inventory import enclosing_scope, mutated_namespace
-from sarj_python_lint.rules._declared_contracts import DeclaredAnnotation, DeclaredClass, DeclaredContracts
+from sarj_python_lint.rules._declared_contracts import (
+    MODEL_BASES,
+    DeclaredAnnotation,
+    DeclaredClass,
+    DeclaredContracts,
+    written_attribute_roots,
+)
 from sarj_python_lint.rules._imports import TYPING_SOURCES
 from sarj_python_lint.rules._paths import is_test_path
+from sarj_python_lint.rules._pydantic_field_contract import model_namespace_hazards, unique_members
 from sarj_python_lint.rules._scalar_aliases import declares_bound, scalar_members
-from sarj_python_lint.rules._value_models import value_model
+from sarj_python_lint.rules._value_models import stable_native, value_model
 
 
 if TYPE_CHECKING:
     from sarj_python_lint._file_context import PythonFileContext
+    from sarj_python_lint.rule_base import DiagnosticSeverity
     from sarj_python_lint.rules._imports import ImportIndex
     from sarj_python_lint.rules._project_index import SourceUnit
 
 
 _NUMERIC: Final = frozenset({"int", "float"})
+_POSITIONAL_FIELD_BUILTINS: Final = _NUMERIC | {"bool", "bytes", "str"}
+_POSITIONAL_DATACLASS_OPTIONS: Final = frozenset({"frozen", "slots"})
 _PYDANTIC_MODULES: Final = ("pydantic.", "pydantic.types.")
 _BOUNDED_TYPES: Final = frozenset(
     {
@@ -46,12 +59,17 @@ _BOUNDED_FACTORIES: Final = frozenset({"conint", "confloat"})
 _FIELD_PROVIDERS: Final = frozenset({"pydantic.Field", "pydantic.fields.Field"})
 _ANNOTATED_BOUNDS: Final = frozenset(f"annotated_types.{name}" for name in ("Gt", "Ge", "Lt", "Le", "Interval"))
 _BOUND_KEYWORDS: Final = frozenset({"gt", "ge", "lt", "le"})
+_PLAIN_FIELD_KEYWORDS: Final = _BOUND_KEYWORDS | {"default", "description", "examples", "strict", "title"}
+_CONFIG_PROVIDERS: Final = frozenset({"pydantic.ConfigDict", "pydantic.config.ConfigDict"})
+_PLAIN_CONFIG_KEYWORDS: Final = frozenset({"extra", "frozen", "from_attributes", "strict", "validate_assignment"})
 _LOOKUPS: Final = frozenset({"get", "pop", "setdefault"})
 _VIEWS: Final = frozenset({"values"})
 _MAPPINGS: Final = frozenset({"dict", "Mapping", "MutableMapping", "OrderedDict", "defaultdict"})
 _SEQUENCES: Final = frozenset({"list", "Sequence", "MutableSequence", "set", "frozenset", "AbstractSet", "Iterable"})
 _MAX_DEPTH: Final = 8
 _BUILTIN_CONTAINERS: Final = frozenset({"dict", "list", "set", "frozenset", "tuple"})
+_SQL_QUERY: Final = re.compile(r"\b(?:SELECT|RETURNING)\b", re.IGNORECASE)
+_SQL_PROJECTION: Final = re.compile(r'"?\b\w+"?\."?(?P<column>\w+)"?\s+AS\s+"?(?P<alias>\w+)\b"?', re.IGNORECASE)
 
 _BAD = """\
 from dataclasses import dataclass
@@ -142,11 +160,11 @@ class NoErasedNumericBound(ProjectRule):
     code = "SARJ604"
     documentation = RuleDocumentation(
         default_level=Severity.ERROR,
-        summary="Keep a numeric field's bounds when its value is copied between models or filled from a `len()` count.",
+        summary="Keep a numeric field's bounds when its value is copied between models or filled from a `len()` count or an HTTP status.",
         rationale=(
             "When a parsed model declares `NonNegativeInt`, `Field(ge=0, le=1)` or a bounded alias and its value is "
-            "copied into a record whose field is a bare `int` or `float`, or the field is filled from `len()`, the record "
-            "forgets a domain the code already proved. Readers of the record re-check the range or trust a comment, other producers can store values the "
+            "copied into a record whose field is a bare `int` or `float`, or the field is filled from `len()` or an HTTP "
+            "response's `status_code`, the record forgets a domain the code already proved. Readers of the record re-check the range or trust a comment, other producers can store values the "
             "source would reject, and the JSON schema or annotation no longer documents the unit interval or count. "
             "In the other direction, a bare field copied into a bounded one lets its producer build values the "
             "receiver rejects, so the bound belongs on the source too."
@@ -158,10 +176,13 @@ class NoErasedNumericBound(ProjectRule):
         category=RuleCategory.CORRECTNESS,
         autofix=AutofixPolicy.NONE,
         limitations=(
-            "Checks keyword arguments of calls that construct an import-proven dataclass, Pydantic model, NamedTuple or TypedDict whose field is a bare `int` or `float` (optionally `| None`) without bound metadata, when the argument reads the same-typed field of a bounded source or is a call to the builtin `len()`. Differences such as `len(a) - len(b)` are not proven non-negative and are ignored.",
+            "Checks keyword arguments of calls that construct an import-proven dataclass, Pydantic model, NamedTuple or TypedDict whose field is a bare `int` or `float` (optionally `| None`) without bound metadata, when the argument reads the same-typed field of a bounded source, is a call to the builtin `len()`, or reads a `status_code` attribute (directly, through `int(...)`, or through a local whose every assignment in the function is such a read, a `status_code=` match capture or `None`). Differences such as `len(a) - len(b)` and arithmetic on a status are not proven bounded and are ignored.",
             "A source is bounded when its field uses a Pydantic `PositiveInt`/`NonNegativeInt`/`PositiveFloat`/`NonNegativeFloat` family type, `conint`/`confloat`, `Annotated` bound metadata (`Field(ge=...)`, `annotated_types.Ge`, ...), a local or imported alias of those, or a `Field(...)` default with bound keywords.",
+            "Direct Pydantic `Target.model_validate(source, from_attributes=True)` calls also report same-name, same-kind numeric bound erasure at warning level. This requires plain Pydantic declarations and a source resolved from a typed parameter or its declared fields and local reads. Dynamic arguments, field aliases, and customized class or field validation are out of scope.",
             "The source object's class is resolved from parameter annotations, `self`, local assignments whose name has no attribute store in the same scope, constructor and `model_validate` calls, annotated results of methods and of local or imported functions, and element reads (`.get()`, subscripts, `for` loops, `.values()`) of a resolved field, annotated parameter or annotated local typed as a mapping or sequence of models. Other receivers, positional arguments, string bounds and tests are out of scope.",
+            "A positional builtin `len()` is also reported at warning level for a locally declared stdlib dataclass with a plain generated initializer, required builtin-typed fields and a complete positional argument list. Inheritance, custom initialization, dynamic calls and uncertain field order are out of scope.",
             "The reverse copy, an unchanged read of a bare `int` or `float` field of a resolved first-party dataclass, Pydantic model, NamedTuple or TypedDict passed into a bounded field, is reported at warning level. Transformed values such as `min(...)` or arithmetic, plain classes and third-party sources are ignored.",
+            "Within one module, a bare `int` or `float` field of a value model is reported at warning level when a `SELECT` or `RETURNING` string literal renames a column into it (`alias.column AS field`) and a value model of the module declares that column's name as a bounded field. Columns whose name is also a bare field of the module are ambiguous and ignored; SQL built outside string literals is out of scope.",
         ),
         examples={
             "bounded-reading-copied": RuleExample(
@@ -198,12 +219,17 @@ class NoErasedNumericBound(ProjectRule):
             return []
         receivers = _Receivers(context, DeclaredContracts(context))
         checker = _Checker(context, receivers, AnnotationOrigins(context), self.code)
+        findings = [finding for call in context.nodes(ast.Call) for finding in checker.call_findings(call)]
         return [
             finding
-            for call in context.nodes(ast.Call)
-            for finding in checker.call_findings(call)
+            for finding in (*findings, *checker.projection_findings())
             if not context.suppressions.is_suppressed(finding.line, self.code)
         ]
+
+
+class _OwnedField(NamedTuple):
+    field: ast.AnnAssign
+    owner: DeclaredClass
 
 
 @final
@@ -214,14 +240,27 @@ class _Checker:
         self.contracts = receivers.contracts
         self.facts = facts
         self.code = code
+        self.attribute_models = _AttributeModels(context, receivers)
 
     def call_findings(self, call: ast.Call) -> list[Diagnostic]:
+        match call:
+            case ast.Call(
+                func=ast.Attribute(value=receiver, attr="model_validate"),
+                args=[source],
+                keywords=[ast.keyword(arg="from_attributes", value=ast.Constant(value=True))],
+            ):
+                return self._attribute_findings(receiver, source)
+            case _:
+                pass
         unit = self.contracts.unit
         target = self.receivers.declared(call.func, unit, call) if unit is not None else None
         if target is None or not value_model(
             target, self.contracts, include_settings=True, include_typing_records=True
         ):
             return []
+        if not call.keywords:
+            positional = self._positional_len_finding(target, call)
+            return [] if positional is None else [positional]
         fields = self.contracts.model_fields(target, inherited=True)
         return [
             finding
@@ -230,6 +269,107 @@ class _Checker:
             and (field := fields.get(keyword.arg)) is not None
             and (finding := self._keyword_finding(target, field, keyword.arg, keyword.value)) is not None
         ]
+
+    def _positional_len_finding(self, target: DeclaredClass, call: ast.Call) -> Diagnostic | None:
+        if (
+            target.unit is not self.contracts.unit
+            or not call.args
+            or any(isinstance(argument, ast.Starred) for argument in call.args)
+        ):
+            return None
+        slots = [index for index, argument in enumerate(call.args) if self._direct_len(argument)]
+        match slots:
+            case [index]:
+                fields = self._positional_dataclass_fields(target)
+                if len(fields) == len(call.args) and _bare_number(fields[index], target, self.contracts, self.facts):
+                    return self._len_finding(
+                        target, _field_name(fields[index]), call.args[index], severity=Severity.WARNING
+                    )
+                return None
+            case _:
+                return None
+
+    def _direct_len(self, value: ast.expr) -> bool:
+        match value:
+            case ast.Call(func=func, args=[argument], keywords=[]) if not isinstance(argument, ast.Starred):
+                return self.facts.builtin(func, "len", value)
+            case _:
+                return False
+
+    def _positional_dataclass_fields(self, target: DeclaredClass) -> tuple[ast.AnnAssign, ...]:
+        owner = target.declaration
+        if owner.bases or owner.keywords or owner.type_params or self.context.dynamic_namespace:
+            return ()
+        match owner.decorator_list:
+            case [ast.Call(func=decorator, args=[], keywords=options)]:
+                if not _plain_dataclass_options(options):
+                    return ()
+            case [ast.Name() | ast.Attribute() as decorator]:
+                pass
+            case _:
+                return ()
+        if (
+            not self.context.static_resource_provenance.imported(decorator, "dataclasses.dataclass")
+            or not self._constructor_only(target)
+            or not all(self._plain_positional_member(member) for member in owner.body)
+        ):
+            return ()
+        fields = self.contracts.model_fields(target)
+        if len(fields) != sum(isinstance(member, ast.AnnAssign) for member in owner.body):
+            return ()
+        return tuple(fields.values())
+
+    def _constructor_only(self, target: DeclaredClass) -> bool:
+        owner = target.declaration
+        provenance = self.context.static_resource_provenance
+        return (
+            self.context.tree is not None
+            and owner.name not in written_attribute_roots(self.context.tree, through_subscripts=True)
+        ) and all(
+            _safe_positional_class_read(read, self.context.parents.get(read))
+            for read in provenance.binding_reads(owner.name, owner)
+        )
+
+    def _plain_positional_member(self, member: ast.stmt) -> bool:
+        match member:
+            case ast.Expr(value=ast.Constant(value=str())):
+                return True
+            case ast.AnnAssign(target=ast.Name(), annotation=ast.Name(id=name) as annotation, value=None):
+                return name in _POSITIONAL_FIELD_BUILTINS and self.facts.builtin(annotation, name, member)
+            case _:
+                return False
+
+    def _attribute_findings(self, receiver: ast.expr, value: ast.expr) -> list[Diagnostic]:
+        if (
+            model_namespace_hazards(self.context, escape_symbols=MODEL_BASES | _FIELD_PROVIDERS | _CONFIG_PROVIDERS)
+            or self.contracts.unit is None
+        ):
+            return []
+        target = self.contracts.class_type(receiver, at=receiver)
+        source = self.attribute_models.source(value)
+        if target is None or source is None:
+            return []
+        destinations = self.attribute_models.fields(target)
+        origins = self.attribute_models.fields(source)
+        if destinations is None or origins is None:
+            return []
+        findings: list[Diagnostic] = []
+        for name, destination in destinations.items():
+            if (origin := origins.get(name)) is not None and self._same_numeric_bound(destination, origin):
+                findings.append(self._copy_finding(target, name, source, name, value, severity=Severity.WARNING))
+        return findings
+
+    def _same_numeric_bound(self, target: _OwnedField, source: _OwnedField) -> bool:
+        if not _bare_number(target.field, target.owner, self.contracts, self.facts) or not all(
+            _plain_field(record.field.value, record.owner, self.contracts) for record in (target, source)
+        ):
+            return False
+        primitives = {
+            member.primitive
+            for member in scalar_members(target.field.annotation, target.owner.unit, self.contracts.project)
+            if member is not None
+        }
+        return len(primitives) == 1 and _attribute_bound_kind(source.field, source.owner, self.contracts) in primitives
 
     def _keyword_finding(
         self, target: DeclaredClass, field: ast.AnnAssign, name: str, value: ast.expr
@@ -241,19 +381,56 @@ class _Checker:
         return None
 
     def _finding(self, target: DeclaredClass, name: str, value: ast.expr) -> Diagnostic | None:
-        if isinstance(value, ast.Attribute):
-            return self._erased(target, name, value)
-        if isinstance(value, ast.Call) and self.facts.builtin(value.func, "len", value):
+        if isinstance(value, ast.Attribute) and (erased := self._erased(target, name, value)) is not None:
+            return erased
+        if self._http_status(value):
             return Diagnostic(
                 self.context.path,
                 value.lineno,
                 value.col_offset + 1,
                 self.code,
-                f"`{target.declaration.name}.{name}` is a bare number but receives a `len()` count; declare it "
-                "`NonNegativeInt` so the record keeps the count's domain.",
+                f"`{target.declaration.name}.{name}` is a bare number but receives an HTTP `status_code`; declare it "
+                "with one shared status alias such as `Annotated[int, Field(ge=100, le=599)]` (a wider upper bound for "
+                "third-party servers) so the record keeps the status domain.",
                 severity=Severity.ERROR,
             )
+        if isinstance(value, ast.Call) and self.facts.builtin(value.func, "len", value):
+            return self._len_finding(target, name, value, severity=Severity.ERROR)
         return None
+
+    def _len_finding(
+        self, target: DeclaredClass, name: str, value: ast.expr, *, severity: DiagnosticSeverity
+    ) -> Diagnostic:
+        return Diagnostic(
+            self.context.path,
+            value.lineno,
+            value.col_offset + 1,
+            self.code,
+            f"`{target.declaration.name}.{name}` is a bare number but receives a `len()` count; declare it "
+            "`NonNegativeInt` so the record keeps the count's domain.",
+            severity=severity,
+        )
+
+    def _http_status(self, value: ast.expr) -> bool:
+        match value:
+            case ast.Attribute(attr="status_code"):
+                return True
+            case ast.Call(func=function, args=[ast.Attribute(attr="status_code")], keywords=[]):
+                return self.facts.builtin(function, "int", value)
+            case ast.Name(id=name):
+                sources = self._assigned_sources(value, name)
+                return bool(sources) and all(is_none(source) or self._http_status(source) for source in sources)
+            case _:
+                return False
+
+    def _assigned_sources(self, use: ast.Name, name: str) -> list[ast.expr]:
+        scope = enclosing_scope(self.context.parents, use)
+        if not isinstance(scope, ast.FunctionDef | ast.AsyncFunctionDef) or name in _parameters(scope):
+            return []
+        bindings = [_binding_sources(node, name, self.context.parents.get(node)) for node in ast.walk(scope)]
+        if any(sources is None for sources in bindings):
+            return []
+        return [source for sources in bindings if sources is not None for source in sources]
 
     def _unbacked(self, target: DeclaredClass, name: str, value: ast.Attribute) -> Diagnostic | None:
         source = self.receivers.resolve(value.value, value)
@@ -281,16 +458,119 @@ class _Checker:
         origin = self.contracts.model_fields(source, inherited=True).get(value.attr)
         if origin is None or not _bounded_field(origin, source.unit, self.contracts):
             return None
+        return self._copy_finding(target, name, source, value.attr, value, severity=Severity.ERROR)
+
+    def _copy_finding(
+        self,
+        target: DeclaredClass,
+        name: str,
+        source: DeclaredClass,
+        attribute: str,
+        value: ast.expr,
+        *,
+        severity: DiagnosticSeverity,
+    ) -> Diagnostic:
         return Diagnostic(
             self.context.path,
             value.lineno,
             value.col_offset + 1,
             self.code,
             f"`{target.declaration.name}.{name}` is a bare number but receives the bounded "
-            f"`{source.declaration.name}.{value.attr}`; declare it with the same bounded type "
+            f"`{source.declaration.name}.{attribute}`; declare it with the same bounded type "
             "(ideally one shared alias) so the domain survives the copy.",
-            severity=Severity.ERROR,
+            severity=severity,
         )
+
+    def projection_findings(self) -> list[Diagnostic]:
+        unit = self.contracts.unit
+        if unit is None or self.context.tree is None:
+            return []
+        models = self._module_models(unit)
+        bounded = self._bounded_columns(models, unit)
+        bare = self._bare_fields(models)
+        ambiguous = {_field_name(field) for field in bare}
+        findings: list[Diagnostic] = []
+        for alias, column in _projections(self.context.tree).items():
+            if column not in bounded or column in ambiguous:
+                continue
+            findings.extend(
+                self._projection(field, column, bounded[column]) for field in bare if _field_name(field) == alias
+            )
+        return findings
+
+    def _module_models(self, unit: SourceUnit) -> list[DeclaredClass]:
+        tree = self.context.tree
+        declarations = [node for node in tree.body if isinstance(node, ast.ClassDef)] if tree is not None else []
+        models = [DeclaredClass(unit, declaration) for declaration in declarations]
+        return [
+            model
+            for model in models
+            if value_model(model, self.contracts, include_settings=True, include_typing_records=True)
+        ]
+
+    def _bounded_columns(self, models: Sequence[DeclaredClass], unit: SourceUnit) -> dict[str, str]:
+        columns: dict[str, str] = {}
+        for model in models:
+            for name, field in self.contracts.model_fields(model).items():
+                if _bounded_field(field, unit, self.contracts):
+                    columns.setdefault(name, model.declaration.name)
+        return columns
+
+    def _bare_fields(self, models: Sequence[DeclaredClass]) -> list[ast.AnnAssign]:
+        return [
+            field
+            for model in models
+            for field in self.contracts.model_fields(model).values()
+            if _bare_number(field, model, self.contracts, self.facts)
+        ]
+
+    def _projection(self, field: ast.AnnAssign, column: str, source: str) -> Diagnostic:
+        owner = self.context.parents.get(field)
+        model = owner.name if isinstance(owner, ast.ClassDef) else "?"
+        return Diagnostic(
+            self.context.path,
+            field.lineno,
+            field.col_offset + 1,
+            self.code,
+            f"`{model}.{_field_name(field)}` is a bare number but this module's SQL fills it from `{column}`, "
+            f"which `{source}.{column}` bounds; declare it with the same bounded type (ideally one shared alias) "
+            "so every projection of the column keeps its domain.",
+            severity=Severity.WARNING,
+        )
+
+
+def _plain_dataclass_options(options: Sequence[ast.keyword]) -> bool:
+    return all(
+        option.arg in _POSITIONAL_DATACLASS_OPTIONS
+        and isinstance(option.value, ast.Constant)
+        and isinstance(option.value.value, bool)
+        for option in options
+    )
+
+
+def _safe_positional_class_read(read: ast.Name, parent: ast.AST | None) -> bool:
+    match parent:
+        case ast.Call(func=func):
+            return func is read
+        case ast.FunctionDef(returns=annotation) | ast.AsyncFunctionDef(returns=annotation):
+            return annotation is read
+        case _:
+            return False
+
+
+def _field_name(field: ast.AnnAssign) -> str:
+    return field.target.id if isinstance(field.target, ast.Name) else ""
+
+
+def _projections(tree: ast.Module) -> dict[str, str]:
+    renamed: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and _SQL_QUERY.search(node.value):
+            for match in _SQL_PROJECTION.finditer(node.value):
+                column, alias = match.group("column"), match.group("alias")
+                if column != alias:
+                    renamed.setdefault(alias, column)
+    return renamed
 
 
 def _bare_number(
@@ -393,6 +673,158 @@ def _bound_metadata(item: ast.expr, imports: ImportIndex) -> bool:
 
 def _bounded_default(value: ast.expr | None, imports: ImportIndex) -> bool:
     return value is not None and _bound_metadata(value, imports)
+
+
+def _plain_field(value: ast.expr | None, model: DeclaredClass, contracts: DeclaredContracts) -> bool:
+    match value:
+        case None | ast.Constant():
+            return True
+        case ast.Call(func=provider):
+            return stable_native(provider, model) and _plain_field_call(value, contracts.imports_for(model.unit))
+        case _:
+            return False
+
+
+def _plain_field_call(value: ast.Call, imports: ImportIndex) -> bool:
+    return (
+        imports.resolved_qualified_name(value.func) in _FIELD_PROVIDERS
+        and len(value.args) <= 1
+        and all(isinstance(arg, ast.Constant) for arg in value.args)
+        and all(keyword.arg in _PLAIN_FIELD_KEYWORDS for keyword in value.keywords)
+    )
+
+
+def _attribute_bound_kind(field: ast.AnnAssign, model: DeclaredClass, contracts: DeclaredContracts) -> str | None:
+    imports = contracts.imports_for(model.unit)
+    members = scalar_members(field.annotation, model.unit, contracts.project)
+    if len(members) != 1 or (member := members[0]) is None:
+        return _bounded_provider_kind(AnnotationSemantics.parse(field.annotation), model, imports)
+    if (
+        member.primitive not in _NUMERIC
+        or not (declares_bound(member) or _bounded_default(field.value, imports))
+        or not all(_plain_bound_metadata(item.expression, item.imports) for item in member.metadata)
+    ):
+        return None
+    return member.primitive
+
+
+def _plain_bound_metadata(node: ast.expr, imports: ImportIndex) -> bool:
+    return isinstance(node, ast.Call) and (
+        _plain_field_call(node, imports) or imports.resolved_qualified_name(node.func) in _ANNOTATED_BOUNDS
+    )
+
+
+def _bounded_provider_kind(node: ast.expr | None, model: DeclaredClass, imports: ImportIndex) -> str | None:
+    match node:
+        case ast.Name() | ast.Attribute() if stable_native(node, model) and _bounded_type(node, imports):
+            symbol = imports.resolved_qualified_name(node) or ""
+            return "int" if symbol.endswith("Int") else "float"
+        case ast.Call(func=provider, args=[]) if stable_native(provider, model) and _bounded_factory(node, imports):
+            if all(keyword.arg in _BOUND_KEYWORDS | {"strict", "multiple_of"} for keyword in node.keywords):
+                symbol = imports.resolved_qualified_name(provider) or ""
+                return "int" if symbol.endswith("conint") else "float"
+        case _:
+            pass
+    return None
+
+
+@final
+class _AttributeModels:
+    def __init__(self, context: PythonFileContext, receivers: _Receivers) -> None:
+        self.context = context
+        self.contracts = receivers.contracts
+        self.receivers = receivers
+
+    def source(self, node: ast.expr, depth: int = 0) -> DeclaredClass | None:
+        unit = self.contracts.unit
+        if depth > _MAX_DEPTH or unit is None:
+            return None
+        provenance = self.context.static_resource_provenance
+        match node:
+            case ast.Name(id=name) if name not in provenance.mutated and name not in provenance.external_bindings:
+                match provenance.binding(name, node):
+                    case ast.arg(annotation=ast.expr() as annotation):
+                        return self.receivers.annotation(annotation, unit, annotation)
+                    case ast.Name() as binding if (value := provenance.assignment_value(binding, node)) is not None:
+                        return self.source(value, depth + 1)
+                    case _:
+                        return None
+            case ast.Attribute(value=value, attr=name):
+                owner = self.source(value, depth + 1)
+                fields = self.fields(owner) if owner is not None else None
+                if fields is not None and (field := fields.get(name)) is not None:
+                    return self.receivers.annotation(field.field.annotation, field.owner.unit, field.field)
+                return None
+            case _:
+                return None
+
+    def fields(self, model: DeclaredClass, depth: int = 0) -> dict[str, _OwnedField] | None:
+        owner = model.declaration
+        if depth > _MAX_DEPTH or len(owner.bases) != 1 or not self._plain_model(model):
+            return None
+        base = owner.bases[0]
+        imports = self.contracts.imports_for(model.unit)
+        if imports.resolved_qualified_name(base) in MODEL_BASES and stable_native(base, model):
+            fields: dict[str, _OwnedField] = {}
+        else:
+            parent = self.contracts.class_type(base, model.unit)
+            inherited = self.fields(parent, depth + 1) if parent is not None else None
+            if inherited is None:
+                return None
+            fields = inherited
+        declarations = self.contracts.model_fields(model)
+        unique = unique_members(owner)
+        for node in owner.body:
+            if not isinstance(node, ast.AnnAssign):
+                continue
+            name = _field_name(node)
+            if name not in unique:
+                return None
+            if name in declarations:
+                fields[name] = _OwnedField(node, model)
+            else:
+                fields.pop(name, None)
+        return fields
+
+    def _plain_model(self, model: DeclaredClass) -> bool:
+        owner = model.declaration
+        tree = model.unit.tree
+        return (
+            tree is not None
+            and not owner.keywords
+            and not owner.type_params
+            and self.contracts.class_type(ast.Name(id=owner.name, ctx=ast.Load()), model.unit) == model
+            and model.unit.path not in self.context.static_resource_provenance.imported_namespace_hazards
+            and owner.name not in written_attribute_roots(tree, through_subscripts=True)
+            and not any(alias.name == "*" for node in nodes(tree, ast.ImportFrom) for alias in node.names)
+            and all(self._plain_member(node, model) for node in owner.body)
+        )
+
+    def _plain_member(self, node: ast.stmt, model: DeclaredClass) -> bool:
+        match node:
+            case (
+                ast.Assign(targets=[ast.Name(id="model_config")], value=value)
+                | ast.AnnAssign(target=ast.Name(id="model_config"), value=ast.expr() as value)
+            ):
+                return self._plain_config(value, model)
+            case ast.AnnAssign(target=ast.Name(id=name)) if not name.startswith("_") and name != "model_validate":
+                return _plain_field(node.value, model, self.contracts)
+            case ast.Pass() | ast.Expr(value=ast.Constant(value=str())):
+                return True
+            case _:
+                return False
+
+    def _plain_config(self, value: ast.expr, model: DeclaredClass) -> bool:
+        return (
+            isinstance(value, ast.Call)
+            and not value.args
+            and stable_native(value.func, model)
+            and self.contracts.imports_for(model.unit).resolved_qualified_name(value.func) in _CONFIG_PROVIDERS
+            and all(
+                keyword.arg in _PLAIN_CONFIG_KEYWORDS and isinstance(keyword.value, ast.Constant)
+                for keyword in value.keywords
+            )
+        )
 
 
 @final
@@ -582,6 +1014,36 @@ class _Receivers:
             return None
         element = _element_annotation(field.expression, self.contracts.imports_for(field.unit))
         return self.annotation(element, field.unit, at) if element is not None else None
+
+
+def _parameters(function: ast.FunctionDef | ast.AsyncFunctionDef) -> frozenset[str]:
+    arguments = function.args
+    every = [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs, arguments.vararg, arguments.kwarg]
+    return frozenset(argument.arg for argument in every if argument is not None)
+
+
+def _binding_sources(node: ast.AST, name: str, parent: ast.AST | None) -> tuple[ast.expr, ...] | None:
+    match node:
+        case ast.Name(id=bound, ctx=ast.Store()) if bound == name:
+            match parent:
+                case ast.Assign(targets=[ast.Name()], value=source) | ast.AnnAssign(value=ast.expr() as source):
+                    return (source,)
+                case _:
+                    return None
+        case ast.MatchClass(kwd_attrs=attributes, kwd_patterns=patterns):
+            return tuple(
+                ast.Attribute(value=ast.Name(id=name, ctx=ast.Load()), attr=attribute, ctx=ast.Load())
+                for attribute, pattern in zip(attributes, patterns, strict=True)
+                if isinstance(pattern, ast.MatchAs) and pattern.name == name
+            )
+        case ast.MatchAs(name=bound) | ast.MatchStar(name=bound) if bound == name:
+            return () if _keyword_capture(node, parent) else None
+        case _:
+            return ()
+
+
+def _keyword_capture(pattern: ast.pattern, parent: ast.AST | None) -> bool:
+    return isinstance(parent, ast.MatchClass) and pattern in parent.kwd_patterns
 
 
 def _first_parameter(function: ast.AST | None, argument: ast.arg) -> bool:

@@ -1,7 +1,8 @@
 """RelayTransport (an httpx transport): a training process's HTTP goes through the Probe service
 (`api.call`, plan D10). Everything the SDK builds here (headers, auth, the body) is packaged and sent
 there; the answer comes back as an httpx.Response, so retries and error mapping stay `Transport`'s.
-`pick_http_transport` decides once per process: the relay for the SDK, httpx's own under a service."""
+`pick_http_transport` decides once per process: the relay for the SDK, httpx's own under a service. A
+sandboxed job the socket is refused to sends through the drop folder (`_send_through_drop`, N1-3)."""
 
 from __future__ import annotations
 
@@ -42,6 +43,17 @@ STREAM_EXTENSION = "probe.stream"
 CUT_EXTENSION = "probe.cut"
 #: Test-only: "off" sends every request from this process (the suite's fakes stand in for HTTP).
 RELAY_ENV = "PROBE_API_RELAY"
+#: Through the drop folder, one body file at a time per process (D-N1-13): its extra disk is one part.
+_BODY_FILE_SLOT = threading.BoundedSemaphore(1)
+
+
+def _reset_body_file_slot() -> None:
+    global _BODY_FILE_SLOT
+    _BODY_FILE_SLOT = threading.BoundedSemaphore(1)  # a fork while a parent thread held it (a DataLoader worker)
+
+
+if hasattr(os, "register_at_fork"):  # POSIX only
+    os.register_at_fork(after_in_child=_reset_body_file_slot)
 #: The network settings a relayed request carries (the service sends through them, not its own).
 NETWORK_NAMES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR",
                  "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
@@ -57,7 +69,11 @@ class RelayTransport(httpx.BaseTransport):
         from probe.foundation.service_api.service_api import ServiceError
         from probe.foundation.service_api.wire import Method
 
+        from probe.foundation.service_api.transports import FdsUnsupportedError
+
         handoff.hold_open()  # the service stays up while this process sends through it
+        if handoff.is_through_drop():
+            return _send_through_drop(request)
         if request.extensions.get(STREAM_EXTENSION):
             return _open_stream(request)
         sink = _open_sink(request)  # the answer's body past INLINE_BYTES: this process's own file
@@ -66,12 +82,17 @@ class RelayTransport(httpx.BaseTransport):
             try:
                 answer = handoff.request(Method.API_CALL, parameters, timeout=_answer_timeout(request, body_length),
                                          fds=fds)
+            except FdsUnsupportedError:  # this very call found the socket refused (N1-3): never sent
+                answer = _THROUGH_DROP
             except (handoff.ServiceUnavailable, ServiceError) as exc:
                 raise httpx.ConnectError(f"the Probe service did not send it: {exc}", request=request) from exc
             except (OSError, ValueError) as exc:
                 raise httpx.ReadError(f"the Probe service's answer broke off: {exc!r}", request=request) from exc
             finally:
                 closer()
+            if answer is _THROUGH_DROP:
+                _discard_sink(sink)
+                return _send_through_drop(request)
             response = _to_response(answer, request, sink)
         except BaseException:
             _discard_sink(sink)
@@ -79,11 +100,86 @@ class RelayTransport(httpx.BaseTransport):
         return response
 
 
+#: `handle_request`'s word for a call the drop folder carries instead.
+_THROUGH_DROP = object()
+
+
+_NO_STREAM_OVER_DROP = ("a sandboxed job reaches the Probe service through its drop folder, which carries no live "
+                        "stream; the run's beat delivers instead")
+
+
+class StreamNotRelayedError(RuntimeError):
+    """A held stream (the live events' SSE) through the drop folder, which passes no socket (N1-3): not offered,
+    so a follower stops (`probe.events`) and its caller's own path delivers (a run's beat)."""
+
+
+def _send_through_drop(request: httpx.Request) -> httpx.Response:
+    """`api.call` through the drop folder (N1-3): no fds cross it, so a body past INLINE_BYTES, or a file range,
+    goes as a body file (one at a time), and an answer's body past it comes back in one the call names."""
+    from probe.foundation.service_api import handoff
+    from probe.foundation.service_api.transports import make_body_name, remove_body_file, save_body_file
+
+    if request.extensions.get(STREAM_EXTENSION):
+        raise StreamNotRelayedError(_NO_STREAM_OVER_DROP)
+    file_body = request.extensions.get(FILE_BODY_EXTENSION)
+    source = request.read() if file_body is None else tuple(int(each) for each in file_body)
+    length = len(source) if file_body is None else source[2]
+    if file_body is None and length <= INLINE_BYTES:
+        parameters = {**_pack_head(request), "body_sink_file": make_body_name()}
+        if source:
+            parameters["body"] = base64.b64encode(source).decode("ascii")
+        return _call_through_drop(request, parameters, length)
+    if not handoff.is_body_file_served():
+        raise httpx.ConnectError("the Probe service did not send it: this machine's Probe service is older and "
+                                 "reads no body file from the drop folder", request=request)
+    with _BODY_FILE_SLOT:
+        try:
+            name = save_body_file(source)
+        except OSError as exc:  # a full disk: never sent, the write waits and retries
+            raise httpx.ConnectError(f"the Probe service did not send it: its body could not be written into the "
+                                     f"drop folder: {exc}", request=request) from exc
+        except ValueError as exc:
+            raise httpx.RemoteProtocolError(str(exc), request=request) from exc
+        try:  # its head after the wait and the copy: the deadline it carries is what is left now (M3)
+            parameters = {**_pack_head(request), "body_sink_file": make_body_name(),
+                          "body_file": {"name": name, "length": length}, "lane": "bulk"}
+            return _call_through_drop(request, parameters, length)
+        finally:
+            remove_body_file(name)  # the service took it already, or never will
+
+
+def _call_through_drop(request: httpx.Request, parameters: dict, body_length: int) -> httpx.Response:
+    from probe.foundation.service_api import handoff
+    from probe.foundation.service_api.service_api import ServiceError
+    from probe.foundation.service_api.transports import take_body_file
+    from probe.foundation.service_api.wire import Method
+
+    try:
+        answer = handoff.request(Method.API_CALL, parameters, timeout=_answer_timeout(request, body_length))
+    except (handoff.ServiceUnavailable, ServiceError) as exc:
+        raise httpx.ConnectError(f"the Probe service did not send it: {exc}", request=request) from exc
+    except (OSError, ValueError) as exc:
+        raise httpx.ReadError(f"the Probe service's answer broke off: {exc!r}", request=request) from exc
+    sink = None
+    if isinstance(answer, dict) and answer.get("body_file") is not None:
+        try:
+            sink = take_body_file(answer["body_file"], answer.get("body_in_sink"))
+        except (OSError, ValueError) as exc:
+            raise httpx.ReadError(f"the Probe service's answer body cannot be read: {exc}", request=request) from exc
+    try:
+        return _to_response(answer, request, sink)
+    except BaseException:
+        if sink is not None:
+            _discard_sink(sink)
+        raise
+
+
 def _open_stream(request: httpx.Request) -> httpx.Response:
     """A held GET through the service: it answers at the response's headers, then writes the body into the
     socket passed with the call; the response reads it (`SocketBody`)."""
     from probe.foundation.service_api import handoff
     from probe.foundation.service_api.service_api import ServiceError
+    from probe.foundation.service_api.transports import FdsUnsupportedError
     from probe.foundation.service_api.wire import Method
 
     ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -99,6 +195,8 @@ def _open_stream(request: httpx.Request) -> httpx.Response:
         try:
             answer = handoff.request(Method.API_CALL, parameters, timeout=_answer_timeout(request, 0),
                                      fds=[theirs.fileno()])
+        except FdsUnsupportedError as exc:  # this very call found the socket refused (N1-3)
+            raise StreamNotRelayedError(_NO_STREAM_OVER_DROP) from exc
         except (handoff.ServiceUnavailable, ServiceError) as exc:
             raise httpx.ConnectError(f"the Probe service did not open the stream: {exc}", request=request) from exc
         except (OSError, ValueError) as exc:
@@ -188,23 +286,7 @@ def _discard_sink(sink) -> None:
 def _pack_request(request: httpx.Request, sink):
     """`api.call`'s parameters, its fds (a file body, then the sink), what closes what this
     opened, and the body's length."""
-    parameters: dict = {
-        "method": request.method,
-        "url": str(request.url),
-        "headers": [[name, value] for name, value in request.headers.multi_items()],
-        "timeout": {k: v for k, v in (request.extensions.get("timeout") or {}).items() if v is not None},
-    }
-    deadline = _get_deadline_s()
-    if deadline is not None:
-        parameters["deadline"] = deadline
-    env = get_network_env()
-    if env:
-        parameters["env"] = env
-    download = request.extensions.get(DOWNLOAD_EXTENSION)
-    if download is not None:
-        parameters["lane"] = "bulk"
-        if download:
-            parameters["max_bytes"] = int(download)
+    parameters = _pack_head(request)
     fds: list[int] = []
     closer = lambda: None  # noqa: E731
     file_body = request.extensions.get(FILE_BODY_EXTENSION)
@@ -230,6 +312,28 @@ def _pack_request(request: httpx.Request, sink):
     parameters["body_sink"] = {"index": len(fds)}
     fds.append(sink.fileno())
     return parameters, fds, closer, body_length
+
+
+def _pack_head(request: httpx.Request) -> dict:
+    """`api.call`'s parameters but its body and sink: the request, its timeouts, deadline, network and lane."""
+    parameters: dict = {
+        "method": request.method,
+        "url": str(request.url),
+        "headers": [[name, value] for name, value in request.headers.multi_items()],
+        "timeout": {k: v for k, v in (request.extensions.get("timeout") or {}).items() if v is not None},
+    }
+    deadline = _get_deadline_s()
+    if deadline is not None:
+        parameters["deadline"] = deadline
+    env = get_network_env()
+    if env:
+        parameters["env"] = env
+    download = request.extensions.get(DOWNLOAD_EXTENSION)
+    if download is not None:
+        parameters["lane"] = "bulk"
+        if download:
+            parameters["max_bytes"] = int(download)
+    return parameters
 
 
 def _get_deadline_s() -> float | None:

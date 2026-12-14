@@ -5,7 +5,6 @@ from __future__ import annotations
 import multiprocessing
 import logging
 import os
-import select
 import shutil
 import socket
 import sys
@@ -17,7 +16,7 @@ from pathlib import Path
 
 from adp_operator.c2c.operator_frontend import extract_operator_frontend
 from adp_operator.c2c.errors import BusinessGenerationUnavailable
-from adp_operator.c2c.protocol import client_handshake, send_json
+from adp_operator.c2c.protocol import client_handshake, send_json, wait_readable
 from adp_operator.c2c.socket_channel import _relay_until_disconnect
 
 
@@ -427,7 +426,7 @@ class BusinessProcessEndpoint:
                             self.parent_runtime.state.identity_changed.set()
                 if self._startup_cancel.is_set():
                     return
-                select.select([connection], [], [], 5)
+                wait_readable(connection, 5)
         except (OSError, ConnectionError, TypeError, ValueError):
             pass
         with self._connection_lock:

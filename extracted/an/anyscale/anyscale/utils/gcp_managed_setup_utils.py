@@ -394,8 +394,8 @@ def generate_deployment_manager_config(  # noqa: PLR0913
     deployment_manager_config = Template(body)
 
     params = {
-        "ANYSCALE_HOST": shared_anyscale_conf.ANYSCALE_HOST,
-        "ANYSCALE_CORS_ORIGIN": shared_anyscale_conf.ANYSCALE_CORS_ORIGIN,
+        "ANYSCALE_HOST": shared_anyscale_conf.get_host(),
+        "ANYSCALE_CORS_ORIGIN": shared_anyscale_conf.get_cors_origin(),
         "REGION": region,
         # `cloud_id` is used for resource naming, which cannot contain underscores.
         "CLOUD_ID": cloud_id.replace("_", "-").lower(),
@@ -1351,7 +1351,7 @@ def _build_im_input_values(  # noqa: PLR0913
         "workload_identity_pool_name": workload_identity_pool_name,
         "anyscale_aws_account": anyscale_aws_account,
         "organization_id": organization_id,
-        "anyscale_cors_origin": shared_anyscale_conf.ANYSCALE_CORS_ORIGIN,
+        "anyscale_cors_origin": shared_anyscale_conf.get_cors_origin(),
         "enable_head_node_fault_tolerance": enable_head_node_fault_tolerance,
         "enable_filestore": enable_filestore,
     }

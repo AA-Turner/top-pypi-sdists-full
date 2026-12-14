@@ -6,6 +6,13 @@ such as 'OnLowBattery' or the return value of 'SuspendAllowed',
 'HibernateAllowed', and 'GetCriticalAction' in "parameters".
 
 This provides the 1.0 D-Bus API of upower.
+
+Batteries from AddChargingBattery() and AddDischargingBattery() do not support
+charge thresholds, like upowerd on hardware without kernel support. To simulate
+one that does, set its ChargeThreshold{,Settings}Supported and
+Charge{Start,End}Threshold properties. The battery's EnableChargeThreshold()
+method then sets its ChargeThresholdEnabled property. Unlike upowerd itself,
+this does not aggregate automatically into the DisplayDevice.
 """
 
 # SPDX-License-Identifier: LGPL-3.0-or-later
@@ -26,6 +33,17 @@ MAIN_OBJ = "/org/freedesktop/UPower"
 MAIN_IFACE = "org.freedesktop.UPower"
 SYSTEM_BUS = True
 DEVICE_IFACE = "org.freedesktop.UPower.Device"
+
+
+def enable_charge_threshold(device, enable):
+    """EnableChargeThreshold() battery method"""
+    if not device.props[DEVICE_IFACE]["ChargeThresholdSupported"]:
+        raise dbus.exceptions.DBusException(
+            "setting battery charge thresholds is unsupported",
+            name="org.freedesktop.UPower.GeneralError",
+        )
+
+    device.Set(DEVICE_IFACE, "ChargeThresholdEnabled", enable)
 
 
 def load(mock, parameters):
@@ -81,6 +99,7 @@ def load(mock, parameters):
             "IconName": dbus.String(""),
             # LEVEL_NONE
             "WarningLevel": dbus.UInt32(1),
+            "ChargeThresholdEnabled": dbus.Boolean(False),
         },
         [
             ("Refresh", "", "", ""),
@@ -117,6 +136,41 @@ def AddAC(self, device_name, model_name):
     return path
 
 
+def add_battery(mock, device_name, model_name, percentage, props):
+    """Add a battery device object
+
+    props are the properties specific to the charging state, on top of the
+    common battery properties. Returns the new object path.
+    """
+    path = "/org/freedesktop/UPower/devices/" + device_name
+    mock.AddObject(
+        path,
+        DEVICE_IFACE,
+        {
+            "PowerSupply": dbus.Boolean(True),
+            "IsPresent": dbus.Boolean(True),
+            "Model": dbus.String(model_name),
+            "Percentage": dbus.Double(percentage),
+            "EnergyFull": dbus.Double(100.0),
+            "Energy": dbus.Double(percentage),
+            # UP_DEVICE_KIND_BATTERY
+            "Type": dbus.UInt32(2),
+            "ChargeStartThreshold": dbus.UInt32(0),
+            "ChargeEndThreshold": dbus.UInt32(0),
+            "ChargeThresholdEnabled": dbus.Boolean(False),
+            "ChargeThresholdSupported": dbus.Boolean(False),
+            # bit mask of UP_DEVICE_BATTERY_CHARGE_THRESHOLD_*
+            "ChargeThresholdSettingsSupported": dbus.UInt32(0),
+            **props,
+        },
+        [
+            ("EnableChargeThreshold", "b", "", enable_charge_threshold),
+        ],
+    )
+    mock.EmitSignal(MAIN_IFACE, "DeviceAdded", "o", [path])
+    return path
+
+
 @dbus.service.method(MOCK_IFACE, in_signature="ssdx", out_signature="s")
 def AddDischargingBattery(self, device_name, model_name, percentage, seconds_to_empty):
     """Convenience method to add a discharging battery object
@@ -130,27 +184,17 @@ def AddDischargingBattery(self, device_name, model_name, percentage, seconds_to_
 
     Returns the new object path.
     """
-    path = "/org/freedesktop/UPower/devices/" + device_name
-    self.AddObject(
-        path,
-        DEVICE_IFACE,
+    return add_battery(
+        self,
+        device_name,
+        model_name,
+        percentage,
         {
-            "PowerSupply": dbus.Boolean(True),
-            "IsPresent": dbus.Boolean(True),
-            "Model": dbus.String(model_name),
-            "Percentage": dbus.Double(percentage),
             "TimeToEmpty": dbus.Int64(seconds_to_empty),
-            "EnergyFull": dbus.Double(100.0),
-            "Energy": dbus.Double(percentage),
             # UP_DEVICE_STATE_DISCHARGING
             "State": dbus.UInt32(2),
-            # UP_DEVICE_KIND_BATTERY
-            "Type": dbus.UInt32(2),
         },
-        [],
     )
-    self.EmitSignal(MAIN_IFACE, "DeviceAdded", "o", [path])
-    return path
 
 
 @dbus.service.method(MOCK_IFACE, in_signature="ssdx", out_signature="s")
@@ -166,27 +210,17 @@ def AddChargingBattery(self, device_name, model_name, percentage, seconds_to_ful
 
     Returns the new object path.
     """
-    path = "/org/freedesktop/UPower/devices/" + device_name
-    self.AddObject(
-        path,
-        DEVICE_IFACE,
+    return add_battery(
+        self,
+        device_name,
+        model_name,
+        percentage,
         {
-            "PowerSupply": dbus.Boolean(True),
-            "IsPresent": dbus.Boolean(True),
-            "Model": dbus.String(model_name),
-            "Percentage": dbus.Double(percentage),
             "TimeToFull": dbus.Int64(seconds_to_full),
-            "EnergyFull": dbus.Double(100.0),
-            "Energy": dbus.Double(percentage),
             # UP_DEVICE_STATE_CHARGING
             "State": dbus.UInt32(1),
-            # UP_DEVICE_KIND_BATTERY
-            "Type": dbus.UInt32(2),
         },
-        [],
     )
-    self.EmitSignal(MAIN_IFACE, "DeviceAdded", "o", [path])
-    return path
 
 
 @dbus.service.method(MOCK_IFACE, in_signature="uuddddxxbsu", out_signature="")

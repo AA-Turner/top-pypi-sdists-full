@@ -567,6 +567,7 @@ def deploy_program_under(
             metadata,
             program_id,
             config,
+            routes=[route._manifest() for route in program.routes],
             credential_name=credential_name,
             kernel_line=kernel_line,
             lm_overrides=lm_overrides,
@@ -582,6 +583,7 @@ def deploy_module_under(
     program: str | None,
     config: configuration.Config,
     *,
+    routes: list[dict[str, Any]] | None = None,
     credential_name: str | None = None,
     kernel_line: kernel_lines.KernelLine | None = None,
     lm_overrides: lm_settings.LMOverrides | None = None,
@@ -614,7 +616,7 @@ def deploy_module_under(
     # The bundle goes through the import check `cmpnd deploy <file>` runs, and the deploy
     # sends the facts that check reads off the program the bundle builds, including the
     # MCP tool references it resolves against the org's registry.
-    prepared = packaging.prepare_module(module, metric, api_key=config.api_key, endpoint=config.endpoint)
+    prepared = packaging.prepare_module(module, metric, api_key=config.api_key, endpoint=config.endpoint, routes=routes)
     return deploy_bundle_under(
         prepared.bundle,
         prepared.facts,

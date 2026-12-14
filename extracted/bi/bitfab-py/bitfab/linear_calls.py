@@ -216,9 +216,9 @@ def _requests_send(
     original: Any, session: Any, request: Any, kwargs: dict[str, Any]
 ) -> Any:
     parsed = urlsplit(request.url)
-    if service_calls.sandboxing():
-        if not _answers_during_replay(parsed.hostname, parsed.path):
-            return original(session, request, **kwargs)
+    if service_calls.sandboxing() and _answers_during_replay(
+        parsed.hostname, parsed.path
+    ):
         answer = run_linear_call(graphql_params(request.url, request.body))
         return _requests_response(answer, request)
     if not _is_linear_host(parsed.hostname):
@@ -274,9 +274,7 @@ def _httpx_send(
     kwargs: dict[str, Any],
 ) -> Any:
     url = request.url
-    if service_calls.sandboxing():
-        if not _answers_during_replay(url.host, url.path):
-            return original(client, request, *args, **kwargs)
+    if service_calls.sandboxing() and _answers_during_replay(url.host, url.path):
         answer = run_linear_call(graphql_params(str(url), _httpx_body(request)))
         return _httpx_response(module, answer, request)
     if not _is_linear_host(url.host):
@@ -334,9 +332,7 @@ async def _httpx_async_send(
     kwargs: dict[str, Any],
 ) -> Any:
     url = request.url
-    if service_calls.sandboxing():
-        if not _answers_during_replay(url.host, url.path):
-            return await original(client, request, *args, **kwargs)
+    if service_calls.sandboxing() and _answers_during_replay(url.host, url.path):
         answer = run_linear_call(graphql_params(str(url), _httpx_body(request)))
         return _httpx_response(module, answer, request)
     if not _is_linear_host(url.host):

@@ -911,10 +911,6 @@ class LearningShapelets(TimeSeriesMixin, ClassifierMixin, TransformerMixin, Base
         else:
             return self.model_.get_layer(layer_name).set_weights(weights)
 
-    def _is_fitted(self):
-        check_is_fitted(self, 'model_')
-        return True
-
     def _to_dict(self, output=None, hyper_parameters_only=False):
         result = super()._to_dict(output, hyper_parameters_only)
 
@@ -996,11 +992,6 @@ class LearningShapelets(TimeSeriesMixin, ClassifierMixin, TransformerMixin, Base
         """LearningShapelet is not HDF5 serializable"""
         check_is_fitted(self, 'model_')
         raise NotImplementedError("LearningShapelet is not HDF5 serializable")
-
-    def _more_tags(self):
-        tags = super()._more_tags()
-        tags.update({'allow_nan': True, 'allow_variable_length': True})
-        return tags
 
     def __sklearn_tags__(self):
         tags = super().__sklearn_tags__()

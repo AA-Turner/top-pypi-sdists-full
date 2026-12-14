@@ -35,7 +35,7 @@ class Provider(BaseProvider):
     """Provider class for DNS Simple"""
 
     @staticmethod
-    def get_nameservers() -> list[str]:
+    def get_ns_domains() -> list[str]:
         return ["dnsimple.com"]
 
     @staticmethod
@@ -100,8 +100,8 @@ class Provider(BaseProvider):
             return True
 
         record = {"type": rtype, "name": self._relative_name(name), "content": content}
-        if self._get_lexicon_option("ttl"):
-            record["ttl"] = self._get_lexicon_option("ttl")
+        if self._get_lexicon_ttl():
+            record["ttl"] = self._get_lexicon_ttl()
         if self._get_lexicon_option("priority"):
             record["priority"] = self._get_lexicon_option("priority")
         if self._get_provider_option("regions"):
@@ -162,8 +162,9 @@ class Provider(BaseProvider):
             data["name"] = self._relative_name(name)
         if content:
             data["content"] = content
-        if self._get_lexicon_option("ttl"):
-            data["ttl"] = self._get_lexicon_option("ttl")
+        ttl = self._get_lexicon_ttl(use_default=False)
+        if ttl:
+            data["ttl"] = ttl
         if self._get_lexicon_option("priority"):
             data["priority"] = self._get_lexicon_option("priority")
         if self._get_provider_option("regions"):

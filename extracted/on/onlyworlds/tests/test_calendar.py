@@ -1005,13 +1005,15 @@ def test_javascript_truthiness() -> None:
     assert read_calendar_value({**good, "version": 2.0}) is not None  # 2.0 is the number 2
     cfg = {**good, "bundles": {"months": {"names": ["A"], "lengths": [True]}}}
     assert read_calendar_value(cfg) is None
-    # An era abbrev that is an empty list prints as "" without closing up; one that is a number prints it.
-    assert format_step({"version": 1, "grain": "year", "eras": [{"name": "Age", "abbrev": [], "start": 0}]}, 3) == "4"
+    # An era abbrev that is not a string is ignored (ruled 2026-11-27): the era prints by its name, and a parse
+    # that reaches it reads past it instead of raising.
+    assert (
+        format_step({"version": 1, "grain": "year", "eras": [{"name": "Age", "abbrev": [], "start": 0}]}, 3) == "4 Age"
+    )
     numbered = {"version": 1, "grain": "year", "eras": [{"name": "Age", "abbrev": 5, "start": 0}]}
-    assert format_step(numbered, 3) == "4 5"
+    assert format_step(numbered, 3) == "4 Age"
     assert step_of(parse_date(numbered, "Age 3")) == 2
-    with pytest.raises(TypeError):  # the number reached as a word: ``(5).toLowerCase`` throws there
-        parse_date(numbered, "3 x")
+    assert "error" in parse_date(numbered, "3 x")
 
 
 def test_json_is_read_as_json_parse_reads_it() -> None:
@@ -1035,3 +1037,70 @@ def test_validate_answers_with_errors_when_months_has_no_names_list() -> None:
     for months in (0, "", False, {}, {"names": "abc", "lengths": [1, 2, 3]}):
         cfg = {**KIRROWMOSS, "bundles": {**KIRROWMOSS["bundles"], "months": months}}
         assert isinstance(validate_calendar_config(cfg), list)
+
+
+def test_an_era_abbrev_that_is_not_a_string_is_ignored() -> None:
+    """The ruling of 2026-11-27, with its three cases: an object and a number label the era by its name, and a
+    list of 300 one-letter strings stays a calendar, since nothing of it is counted. The npm SDK asserts the same."""
+    base = {"version": 1, "grain": "day", "bundles": {"months": {"names": ["Frost", "Thaw"], "lengths": [10, 10]}}}
+
+    def with_abbrev(abbrev: object) -> dict[str, Any]:
+        return {**base, "eras": [{"name": "Old", "start": 0, "abbrev": abbrev}]}
+
+    labelled: tuple[object, ...] = ({}, 12, True, ["AT"])
+    for abbrev in labelled:
+        assert format_step(with_abbrev(abbrev), 50) == "1 Thaw, 3 Old"
+        assert format_year_label(with_abbrev(abbrev), 50) == "3 Old"
+    assert format_step(with_abbrev("OE"), 50) == "1 Thaw, 3 OE"
+    assert format_step(with_abbrev(None), 50) == "1 Thaw, 3 Old"
+    parsed: tuple[object, ...] = ({}, 12, True, [])
+    for abbrev in parsed:
+        assert step_of(parse_date(with_abbrev(abbrev), "1 Thaw, 3")) == 50
+        assert step_of(parse_date(with_abbrev(abbrev), "1 Thaw, 3 Old")) == 50
+        assert "error" in parse_date(with_abbrev(abbrev), "1 Thaw, 3 12")
+    many = with_abbrev(["a"] * 300)
+    assert validate_calendar_config(many) == []
+    assert read_calendar_value(many) is not None
+
+
+def test_a_leap_rule_with_an_offset_near_the_safe_line_counts_each_year_exactly() -> None:
+    """``y + offset`` in a double rounds past 2**53: an offset of 2**53 - 1 put year 3's start at step 5, not 6.
+    Checked against Python's own integers; the npm SDK's test checks the same against BigInt."""
+    safe = 2**53 - 1
+    wrong: list[str] = []
+    rules: list[tuple[int, list[int]]] = [(1, []), (3, []), (4, [100, 400]), (7, [49])]
+    for n, except_ in rules:
+        for offset in (0, 12345, 2**52, safe - 2, safe - 1, safe, -safe + 1, -safe):
+            rule: dict[str, Any] = {"name": "Leap", "after_month": 1, "every_years": n, "offset": offset}
+            if except_:
+                rule["except"] = except_
+            cfg = {
+                "version": 2,
+                "grain": "day",
+                "bundles": {"months": {"names": ["A"], "lengths": [1]}},
+                "intercalary": [rule],
+            }
+
+            def leap(k: int, n: int = n, except_: list[int] = except_, offset: int = offset) -> bool:
+                on = (k + offset) % n == 0
+                for d in except_:
+                    if (k + offset) % d == 0:
+                        on = not on
+                return on
+
+            for y in range(-40, 41):
+                start = (
+                    sum(2 if leap(k) else 1 for k in range(y))
+                    if y >= 0
+                    else -sum(2 if leap(k) else 1 for k in range(y, 0))
+                )
+                if year_start_step(cfg, y) != start:
+                    wrong.append(f"every {n} except {except_} offset {offset} year {y}")
+    assert wrong == []
+    cfg = {
+        "version": 2,
+        "grain": "day",
+        "bundles": {"months": {"names": ["A"], "lengths": [1]}},
+        "intercalary": [{"name": "Leap", "after_month": 1, "every_years": 1, "offset": safe}],
+    }
+    assert month_start_steps(cfg, 3) == [{"month": 1, "name": "A", "step": 6}]

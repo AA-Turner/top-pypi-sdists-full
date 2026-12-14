@@ -209,6 +209,7 @@ class SnapshotMixin:
             probe_remote=probe_remote and not is_fenced,
             should_use_git=not is_fenced,
         )
+        self._listed_file_count = len(manifest.get("entries") or ())  # what a slow launch's progress line names
         _warn_credential_skips(manifest)
         # Identity is hashed into the execution record; provenance is NOT --
         # a venv path in `deps` would make two identical environments at

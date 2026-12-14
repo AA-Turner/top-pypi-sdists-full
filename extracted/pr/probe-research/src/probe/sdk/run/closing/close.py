@@ -384,13 +384,16 @@ class CloseMixin:
     ) -> None:
         if getattr(self, "_left_without_token", None):
             return  # nothing here delivers them: `record_left_without_token` said so
-        why = (
-            "the server refused this machine's credential (401/403) -- "
-            f"{SIGN_IN_HINT}; the queued writes deliver once it is fixed"
-            if auth_blocked
-            else f"not delivered within {timeout:g}s; the background worker "
-            "will deliver them"
-        )
+        client = self._client
+        if auth_blocked:
+            why = (f"the server refused this machine's credential (401/403) -- {SIGN_IN_HINT}; "
+                   "the queued writes deliver once it is fixed")
+        elif getattr(client, "_default_transport", False) and not getattr(client._drainer, "can_fork", True):
+            # N1: a sandboxed job sent its own queue; nothing sends it once this process ends.
+            why = (f"not delivered within {timeout:g}s; this sandboxed job sends its own writes, so they wait on "
+                   "disk until `probe outbox drain` runs outside the sandbox")
+        else:
+            why = f"not delivered within {timeout:g}s; the background worker will deliver them"
         _diagnostics.warn(
             f"probe: run {self.id} closing with {undelivered} write(s) still "
             f"queued on disk: {why}, then mark the run {status} "

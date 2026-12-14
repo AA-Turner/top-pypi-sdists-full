@@ -6,9 +6,10 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
+import threading
 import time
-import warnings
 from ...recording_rules import recording_rules as _ignore
 from . import launch as _launch
 from . import preempt as _preempt
@@ -16,6 +17,7 @@ from . import program as _program
 from .oom import OomCounter
 from ...capture.logs import stream as _logstream
 from ...capture import outputs as _outputs
+from ....foundation.safe_warn import safe_warn as _diagnostics
 
 
 #: The id of the run whose launcher will close it, set in a child that
@@ -28,6 +30,8 @@ from ...capture import outputs as _outputs
 #: under `probe exec` that opens run B and hands PROBE_RUN_ID=B to a job passes
 #: this variable on too, and B has no launcher to close it.
 EXEC_FINALIZES_ENV = "PROBE_EXEC_FINALIZES"
+#: How long a launch waits on its code snapshot before it says so on stderr (one line).
+SNAPSHOT_NOTICE_AFTER_S = 2.0
 
 
 class ExecuteMixin:
@@ -77,15 +81,17 @@ class ExecuteMixin:
         # recorded -- see Run.snapshot's docstring. Failure never blocks the
         # child: capture is never a gate, opt-in or otherwise (maintainer
         # decision 2026-08-06) -- it only ever warns.
+        code_snapshot = None
         if os.environ.get("PROBE_AUTO_SNAPSHOT", "1") != "0":
-            try:
-                # A venv that cannot list its packages costs the environment only, never the code.
-                self.snapshot(cwd=cwd, venv=venv, detect_venv=True, argv=argv, is_env_optional=True)
-            except Exception as exc:
-                warnings.warn(
-                    f"auto-snapshot failed; run continues uncaptured: {exc}",
-                    stacklevel=2,
-                )
+            self._listed_file_count = None
+            # A venv that cannot list its packages costs the environment only, never the code.
+            code_snapshot = LaunchSnapshot(
+                self, cwd=cwd, venv=venv, detect_venv=True, argv=argv, is_env_optional=True
+            ).start()
+            if finalize:
+                # A local run waits: the code recorded is the code that starts. A hand-off
+                # submits first and waits after (R2): a scheduler never waits on the capture.
+                code_snapshot.wait()
         started_at = _now()
         span_id = self.span(
             "process",
@@ -225,6 +231,7 @@ class ExecuteMixin:
             except OSError:
                 note_folder = None
         log_stats = None
+        spawned_at = time.monotonic()
         try:
             if log_path is not None:
                 from ...capture.logs.tee import run_teed
@@ -247,6 +254,8 @@ class ExecuteMixin:
                 result = _program.run_program(argv, cwd=cwd, env=process_env)
         except BaseException as exc:
             _remove_folder(note_folder)
+            if code_snapshot is not None and not isinstance(exc, KeyboardInterrupt):
+                code_snapshot.wait()
             if reads_child:
                 self._finalize_child_reads(interrupted=True)
             if capture is not None:
@@ -280,6 +289,9 @@ class ExecuteMixin:
                 except Exception:  # noqa: BLE001 -- the interrupt must still propagate
                     pass
             raise
+        self._job_ran_seconds = time.monotonic() - spawned_at  # `probe exec`'s "never joined" advice reads it
+        if code_snapshot is not None:
+            code_snapshot.wait()  # a hand-off's: its record lands before this launcher exits
         # The job's end, stamped as it exits: a close queued for Probe lands later (`OfflineRun.set_status`).
         self._job_ended_at = job_ended_at = _now()
         verdict = _read_exit_verdict(result.returncode, note_folder, oom)
@@ -392,6 +404,50 @@ class ExecuteMixin:
             if self._queued_ops_any(self._client.journal.pending()):
                 self._client.hand_off_delivery()
         except Exception:  # noqa: BLE001
+            pass
+
+
+class LaunchSnapshot:
+    """A launch's code snapshot on its own thread. Past `SNAPSHOT_NOTICE_AFTER_S` it says so once on
+    stderr; a failure only warns (capture is never a gate)."""
+
+    def __init__(self, run, **snapshot_kw) -> None:
+        self._run = run
+        self._snapshot_kw = snapshot_kw
+        self._done = threading.Event()
+        self._thread = threading.Thread(target=self._capture, name="probe-launch-snapshot", daemon=True)
+        self._notice = threading.Timer(SNAPSHOT_NOTICE_AFTER_S, self._say_still_capturing)
+        self._notice.daemon = True
+
+    def start(self) -> LaunchSnapshot:
+        self._thread.start()
+        self._notice.start()
+        return self
+
+    def wait(self) -> None:
+        """Until the snapshot is recorded or has failed; Ctrl-C still stops the wait."""
+        try:
+            self._thread.join()
+        finally:
+            self._notice.cancel()
+
+    def _capture(self) -> None:
+        try:
+            self._run.snapshot(**self._snapshot_kw)
+        except Exception as exc:  # noqa: BLE001
+            # Not `warnings.warn`: under `-W error` that raised here and aborted the launch.
+            _diagnostics.warn(f"auto-snapshot failed; run continues uncaptured: {exc}")
+        finally:
+            self._done.set()
+
+    def _say_still_capturing(self) -> None:
+        if self._done.is_set():
+            return
+        count = getattr(self._run, "_listed_file_count", None)
+        what = f"{count} files" if isinstance(count, int) else "listing files"
+        try:
+            print(f"probe: capturing code snapshot ({what})…", file=sys.stderr, flush=True)
+        except Exception:  # noqa: BLE001 -- a progress line, never a failure
             pass
 
 

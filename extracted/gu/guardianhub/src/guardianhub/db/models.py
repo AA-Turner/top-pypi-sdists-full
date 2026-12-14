@@ -223,6 +223,9 @@ class UserInvitation(Base):
 # AGENT REGISTRY (master registry DB)
 # =====================================================================
 
+AGENT_TIERS = ("system", "product", "operator")
+
+
 class AgentRegistration(Base):
     """
     Platform-wide catalogue of agent microservices (domain_agents/*). Lives in the master
@@ -249,6 +252,10 @@ class AgentRegistration(Base):
 
     # active | disabled
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
+    # Who the agent serves (AGENT_TIERS): system = every active tenant, never offered for selection (Dhruv, consent,
+    # onboarding); product = the tenants subscribed to it; operator = the platform-operator tenant only (our own
+    # cluster's watchers). Set with the agent's registration, never by a tenant admin.
+    tier: Mapped[str] = mapped_column(String(20), nullable=False, default="product", server_default="product")
 
     api_key_prefix: Mapped[str] = mapped_column(String(16), nullable=False, unique=True, index=True)
     api_key_hash: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -2673,3 +2680,94 @@ class MissionStepOutput(Base, BaseMixinNameOptional):
         if include_data:
             out["data"] = self.data
         return out
+
+
+class KnowledgeCorpus(Base, BaseMixin):
+    """
+    Centralized Knowledge Corpus configuration.
+    Inherits id, created_at, updated_at, name (corpus slug), title, and description from BaseMixin.
+    """
+    __tablename__ = "knowledge_corpora"
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_knowledge_corpus_tenant_name"),)
+
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True, doc="Tenant identifier")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="ACTIVE", doc="Corpus lifecycle status")
+    chunking: Mapped[Dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=lambda: {"target_tokens": 512, "overlap_tokens": 64},
+        doc="Chunking strategy parameters"
+    )
+    embedding: Mapped[Dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=lambda: {"model": "bge-m3", "dimensions": 1024},
+        doc="Embedding model configuration"
+    )
+    facets: Mapped[List[Dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list,
+        doc="Metadata facet definitions for filtering"
+    )
+
+    sources: Mapped[List["KnowledgeCorpusSource"]] = relationship(
+        "KnowledgeCorpusSource",
+        back_populates="corpus",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
+
+    async def to_dict(self) -> Dict[str, Any]:
+        base_dict = await super().to_dict()
+        return {
+            **base_dict,
+            "tenant_id": self.tenant_id,
+            "status": self.status,
+            "chunking": self.chunking or {},
+            "embedding": self.embedding or {},
+            "facets": self.facets or [],
+            "sources": [await s.to_dict() for s in (self.sources or [])],
+        }
+
+
+class KnowledgeCorpusSource(Base, BaseMixin):
+    """
+    Crawl / ingestion source attached to a KnowledgeCorpus.
+    Inherits id, created_at, updated_at, name (source_id), title (display label), and description from BaseMixin.
+    """
+    __tablename__ = "knowledge_corpus_sources"
+    __table_args__ = (UniqueConstraint("corpus_id", "name", name="uq_knowledge_corpus_source_name"),)
+
+    corpus_id: Mapped[UUIDType] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("knowledge_corpora.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False, index=True, doc="Source ID unique per corpus")
+    kind: Mapped[str] = mapped_column(String(32), nullable=False, default="website", doc="website | s3 | upload | api")
+    schedule: Mapped[str] = mapped_column(String(32), nullable=False, default="weekly", doc="manual | daily | weekly")
+    seed_urls: Mapped[List[str]] = mapped_column(JSONB, nullable=False, default=list)
+    allowed_domains: Mapped[List[str]] = mapped_column(JSONB, nullable=False, default=list)
+    exclude_patterns: Mapped[List[str]] = mapped_column(JSONB, nullable=False, default=list)
+    max_pages: Mapped[int] = mapped_column(Integer, nullable=False, default=500)
+    max_depth: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
+    req_per_sec: Mapped[float] = mapped_column(Float, nullable=False, default=2.0)
+    authority: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    render_js: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    default_org_tag: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+
+    corpus: Mapped["KnowledgeCorpus"] = relationship("KnowledgeCorpus", back_populates="sources")
+
+    async def to_dict(self) -> Dict[str, Any]:
+        base_dict = await super().to_dict()
+        return {
+            **base_dict,
+            "corpus_id": str(self.corpus_id),
+            "kind": self.kind,
+            "schedule": self.schedule,
+            "seed_urls": self.seed_urls or [],
+            "allowed_domains": self.allowed_domains or [],
+            "exclude_patterns": self.exclude_patterns or [],
+            "max_pages": self.max_pages,
+            "max_depth": self.max_depth,
+            "req_per_sec": self.req_per_sec,
+            "authority": self.authority,
+            "render_js": self.render_js,
+            "default_org_tag": self.default_org_tag,
+        }

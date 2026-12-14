@@ -1722,7 +1722,8 @@ class Agent(GoalLoopMixin, SteeringMixin, SandboxMixin, SkillReviewMixin, Unifie
         # settings (deferred; the instance is created on first use).
         elif (_resolved := resolve_agent_llm_init_params(
                 llm, base_url, api_key, auth, self._llm_option_kwargs,
-                Agent._get_default_model)) is not None:
+                Agent._get_default_model,
+                has_failover=_cloned_failover_manager is not None)) is not None:
             self.llm, self._llm_init_params = _resolved
             self._using_custom_llm = True
             if tools and not base_url and isinstance(llm, str):  # "provider/model"
@@ -1911,8 +1912,10 @@ class Agent(GoalLoopMixin, SteeringMixin, SandboxMixin, SkillReviewMixin, Unifie
         self.max_reflect = max_reflect
         self.min_reflect = min_reflect
         self.reflect_prompt = reflect_prompt
-        # Use the same model selection logic for reflect_llm (cached for performance)
-        self.reflect_llm = reflect_llm or Agent._get_default_model()
+        # Reflect on the agent's own model unless one is named; the SDK default
+        # may not be served by the agent's endpoint.
+        _own_model = self.llm if isinstance(self.llm, str) else None
+        self.reflect_llm = reflect_llm or _own_model or Agent._get_default_model()
         self._console = None  # Lazy load console when needed
         
         # Initialize system prompt
@@ -3360,9 +3363,13 @@ Summary:"""
         """Lazily initialize OpenAI client only when needed."""
         if self.__openai_client is None:
             try:
+                # On the native base_url route, chat and achat already enforce
+                # an explicit retry budget. SDK retries would multiply attempts.
+                agent_retries = self._native_endpoint_retries() is not None
                 self.__openai_client = _get_llm_functions()['get_openai_client'](
-                    api_key=self._openai_api_key, 
-                    base_url=self._openai_base_url
+                    api_key=self._openai_api_key,
+                    base_url=self._openai_base_url,
+                    max_retries=0 if agent_retries else None,
                 )
             except ValueError as e:
                 # If we're using a custom LLM, we might not need the OpenAI client
@@ -3639,6 +3646,7 @@ Summary:"""
                     project_path=os.getcwd(),
                     snapshot_dir=config.snapshot_dir,
                 )
+                self._file_snapshot._enable_history()
             except Exception as e:
                 logger.debug(f"FileSnapshot init failed (git may not be available): {e}")
         
@@ -3681,13 +3689,12 @@ Summary:"""
             cfg = getattr(self, "autonomy_config", None)
             if isinstance(cfg, dict):
                 snapshot_dir = cfg.get("snapshot_dir")
-            self._file_snapshot = FileSnapshot(
-                project_path=new_root,
-                snapshot_dir=snapshot_dir,
-            )
+            snapshot = FileSnapshot(project_path=new_root, snapshot_dir=snapshot_dir)
+            snapshot._enable_history()
             with self._snapshot_lock:
-                self._snapshot_stack = []
-                self._redo_stack = []
+                self._file_snapshot = snapshot
+                self._snapshot_stack.clear()
+                self._redo_stack.clear()
             return True
         except Exception as e:  # pragma: no cover - git may be unavailable
             logger.debug(f"Re-rooting FileSnapshot failed: {e}")
@@ -3709,24 +3716,8 @@ Summary:"""
             result = agent.start("Refactor utils.py")
             agent.undo()  # Restore original files
         """
-        if self._file_snapshot is None:
-            return False
-        
-        with self._snapshot_lock:
-            if not self._snapshot_stack:
-                return False
-            try:
-                target_hash = self._snapshot_stack.pop()
-                # Get current hash before restore (for redo)
-                current_hash = self._file_snapshot.get_current_hash()
-                if current_hash:
-                    self._redo_stack.append(current_hash)
-                self._file_snapshot.restore(target_hash)
-                return True
-            except Exception as e:
-                logger.debug(f"Undo failed: {e}")
-                return False
-    
+        return self._move_snapshot(self._snapshot_stack, self._redo_stack)
+
     def redo(self) -> bool:
         """Redo a previously undone set of file changes.
         
@@ -3735,23 +3726,22 @@ Summary:"""
         Returns:
             True if redo was successful, False if nothing to redo.
         """
-        if self._file_snapshot is None:
-            return False
-        
+        return self._move_snapshot(self._redo_stack, self._snapshot_stack)
+
+    def _move_snapshot(self, source, destination) -> bool:
         with self._snapshot_lock:
-            if not self._redo_stack:
+            snapshot = self._file_snapshot
+            if snapshot is None or not source:
                 return False
             try:
-                target_hash = self._redo_stack.pop()
-                current_hash = self._file_snapshot.get_current_hash()
-                if current_hash:
-                    self._snapshot_stack.append(current_hash)
-                self._file_snapshot.restore(target_hash)
+                before = snapshot._restore_history(source[-1])
+                destination.append(before)
+                source.pop()
                 return True
             except Exception as e:
-                logger.debug(f"Redo failed: {e}")
+                logger.warning(f"Snapshot restore failed: {e}")
                 return False
-    
+
     def diff(self, from_hash: Optional[str] = None):
         """Get file diffs from autonomous execution.
         
@@ -4033,14 +4023,22 @@ Summary:"""
         FileSnapshot.track() walks entire project and is too slow for large codebases
         Enable with AutonomyConfig(snapshot=True) / autonomy={"snapshot": True}
         """
-        if self._file_snapshot is not None and self.autonomy_config.get("snapshot", False):
+        if not self.autonomy_config.get("snapshot", False):
+            return
+        with self._snapshot_lock:
+            snapshot = self._file_snapshot
+            if snapshot is None:
+                return
+            self._redo_stack.clear()
             try:
-                snap_info = self._file_snapshot.track(message="pre-autonomous")
-                with self._snapshot_lock:
-                    self._snapshot_stack.append(snap_info.commit_hash)
-                    self._redo_stack.clear()
+                commit_hash, restart = snapshot._checkpoint_history()
             except Exception as e:
+                self._snapshot_stack.clear()
                 logger.debug(f"Pre-autonomous snapshot failed: {e}")
+                return
+            if restart:
+                self._snapshot_stack.clear()
+            self._snapshot_stack.append(commit_hash)
 
     async def run_autonomous_async(
         self,
@@ -4466,7 +4464,12 @@ Summary:"""
                 
                 # Clear context between iterations if enabled
                 if effective_clear_context:
+                    # One run, so a tool loop that spans iterations must still
+                    # be caught: keep the loop window clear_history() resets.
+                    loop_window = list(self._loop_detector_history or [])
                     self.clear_history()
+                    if loop_window and self._loop_detector_history is not None:
+                        self._loop_detector_history[:] = loop_window
                 
                 # No-tool-call termination: if model makes no tool calls for 2+
                 # consecutive turns, treat as completion signal.
@@ -6865,21 +6868,22 @@ Answer:"""
                 is_resume=session_id in started_sessions,
             )
             
-            # Get system prompt from agent configuration
             system_prompt = None
-            if hasattr(self, 'system_prompt') and self.system_prompt:
-                system_prompt = self.system_prompt
-            elif self.backstory or self.role or self.goal:
-                # Build system prompt from agent identity
-                parts = []
-                if self.backstory:
-                    parts.append(self.backstory)
-                if self.role:
-                    parts.append(f"Your Role: {self.role}")
-                if self.goal:
-                    parts.append(f"Your Goal: {self.goal}")
-                system_prompt = "\n".join(parts)
-            
+            if self.use_system_prompt:
+                if self.system_template:
+                    system_prompt = self._append_system_prompt_suffix(self.system_template)
+                elif getattr(self, "system_prompt", None):
+                    system_prompt = self.system_prompt
+                elif self.backstory or self.role or self.goal:
+                    parts = []
+                    if self.backstory:
+                        parts.append(self.backstory)
+                    if self.role:
+                        parts.append(f"Your Role: {self.role}")
+                    if self.goal:
+                        parts.append(f"Your Goal: {self.goal}")
+                    system_prompt = "\n".join(parts)
+
             # Extract images from attachments (if any)
             images = kwargs.get('attachments')
             if images:
@@ -6905,7 +6909,7 @@ Answer:"""
 
             # Execute CLI backend
             result = await backend.execute(
-                prompt=prompt,
+                prompt=self._apply_prompt_templates(prompt),
                 session=session_binding,
                 images=images,
                 system_prompt=system_prompt,

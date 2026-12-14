@@ -34,22 +34,58 @@ mod resolver;
 
 pub use error::InlineError;
 #[cfg(feature = "stylesheet-cache")]
-use lru::{DefaultHasher, LruCache};
+use lru::LruCache;
 use selectors::context::SelectorCaches;
 use smallvec::SmallVec;
-use std::{borrow::Cow, fmt::Formatter, io::Write, iter::Peekable, ops::Range, sync::Arc};
+use std::{
+    borrow::Cow,
+    fmt::Formatter,
+    io::Write,
+    iter::Peekable,
+    ops::Range,
+    sync::{Arc, OnceLock},
+};
 
-#[cfg(feature = "async")]
-pub use async_trait::async_trait;
 use html::{contains_var, CssVariables, Document, InliningMode, NodeData, NodeId, Precedence};
-use parser::{LayerId, Layers, Rule, Span};
+use parser::{LayerId, Layers, ParsedStylesheet, Rule, Span};
+#[cfg(feature = "async")]
+pub use resolver::RetrieveFuture;
 pub use resolver::{DefaultStylesheetResolver, StylesheetResolver};
 use rustc_hash::FxHashMap;
-pub use url::{ParseError, Url};
+pub use url::Url;
 
-/// An LRU Cache for external stylesheets.
+/// A least-recently-used cache for external stylesheets, keyed by URL.
+///
+/// Clones share their entries, so inliners built with clones of one cache fetch each stylesheet once.
 #[cfg(feature = "stylesheet-cache")]
-pub type StylesheetCache<S = DefaultHasher> = LruCache<String, String, S>;
+#[derive(Clone)]
+pub struct StylesheetCache {
+    entries: Arc<std::sync::Mutex<LruCache<String, String>>>,
+}
+
+#[cfg(feature = "stylesheet-cache")]
+impl StylesheetCache {
+    /// A cache that holds up to `size` stylesheets.
+    #[must_use]
+    pub fn new(size: std::num::NonZeroUsize) -> Self {
+        StylesheetCache {
+            entries: Arc::new(std::sync::Mutex::new(LruCache::new(size))),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, LruCache<String, String>> {
+        self.entries.lock().expect("Cache lock is poisoned")
+    }
+}
+
+#[cfg(feature = "stylesheet-cache")]
+impl std::fmt::Debug for StylesheetCache {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StylesheetCache")
+            .field("size", &self.lock().cap())
+            .finish()
+    }
+}
 
 /// Configuration options for CSS inlining process.
 #[allow(clippy::struct_excessive_bools)]
@@ -58,72 +94,72 @@ pub struct InlineOptions<'a> {
     ///
     /// Sometimes HTML may include a lot of boilerplate styles, that are not applicable in every
     /// scenario and it is useful to ignore them and use `extra_css` instead.
-    pub inline_style_tags: bool,
+    inline_style_tags: bool,
     /// Keep "style" tags after inlining.
-    pub keep_style_tags: bool,
+    keep_style_tags: bool,
     /// Keep "link" tags after inlining.
-    pub keep_link_tags: bool,
+    keep_link_tags: bool,
     /// Keep "at-rules" after inlining.
-    pub keep_at_rules: bool,
+    keep_at_rules: bool,
     /// Remove trailing semicolons and spaces between properties and values.
-    pub minify_css: bool,
+    minify_css: bool,
     /// Used for loading external stylesheets via relative URLs.
-    pub base_url: Option<Url>,
+    base_url: Option<Url>,
     /// Whether to load stylesheets from `link` tags, over the network or from local files.
     /// A `link` tag can point to any URL the process can reach or any file it can read,
     /// so disable this for untrusted HTML.
-    pub load_remote_stylesheets: bool,
+    load_remote_stylesheets: bool,
     /// External stylesheet cache.
     #[cfg(feature = "stylesheet-cache")]
-    pub cache: Option<std::sync::Mutex<StylesheetCache>>,
+    cache: Option<StylesheetCache>,
     // The point of using `Cow` here is Python bindings, where it is problematic to pass a reference
     // without dealing with memory leaks & unsafe. With `Cow` we can use moved values as `String` in
-    // Python wrapper for `CSSInliner` and `&str` in Rust & simple functions on the Python side
+    // Python wrapper for `CssInliner` and `&str` in Rust & simple functions on the Python side
     /// Additional CSS to inline.
-    pub extra_css: Option<Cow<'a, str>>,
+    extra_css: Option<Cow<'a, str>>,
     /// Pre-allocate capacity for HTML nodes during parsing.
     /// It can improve performance when you have an estimate of the number of nodes in your HTML document.
-    pub preallocate_node_capacity: usize,
+    preallocate_node_capacity: usize,
     /// A way to resolve stylesheets from various sources.
-    pub resolver: Arc<dyn StylesheetResolver>,
+    resolver: Arc<dyn StylesheetResolver>,
     /// Remove selectors that were successfully inlined from inline `<style>` blocks.
-    pub remove_inlined_selectors: bool,
+    remove_inlined_selectors: bool,
     /// Remove rules that match no element from the conditional at-rules (`@media`, `@supports`,
     /// ...) kept in the output.
-    pub remove_unused_at_rules: bool,
+    remove_unused_at_rules: bool,
     /// Apply `width` HTML attributes from CSS `width` properties on supported elements.
     ///
     /// This is useful for email compatibility with clients like Outlook that ignore CSS width.
     /// Supported elements: `table`, `td`, `th`, `img`.
-    pub apply_width_attributes: bool,
+    apply_width_attributes: bool,
     /// Apply `height` HTML attributes from CSS `height` properties on supported elements.
     ///
     /// This is useful for email compatibility with clients like Outlook that ignore CSS height.
     /// Supported elements: `table`, `td`, `th`, `img`.
-    pub apply_height_attributes: bool,
+    apply_height_attributes: bool,
     /// Substitute `var()` references with the values of the custom properties they refer to
     /// and drop the `--*` declarations from the inlined styles.
     ///
     /// Email clients do not support custom properties; this makes the output work without them.
-    pub resolve_css_variables: bool,
+    resolve_css_variables: bool,
     /// Inline rules from `@media` blocks that apply to this media type, e.g. `print`.
     ///
     /// Queries with media features, such as `(min-width: 600px)`, never apply.
     /// Ignored when `keep_at_rules` is enabled and `inline_style_tags` is disabled.
     /// `style` and `link` tags follow the same rule for their `media` attribute, matched against
     /// `screen` when this option is unset.
-    pub media_type: Option<String>,
+    media_type: Option<String>,
     /// Keep `class` attributes in the output.
     ///
     /// When disabled, class selectors in kept `<style>` blocks and at-rules match nothing.
-    pub keep_classes: bool,
+    keep_classes: bool,
     /// Keep `id` attributes in the output.
     ///
     /// When disabled, id selectors in kept `<style>` blocks and at-rules match nothing.
-    pub keep_ids: bool,
+    keep_ids: bool,
     /// Rewrite relative URLs in `href`, `src`, `srcset`, `poster` and `background` attributes
     /// and in CSS `url()` values to absolute URLs against this base.
-    pub rewrite_urls_against: Option<Url>,
+    rewrite_urls_against: Option<Url>,
 }
 
 impl std::fmt::Debug for InlineOptions<'_> {
@@ -574,6 +610,51 @@ fn overwrite_style_node(document: &mut Document, node_id: NodeId, rules: &[Strin
     }
 }
 
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// A string option value: a string, or `None` to unset the option.
+pub trait OptionalString<'a>: sealed::Sealed {
+    /// Convert into the option value.
+    fn into_option(self) -> Option<Cow<'a, str>>;
+}
+
+impl sealed::Sealed for &str {}
+impl<'a> OptionalString<'a> for &'a str {
+    fn into_option(self) -> Option<Cow<'a, str>> {
+        Some(Cow::Borrowed(self))
+    }
+}
+
+impl sealed::Sealed for &String {}
+impl<'a> OptionalString<'a> for &'a String {
+    fn into_option(self) -> Option<Cow<'a, str>> {
+        Some(Cow::Borrowed(self.as_str()))
+    }
+}
+
+impl sealed::Sealed for String {}
+impl<'a> OptionalString<'a> for String {
+    fn into_option(self) -> Option<Cow<'a, str>> {
+        Some(Cow::Owned(self))
+    }
+}
+
+impl sealed::Sealed for Cow<'_, str> {}
+impl<'a> OptionalString<'a> for Cow<'a, str> {
+    fn into_option(self) -> Option<Cow<'a, str>> {
+        Some(self)
+    }
+}
+
+impl sealed::Sealed for Option<Cow<'_, str>> {}
+impl<'a> OptionalString<'a> for Option<Cow<'a, str>> {
+    fn into_option(self) -> Option<Cow<'a, str>> {
+        self
+    }
+}
+
 impl<'a> InlineOptions<'a> {
     /// Override whether "style" tags should be inlined.
     #[must_use]
@@ -613,8 +694,8 @@ impl<'a> InlineOptions<'a> {
 
     /// Set base URL that will be used for loading external stylesheets via relative URLs.
     #[must_use]
-    pub fn base_url(mut self, base_url: Option<Url>) -> Self {
-        self.base_url = base_url;
+    pub fn base_url(mut self, base_url: impl Into<Option<Url>>) -> Self {
+        self.base_url = base_url.into();
         self
     }
 
@@ -629,18 +710,14 @@ impl<'a> InlineOptions<'a> {
     #[must_use]
     #[cfg(feature = "stylesheet-cache")]
     pub fn cache(mut self, cache: impl Into<Option<StylesheetCache>>) -> Self {
-        if let Some(cache) = cache.into() {
-            self.cache = Some(std::sync::Mutex::new(cache));
-        } else {
-            self.cache = None;
-        }
+        self.cache = cache.into();
         self
     }
 
     /// Set additional CSS to inline.
     #[must_use]
-    pub fn extra_css(mut self, extra_css: Option<Cow<'a, str>>) -> Self {
-        self.extra_css = extra_css;
+    pub fn extra_css(mut self, extra_css: impl OptionalString<'a>) -> Self {
+        self.extra_css = extra_css.into_option();
         self
     }
 
@@ -695,6 +772,8 @@ impl<'a> InlineOptions<'a> {
 
     /// Substitute `var()` references with the values of the custom properties they refer to
     /// and drop the `--*` declarations from the inlined styles.
+    ///
+    /// Email clients do not support custom properties; this makes the output work without them.
     #[must_use]
     pub fn resolve_css_variables(mut self, resolve: bool) -> Self {
         self.resolve_css_variables = resolve;
@@ -704,15 +783,18 @@ impl<'a> InlineOptions<'a> {
     /// Inline rules from `@media` blocks that apply to the given media type, e.g. `print`.
     ///
     /// Queries with media features, such as `(min-width: 600px)`, never apply.
+    /// Ignored when `keep_at_rules` is enabled and `inline_style_tags` is disabled.
     /// `style` and `link` tags follow the same rule for their `media` attribute, matched against
     /// `screen` when this option is unset.
     #[must_use]
-    pub fn media_type(mut self, media_type: impl Into<String>) -> Self {
-        self.media_type = Some(media_type.into());
+    pub fn media_type<'b>(mut self, media_type: impl OptionalString<'b>) -> Self {
+        self.media_type = media_type.into_option().map(Cow::into_owned);
         self
     }
 
     /// Keep `class` attributes in the output.
+    ///
+    /// When disabled, class selectors in kept `<style>` blocks and at-rules match nothing.
     #[must_use]
     pub fn keep_classes(mut self, enabled: bool) -> Self {
         self.keep_classes = enabled;
@@ -720,6 +802,8 @@ impl<'a> InlineOptions<'a> {
     }
 
     /// Keep `id` attributes in the output.
+    ///
+    /// When disabled, id selectors in kept `<style>` blocks and at-rules match nothing.
     #[must_use]
     pub fn keep_ids(mut self, enabled: bool) -> Self {
         self.keep_ids = enabled;
@@ -731,15 +815,15 @@ impl<'a> InlineOptions<'a> {
     ///
     /// A base that cannot hold relative URLs, such as `mailto:` or `data:`, rewrites nothing.
     #[must_use]
-    pub fn rewrite_urls_against(mut self, rewrite_urls_against: Option<Url>) -> Self {
-        self.rewrite_urls_against = rewrite_urls_against;
+    pub fn rewrite_urls_against(mut self, rewrite_urls_against: impl Into<Option<Url>>) -> Self {
+        self.rewrite_urls_against = rewrite_urls_against.into();
         self
     }
 
-    /// Create a new `CSSInliner` instance from this options.
+    /// Create a new `CssInliner` instance from this options.
     #[must_use]
-    pub const fn build(self) -> CSSInliner<'a> {
-        CSSInliner::new(self)
+    pub const fn build(self) -> CssInliner<'a> {
+        CssInliner::new(self)
     }
 }
 
@@ -776,10 +860,23 @@ impl Default for InlineOptions<'_> {
 pub type Result<T> = std::result::Result<T, InlineError>;
 
 /// Customizable CSS inliner.
-#[derive(Debug)]
-pub struct CSSInliner<'a> {
+pub struct CssInliner<'a> {
     options: InlineOptions<'a>,
+    /// `extra_css`, parsed on first use.
+    extra_css: OnceLock<ParsedStylesheet>,
 }
+
+impl std::fmt::Debug for CssInliner<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CssInliner")
+            .field("options", &self.options)
+            .finish()
+    }
+}
+
+/// Alias for [`CssInliner`].
+#[deprecated(since = "0.28.0", note = "Renamed to `CssInliner`")]
+pub type CSSInliner<'a> = CssInliner<'a>;
 
 const GROWTH_COEFFICIENT: f64 = 1.5;
 // A rough coefficient to calculate the number of individual declarations based on the total CSS size.
@@ -805,12 +902,15 @@ fn into_string(out: Vec<u8>) -> String {
         .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
 }
 
-impl<'a> CSSInliner<'a> {
-    /// Create a new `CSSInliner` instance with given options.
+impl<'a> CssInliner<'a> {
+    /// Create a new `CssInliner` instance with given options.
     #[must_use]
     #[inline]
     pub const fn new(options: InlineOptions<'a>) -> Self {
-        CSSInliner { options }
+        CssInliner {
+            options,
+            extra_css: OnceLock::new(),
+        }
     }
 
     /// Return a default `InlineOptions` that can fully configure the CSS inliner.
@@ -820,12 +920,12 @@ impl<'a> CSSInliner<'a> {
     /// Get default `InlineOptions`, then change base url
     ///
     /// ```rust
-    /// use css_inline::{CSSInliner, Url};
+    /// use css_inline::{CssInliner, Url};
     /// # use url::ParseError;
     /// # fn run() -> Result<(), ParseError> {
     /// let url = Url::parse("https://api.example.com")?;
-    /// let inliner = CSSInliner::options()
-    ///     .base_url(Some(url))
+    /// let inliner = CssInliner::options()
+    ///     .base_url(url)
     ///     .build();
     /// # Ok(())
     /// # }
@@ -883,12 +983,12 @@ impl<'a> CSSInliner<'a> {
 
     /// Inline CSS into an HTML fragment.
     ///
-    /// Unlike [`inline`](CSSInliner::inline), this method does not wrap the output in `<html>` and
+    /// Unlike [`inline`](CssInliner::inline), this method does not wrap the output in `<html>` and
     /// `<body>` tags. Structural tags (`<html>`, `<head>`, `<body>`) are stripped from the output;
     /// only their contents are preserved. CSS from `<style>` tags within the input is also
     /// processed and inlined.
     ///
-    /// If you need to preserve the full HTML document structure, use [`inline`](CSSInliner::inline)
+    /// If you need to preserve the full HTML document structure, use [`inline`](CssInliner::inline)
     /// instead.
     ///
     /// # Errors
@@ -912,7 +1012,7 @@ impl<'a> CSSInliner<'a> {
 
     /// Inline CSS into an HTML fragment and write the result to a generic writer.
     ///
-    /// See [`inline_fragment`](CSSInliner::inline_fragment) for details on fragment handling.
+    /// See [`inline_fragment`](CssInliner::inline_fragment) for details on fragment handling.
     ///
     /// # Errors
     ///
@@ -947,12 +1047,12 @@ impl<'a> CSSInliner<'a> {
         Ok(())
     }
 
-    /// Non-blocking version of [`CSSInliner::inline`]. External stylesheets are fetched concurrently
+    /// Non-blocking version of [`CssInliner::inline`]. External stylesheets are fetched concurrently
     /// via [`StylesheetResolver::retrieve_async`].
     ///
     /// # Errors
     ///
-    /// Same as [`CSSInliner::inline`].
+    /// Same as [`CssInliner::inline`].
     ///
     /// # Panics
     ///
@@ -964,11 +1064,11 @@ impl<'a> CSSInliner<'a> {
         Ok(into_string(out))
     }
 
-    /// Non-blocking version of [`CSSInliner::inline_to`].
+    /// Non-blocking version of [`CssInliner::inline_to`].
     ///
     /// # Errors
     ///
-    /// Same as [`CSSInliner::inline_to`].
+    /// Same as [`CssInliner::inline_to`].
     ///
     /// # Panics
     ///
@@ -982,11 +1082,11 @@ impl<'a> CSSInliner<'a> {
         })
     }
 
-    /// Non-blocking version of [`CSSInliner::inline_fragment`].
+    /// Non-blocking version of [`CssInliner::inline_fragment`].
     ///
     /// # Errors
     ///
-    /// Same as [`CSSInliner::inline_fragment`].
+    /// Same as [`CssInliner::inline_fragment`].
     ///
     /// # Panics
     ///
@@ -998,11 +1098,11 @@ impl<'a> CSSInliner<'a> {
         Ok(into_string(out))
     }
 
-    /// Non-blocking version of [`CSSInliner::inline_fragment_to`].
+    /// Non-blocking version of [`CssInliner::inline_fragment_to`].
     ///
     /// # Errors
     ///
-    /// Same as [`CSSInliner::inline_fragment_to`].
+    /// Same as [`CssInliner::inline_fragment_to`].
     ///
     /// # Panics
     ///
@@ -1047,8 +1147,8 @@ impl<'a> CSSInliner<'a> {
             for url in urls {
                 // Copied, so an eviction before `inline_to_impl` reads the cache does not lose it
                 #[cfg(feature = "stylesheet-cache")]
-                if let Some(lock) = self.options.cache.as_ref() {
-                    let mut cache = lock.lock().expect("Cache lock is poisoned");
+                if let Some(cache) = self.options.cache.as_ref() {
+                    let mut cache = cache.lock();
                     if let Some(css) = cache.get(&url) {
                         stylesheets.insert(url, css.clone());
                         continue;
@@ -1087,6 +1187,24 @@ impl<'a> CSSInliner<'a> {
             self.options.keep_at_rules || track_selector_cleanup,
             self.options.keep_at_rules,
         );
+        // The styles are collected only for their `@`-rules, which stay as they are.
+        let at_rules_only = self.options.keep_at_rules && !self.options.inline_style_tags;
+        let media_type = self
+            .options
+            .media_type
+            .as_deref()
+            .filter(|_| !at_rules_only);
+        // `extra_css` is parsed once. It goes last, so only when no fragment CSS follows it.
+        let parsed_extra_css = match &self.options.extra_css {
+            Some(extra_css) if css.is_none() && !track_selector_cleanup => {
+                Some(self.extra_css.get_or_init(|| {
+                    ParsedStylesheet::parse(extra_css, media_type, self.options.keep_at_rules)
+                }))
+            }
+            _ => None,
+        };
+        // Kept `@`-rules are rendered from the combined CSS, so `extra_css` is still copied there.
+        let copy_extra_css = parsed_extra_css.is_none() || self.options.keep_at_rules;
         // CSS rules may overlap, and the final set of rules applied to an element depend on
         // selectors' specificity - selectors with higher specificity have more priority.
         // Inlining happens in two major steps:
@@ -1105,7 +1223,7 @@ impl<'a> CSSInliner<'a> {
         } else {
             0
         };
-        if let Some(extra_css) = &self.options.extra_css {
+        if let Some(extra_css) = self.options.extra_css.as_ref().filter(|_| copy_extra_css) {
             size_estimate = size_estimate.saturating_add(extra_css.len());
         }
         if let Some(css) = css {
@@ -1127,8 +1245,8 @@ impl<'a> CSSInliner<'a> {
             for href in &links {
                 let url = self.get_full_url(href);
                 #[cfg(feature = "stylesheet-cache")]
-                if let Some(lock) = self.options.cache.as_ref() {
-                    let mut cache = lock.lock().expect("Cache lock is poisoned");
+                if let Some(cache) = self.options.cache.as_ref() {
+                    let mut cache = cache.lock();
                     if let Some(cached) = cache.get(url.as_ref()) {
                         css_buffer.push(None, cached, true);
                         continue;
@@ -1139,13 +1257,14 @@ impl<'a> CSSInliner<'a> {
                 css_buffer.push(None, &css, true);
 
                 #[cfg(feature = "stylesheet-cache")]
-                if let Some(lock) = self.options.cache.as_ref() {
-                    let mut cache = lock.lock().expect("Cache lock is poisoned");
+                if let Some(cache) = self.options.cache.as_ref() {
+                    let mut cache = cache.lock();
                     cache.put(url.into_owned(), css);
                 }
             }
         }
-        if let Some(extra_css) = &self.options.extra_css {
+        let extra_css_start = css_buffer.raw.len();
+        if let Some(extra_css) = self.options.extra_css.as_ref().filter(|_| copy_extra_css) {
             css_buffer.push(None, extra_css, false);
         }
         if let Some(css) = css {
@@ -1176,24 +1295,40 @@ impl<'a> CSSInliner<'a> {
         // `@`-rules are not inlined. `keep_at_rules` moves them to a new `<style>` and selector
         // cleanup keeps them in the rewritten ones, so both need their spans.
         let mut spans = (self.options.keep_at_rules || track_selector_cleanup).then(Vec::new);
-        // The styles are collected only for their `@`-rules, which stay as they are.
-        let at_rules_only = self.options.keep_at_rules && !self.options.inline_style_tags;
         let mut rule_parser = parser::RuleParser::new(
             &raw_styles,
             &mut declarations,
             &mut rule_list,
             spans.as_mut(),
-            self.options
-                .media_type
-                .as_deref()
-                .filter(|_| !at_rules_only),
+            media_type,
         );
-        if !raw_styles.is_empty() {
-            let mut parser = cssparser::Parser::new(&raw_styles);
+        // The parsed `extra_css` takes the place of its copy.
+        let unparsed = if parsed_extra_css.is_some() {
+            &raw_styles[..extra_css_start]
+        } else {
+            &raw_styles
+        };
+        if !unparsed.is_empty() {
+            let mut parser = cssparser::Parser::new(unparsed);
             let mut items = cssparser::StyleSheetParser::new(&mut parser, &mut rule_parser);
             parser::collect_rules(&mut items);
         }
-        let layers = rule_parser.into_layers();
+        let mut layers = rule_parser.into_layers();
+        if let (Some(parsed), Some(extra_css)) = (parsed_extra_css, &self.options.extra_css) {
+            // Rules point into the combined CSS when it holds the copy, as offsets are taken there.
+            let source = if copy_extra_css {
+                &raw_styles[extra_css_start..]
+            } else {
+                extra_css.as_ref()
+            };
+            parsed.extend_into(
+                source,
+                &mut declarations,
+                &mut rule_list,
+                &mut layers,
+                spans.as_mut().map(|spans| (spans, extra_css_start)),
+            );
+        }
         let spans = spans.unwrap_or_default();
         if at_rules_only {
             // The `<style>` tags were collected only for their `@`-rules.
@@ -1391,7 +1526,9 @@ impl<'a> CSSInliner<'a> {
             // Inlined values are slices of `raw_styles`; attributes are checked once decoded.
             if !self.options.resolve_css_variables {
                 CssVariables::Keep
-            } else if contains_var(raw_styles.as_bytes()) || document.has_var_in_style_attributes()
+            } else if contains_var(raw_styles.as_bytes())
+                || parsed_extra_css.is_some_and(|parsed| parsed.has_variables)
+                || document.has_var_in_style_attributes()
             {
                 CssVariables::Resolve
             } else {
@@ -1431,10 +1568,10 @@ impl<'a> CSSInliner<'a> {
     }
 }
 
-impl Default for CSSInliner<'_> {
+impl Default for CssInliner<'_> {
     #[inline]
     fn default() -> Self {
-        CSSInliner::new(InlineOptions::default())
+        CssInliner::new(InlineOptions::default())
     }
 }
 
@@ -1454,7 +1591,7 @@ impl Default for CSSInliner<'_> {
 /// using the same inliner panicked while resolving external stylesheets.
 #[inline]
 pub fn inline(html: &str) -> Result<String> {
-    CSSInliner::default().inline(html)
+    CssInliner::default().inline(html)
 }
 
 /// Shortcut for inlining CSS with default parameters and writing the output to a generic writer.
@@ -1473,12 +1610,12 @@ pub fn inline(html: &str) -> Result<String> {
 /// using the same inliner panicked while resolving external stylesheets.
 #[inline]
 pub fn inline_to<W: Write>(html: &str, target: &mut W) -> Result<()> {
-    CSSInliner::default().inline_to(html, target)
+    CssInliner::default().inline_to(html, target)
 }
 
 /// Shortcut for inlining CSS into an HTML fragment with default parameters.
 ///
-/// See [`CSSInliner::inline_fragment`] for details on fragment handling.
+/// See [`CssInliner::inline_fragment`] for details on fragment handling.
 ///
 /// # Errors
 ///
@@ -1494,7 +1631,7 @@ pub fn inline_to<W: Write>(html: &str, target: &mut W) -> Result<()> {
 /// using the same inliner panicked while resolving external stylesheets.
 #[inline]
 pub fn inline_fragment(html: &str, css: &str) -> Result<String> {
-    CSSInliner::default().inline_fragment(html, css)
+    CssInliner::default().inline_fragment(html, css)
 }
 
 /// Shortcut for inlining CSS into an HTML fragment with default parameters and writing the output to a generic writer.
@@ -1513,63 +1650,63 @@ pub fn inline_fragment(html: &str, css: &str) -> Result<String> {
 /// using the same inliner panicked while resolving external stylesheets.
 #[inline]
 pub fn inline_fragment_to<W: Write>(html: &str, css: &str, target: &mut W) -> Result<()> {
-    CSSInliner::default().inline_fragment_to(html, css, target)
+    CssInliner::default().inline_fragment_to(html, css, target)
 }
 
-/// Shortcut for non-blocking inlining with default parameters. See [`CSSInliner::inline_async`].
+/// Shortcut for non-blocking inlining with default parameters. See [`CssInliner::inline_async`].
 ///
 /// # Errors
 ///
-/// Same as [`CSSInliner::inline`].
+/// Same as [`CssInliner::inline`].
 #[cfg(feature = "async")]
 pub async fn inline_async(html: &str) -> Result<String> {
-    CSSInliner::default().inline_async(html).await
+    CssInliner::default().inline_async(html).await
 }
 
 /// Shortcut for non-blocking inlining with default parameters, writing the output to a generic writer.
 ///
 /// # Errors
 ///
-/// Same as [`CSSInliner::inline`].
+/// Same as [`CssInliner::inline`].
 #[cfg(feature = "async")]
 pub async fn inline_to_async<W: Write>(html: &str, target: &mut W) -> Result<()> {
-    CSSInliner::default().inline_to_async(html, target).await
+    CssInliner::default().inline_to_async(html, target).await
 }
 
 /// Shortcut for non-blocking inlining into an HTML fragment with default parameters.
 ///
 /// # Errors
 ///
-/// Same as [`CSSInliner::inline_fragment`].
+/// Same as [`CssInliner::inline_fragment`].
 #[cfg(feature = "async")]
 pub async fn inline_fragment_async(html: &str, css: &str) -> Result<String> {
-    CSSInliner::default().inline_fragment_async(html, css).await
+    CssInliner::default().inline_fragment_async(html, css).await
 }
 
 /// Shortcut for non-blocking inlining into an HTML fragment with default parameters, writing the output to a generic writer.
 ///
 /// # Errors
 ///
-/// Same as [`CSSInliner::inline_fragment`].
+/// Same as [`CssInliner::inline_fragment`].
 #[cfg(feature = "async")]
 pub async fn inline_fragment_to_async<W: Write>(
     html: &str,
     css: &str,
     target: &mut W,
 ) -> Result<()> {
-    CSSInliner::default()
+    CssInliner::default()
         .inline_fragment_to_async(html, css, target)
         .await
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{CSSInliner, InlineOptions};
+    use crate::{CssInliner, InlineOptions};
 
     #[test]
     fn test_inliner_sync_send() {
         fn assert_send<T: Send + Sync>() {}
-        assert_send::<CSSInliner<'_>>();
+        assert_send::<CssInliner<'_>>();
         assert_send::<InlineOptions<'_>>();
     }
 }

@@ -45,6 +45,7 @@ from tkv.kernels.turbo_attn_decode import (
     _get_unified_splitk_mtp_module,
     bypass_mtp_compile_args,
     mtp_block_m_ceiling,
+    mtp_reduce_nwarps_candidates,
     resolve_decode_hpw,
     resolve_decode_variant_flags,
 )
@@ -154,10 +155,12 @@ def verify_compile_args(shape: BypassShape, *, spec_tokens: int, score_mod: dict
             shape.head_dim,
             block_m,
             sliding_window=window,
+            reduce_nwarps=rw,
             **form,
         )
         for form in score_mod_forms(score_mod)
         for window in ((0, 1) if shape.sliding else (0,))
+        for rw in mtp_reduce_nwarps_candidates()
     ]
 
 

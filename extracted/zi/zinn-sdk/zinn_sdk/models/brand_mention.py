@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -10,6 +10,10 @@ from attrs import field as _attrs_field
 
 from ..models.brand_mention_tone import BrandMentionTone
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.brand_mention_action import BrandMentionAction
+
 
 T = TypeVar("T", bound="BrandMention")
 
@@ -33,6 +37,9 @@ class BrandMention:
         domain_rank (int | None | Unset): The source domain's authority, 0-1000. `null` when unmeasured, never `0`.
         published_at (datetime.datetime | None | Unset): When the page was published. `null` when the data provider gave
             no date or a date in the future — a future date is not a date.
+        suggested_action (BrandMentionAction | None | Unset): What the customer could do about a NEGATIVE mention, and
+            why; `null` on a positive or neutral one. A suggestion only: nothing is sent to anyone. The dashboard shows a
+            draft the customer can copy and send themselves, or a link to claim the listing.
     """
 
     id: UUID
@@ -48,9 +55,12 @@ class BrandMention:
     country: str | Unset = UNSET
     domain_rank: int | None | Unset = UNSET
     published_at: datetime.datetime | None | Unset = UNSET
+    suggested_action: BrandMentionAction | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.brand_mention_action import BrandMentionAction  # noqa: PLC0415
+
         id = str(self.id)
 
         phrase = self.phrase
@@ -87,6 +97,14 @@ class BrandMention:
         else:
             published_at = self.published_at
 
+        suggested_action: dict[str, Any] | None | Unset
+        if isinstance(self.suggested_action, Unset):
+            suggested_action = UNSET
+        elif isinstance(self.suggested_action, BrandMentionAction):
+            suggested_action = self.suggested_action.to_dict()
+        else:
+            suggested_action = self.suggested_action
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -113,11 +131,15 @@ class BrandMention:
             field_dict["domain_rank"] = domain_rank
         if published_at is not UNSET:
             field_dict["published_at"] = published_at
+        if suggested_action is not UNSET:
+            field_dict["suggested_action"] = suggested_action
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.brand_mention_action import BrandMentionAction  # noqa: PLC0415
+
         d = dict(src_dict)
         id = UUID(d.pop("id"))
 
@@ -167,6 +189,23 @@ class BrandMention:
 
         published_at = _parse_published_at(d.pop("published_at", UNSET))
 
+        def _parse_suggested_action(data: object) -> BrandMentionAction | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                suggested_action_type_0 = BrandMentionAction.from_dict(data)
+
+                return suggested_action_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(BrandMentionAction | None | Unset, data)
+
+        suggested_action = _parse_suggested_action(d.pop("suggested_action", UNSET))
+
         brand_mention = cls(
             id=id,
             phrase=phrase,
@@ -181,6 +220,7 @@ class BrandMention:
             country=country,
             domain_rank=domain_rank,
             published_at=published_at,
+            suggested_action=suggested_action,
         )
 
         brand_mention.additional_properties = d

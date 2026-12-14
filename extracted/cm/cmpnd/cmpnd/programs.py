@@ -7,17 +7,11 @@ organization uses the name.
 
 from __future__ import annotations
 
-import re
 import urllib.parse
 from typing import Any
 
 from . import _http, identity
-
-# A program name is an ASCII letter or digit, then letters, digits, ".", "_" or "-",
-# at most 64 characters. Serve compares names without case and keeps the case typed.
-_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
-# Reserved in any case, so that a name never looks like a program id.
-_RESERVED_PREFIX = "p_"
+from .program_naming import validate_program_name as validate_program_name
 
 # A serve without program names answers the by-name route with one of these: self-host
 # release 2026-001 answers PUT with 405 and reads a GET's name as a program id.
@@ -62,17 +56,3 @@ def program_id_for(client: _http.ApiClient, ref: str) -> str:
             raise _http.ApiError(f"{ref!r} belongs to a purged program", status_code=410) from exc
         raise
     return answer["program_id"]
-
-
-def validate_program_name(name: object) -> str:
-    """Return ``name`` when it is a valid program name, and raise ``ValueError`` otherwise.
-
-    Serve checks the same syntax. Checking it here makes a bad name fail where it is
-    declared, with no network call, instead of in the exporter after the program runs.
-    """
-    if not isinstance(name, str) or not _NAME.fullmatch(name) or name.lower().startswith(_RESERVED_PREFIX):
-        raise ValueError(
-            f"{name!r} is not a valid program name. A program name is a letter or digit followed by "
-            "letters, digits, '.', '_' or '-', at most 64 characters, and does not start with p_."
-        )
-    return name

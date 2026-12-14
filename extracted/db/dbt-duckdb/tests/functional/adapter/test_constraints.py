@@ -73,7 +73,7 @@ class TestTableConstraintsRuntimeDdlEnforcement(
     pass
 
 
-@pytest.mark.skip_profile("md", "buenavista")
+@pytest.mark.skip_profile("md")
 class TestTableConstraintsRollback(DuckDBColumnEqualSetup, BaseConstraintsRollback):
     @pytest.fixture(scope="class")
     def expected_error_messages(self):
@@ -89,7 +89,7 @@ class TestIncrementalConstraintsRuntimeDdlEnforcement(
         return ["NOT NULL constraint failed"]
 
 
-@pytest.mark.skip_profile("md", "buenavista")
+@pytest.mark.skip_profile("md")
 class TestIncrementalConstraintsRollback(
     DuckDBColumnEqualSetup, BaseIncrementalConstraintsRollback
 ):
@@ -107,7 +107,7 @@ class TestModelConstraintsRuntimeEnforcement(
         return ["NOT NULL constraint failed"]
 
 
-@pytest.mark.skip_profile("md", "buenavista")
+@pytest.mark.skip_profile("md")
 class TestCompositeModelLevelForeignKey:
     @pytest.fixture(scope="class")
     def models(self):
@@ -152,7 +152,7 @@ models:
         assert len(results) == 2
 
 
-@pytest.mark.skip_profile("md", "buenavista")
+@pytest.mark.skip_profile("md")
 class TestContractQuotedColumnNames:
     @pytest.fixture(scope="class")
     def models(self):
@@ -210,6 +210,77 @@ models:
             fetch="all",
         )
         assert incremental_rows == [(1, "a", "x"), (1, "a", "x")]
+
+
+
+class TestContractStructQuotedFieldNames:
+    @pytest.fixture(scope="class")
+    def models(self):
+        # DuckDB quotes struct keys that need it, so the key-type pairs in
+        # STRUCT("first name" VARCHAR, "a,b" INTEGER, ...) must be split on
+        # the commas and spaces outside the quotes.
+        model_sql = """
+select {
+    'first name': 'ann',
+    'a,b': 1,
+    'order': {'x y': 2.5::decimal(10, 2), z: true}
+} as payload
+"""
+        return {
+            "struct_table.sql": model_sql,
+            "struct_mismatch.sql": model_sql,
+            "schema.yml": """
+version: 2
+models:
+  - name: struct_table
+    config:
+      materialized: table
+      contract:
+        enforced: true
+    columns:
+      - name: payload
+        data_type: struct("first name" varchar, "a,b" integer, "order" struct("x y" decimal(10, 2), z boolean))
+  - name: struct_mismatch
+    config:
+      materialized: table
+      contract:
+        enforced: true
+    columns:
+      - name: payload
+        data_type: struct("first name" integer, "a,b" integer, "order" struct("x y" decimal(10, 2), z boolean))
+""",
+        }
+
+    @pytest.fixture(scope="class")
+    def snapshots(self):
+        return {
+            "struct_snapshot.sql": """
+{% snapshot struct_snapshot %}
+{{ config(unique_key='id', strategy='check', check_cols='all') }}
+select 1 as id, {'a,b': 1, 'first name': 'ann'} as payload
+{% endsnapshot %}
+""",
+        }
+
+    def test_contract_struct_quoted_field_names(self, project):
+        results = run_dbt(["run", "--select", "struct_table"])
+        assert len(results) == 1
+        rows = project.run_sql(
+            f"select payload.\"first name\", payload.\"a,b\", payload.\"order\".\"x y\" "
+            f"from {project.test_schema}.struct_table",
+            fetch="all",
+        )
+        assert [tuple(map(str, row)) for row in rows] == [("ann", "1", "2.50")]
+
+        # a mismatched field is reported by its full path, not a fragment of it
+        _, log_output = run_dbt_and_capture(
+            ["run", "--select", "struct_mismatch"], expect_pass=False
+        )
+        assert "payload.first name" in log_output
+        assert "list index out of range" not in log_output
+
+        results = run_dbt(["snapshot"])
+        assert len(results) == 1
 
 
 fk_parent_sql = """
@@ -272,7 +343,7 @@ models:
 """
 
 
-@pytest.mark.skip_profile("md", "buenavista")
+@pytest.mark.skip_profile("md")
 class TestForeignKeyRerun:
     """Re-running models that a foreign key references (issue #425)."""
 
@@ -361,7 +432,7 @@ class TestForeignKeyRerun:
         self.assert_all_tables_droppable(project)
 
 
-@pytest.mark.skip_profile("md", "buenavista")
+@pytest.mark.skip_profile("md")
 class TestForeignKeyRemoval:
     @pytest.fixture(scope="class")
     def models(self):
@@ -414,7 +485,7 @@ models:
         project.run_sql(f"drop table {project.test_schema}.foo")
 
 
-@pytest.mark.skip_profile("md", "buenavista")
+@pytest.mark.skip_profile("md")
 class TestForeignKeySharedDependentFailure:
     @pytest.fixture(scope="class")
     def models(self):
@@ -487,7 +558,7 @@ models:
         assert {row[0] for row in foreign_keys} == {"foo", "bar"}
 
 
-@pytest.mark.skip_profile("md", "buenavista")
+@pytest.mark.skip_profile("md")
 class TestForeignKeyDependentWithoutRef:
     @pytest.fixture(scope="class")
     def models(self, unique_schema):
@@ -520,7 +591,7 @@ models:
         assert "does not ref() the table its foreign key points at" in log
 
 
-@pytest.mark.skip_profile("md", "buenavista")
+@pytest.mark.skip_profile("md")
 class TestForeignKeyIncrementalDependent:
     @pytest.fixture(scope="class")
     def models(self):
@@ -566,7 +637,7 @@ select {{ var('child_id', 10) }} as id,
 """
 
 
-@pytest.mark.skip_profile("md", "buenavista")
+@pytest.mark.skip_profile("md")
 class TestForeignKeyFailedRebuildWithoutTransactions:
     """A table with a foreign key is dropped and recreated in place, so the rollback
     is the only thing that keeps its old rows if the build fails. That has to hold
@@ -601,3 +672,73 @@ class TestForeignKeyFailedRebuildWithoutTransactions:
         run_dbt(["run"])
         rows = project.run_sql(f"select id from {project.test_schema}.child", fetch="all")
         assert [tuple(row) for row in rows] == [(10,)]
+
+
+@pytest.mark.skip_profile("md")
+class TestConstraintScanCount:
+    """duckdb_constraints() walks every attached catalog regardless of WHERE filters,
+    so dbt build must snapshot it at most once across schemas — including models with
+    enforced primary/foreign key contracts on both initial builds and rebuilds — and
+    dbt test must not query it at all (see #959)."""
+
+    @pytest.fixture(scope="class")
+    def models(self):
+        return {
+            "bronze_locations.sql": "{{ config(materialized='table', schema='bronze') }} select 1 as location_id",
+            "silver_locations.sql": "{{ config(materialized='table', schema='silver') }} select location_id from {{ ref('bronze_locations') }}",
+            "gold_locations.sql": "{{ config(materialized='table', schema='silver') }} select location_id from {{ ref('silver_locations') }}",
+            "schema.yml": """
+version: 2
+models:
+  - name: silver_locations
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: location_id
+        data_type: int
+        constraints:
+          - type: primary_key
+        data_tests:
+          - not_null
+  - name: gold_locations
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: location_id
+        data_type: int
+        constraints:
+          - type: foreign_key
+            to: ref('silver_locations')
+            to_columns: [location_id]
+""",
+        }
+
+    def test_build_scans_constraints_once_and_test_skips_scan(self, project):
+        from unittest import mock
+
+        from dbt.adapters.duckdb import DuckDBAdapter
+
+        original_execute = DuckDBAdapter.execute
+        constraint_queries: list[str] = []
+
+        def recording_execute(self, sql, *args, **kwargs):
+            if "duckdb_constraints()" in sql:
+                constraint_queries.append(sql)
+            return original_execute(self, sql, *args, **kwargs)
+
+        with mock.patch.object(DuckDBAdapter, "execute", recording_execute):
+            # Initial build: bronze -> silver (PK) -> gold (FK) + data test
+            run_dbt(["build"])
+            assert len(constraint_queries) == 1
+
+            # Rebuild: exercises _is_foreign_key_target and drop_foreign_key_dependents
+            constraint_queries.clear()
+            run_dbt(["build"])
+            assert len(constraint_queries) == 1
+
+            # Standalone test run: skips constraint scan completely
+            constraint_queries.clear()
+            run_dbt(["test"])
+            assert constraint_queries == []

@@ -7,16 +7,15 @@ from pathlib import Path
 
 import pytest
 
+from shipmill.item_records import items
 from shipmill.item_status import Check, PullDetail
-from shipmill.model import Condition, Holder, Step, Who
-from shipmill.queue import items
+from shipmill.model import Condition, Holder, Labels, Step, Who
 from shipmill.status import Facts, Issue, Pull, Row
 from tests.test_status_item import NONE, run_item
 from tests.test_status_picture import REPO, facts, repo_with_release
-from tests.test_status_records import run_queue
-from tests.test_status_summary import configured
 
 OTHER = "other/lib"
+NO = Labels()  # a pull request with no labels
 
 
 def placed(found: Facts, number: int, detail: PullDetail = NONE) -> tuple[Holder, Step | None]:
@@ -76,11 +75,11 @@ def test_s117_2_an_issues_condition_carries_the_kind_of_the_table(
     [
         (Pull(9, False, "DIRTY", "main"), NONE, (Holder.AGENT, Step.LAND)),  # a session rebases it
         (Pull(9, False, "BEHIND", "main"), NONE, (Holder.AGENT, Step.LAND)),
-        (Pull(9, False, "CLEAN", "main"), PullDetail((Check("check", "FAILURE"),), "", ()), (Holder.AGENT, Step.LAND)),
-        (Pull(9, False, "CLEAN", "main"), PullDetail((), "CHANGES_REQUESTED", ()), (Holder.AGENT, Step.LAND)),
+        (Pull(9, False, "CLEAN", "main"), PullDetail((Check("check", "FAILURE"),), "", NO), (Holder.AGENT, Step.LAND)),
+        (Pull(9, False, "CLEAN", "main"), PullDetail((), "CHANGES_REQUESTED", NO), (Holder.AGENT, Step.LAND)),
         # the maintainer's own review and merge
-        (Pull(9, False, "CLEAN", "main"), PullDetail((), "REVIEW_REQUIRED", ()), (Holder.MAINTAINER, Step.LAND)),
-        (Pull(9, False, "CLEAN", "main"), PullDetail((Check("check", "PENDING"),), "", ()), (Holder.NOBODY, None)),
+        (Pull(9, False, "CLEAN", "main"), PullDetail((), "REVIEW_REQUIRED", NO), (Holder.MAINTAINER, Step.LAND)),
+        (Pull(9, False, "CLEAN", "main"), PullDetail((Check("check", "PENDING"),), "", NO), (Holder.NOBODY, None)),
     ],
 )
 def test_s117_2_a_pull_requests_condition_carries_land(
@@ -118,30 +117,13 @@ def test_s117_3_an_item_counts_with_the_kind_of_the_item_it_counts_with() -> Non
     assert [c.record()["step_kind"] for c in got[9].conditions] == ["land"]
 
 
-def test_s117_3_queue_json_carries_step_kind_and_its_text_stays(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    root = configured(repo_with_release(tmp_path / "repo"))
-    code, out, _ = run_queue(root, capsys, "--json")
-    found = json.loads(out)
-    assert code == 0 and found["schema"] == 1
-    kinds = {i["number"]: i["step_kind"] for i in found["items"]}
-    assert kinds == {4: "accept", 9: "land"}
-    for record in found["items"]:
-        placing = next(c for c in record["conditions"] if c["holder"] == record["holder"])
-        assert placing["step_kind"] == record["step_kind"]
-        assert all(set(c) == {"reason", "who", "clears", "holder", "step_kind"} for c in record["conditions"])
-    code, out, _ = run_queue(root, capsys)
-    assert code == 0 and "step" not in out and "accept or decline the opportunity)" in out
-
-
 def test_s117_3_status_item_json_carries_step_kind_beside_its_step(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = repo_with_release(tmp_path / "repo")
     code, out, _ = run_item(root, capsys, "4", "--json")
     found = json.loads(out)
-    assert code == 0 and found["schema"] == 1
+    assert code == 0 and found["schema"] == 2  # S-141-11
     assert found["step"] is None  # spec 088's hand-off keeps its key and its meaning
     assert found["step_kind"] == "accept" and [c["step_kind"] for c in found["conditions"]] == ["accept"]
     code, out, _ = run_item(root, capsys, "4")

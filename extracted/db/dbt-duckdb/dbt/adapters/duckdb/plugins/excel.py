@@ -47,6 +47,34 @@ class Plugin(BasePlugin):
     def store(self, target_config: TargetConfig):
         plugin_output_config = self._config["output"]
 
+        target_output_config: Dict[str, Any] = {
+            **plugin_output_config,
+            **target_config.config.get("overrides", {}),
+        }
+
+        if "sheet_name" not in target_output_config:
+            # Excel sheet name is limited to 31 characters
+            sheet_name = (target_config.relation.identifier or "Sheet1")[0:31]
+            target_output_config["sheet_name"] = sheet_name
+
+        df = pd_utils.target_to_df(target_config)
+        if (
+            target_output_config.get("skip_empty_sheet", False)
+            and target_config.location
+            and target_config.location.path
+        ):
+            # Parquet readers may add Hive partition columns from the path.
+            # CSV columns are read directly from the file.
+            data_df = df
+            if target_config.location.format == "parquet":
+                target_location = target_config.location.path
+                partitions = [t for t in target_location.split("/") if "=" in t]
+                partition_columns = [p.split("=", 1)[0] for p in partitions]
+                data_df = df.drop(columns=partition_columns, errors="ignore")
+            data_df = data_df[data_df.notna().any(axis=1)]
+            if data_df.shape[0] == 0:
+                return
+
         # Create the writer on the first instance of the call to store.
         # Instead if we instantiated the writer in the constructor
         # with mode = 'w', this would result in an existing file getting
@@ -63,38 +91,8 @@ class Plugin(BasePlugin):
                         datetime_format=plugin_output_config.get("datetime_format"),
                     )
                     if not plugin_output_config.get("header_styling", True):
-                        excel.ExcelFormatter.header_style = None
+                        setattr(excel.ExcelFormatter, "header_style", None)
 
-        target_output_config = {
-            **plugin_output_config,
-            **target_config.config.get("overrides", {}),
-        }
-
-        if "sheet_name" not in target_output_config:
-            # Excel sheet name is limited to 31 characters
-            sheet_name = (target_config.relation.identifier or "Sheet1")[0:31]
-            target_output_config["sheet_name"] = sheet_name
-
-        df = pd_utils.target_to_df(target_config)
-        if (
-            target_output_config.get("skip_empty_sheet", False)
-            and target_config.location
-            and target_config.location.path
-        ):
-            # This option instructs this plugin to avoid creating a sheet which would contain
-            # no data. To perform said check for no data, we need to generate a DF with data
-            # only. If the output path contains partitions, those partitions will be treated as
-            # columns within the DF, skewing our check. Therefore we parse the target location
-            # to detect these columns and drop them. Given a location like,
-            # s3://example/datasets/model/_version=1758152450.367933/data_0.parquet,
-            # this would drop the _version column.
-            target_location = target_config.location.path
-            partitions = [t for t in target_location.split("/") if "=" in t]
-            partition_columns = [p.split("=")[0] for p in partitions]
-            data_df = df.drop(columns=partition_columns)
-            data_df = data_df[data_df.notna().any(axis=1)]
-            if data_df.shape[0] == 0:
-                return
         try:
             df.to_excel(
                 self._excel_writer,
@@ -112,9 +110,8 @@ class Plugin(BasePlugin):
         except ValueError as ve:
             # Catches errors resembling the below & logs an appropriate message
             # ValueError('This sheet is too large! Your sheet size is: 1100000, 1 Max sheet size is: 1048576, 16384')
-            if (
-                str(ve).startswith("This sheet is too large")
-                and target_output_config["ignore_sheet_too_large"]
+            if str(ve).startswith("This sheet is too large") and target_output_config.get(
+                "ignore_sheet_too_large", False
             ):
                 pd.DataFrame(
                     [{"Error": target_output_config.get("ignore_sheet_too_large_error", str(ve))}]

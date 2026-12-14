@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import copy
 import gc
+import inspect
 import logging
 import math
 import os
@@ -49,7 +50,9 @@ from AOT_biomaps.AOT_Acoustic.AcousticTools import (
     get_transfer_chunk_frames,
     loadmat,
     resample_bandlimited,
-    _resample_axis
+    _resample_axis,
+    load_probe_calibration,
+    select_calibration_condition
 )
 from AOT_biomaps.AOT_Medium import Medium
 from AOT_biomaps.Settings import Params
@@ -191,6 +194,12 @@ class AcousticField(ABC):
         self.burst = None
         self.delayedSignal = None
         self.last_decimation = None
+        self.sensitivity_map = None
+        self.cross_talk_matrix = None
+
+        calibration_file = self.params.acoustic.get("probe", {}).get("calibration_file")
+        if calibration_file:
+            self.set_probe_calibration(calibration_file)
 
         if self.params.acoustic["typeSim"] == TypeSim.KWAVE.value:
             self.generate_burst_signal()
@@ -201,12 +210,44 @@ class AcousticField(ABC):
 
     def __del__(self):
         """Release references owned by the acoustic-field object."""
-        for attribute in ("field", "burst", "delayedSignal"):
+        for attribute in ("field", "burst", "delayedSignal", "sensitivity_map", "cross_talk_matrix"):
             try:
                 setattr(self, attribute, None)
             except Exception:
                 # Destructors must not raise during interpreter shutdown.
                 pass
+
+    def set_probe_calibration(self, path, f_us=None, voltage=None):
+        """Load a probe calibration and select the condition for this simulation.
+
+        The calibration file (.npz written by
+        :func:`AOT_biomaps.AOT_Acoustic.AcousticTools.save_probe_calibration`)
+        stores per-element emission sensitivity and the cross-talk matrix for
+        each (frequency, voltage) acquisition condition. The condition nearest
+        to (f_us, voltage) is selected; both default to the simulation
+        parameters (acoustic.f_US and acoustic.emission.voltage). The selected
+        maps are applied to the k-Wave source in ``_set_up_source``.
+
+        Args:
+            path: Path to the .npz calibration file.
+            f_us: Emission frequency in Hz. Defaults to params.acoustic['f_US'].
+            voltage: Emission voltage in V. Defaults to
+                params.acoustic['emission']['voltage'].
+
+        Returns:
+            tuple: (sensitivity_map, cross_talk_matrix) now stored on self.
+        """
+        calibration = load_probe_calibration(path)
+        num_elements = int(self.params.acoustic['probe']['num_elements'])
+        if int(calibration['num_elements']) != num_elements:
+            raise ValueError(
+                f"[AOT-biomaps] Calibration has {calibration['num_elements']} elements but the probe has {num_elements}.")
+        if f_us is None:
+            f_us = self.params.acoustic['f_US']
+        if voltage is None:
+            voltage = self.params.acoustic['emission']['voltage']
+        self.sensitivity_map, self.cross_talk_matrix = select_calibration_condition(calibration, f_us, voltage)
+        return self.sensitivity_map, self.cross_talk_matrix
 
     def generate_field(
         self,
@@ -563,6 +604,33 @@ class AcousticField(ABC):
 
         return pml_size, pml_alpha
 
+    def _get_kwave_simulation_options(self):
+        """Return k-Wave solver options, overridable via params.acoustic['kwave_options'].
+
+        Recognized keys: 'use_kspace' (default True), 'smooth_p0' (default True),
+        'smooth_c0' / 'smooth_rho0' (k-Wave internal medium smoothing, off unless
+        set), 'dtype' ('float32' default, or 'float64'). Useful when simulating
+        high-contrast media (e.g. air/water), where float32 + k-space correction
+        can diverge to NaN.
+        """
+        raw = self.params.acoustic.get('kwave_options', {}) or {}
+        options = {
+            "use_kspace": bool(raw.get("use_kspace", True)),
+            "smooth_p0": bool(raw.get("smooth_p0", True)),
+            "dtype": np.float64 if str(raw.get("dtype", "float32")).lower() in ("float64", "double") else np.float32,
+        }
+        for key in ("smooth_c0", "smooth_rho0"):
+            if key in raw:
+                options[key] = bool(raw[key])
+        # Only forward options the installed k-Wave Simulation actually accepts.
+        try:
+            signature = inspect.signature(Simulation.__init__).parameters
+            if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in signature.values()):
+                options = {key: value for key, value in options.items() if key in signature}
+        except (TypeError, ValueError):
+            pass
+        return options
+
     def _generate_acoustic_field_KWAVE_2D(
         self,
         burst=None,
@@ -678,7 +746,9 @@ class AcousticField(ABC):
 
         Arguments:
             burst: The excitation burst signal.
-            dead_piezo: Optional list of indices for inactive piezo elements.
+            dead_piezo: Optional list of element indices forced to zero emission
+                (applied as sensitivity 0, like elements measured dead in the
+                probe calibration).
             GPUdevice: The GPU device index to use.
             generation_type: The type of output to generate ("envelope", "envelope_squared", or "field").
             show_log: Whether to print log messages.
@@ -762,7 +832,7 @@ class AcousticField(ABC):
         # ------------------------------------------------------------------
         with cp.cuda.Device(int(GPUdevice)):
             compute_stream = cp.cuda.get_current_stream()
-            sim = Simulation(kgrid_sim, medium_sim, source_sim, sensor_sim, device="gpu", use_sg=False, use_kspace=True, smooth_p0=True, pml_size=pml_size, pml_alpha=pml_alpha, quiet=not show_log, dtype=np.float32)
+            sim = Simulation(kgrid_sim, medium_sim, source_sim, sensor_sim, device="gpu", use_sg=False, pml_size=pml_size, pml_alpha=pml_alpha, quiet=not show_log, **self._get_kwave_simulation_options())
             sim.setup()
             Nt = int(sim.Nt)
             _, Nz_padded = sim.grid_shape
@@ -1328,7 +1398,7 @@ class AcousticField(ABC):
                 gpu_mem_checkpoint("Before Simulation")
                 compute_stream = cp.cuda.get_current_stream() if isGPU else None
                 stream_context = compute_stream if isGPU else nullcontext()
-                sim = Simulation(kgrid_sim, medium_sim, source_sim, sensor_sim, device="gpu" if isGPU else "cpu", use_sg=False, use_kspace=True, smooth_p0=True, pml_size=pml_size, pml_alpha=pml_alpha, quiet=not show_log, dtype=np.float32)
+                sim = Simulation(kgrid_sim, medium_sim, source_sim, sensor_sim, device="gpu" if isGPU else "cpu", use_sg=False, pml_size=pml_size, pml_alpha=pml_alpha, quiet=not show_log, **self._get_kwave_simulation_options())
                 sim.setup()
                 gpu_mem_checkpoint("After Simulation.setup")
                 if "p" in sim.sensor_data:

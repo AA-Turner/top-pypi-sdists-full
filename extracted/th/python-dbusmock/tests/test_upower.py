@@ -18,6 +18,7 @@ import unittest
 import dbus
 
 import dbusmock
+from dbusmock.templates.upower import BUS_NAME, DEVICE_IFACE
 
 UP_DEVICE_LEVEL_UNKNOWN = 0
 UP_DEVICE_LEVEL_NONE = 1
@@ -73,7 +74,8 @@ class TestUPower(dbusmock.DBusTestCase):
 
         self.assertRegex(
             self.p_mock.stdout.read(),
-            b'emit /org/freedesktop/UPower org.freedesktop.UPower.DeviceAdded "/org/freedesktop/UPower/devices/mock_AC"\n',
+            b"emit /org/freedesktop/UPower org.freedesktop.UPower.DeviceAdded "
+            b'"/org/freedesktop/UPower/devices/mock_AC"\n',
         )
 
         out = subprocess.check_output(["upower", "--dump"], text=True)
@@ -100,7 +102,8 @@ class TestUPower(dbusmock.DBusTestCase):
 
         self.assertRegex(
             self.p_mock.stdout.read(),
-            b'emit /org/freedesktop/UPower org.freedesktop.UPower.DeviceAdded "/org/freedesktop/UPower/devices/mock_BAT"\n',
+            b"emit /org/freedesktop/UPower org.freedesktop.UPower.DeviceAdded "
+            b'"/org/freedesktop/UPower/devices/mock_BAT"\n',
         )
 
         out = subprocess.check_output(["upower", "--dump"], text=True)
@@ -120,7 +123,8 @@ class TestUPower(dbusmock.DBusTestCase):
 
         self.assertRegex(
             self.p_mock.stdout.read(),
-            b'emit /org/freedesktop/UPower org.freedesktop.UPower.DeviceAdded "/org/freedesktop/UPower/devices/mock_BAT"\n',
+            b"emit /org/freedesktop/UPower org.freedesktop.UPower.DeviceAdded "
+            b'"/org/freedesktop/UPower/devices/mock_BAT"\n',
         )
 
         out = subprocess.check_output(["upower", "--dump"], text=True)
@@ -134,6 +138,53 @@ class TestUPower(dbusmock.DBusTestCase):
         self.assertRegex(out, " time to full:\\s+20.0 min")
         self.assertRegex(out, " state:\\s+charging")
 
+    def test_charge_threshold_unsupported(self):
+        path = self.dbusmock.AddDischargingBattery("mock_BAT", "Mock Battery", 30.0, 1200)
+        device = self.dbus_con.get_object(BUS_NAME, path)
+
+        props = device.GetAll(DEVICE_IFACE)
+        self.assertEqual(props["ChargeStartThreshold"], 0)
+        self.assertEqual(props["ChargeEndThreshold"], 0)
+        self.assertEqual(props["ChargeThresholdEnabled"], False)
+        self.assertEqual(props["ChargeThresholdSupported"], False)
+        self.assertEqual(props["ChargeThresholdSettingsSupported"], 0)
+
+        with self.assertRaises(dbus.exceptions.DBusException) as cm:
+            device.EnableChargeThreshold(True)
+        self.assertEqual(cm.exception.get_dbus_name(), "org.freedesktop.UPower.GeneralError")
+        self.assertEqual(device.Get(DEVICE_IFACE, "ChargeThresholdEnabled"), False)
+
+    def test_charge_threshold(self):
+        path = self.dbusmock.AddChargingBattery("mock_BAT", "Mock Battery", 30.0, 1200)
+        self.dbusmock.SetDeviceProperties(
+            path,
+            {
+                "ChargeThresholdSupported": True,
+                "ChargeThresholdSettingsSupported": dbus.UInt32(3),
+                "ChargeStartThreshold": dbus.UInt32(75),
+                "ChargeEndThreshold": dbus.UInt32(80),
+            },
+        )
+        device = self.dbus_con.get_object(BUS_NAME, path)
+        # only check the log of the next call
+        self.p_mock.stdout.read()
+
+        device.EnableChargeThreshold(True)
+        self.assertRegex(
+            self.p_mock.stdout.read(),
+            b"emit " + path.encode() + b" org.freedesktop.DBus.Properties.PropertiesChanged "
+            b'"org.freedesktop.UPower.Device" {"ChargeThresholdEnabled": True}',
+        )
+
+        out = subprocess.check_output(["upower", "--show-info", path], text=True)
+        self.assertRegex(out, "charge-start-threshold:\\s+75%")
+        self.assertRegex(out, "charge-end-threshold:\\s+80%")
+        self.assertRegex(out, "charge-threshold-enabled:\\s+yes")
+        self.assertRegex(out, "charge-threshold-supported:\\s+yes")
+
+        device.EnableChargeThreshold(False)
+        self.assertEqual(device.Get(DEVICE_IFACE, "ChargeThresholdEnabled"), False)
+
     def test_enumerate(self):
         self.dbusmock.AddAC("mock_AC", "Mock AC")
         self.assertEqual(self.obj_upower.EnumerateDevices(), ["/org/freedesktop/UPower/devices/mock_AC"])
@@ -141,8 +192,8 @@ class TestUPower(dbusmock.DBusTestCase):
     def test_display_device_default(self):
         path = self.obj_upower.GetDisplayDevice()
         self.assertEqual(path, "/org/freedesktop/UPower/devices/DisplayDevice")
-        display_dev = self.dbus_con.get_object("org.freedesktop.UPower", path)
-        props = display_dev.GetAll("org.freedesktop.UPower.Device")
+        display_dev = self.dbus_con.get_object(BUS_NAME, path)
+        props = display_dev.GetAll(DEVICE_IFACE)
 
         # http://cgit.freedesktop.org/upower/tree/src/org.freedesktop.UPower.xml
         # defines the properties which are defined
@@ -160,6 +211,7 @@ class TestUPower(dbusmock.DBusTestCase):
                 "IsPresent",
                 "IconName",
                 "WarningLevel",
+                "ChargeThresholdEnabled",
             },
         )
 
@@ -172,8 +224,8 @@ class TestUPower(dbusmock.DBusTestCase):
         self.dbusmock.SetupDisplayDevice(2, 1, 50.0, 40.0, 80.0, 2.5, 3600, 1800, True, "half-battery", 3)
 
         path = self.obj_upower.GetDisplayDevice()
-        display_dev = self.dbus_con.get_object("org.freedesktop.UPower", path)
-        props = display_dev.GetAll("org.freedesktop.UPower.Device")
+        display_dev = self.dbus_con.get_object(BUS_NAME, path)
+        props = display_dev.GetAll(DEVICE_IFACE)
 
         # just some spot-checks, check all the values from upower -d
         self.assertEqual(props["Type"], 2)

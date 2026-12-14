@@ -183,6 +183,7 @@ class IDTypes(Enum):
     placements = "plc"
     resource_observations = "robs"
     dispatch_operations = "dop"
+    lb_pools = "lbp"
 
 
 _default_id_length: int = 26

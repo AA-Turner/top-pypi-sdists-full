@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tplinkrouterc6u
-Version: 5.45.0
+Version: 5.46.0
 Summary: TP-Link Router API (supports also Mercusys Router)
 Home-page: https://github.com/AlexandrErohin/TP-Link-Archer-C6U
 Author: Alex Erohin
@@ -225,7 +225,11 @@ proof of a signing scheme, and supported model coverage remains limited
 SG and AX72 both expose a 512-bit auth key, and some SG firmwares omit
 SG/CE_RED certification (e.g. Archer BE600 US). Discovery therefore leaves a
 512-bit auth key unresolved; use `get_client()`, or construct
-`TplinkRouterSG` / `TplinkRouterAX72` directly. Classic LuCI historically
+`TplinkRouterSG` / `TplinkRouterAX72` directly. Over HTTPS, an SG firmware that
+answers the encrypted login with `no such callback` and reports `SG CLS L1 STAGE2`
+or `EU CE RED` (Archer AX72 v1.0 firmware 1.4.5) is retried once with a plain form
+body; later polls on that client stay on that transport. HTTP stays encrypted.
+Classic LuCI historically
 retries login once after a malformed or 403 response; `get_client_safe`
 disables that second try so a wrong password never burns two attempts — on a
 few firmwares a correct password that gets a transient first 403 may therefore
@@ -240,8 +244,8 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | get_status |   | Gets status about the router info including wifi statuses and connected devices info. On C6U/SG/AX72/V1_11 this does **not** fill EasyMesh `Device.ap_name` / mesh signal — use `get_mesh_clients()` | [Status](#status) |
 | get_ipv4_status |   | Gets WAN and LAN IPv4 status info, gateway, DNS, netmask | [IPv4Status](#IPv4Status) |
 | get_ipv6_status |   | Gets WAN IPv6 status info, gateway, DNS, site prefix (c6u/SG, MR/EX/VR, C80-style; others raise `NotImplementedError`) | [IPv6Status](#IPv6Status) |
-| get_mesh_nodes |   | Gets mesh nodes reported by the main router (EasyMesh or OneMesh on C6U/SG/AX72/V1_11; Deco mesh units including the master). Returns an empty list on routers without mesh; clients that do not implement it raise `NotImplementedError` | [[MeshNode]](#MeshNode) |
-| get_mesh_clients |   | Gets mesh clients grouped by access point (EasyMesh or OneMesh on C6U/SG/AX72/V1_11). Merge by MAC onto `get_status()` devices for `ap_name` / satellite signal. Returns an empty list without mesh; clients that do not implement it raise `NotImplementedError` | [[MeshApClients]](#MeshApClients) |
+| get_mesh_nodes |   | Gets mesh nodes reported by the main router (EasyMesh or OneMesh on C6U/SG/AX72/V1_11; OneMesh cgi OIDs on MR/VR act clients; Deco mesh units including the master). Returns an empty list on routers without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshNode]](#MeshNode) |
+| get_mesh_clients |   | Gets mesh clients grouped by access point (EasyMesh or OneMesh on C6U/SG/AX72/V1_11; OneMesh cgi OIDs on MR/VR act clients). Merge by MAC onto `get_status()` devices for `ap_name` / satellite signal. Returns an empty list without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshApClients]](#MeshApClients) |
 | get_ipv4_reservations |   | Gets IPv4 reserved addresses (static) | [[IPv4Reservation]](#IPv4Reservation) |
 | get_ipv4_reservations_info |   | Gets IPv4 reserved addresses plus the table capacity (`max_rules`) reported by the router (Archer / LuCI clients) | [IPv4ReservationsInfo](#IPv4ReservationsInfo) |
 | add_ipv4_reservation | macaddr: str, ipaddr: str, comment: str = '', enable: bool = True, verify: bool = True | Adds an IPv4 DHCP address reservation (Archer / LuCI clients). With `verify` it refuses a duplicate MAC/IP or a full table and checks the row was stored, raising `ClientException` otherwise (some firmware answers success without saving) |   |
@@ -296,6 +300,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | get_blocked_threats |   | How many threats HomeCare blocked, by kind, and the newest one's time, kind and category; never the client, owner, site or attacker (Archer C5400X) | [BlockedThreats](#blocked_threats) |
 | get_ip_mac_binding |   | Whether IP & MAC Binding is on and how many ARP entries and bindings there are (Archer C5400X) | [IpMacBinding](#ip_mac_binding) |
 | reboot |   | reboot router |
+| reboot_mesh_node | mac: str | Reboots one EasyMesh satellite through the main router (C6U/SG/AX72/V1_11), same form as the web mesh page. Callers may gate on `MeshNode.support_reboot` when the firmware sends it; use `reboot()` for the main router. Absent on other clients (`AttributeError`); C5400X/C1200 raise `NotImplementedError` |   |
 | pppoe_connect |   | Connect PPPoE WAN (XDR/R series only; WAN must be configured for PPPoE) |   |
 | pppoe_disconnect |   | Disconnect PPPoE WAN (XDR/R series only; WAN must be configured for PPPoE) |   |
 | set_ewan_connect | enable: bool | Ethernet WAN up/renew (`True`) or down/release (`False`): MR/VR and C6U/LuCI (DHCP WAN only) use DHCP RENEW/RELEASE; C80 uses `wan -linkUp` / `wan -linkDown` |   |
@@ -368,7 +373,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | mem_usage | Memory usage in percentage between 0 and 1 | float, None |
 | cpu_usage | CPU usage in percentage between 0 and 1 | float, None |
 | conn_type | Connection type | str, None |
-| internet_status | Internet / WAN link state (`connected`, `poor_connected`, `disconnected`, `connecting`, …); C6U/LuCI from Network Map `admin/status?form=internet`; C80/C24/MR515 from WAN `internetDnsDetect` (`connected`/`disconnected`); MR/VR from enabled `WAN_IP_CONN.connectionStatus` (lowercased) | str, None |
+| internet_status | Internet / WAN link state (`connected`, `poor_connected`, `disconnected`, `connecting`, …); C6U/LuCI from Network Map `admin/status?form=internet`; C80/C24/MR515 from WAN `internetDnsDetect` (`connected`/`disconnected`); MR/VR from enabled `WAN_IP_CONN.connectionStatus` (lowercased); EX from `DEV2_ADT_WAN.connStatusV4` (lowercased) | str, None |
 | clients_down_speed | What current `devices` receive, bytes/s (Archer C5400X, Traffic Monitor list; orphan/stale MAC rows are ignored). Includes traffic between local clients, so it is not exactly the internet speed | int, None |
 | clients_up_speed | What current `devices` send, bytes/s, counted the same way as clients_down_speed | int, None |
 | devices | List of all connected devices | list[[Device](#device)] |
@@ -422,7 +427,7 @@ families. `internet_status`, hardware/firmware versions and `wired_ports` are De
 | is_main_router | True when role is `main_router` (EasyMesh) or `master` (Deco) | bool |
 | name | node name | str, None |
 | model | node model, like - Archer AX55 / X50 | str, None |
-| role | EasyMesh: `main_router` / `satellite_router`; Deco: `master` / `slave` | str, None |
+| role | EasyMesh / C6U+MR OneMesh: `main_router` (satellites may be `satellite_router` or `extender`); Deco: `master` / `slave` | str, None |
 | status | node status, like - connected (on Deco, mirrors `group_status`) | str, None |
 | device_type | node type, like - WirelessRouter, RangeExtender | str, None |
 | vendor | node vendor | str, None |
@@ -431,7 +436,7 @@ families. `internet_status`, hardware/firmware versions and `wired_ports` are De
 | mesh_type | mesh flavour, like - easymesh | str, None |
 | client_num | amount of clients connected to this node | int, None |
 | signal_level | EasyMesh uplink quality as a firmware-dependent bar level (not dBm) | int, None |
-| support_reboot | Can this node be rebooted from the main router (EasyMesh) | bool, None |
+| support_reboot | EasyMesh: firmware flag the web UI uses for a per-node reboot button; gate `reboot_mesh_node` on this when present (absent/`None` on older AX firmware) | bool, None |
 | hardware_version | Deco hardware version | str, None |
 | firmware_version | Deco firmware version string | str, None |
 | internet_status | Deco internet reachability, like - online | str, None |
@@ -443,7 +448,8 @@ families. `internet_status`, hardware/firmware versions and `wired_ports` are De
 
 ### <a id="MeshApClients">MeshApClients</a>
 One mesh access point with the clients it reports (EasyMesh `mesh_sclient_detail`
-or OneMesh `mesh_topology` on C6U / SG / AX72 / V1_11 via `get_mesh_clients()`).
+or OneMesh `mesh_topology` on C6U / SG / AX72 / V1_11, or MR/VR cgi `ONEMESH_TOPO`,
+via `get_mesh_clients()`).
 Use this to attribute `get_status()` devices to an AP (`ap_name` / satellite signal)
 by matching MAC.
 
@@ -585,7 +591,7 @@ A client under one mesh AP (`mesh_nclient_list` entry).
 
 Not all fields are filled by every client:
 - **c6u / SG / C5400X / C1200**: `wan_ipv6_enabled`, `wan_ipv6_conntype`, `wan_ipv6_addr`, `wan_ipv6_gateway`, `wan_ipv6_pridns`, `wan_ipv6_snddns`, `wan_ipv6_conn_status`, `ipv6_site_prefix`
-- **MR / EX / VR / MR200 / C50 / WR841 / C3200**: `wan_ipv6_enabled`, `wan_ipv6_conn_status`, `wan_ipv6_addr_type`, `wan_ipv6_conntype`, `wan_ipv6_addr`, `wan_ipv6_gateway`, `wan_ipv6_pridns`, `wan_ipv6_snddns`, `ipv6_site_prefix`, `ipv6_site_prefix_length`
+- **MR / EX / VR / MR200 / C50 / WR841 / C3200**: `wan_ipv6_enabled`, `wan_ipv6_conn_status`, `wan_ipv6_addr_type`, `wan_ipv6_conntype`, `wan_ipv6_addr`, `wan_ipv6_gateway`, `wan_ipv6_pridns`, `wan_ipv6_snddns`, `ipv6_site_prefix`, `ipv6_site_prefix_length` (EX `DEV2_ADT_WAN` exposes prefix length only; `ipv6_site_prefix` stays `None` on observed EX520v firmware)
 - **C80**: `wan_ipv6_enabled`, `wan_ipv6_conn_status`, `wan_ipv6_addr_type`, `wan_ipv6_addr`, `wan_ipv6_gateway`, `wan_ipv6_pridns`, `wan_ipv6_snddns`, `ipv6_site_prefix`, `ipv6_site_prefix_length`
 
 ### <a id="vpn_status">VPNStatus</a>
@@ -1091,7 +1097,7 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - NX510v v1.0
 - NX600 v2.0
 - PGW2440 v1.0 (firmware 1.0.4; Wi-Fi clients / firmware / LAN IP and MAC / reboot via `TplinkPGW2440Router`, plaintext local password)
-- RE200 (local password; reported working)
+- RE200 v3.0 (local password; reported working)
 - RE235BE v1.0 (firmware 1.0.16, access point mode, via `TplinkRE235BERouter`)
 - RE305 4.0
 - RE315 1.0

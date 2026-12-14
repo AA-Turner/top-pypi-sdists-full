@@ -10,9 +10,9 @@ socket (`probe.service.server.connections.drop_door`); the OS starts it for eith
 
 from __future__ import annotations
 
-from .drop import DROP_TIMEOUT_S, DropChannel, DropTransport
+from .drop import DROP_TIMEOUT_S, DropChannel, DropTransport, make_body_name, remove_body_file, save_body_file, take_body_file
 from .socket import SocketChannel, SocketTransport
-from .transports import connect, get_transport
+from .transports import connect, get_transport, set_transport
 from .transport import (
     FENCED_ERRNOS,
     INTERACTIVE_NEEDS_TERMINAL,
@@ -25,4 +25,5 @@ from .transport import (
 __all__ = [
     "DROP_TIMEOUT_S", "FENCED_ERRNOS", "INTERACTIVE_NEEDS_TERMINAL", "Channel", "DropChannel", "DropTransport",
     "FdsUnsupportedError", "FencedError", "SocketChannel", "SocketTransport", "Transport", "connect", "get_transport",
+    "make_body_name", "remove_body_file", "save_body_file", "set_transport", "take_body_file",
 ]

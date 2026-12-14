@@ -76,6 +76,14 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Res
 
         return response_409
 
+    if response.status_code == 429:
+        try:
+            response_429 = ErrorResponse.from_dict(response.json())
+        except (ValueError, TypeError, KeyError):
+            return None
+
+        return response_429
+
     if response.status_code == 500:
         try:
             response_500 = ErrorResponse.from_dict(response.json())
@@ -83,6 +91,14 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Res
             return None
 
         return response_500
+
+    if response.status_code == 503:
+        try:
+            response_503 = ErrorResponse.from_dict(response.json())
+        except (ValueError, TypeError, KeyError):
+            return None
+
+        return response_503
 
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)

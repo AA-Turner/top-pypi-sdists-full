@@ -2,10 +2,11 @@ import atexit
 import threading
 from contextlib import contextmanager
 from multiprocessing.context import SpawnContext
+from typing import Any
 from typing import Optional
 from typing import Set
 from typing import Tuple
-from typing import TYPE_CHECKING
+from typing import Type
 
 import dbt.adapters.exceptions
 import dbt.exceptions
@@ -18,9 +19,6 @@ from dbt.adapters.events.logging import AdapterLogger
 from dbt.adapters.sql import SQLConnectionManager
 
 logger = AdapterLogger("DuckDB")
-
-if TYPE_CHECKING:
-    import agate
 
 
 class DuckDBConnectionManager(SQLConnectionManager):
@@ -123,26 +121,55 @@ class DuckDBConnectionManager(SQLConnectionManager):
 
     @classmethod
     def get_response(cls, cursor) -> AdapterResponse:
-        # https://github.com/dbt-labs/dbt-spark/issues/142
-        message = "OK"
-        return AdapterResponse(_message=message)
+        # DuckDB reports -1 when the count is unavailable. Do not fetch a row
+        # to infer a count: dbt may need those results for SELECT or RETURNING.
+        rows_affected = getattr(cursor, "rowcount", -1)
+        if rows_affected is not None and rows_affected >= 0:
+            return AdapterResponse(_message=f"OK {rows_affected}", rows_affected=rows_affected)
+        return AdapterResponse(_message="OK")
 
     @classmethod
     def close_all_connections(cls):
         with cls._LOCK:
             if cls._ENV is not None:
+                env = cls._ENV
                 cls._ENV = None
+                # Only close when no handles are open; closing with handles
+                # open breaks them ("Connection already closed!").
+                if getattr(env, "handle_count", 0) == 0:
+                    try:
+                        env.close()
+                    except Exception as e:
+                        logger.debug(f"Ignoring error while closing DuckDB environment: {e}")
 
-    def execute(
+    def cleanup_all(self) -> None:
+        # dbt calls this at the end of every command, so checkpoint once
+        # per invocation here, not when the last handle closes.
+        try:
+            super().cleanup_all()
+        finally:
+            env = DuckDBConnectionManager._ENV
+            if env is not None:
+                try:
+                    env.checkpoint()
+                except Exception as e:
+                    logger.debug(f"Ignoring error while checkpointing DuckDB database: {e}")
+
+    def add_query(
         self,
         sql: str,
-        auto_begin: bool = False,
-        fetch: bool = False,
-        limit: Optional[int] = None,
-    ) -> Tuple[AdapterResponse, "agate.Table"]:
+        auto_begin: bool = True,
+        bindings: Optional[Any] = None,
+        abridge_sql_log: bool = False,
+        retryable_exceptions: Tuple[Type[Exception], ...] = tuple(),
+        retry_limit: int = 1,
+    ) -> Tuple[Connection, Any]:
+        # execute() and callers such as the seed macros all go through here
         if self.disable_transactions:
             auto_begin = False
-        return super().execute(sql, auto_begin, fetch, limit)
+        return super().add_query(
+            sql, auto_begin, bindings, abridge_sql_log, retryable_exceptions, retry_limit
+        )
 
 
 atexit.register(DuckDBConnectionManager.close_all_connections)

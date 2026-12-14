@@ -38,7 +38,7 @@ from ...requests.raise_for_status import raise_for_status
 from ...image.copy_images import save_response_media
 from ...image import to_bytes, is_data_an_media
 from ...providers.response import Usage, ImageResponse, ToolCalls, Reasoning
-from ...providers.asyncio import get_running_loop
+from ...providers.asyncio import run_async
 from ..base_provider import AsyncGeneratorProvider, ProviderModelMixin, AuthFileMixin
 from ..helper import get_connector, get_system_prompt, format_media_prompt
 from ... import debug
@@ -2919,8 +2919,7 @@ class Antigravity(AsyncGeneratorProvider, ProviderModelMixin):
     def get_models(cls, **kwargs) -> List[str]:
         if not cls.models and cls.has_credentials():
             try:
-                get_running_loop(check_nested=True)
-                cls.models = asyncio.run(cls._fetch_models())
+                cls.models = run_async(cls._fetch_models())
             except Exception as e:
                 debug.log(f"Failed to fetch dynamic models: {e}")
 
@@ -2946,10 +2945,15 @@ class Antigravity(AsyncGeneratorProvider, ProviderModelMixin):
             )
             models_dict = response.get("models", {})
             if isinstance(models_dict, dict):
+                # Skip internal/tab-completion models and models the account
+                # cannot use ("disabled": true, e.g. "claude-opus-5-5-disabled"
+                # tagged "Paid Pro").
                 raw_models = [
                     key
                     for key, value in models_dict.items()
-                    if not value.get("isInternal", False) and not key.startswith("tab_")
+                    if not value.get("isInternal", False)
+                    and not value.get("disabled", False)
+                    and not key.startswith("tab_")
                 ]
                 expanded_models = []
                 for m in raw_models:

@@ -5,7 +5,8 @@ process's file limit, its memory or its process limit is full says so: the helpe
 ``COMMAND_NOT_STARTED_EXIT_CODE`` and names the error. Every later call fails the same way until
 something frees them. The sandbox tools then stop the processes the tools' commands started there,
 and run the call once more; when that does not help, the call fails and the sandbox keeps its
-files, unless the reset itself could not start, which replaces the sandbox (``SandboxHelperRoute``).
+files, unless the reset itself could not start, for the call's own reason, in enough recoveries in
+a row, which replaces the sandbox (``SandboxHelperRoute``).
 
 Only what the helper, the shell or interpreter that starts it, or the sandbox's command runner
 says before any operation ran counts (``sandbox_exhaustion``): a command's failure, or a path the
@@ -72,7 +73,7 @@ class SandboxRecoverySettings(RuntimeModel):
     replace_after_unstartable_resets: Annotated[int, Field(ge=1, le=10)] = 2
     """After how many recoveries in a row whose reset could not start, for the same reason as the
     call, the sandbox is replaced: once may be a passing peak, as a build that briefly fills the
-    process limit, and a replacement loses the files changed since the last checkpoint."""
+    process limit, and a replacement loses anything the last checkpoint does not hold."""
 
 
 class ProcessCount(RuntimeModel):
@@ -159,13 +160,20 @@ def host_command_exhaustion(exit_code: int, stderr: str) -> SandboxExhaustion | 
     return _EXHAUSTION_BY_LINUX_ERRNO.get(int(errors[-1]["errno"])) if errors else None
 
 
-def not_started_stderr(exhaustion: SandboxExhaustion) -> str:
-    """The stderr line of a helper that did not start its command for ``exhaustion``."""
+def not_started_stderr(exhaustion: SandboxExhaustion, what: str) -> str:
+    """The stderr line, as the helper writes it, of ``what``, a command of the host's own that the
+    sandbox could not start for ``exhaustion``: the sandbox tools recover the sandbox from it as
+    from a helper that could not start its command."""
 
     name = _ERRNO_BY_EXHAUSTION[exhaustion]
-    return (
-        f"{sandbox_helpers.COMMAND_NOT_STARTED_MESSAGE}: {name}: the helper install did not start\n"
-    )
+    return f"{sandbox_helpers.COMMAND_NOT_STARTED_MESSAGE}: {name}: {what} did not start\n"
+
+
+def stderr_tail(stderr: str) -> str:
+    """The end of a command's stderr, without its frame lines, as the sandbox tools and the Sandbox
+    Proxy renewal log it."""
+
+    return remove_frames(stderr).strip()[-_STDERR_TAIL_CHARS:]
 
 
 def open_file_limit(stderr: str) -> int | None:
@@ -212,6 +220,8 @@ _RUNNER_COULD_NOT_START = "Failed to start command"
 
 # The exit codes of a shell that could not run the helper's interpreter.
 _SHELL_COULD_NOT_RUN_EXIT_CODES = frozenset({126, 127})
+
+_STDERR_TAIL_CHARS = 2_000
 
 
 _EXHAUSTION_WORDING: dict[SandboxExhaustion, str] = {
@@ -273,15 +283,29 @@ def unrecovered_here_notice(exhaustion: SandboxExhaustion, *, borrowed: bool) ->
     )
 
 
-def kept_notice(exhaustion: SandboxExhaustion, report: ProcessResetReport | None) -> str:
-    """Tell the model that the reset did not help, and that the sandbox is kept, with its files."""
+def kept_notice(
+    exhaustion: SandboxExhaustion, report: ProcessResetReport | None, *, replaces: bool
+) -> str:
+    """Tell the model that the reset did not help, that the sandbox is kept with its files for
+    now, and what frees it: the replacement this failure counts toward (`replaces`), or else
+    the Session's release of an idle sandbox."""
 
-    return (
+    kept = (
         f"{_not_recovered(exhaustion, report)} The command did not run. The sandbox and its files "
-        "stay as they are for now, but its commands may keep failing until the Session has been "
-        "idle long enough, possibly hours, to free the sandbox, and changes made since its last "
-        "checkpoint may then be lost. A new Session gets a fresh sandbox right away. Do not retry "
-        "this call now: tell the user."
+        "stay as they are for now, but"
+    )
+    lost = "anything its last checkpoint does not hold is then lost, every file if it keeps none."
+    ends = (
+        "A new Session gets a fresh sandbox right away. Do not retry this call now: tell the user."
+    )
+    if replaces:
+        return (
+            f"{kept} if stopping the processes keeps failing for the same reason, the sandbox is "
+            f"replaced with a new one: {lost} {ends}"
+        )
+    return (
+        f"{kept} its commands may keep failing until the Session has been idle long enough, "
+        f"possibly hours, to free the sandbox: {lost} {ends}"
     )
 
 
@@ -346,4 +370,5 @@ __all__ = [
     "reset_meanwhile_notice",
     "unrecovered_here_notice",
     "sandbox_exhaustion",
+    "stderr_tail",
 ]

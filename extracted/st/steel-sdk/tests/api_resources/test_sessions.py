@@ -19,6 +19,7 @@ from steel.types import (
     SessionReleaseResponse,
     SessionCommandsResponse,
     SessionComputerResponse,
+    SessionLiveStreamResponse,
     SessionReleaseAllResponse,
     SessionAgentTracesResponse,
     SessionLiveDetailsResponse,
@@ -149,6 +150,7 @@ class TestSessions:
             },
             session_id="182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
             solve_captcha=True,
+            stealth=True,
             stealth_config={
                 "auto_captcha_solving": True,
                 "humanize_interactions": True,
@@ -1083,6 +1085,44 @@ class TestSessions:
             )
 
     @parametrize
+    def test_method_live_stream(self, client: Steel) -> None:
+        session = client.sessions.live_stream(
+            "182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
+        )
+        assert_matches_type(SessionLiveStreamResponse, session, path=["response"])
+
+    @parametrize
+    def test_raw_response_live_stream(self, client: Steel) -> None:
+        response = client.sessions.with_raw_response.live_stream(
+            "182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
+        )
+
+        assert response.is_closed is True
+        assert response.http_request.headers.get("X-Steel-Lang") == "python"
+        session = response.parse()
+        assert_matches_type(SessionLiveStreamResponse, session, path=["response"])
+
+    @parametrize
+    def test_streaming_response_live_stream(self, client: Steel) -> None:
+        with client.sessions.with_streaming_response.live_stream(
+            "182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
+        ) as response:
+            assert not response.is_closed
+            assert response.http_request.headers.get("X-Steel-Lang") == "python"
+
+            session = response.parse()
+            assert_matches_type(SessionLiveStreamResponse, session, path=["response"])
+
+        assert cast(Any, response.is_closed) is True
+
+    @parametrize
+    def test_path_params_live_stream(self, client: Steel) -> None:
+        with pytest.raises(ValueError, match=r"Expected a non-empty value for `id` but received ''"):
+            client.sessions.with_raw_response.live_stream(
+                "",
+            )
+
+    @parametrize
     def test_method_logs(self, client: Steel) -> None:
         session = client.sessions.logs(
             id="182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
@@ -1424,6 +1464,7 @@ class TestAsyncSessions:
             },
             session_id="182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
             solve_captcha=True,
+            stealth=True,
             stealth_config={
                 "auto_captcha_solving": True,
                 "humanize_interactions": True,
@@ -2354,6 +2395,44 @@ class TestAsyncSessions:
     async def test_path_params_live_details(self, async_client: AsyncSteel) -> None:
         with pytest.raises(ValueError, match=r"Expected a non-empty value for `id` but received ''"):
             await async_client.sessions.with_raw_response.live_details(
+                "",
+            )
+
+    @parametrize
+    async def test_method_live_stream(self, async_client: AsyncSteel) -> None:
+        session = await async_client.sessions.live_stream(
+            "182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
+        )
+        assert_matches_type(SessionLiveStreamResponse, session, path=["response"])
+
+    @parametrize
+    async def test_raw_response_live_stream(self, async_client: AsyncSteel) -> None:
+        response = await async_client.sessions.with_raw_response.live_stream(
+            "182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
+        )
+
+        assert response.is_closed is True
+        assert response.http_request.headers.get("X-Steel-Lang") == "python"
+        session = await response.parse()
+        assert_matches_type(SessionLiveStreamResponse, session, path=["response"])
+
+    @parametrize
+    async def test_streaming_response_live_stream(self, async_client: AsyncSteel) -> None:
+        async with async_client.sessions.with_streaming_response.live_stream(
+            "182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
+        ) as response:
+            assert not response.is_closed
+            assert response.http_request.headers.get("X-Steel-Lang") == "python"
+
+            session = await response.parse()
+            assert_matches_type(SessionLiveStreamResponse, session, path=["response"])
+
+        assert cast(Any, response.is_closed) is True
+
+    @parametrize
+    async def test_path_params_live_stream(self, async_client: AsyncSteel) -> None:
+        with pytest.raises(ValueError, match=r"Expected a non-empty value for `id` but received ''"):
+            await async_client.sessions.with_raw_response.live_stream(
                 "",
             )
 

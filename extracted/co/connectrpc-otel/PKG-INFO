@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: connectrpc-otel
-Version: 0.3.0
+Version: 0.4.0
 Summary: OpenTelemetry instrumentation for Connect RPC
 Keywords: connect-py,connectrpc,middleware,observability,opentelemetry,otel,tracing
 License-Expression: Apache-2.0
@@ -20,6 +20,7 @@ Classifier: Programming Language :: Python :: Free Threading
 Classifier: Topic :: System :: Networking
 Requires-Dist: opentelemetry-api>=1.39.1
 Requires-Dist: opentelemetry-instrumentation>=0.60b1
+Requires-Dist: wrapt>=1.14.1
 Maintainer: Anuraag Agrawal, Spencer Nelson, Stefan VanBuren, Yasushi Itoh
 Maintainer-email: Anuraag Agrawal <anuraaga@gmail.com>, Spencer Nelson <spencer@firetiger.com>, Stefan VanBuren <stefan@vanburen.xyz>, Yasushi Itoh <i2y.may.roku@gmail.com>
 Requires-Python: >=3.11

@@ -19,7 +19,7 @@ from nominal_api import (
 )
 
 from nominal._utils.dataclass_tools import LazyField
-from nominal.core._utils.grpc_tools import GRPCStub, create_grpc_channel, translate_grpc_errors
+from nominal.core._utils.grpc_tools import GrpcChannelFactory, GRPCStub, create_grpc_channel, translate_grpc_errors
 from nominal.core._utils.networking import (
     HeaderProvider,
     create_conjure_client_factory,
@@ -38,8 +38,10 @@ from nominal.protos.compute.v1 import compute_pb2_grpc
 from nominal.protos.datareview.v2 import data_review_pb2_grpc
 from nominal.protos.datasets.v1 import dataset_files_pb2_grpc, datasets_pb2_grpc
 from nominal.protos.event.v2 import event_pb2_grpc
+from nominal.protos.exportjobs.v1 import export_jobs_pb2_grpc
 from nominal.protos.file_store.v1 import drives_pb2_grpc, files_pb2_grpc
 from nominal.protos.ingest.v2 import containerized_extractor_pb2_grpc, ingest_service_pb2_grpc
+from nominal.protos.ingestjobs.v1 import ingest_jobs_pb2_grpc
 from nominal.protos.integrations.v1 import integrations_pb2_grpc
 from nominal.protos.nova.v1 import app_pb2_grpc, app_version_pb2_grpc
 from nominal.protos.registry.v2 import registry_pb2_grpc
@@ -134,6 +136,7 @@ class ClientsBunch:
     _user_agent: str = field(repr=False)
     _token: str = field(repr=False)
     _service_config: ServiceConfiguration = field(repr=False)
+    _grpc_channel_factory: GrpcChannelFactory = field(repr=False)
 
     _default_workspace: LazyField[workspaces_pb2.Workspace] = field(
         default_factory=LazyField,
@@ -147,9 +150,9 @@ class ClientsBunch:
     checklist_execution: scout_checklistexecution_api.ChecklistExecutionService
     checklist: scout_checks_api.ChecklistService
     compute: compute_pb2_grpc.ComputeServiceStub
+    export_jobs: export_jobs_pb2_grpc.ExportJobServiceStub
     dataexport: scout_dataexport_api.DataExportService
     datasource: scout_datasource.DataSourceService
-    ingest_jobs: ingest_api.IngestJobService
     ingest: ingest_api.IngestService
     notebook: scout.NotebookService
     proto_write: ProtoWriteService
@@ -164,6 +167,7 @@ class ClientsBunch:
     upload: uploads_pb2_grpc.UploadServiceStub
     app_version: app_version_pb2_grpc.AppVersionServiceStub
     dataset_files: dataset_files_pb2_grpc.DatasetFileServiceStub
+    ingest_jobs: ingest_jobs_pb2_grpc.IngestJobServiceStub
     assets: asset_pb2_grpc.AssetServiceStub
     attachment: attachments_pb2_grpc.AttachmentServiceStub
     channel_metadata: channel_metadata_pb2_grpc.ChannelMetadataServiceStub
@@ -288,6 +292,23 @@ class ClientsBunch:
         # Retrieve the workspace by rid
         return self._get_workspace_by_rid(workspace_rid)
 
+    def rebuild(
+        self,
+        *,
+        header_provider: HeaderProvider | None = None,
+        grpc_channel_factory: GrpcChannelFactory | None = None,
+    ) -> Self:
+        """Rebuild with fresh connections and workspace cache, preserving any unspecified settings."""
+        return type(self).from_config(
+            self._service_config,
+            self._api_base_url,
+            self._user_agent,
+            self._token,
+            self.workspace_rid,
+            header_provider=self.header_provider if header_provider is None else header_provider,
+            grpc_channel_factory=grpc_channel_factory or self._grpc_channel_factory,
+        )
+
     @classmethod
     def from_config(
         cls,
@@ -298,8 +319,10 @@ class ClientsBunch:
         workspace_rid: str | None,
         *,
         header_provider: HeaderProvider | None = None,
+        grpc_channel_factory: GrpcChannelFactory | None = None,
     ) -> Self:
         validate_api_base_url(base_url)
+        grpc_channel_factory = grpc_channel_factory or create_grpc_channel
         app_base_url = api_base_url_to_app_base_url(base_url)
 
         def client_factory(service_class: type[TService]) -> TService:
@@ -309,17 +332,19 @@ class ClientsBunch:
                 header_provider=header_provider,
             )(service_class)
 
-        grpc_channel = create_grpc_channel(
+        grpc_channel = grpc_channel_factory(
             api_base_url=base_url,
             service_config=cfg,
             user_agent=agent,
             auth_header=f"Bearer {token}",
             header_provider=header_provider,
-            # A replay can mask a committed write with a refusal: skill writes would trigger incorrect skill-file
-            # cleanup, and a created app version would surface as a taken tag.
+            # Replaying a committed write can duplicate a run or export job, trigger incorrect
+            # skill-file cleanup, or make a successful app version creation look like a taken tag.
             no_retry_methods=(
+                ("nominal.exportjobs.v1.ExportJobService", "CreateExportJob"),
                 ("nominal.file_store.v1.FilesService", "ApplyFileChanges"),
                 ("nominal.nova.v1.AppVersionService", "CreateAppVersion"),
+                ("nominal.run.v1.RunService", "CreateRun"),
                 ("nominal.skills.v1.SkillsService", "CreateSkill"),
                 ("nominal.skills.v1.SkillsService", "UpdateSkill"),
             ),
@@ -337,14 +362,15 @@ class ClientsBunch:
             _user_agent=agent,
             _token=token,
             _service_config=cfg,
+            _grpc_channel_factory=grpc_channel_factory,
             # Conjure Service Stubs
             catalog=client_factory(scout_catalog.CatalogService),
             checklist_execution=client_factory(scout_checklistexecution_api.ChecklistExecutionService),
             checklist=client_factory(scout_checks_api.ChecklistService),
             compute=grpc_factory(compute_pb2_grpc.ComputeServiceStub),
+            export_jobs=grpc_factory(export_jobs_pb2_grpc.ExportJobServiceStub),
             dataexport=client_factory(scout_dataexport_api.DataExportService),
             datasource=client_factory(scout_datasource.DataSourceService),
-            ingest_jobs=client_factory(ingest_api.IngestJobService),
             ingest=client_factory(ingest_api.IngestService),
             notebook=client_factory(scout.NotebookService),
             proto_write=client_factory(ProtoWriteService),
@@ -358,6 +384,7 @@ class ClientsBunch:
             upload=grpc_factory(uploads_pb2_grpc.UploadServiceStub),
             app_version=grpc_factory(app_version_pb2_grpc.AppVersionServiceStub),
             dataset_files=grpc_factory(dataset_files_pb2_grpc.DatasetFileServiceStub),
+            ingest_jobs=grpc_factory(ingest_jobs_pb2_grpc.IngestJobServiceStub),
             assets=grpc_factory(asset_pb2_grpc.AssetServiceStub),
             attachment=grpc_factory(attachments_pb2_grpc.AttachmentServiceStub),
             channel_metadata=grpc_factory(channel_metadata_pb2_grpc.ChannelMetadataServiceStub),

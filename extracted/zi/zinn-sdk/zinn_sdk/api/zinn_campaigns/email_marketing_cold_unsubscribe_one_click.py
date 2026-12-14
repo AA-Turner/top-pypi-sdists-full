@@ -27,6 +27,9 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Res
     if response.status_code == 200:
         return None
 
+    if response.status_code == 404:
+        return None
+
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
     else:
@@ -49,8 +52,11 @@ def sync_detailed(
 ) -> Response[Any]:
     """RFC 8058 one-click unsubscribe from a cold outreach message.
 
-     A mail provider's one-click POST (body `List-Unsubscribe=One-Click`) suppresses the lead and answers
-    `200` with no body, whatever the token.
+     Adds the lead the signed token names to the sender's suppression list (no sequence of theirs writes
+    to that address again). A mail provider's one-click POST (body `List-Unsubscribe=One-Click`) gets
+    `200` with no body; the confirm page's button gets the done page. A real token is always `200`,
+    already unsubscribed included; a token whose signature does not verify is a `404` and changes
+    nothing.
 
     Args:
         token (str):
@@ -81,8 +87,11 @@ async def asyncio_detailed(
 ) -> Response[Any]:
     """RFC 8058 one-click unsubscribe from a cold outreach message.
 
-     A mail provider's one-click POST (body `List-Unsubscribe=One-Click`) suppresses the lead and answers
-    `200` with no body, whatever the token.
+     Adds the lead the signed token names to the sender's suppression list (no sequence of theirs writes
+    to that address again). A mail provider's one-click POST (body `List-Unsubscribe=One-Click`) gets
+    `200` with no body; the confirm page's button gets the done page. A real token is always `200`,
+    already unsubscribed included; a token whose signature does not verify is a `404` and changes
+    nothing.
 
     Args:
         token (str):

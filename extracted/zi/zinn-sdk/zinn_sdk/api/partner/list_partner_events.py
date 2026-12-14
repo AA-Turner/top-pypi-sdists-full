@@ -97,7 +97,10 @@ def sync_detailed(
     `domain.transfer_failed`, `partner.domain_transfer_failed` from 2026-11-18T16:00Z;
     `domain.transfer_awaiting_approval` from 2026-11-18T18:00Z). A page can be shorter than `limit` and
     still have `has_more: true`. Webhooks ARE offered — see `/v1/partner/webhooks` — and this feed
-    remains the authoritative catch-up behind them. Requires `partner.domains`.
+    remains the authoritative catch-up behind them. Requires `partner.domains` or
+    `partner.seo_autopilot`, and each scope reads only its own event types: `partner.domains` reads the
+    `order.*`, `domain.*` and `partner.*` events, `partner.seo_autopilot` reads the `seo_order.*` events
+    (served from 2026-12-14T00:00Z); a key holding both reads both.
 
     Args:
         after (str | Unset):
@@ -142,7 +145,10 @@ def sync(
     `domain.transfer_failed`, `partner.domain_transfer_failed` from 2026-11-18T16:00Z;
     `domain.transfer_awaiting_approval` from 2026-11-18T18:00Z). A page can be shorter than `limit` and
     still have `has_more: true`. Webhooks ARE offered — see `/v1/partner/webhooks` — and this feed
-    remains the authoritative catch-up behind them. Requires `partner.domains`.
+    remains the authoritative catch-up behind them. Requires `partner.domains` or
+    `partner.seo_autopilot`, and each scope reads only its own event types: `partner.domains` reads the
+    `order.*`, `domain.*` and `partner.*` events, `partner.seo_autopilot` reads the `seo_order.*` events
+    (served from 2026-12-14T00:00Z); a key holding both reads both.
 
     Args:
         after (str | Unset):
@@ -182,7 +188,10 @@ async def asyncio_detailed(
     `domain.transfer_failed`, `partner.domain_transfer_failed` from 2026-11-18T16:00Z;
     `domain.transfer_awaiting_approval` from 2026-11-18T18:00Z). A page can be shorter than `limit` and
     still have `has_more: true`. Webhooks ARE offered — see `/v1/partner/webhooks` — and this feed
-    remains the authoritative catch-up behind them. Requires `partner.domains`.
+    remains the authoritative catch-up behind them. Requires `partner.domains` or
+    `partner.seo_autopilot`, and each scope reads only its own event types: `partner.domains` reads the
+    `order.*`, `domain.*` and `partner.*` events, `partner.seo_autopilot` reads the `seo_order.*` events
+    (served from 2026-12-14T00:00Z); a key holding both reads both.
 
     Args:
         after (str | Unset):
@@ -225,7 +234,10 @@ async def asyncio(
     `domain.transfer_failed`, `partner.domain_transfer_failed` from 2026-11-18T16:00Z;
     `domain.transfer_awaiting_approval` from 2026-11-18T18:00Z). A page can be shorter than `limit` and
     still have `has_more: true`. Webhooks ARE offered — see `/v1/partner/webhooks` — and this feed
-    remains the authoritative catch-up behind them. Requires `partner.domains`.
+    remains the authoritative catch-up behind them. Requires `partner.domains` or
+    `partner.seo_autopilot`, and each scope reads only its own event types: `partner.domains` reads the
+    `order.*`, `domain.*` and `partner.*` events, `partner.seo_autopilot` reads the `seo_order.*` events
+    (served from 2026-12-14T00:00Z); a key holding both reads both.
 
     Args:
         after (str | Unset):

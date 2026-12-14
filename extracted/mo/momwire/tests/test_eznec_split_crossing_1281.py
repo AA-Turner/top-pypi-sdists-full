@@ -132,13 +132,13 @@ def ex(address: str) -> str:
 
 
 def _mesh(text: str):
-    """The mesh `serve` builds, crossing flag included: a deck with a crossing
-    junction takes the delta-gap spelling and is never cut at an address."""
+    """The mesh `serve` builds for bs2. A deck with a crossing junction is cut
+    at its addressed nodes like any other (momwire#2225; it took the uncut
+    delta-gap spelling before)."""
     deck = parse_nec5(text)
     return deck, _serve.build_mesh(
         deck,
         _serve.structure_of(deck),
-        crossing=bool(_serve._crossing_nodes(deck)),
     )
 
 
@@ -195,9 +195,10 @@ def test_a_node_on_the_plane_becomes_the_crossing_node_and_nothing_else_moves():
     deck, mesh = _mesh(text)
     crossing = _serve._plane_crossings(deck)[1]
     assert (crossing.node, crossing.segment) == (2, None)
-    assert [p.n_elements for p in mesh.pieces] == [2, 8]
+    # cut at the crossing node, and at the fed node 5 (momwire#2225)
+    assert [p.n_elements for p in mesh.pieces] == [2, 3, 5]
     assert not mesh.split_elements
-    assert mesh.junctions == [[(0, "end"), (1, "start")]]
+    assert mesh.junctions == [[(0, "end"), (1, "start")], [(1, "end"), (2, "start")]]
 
 
 @pytest.mark.parametrize("ground", ["GN -1", None])

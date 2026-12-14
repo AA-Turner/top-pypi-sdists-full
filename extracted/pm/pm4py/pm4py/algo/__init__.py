@@ -17,8 +17,10 @@ along with this program.  If not, see this software project's root or
 visit <https://www.gnu.org/licenses/>.
 
 Website: https://processintelligence.solutions
-Contact: info@processintelligence.solutions
+Contact: contact@processintelligence.solutions
 '''
+import importlib.util
+
 from pm4py.util import constants as pm4_constants
 
 if pm4_constants.ENABLE_INTERNAL_IMPORTS:
@@ -26,7 +28,6 @@ if pm4_constants.ENABLE_INTERNAL_IMPORTS:
         analysis,
         clustering,
         comparison,
-        concept_drift,
         conformance,
         connectors,
         discovery,
@@ -39,3 +40,6 @@ if pm4_constants.ENABLE_INTERNAL_IMPORTS:
         simulation,
         transformation,
     )
+
+    if importlib.util.find_spec("scipy"):
+        from pm4py.algo import concept_drift

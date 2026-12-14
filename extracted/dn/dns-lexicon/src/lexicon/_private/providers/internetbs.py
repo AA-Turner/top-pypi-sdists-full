@@ -30,7 +30,7 @@ class Provider(BaseProvider):
     """Provider class for internetbs"""
 
     @staticmethod
-    def get_nameservers() -> list[str]:
+    def get_ns_domains() -> list[str]:
         return ["topdns.com"]
 
     @staticmethod
@@ -72,7 +72,7 @@ class Provider(BaseProvider):
             "FullRecordName": self._full_name(name),
             "Value": content,
         }
-        ttl = self._get_lexicon_option("ttl")
+        ttl = self._get_lexicon_ttl()
         if ttl:
             query["Ttl"] = ttl
 

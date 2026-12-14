@@ -1,6 +1,6 @@
-Metadata-Version: 2.3
+Metadata-Version: 2.5
 Name: pytest-loop
-Version: 1.0.13
+Version: 2.0.4
 Summary: pytest plugin for looping tests
 Project-URL: Homepage, https://github.com/anogowski/pytest-loop
 Project-URL: Repository, https://github.com/anogowski/pytest-loop.git
@@ -21,18 +21,19 @@ Classifier: Operating System :: Microsoft :: Windows
 Classifier: Operating System :: POSIX
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.7
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development :: Quality Assurance
 Classifier: Topic :: Software Development :: Testing
 Classifier: Topic :: Utilities
-Requires-Python: >=3.7
-Requires-Dist: pytest
+Requires-Python: >=3.11
+Requires-Dist: pluggy<2,>=1.6
+Requires-Dist: pytest<10,>=9.0.2
+Provides-Extra: test
+Requires-Dist: tox; extra == 'test'
 Description-Content-Type: text/x-rst
 
 pytest-loop
@@ -65,8 +66,8 @@ Requirements
 ------------
 
 You will need the following prerequisites in order to use pytest-loop:
-- Python 3.7+ or PyPy
-- pytest 7 or newer
+- Python 3.11 or newer
+- pytest 9.0.2 or newer, within the pytest 9 series
 
 Installation
 ------------
@@ -135,6 +136,13 @@ You can also add these values to config files::
 
 Note: These loop times include setup and teardown operations as well. So if you have a test setup that takes 5
 seconds, your actual tests will run for 5 seconds less than your desired time.
+The duration is checked after each full pass and after any delay; an in-progress
+pass is allowed to finish. Fixtures retain their normal pytest scopes across
+passes and remaining fixtures are torn down when looping stops.
+
+Fixture teardown code can use :code:`PyTest_Loop.is_duration_mode_finished()`
+from :code:`pytest_loop` to check whether the duration has elapsed or looping
+has been stopped. It returns :code:`True` outside duration mode.
 
 looping a test until failure:
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

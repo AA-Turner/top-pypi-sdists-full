@@ -87,10 +87,11 @@ def sync_detailed(
     explanation for its absence.
 
     ⛔ Pass `product_line`. It is the one input that changes the answer: on a platform-managed line
-    (Footprint-Free) creating straight onto your own account is refused — every site on one account can
-    be linked to every other on it, which is what that line is sold to prevent — so each account comes
-    back listed, unavailable, with `reason: line_is_platform_managed`. Listing it and saying why is the
-    point: a customer who cannot find their account concludes the connection failed.
+    (Footprint-Free) every site on one account can be linked to every other on it, which is what that
+    line is sold to prevent, so each account comes back choosable with `needs_footprint_ack: true`:
+    create the site with `cdn_tier: byo`, the `cdn_account_id` and `footprint_acknowledged: true`
+    (create and bulk create refuse it without the acknowledgement). `line_is_platform_managed` is
+    retired (P6e-097).
 
     ⭐ `changes_nameservers` is the field to render before the customer commits. A zone-owning CDN
     assigns nameservers **per account**, so choosing your own account means your registrar must be
@@ -142,10 +143,11 @@ def sync(
     explanation for its absence.
 
     ⛔ Pass `product_line`. It is the one input that changes the answer: on a platform-managed line
-    (Footprint-Free) creating straight onto your own account is refused — every site on one account can
-    be linked to every other on it, which is what that line is sold to prevent — so each account comes
-    back listed, unavailable, with `reason: line_is_platform_managed`. Listing it and saying why is the
-    point: a customer who cannot find their account concludes the connection failed.
+    (Footprint-Free) every site on one account can be linked to every other on it, which is what that
+    line is sold to prevent, so each account comes back choosable with `needs_footprint_ack: true`:
+    create the site with `cdn_tier: byo`, the `cdn_account_id` and `footprint_acknowledged: true`
+    (create and bulk create refuse it without the acknowledgement). `line_is_platform_managed` is
+    retired (P6e-097).
 
     ⭐ `changes_nameservers` is the field to render before the customer commits. A zone-owning CDN
     assigns nameservers **per account**, so choosing your own account means your registrar must be
@@ -192,10 +194,11 @@ async def asyncio_detailed(
     explanation for its absence.
 
     ⛔ Pass `product_line`. It is the one input that changes the answer: on a platform-managed line
-    (Footprint-Free) creating straight onto your own account is refused — every site on one account can
-    be linked to every other on it, which is what that line is sold to prevent — so each account comes
-    back listed, unavailable, with `reason: line_is_platform_managed`. Listing it and saying why is the
-    point: a customer who cannot find their account concludes the connection failed.
+    (Footprint-Free) every site on one account can be linked to every other on it, which is what that
+    line is sold to prevent, so each account comes back choosable with `needs_footprint_ack: true`:
+    create the site with `cdn_tier: byo`, the `cdn_account_id` and `footprint_acknowledged: true`
+    (create and bulk create refuse it without the acknowledgement). `line_is_platform_managed` is
+    retired (P6e-097).
 
     ⭐ `changes_nameservers` is the field to render before the customer commits. A zone-owning CDN
     assigns nameservers **per account**, so choosing your own account means your registrar must be
@@ -245,10 +248,11 @@ async def asyncio(
     explanation for its absence.
 
     ⛔ Pass `product_line`. It is the one input that changes the answer: on a platform-managed line
-    (Footprint-Free) creating straight onto your own account is refused — every site on one account can
-    be linked to every other on it, which is what that line is sold to prevent — so each account comes
-    back listed, unavailable, with `reason: line_is_platform_managed`. Listing it and saying why is the
-    point: a customer who cannot find their account concludes the connection failed.
+    (Footprint-Free) every site on one account can be linked to every other on it, which is what that
+    line is sold to prevent, so each account comes back choosable with `needs_footprint_ack: true`:
+    create the site with `cdn_tier: byo`, the `cdn_account_id` and `footprint_acknowledged: true`
+    (create and bulk create refuse it without the acknowledgement). `line_is_platform_managed` is
+    retired (P6e-097).
 
     ⭐ `changes_nameservers` is the field to render before the customer commits. A zone-owning CDN
     assigns nameservers **per account**, so choosing your own account means your registrar must be

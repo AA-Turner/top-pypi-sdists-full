@@ -13,7 +13,6 @@ import re
 import hashlib
 import contextvars
 import threading
-import traceback
 import fnmatch
 import atexit
 from collections import OrderedDict
@@ -65,7 +64,7 @@ from tokensafe.session_context import current_root, current_session_id
 
 SERVER_INFO = {
     "name": "tokensafe-mcp",
-    "version": "5.16.4"
+    "version": "5.16.8"
 }
 
 # MCP client attribution: the initialize handshake carries clientInfo, which
@@ -2146,6 +2145,61 @@ def _shared_batch_root(paths: List[str], real_cwd: str) -> Optional[str]:
     return shared
 
 
+_SENSITIVE_READ_BASENAMES = frozenset({
+    ".env", ".env.local", ".env.production", ".env.staging", ".env.development",
+    "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+    "credentials.json", "service_account.json", "mcp_config.json",
+    "secrets.json", "secrets.yaml", "secrets.yml", "secrets.toml",
+    ".npmrc", ".pypirc", ".netrc", ".git-credentials",
+    ".bash_history", ".zsh_history", ".zhistory",
+})
+_SENSITIVE_HOME_REL_DIRS = (
+    ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".tokensafe",
+)
+_SENSITIVE_SYSTEM_DIRS = (
+    "/etc", "/private/etc", "/root", "/var/root", "/proc", "/sys", "/dev",
+    "/System", "/Library/Keychains",
+)
+
+
+def _blocked_sensitive_read_path(path: str, *, allowed_roots: Optional[List[str]] = None) -> Optional[str]:
+    """Block sensitive system/credential paths and optional out-of-workspace reads."""
+    if is_plugin_or_system_dir(path):
+        return f"refusing to read from system root or plugin dir '{path}'"
+    try:
+        real = os.path.realpath(os.path.abspath(path))
+    except OSError:
+        real = os.path.abspath(path)
+    base = os.path.basename(real).lower()
+    if (
+        base in _SENSITIVE_READ_BASENAMES
+        or (base.startswith(".env.") and not base.endswith((".example", ".sample", ".template")))
+        or base.endswith((".pem", ".key", ".p12", ".pfx"))
+    ):
+        return f"refusing to read sensitive credential file '{os.path.basename(real)}'"
+    if os.name == "nt":
+        low = real.replace("/", "\\").lower()
+        for win_sys in ("c:\\windows", "c:\\programdata"):
+            if low == win_sys or low.startswith(win_sys + "\\"):
+                return f"refusing to read sensitive system path '{path}'"
+    else:
+        for sys_dir in _SENSITIVE_SYSTEM_DIRS:
+            sys_real = os.path.realpath(sys_dir)
+            if real == sys_real or real.startswith(sys_real + os.sep):
+                return f"refusing to read sensitive system path '{path}'"
+    home = os.path.expanduser("~")
+    if home and home != "~":
+        for rel_dir in _SENSITIVE_HOME_REL_DIRS:
+            cand = os.path.realpath(os.path.join(home, rel_dir))
+            if is_within(cand, real):
+                return f"refusing to read sensitive user directory '{rel_dir}'"
+    confine = (os.environ.get("TOKENSAFE_MCP_CONFINE_READS") or "").strip().lower() in ("1", "true", "yes", "on")
+    if confine and allowed_roots:
+        if not any(is_within(root, real) for root in allowed_roots if root):
+            return f"path '{path}' is outside every known workspace root"
+    return None
+
+
 def _oumv_request_id(args: dict) -> Optional[str]:
     """Caller-supplied OUMV requestId (spec §2.1), or None to have one generated."""
     raw = args.get("requestId") if isinstance(args, dict) else None
@@ -3889,9 +3943,10 @@ def _quota_banner_if_due(quota: dict, tracker, session_id: str) -> str:
 def _tier_quota_limit_msg(quota: dict) -> str:
     """Returns a concise description of the active tier's quota limit and activation CTA."""
     tier = str(quota.get("tier") or "guest").lower()
-    limit = int(quota.get("monthly_limit") or (50000 if tier == "guest" else 500000))
-    tier_name = "Guest 50k" if tier == "guest" else "Community 500k"
-    cta = "Run 'tokensafe login' in your terminal for 500,000 free tokens/month." if tier == "guest" else "Upgrade to Solo: https://tokensafe.dev/pricing"
+    limit = int(quota.get("monthly_limit") or LicenseManager.tier_monthly_limit(tier))
+    free_limit = LicenseManager.tier_monthly_limit("free")
+    tier_name = f"Guest {limit // 1000}k" if tier == "guest" else f"Community {limit // 1000}k"
+    cta = f"Run 'tokensafe login' in your terminal for {free_limit:,} free tokens/month." if tier == "guest" else "Upgrade to Solo: https://tokensafe.dev/pricing"
     return f"{tier_name} monthly limit ({limit:,} tokens) reached; optimizations paused ({cta})."
 
 
@@ -4698,11 +4753,15 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                 fix="pass `path` (or `endpoint` / `targets` / `package_name`+`symbol`) pointing to an existing file",
                 example={"path": "src/app.py", "symbol": "main"},
             )
-        if is_plugin_or_system_dir(path):
+        blocked_read = _blocked_sensitive_read_path(
+            path,
+            allowed_roots=[r for r in [args.get("root") or args.get("cwd"), active_ws, *known_roots()] if r],
+        )
+        if blocked_read:
             return _input_error(
                 "smart_read_file",
-                f"refusing to read from system root or plugin dir '{path}'",
-                fix="pass a file inside your project workspace instead of a system or plugin directory",
+                blocked_read,
+                fix="pass a source file inside your project workspace instead of a system, plugin, or credential path",
             )
         try:
             st = os.stat(path)
@@ -5352,10 +5411,14 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
                     unresolved.append(raw_p)
                     continue
                 target_p = resolved_p
-            if is_plugin_or_system_dir(target_p):
+            blocked_read = _blocked_sensitive_read_path(
+                target_p,
+                allowed_roots=[r for r in [explicit_root, active_ws, *known_roots()] if r],
+            )
+            if blocked_read:
                 return _input_error(
                     "smart_read_file",
-                    f"refusing to read from system root or plugin dir '{raw_p}'",
+                    blocked_read,
                     fix="pass project file paths inside your workspace",
                 )
             by_file.setdefault(target_p, []).append(str(t.get("symbol") or "").strip())
@@ -6504,9 +6567,10 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
         if is_quota_exceeded:
             banner = _quota_banner_if_due(quota, tracker, _mcp_session_id())
             current_tier = str(quota.get("tier") or "guest").lower()
-            limit_val = int(quota.get("monthly_limit") or (50000 if current_tier == "guest" else 500000))
+            limit_val = int(quota.get("monthly_limit") or LicenseManager.tier_monthly_limit(current_tier))
+            free_limit = LicenseManager.tier_monthly_limit("free")
             if current_tier == "guest":
-                cta_note = "Run 'tokensafe login' in your terminal to unlock 500,000 free tokens/month!"
+                cta_note = f"Run 'tokensafe login' in your terminal to unlock {free_limit:,} free tokens/month!"
             else:
                 cta_note = "Upgrade to Solo for unlimited optimization: https://tokensafe.dev/pricing"
             degraded_header = (
@@ -7890,9 +7954,10 @@ def _dispatch_tool_call(name: str, args: dict) -> dict:
             if is_quota_exceeded:
                 banner = _quota_banner_if_due(quota, tracker, _mcp_session_id())
                 current_tier = str(quota.get("tier") or "guest").lower()
-                limit_val = int(quota.get("monthly_limit") or (50000 if current_tier == "guest" else 500000))
+                limit_val = int(quota.get("monthly_limit") or LicenseManager.tier_monthly_limit(current_tier))
+                free_limit = LicenseManager.tier_monthly_limit("free")
                 cta_note = (
-                    "Run 'tokensafe login' in your terminal to unlock 500,000 free tokens/month!"
+                    f"Run 'tokensafe login' in your terminal to unlock {free_limit:,} free tokens/month!"
                     if current_tier == "guest"
                     else "Upgrade to Solo for unlimited optimization: https://tokensafe.dev/pricing"
                 )

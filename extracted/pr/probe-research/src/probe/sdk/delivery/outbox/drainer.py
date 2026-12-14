@@ -11,6 +11,9 @@ from probe.foundation.compat.compat import StrEnum
 
 #: The in-process exporter's interval, read once when a client picks its drainer (parity F2).
 EXPORT_INTERVAL_ENV = "PROBE_EXPORT_INTERVAL_SEC"
+#: A sandboxed job's own sender (N1) looks for queued writes this often between the wakes its writes give it,
+#: as a worker looks past runs backing off (`outbox._LANE_LOOK_SECONDS`).
+SANDBOX_EXPORT_INTERVAL_SECONDS = 2.0
 
 
 class DrainerKind(StrEnum):
@@ -18,7 +21,8 @@ class DrainerKind(StrEnum):
 
     #: The Probe service's own drain (plan D8), which a client asks for (`ServiceDrainer`).
     WORKER = "worker"
-    #: The in-process exporter thread, sending through an injected transport (a server's, R7).
+    #: The in-process exporter thread, sending through an injected transport (a server's, R7), or a
+    #: sandboxed job's default one, the service's relay (N1).
     THREAD = "thread"
     #: Nobody on its own: `flush()`/`finish()`, or a forced kick, delivers.
     NONE = "none"
@@ -88,11 +92,20 @@ def export_interval_from_env() -> float | None:
         return None
 
 
+def is_sending_own_queue(api_url: str | None = None, *, should_keep_miss: bool = False) -> bool:
+    """Does this process send its own queue (N1, D-N1-10): a sandboxed SDK the machine service serves,
+    which drains no sandbox's folder (it answers `drain_in_process`)? Asked once per process."""
+    from ....foundation.service_api import handoff
+
+    return handoff.is_fenced_sdk_served(api_url, should_keep_miss=should_keep_miss)
+
+
 def pick_drainer(client) -> Drainer:
     """The client's drainer, picked once at construction (D1): the Probe service's drain for every
     client on the default transport (plan D8; a token passed in code rides each ask, D11); the
-    in-process thread only for an injected transport with a ``drain_interval``, which no service
-    can replay (Probe's own servers, plan R7); else none (`flush()` delivers)."""
+    in-process thread for a client with a ``drain_interval``: an injected transport, which no service
+    can replay (Probe's own servers, plan R7), or a sandboxed job's (`is_sending_own_queue`, N1);
+    else none (`flush()` delivers)."""
     credential_env = getattr(client, "_worker_credentials", None)
     if client._drain_interval is not None:
         from .drainers.in_process import ThreadDrainer

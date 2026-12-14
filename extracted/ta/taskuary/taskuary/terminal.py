@@ -1950,6 +1950,13 @@ def seed_text(store, tid: int, instruction: str = None, repo: str = None, cwd: s
     # ...and the notes other agents sent THIS task since its last turn (peers.py), framed as a peer's - a new session is its next turn
     from . import peers
     if not stranger and (heard := peers.take(store, tid)): parts.append(heard)
+    # A fresh CLI has no previous conversation. Keep the owner's amendment next to the original goal.
+    if not stranger:
+        from . import workerstate, general
+        if not general.is_dock(t):
+            latest = next((w for _, w in reversed(workerstate.his_lines(store, tid))), '')
+            if latest and flat(latest) != flat(goal_of(t)) and flat(latest) not in flat(instruction):
+                parts.append(f"His latest line: {cut(latest, ASK_CHARS, 'owner update')}")
     # the owner's own words stay in the prompt (the reviewer should read them as the owner's); text a caller built from a message does not
     if instruction and instruction.strip():
         if stranger and not instruction_theirs:
@@ -2426,9 +2433,8 @@ def start_on_task(store, tid: int, agent: str = '', model: str = None, instructi
             # start does (general.queue_retry), its one line said once, its press the way on - never a failed start, and never a try on a
             # backup brain, which waits for the same wall
             if (w := general.waits_for_setup(e)):
-                said = general.queue_retry(store, tid, e, w, turn=None, agent=agent)
-                store.add_comment(tid, 'router', 'agent', said)
-                raise RuntimeError(said) from e
+                if (said := general.queue_retry(store, tid, e, w, turn=None, agent=agent)): store.add_comment(tid, 'router', 'agent', said)
+                raise RuntimeError(said or w) from e
             if i + 1 >= len(chain) or not hub_agents.availability_failure(e): raise
             store.add_comment(tid, 'router', 'agent',
                               f'{candidate} was unavailable before the session opened; trying {chain[i + 1]}.')

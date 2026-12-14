@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -10,6 +11,7 @@ from probe.foundation.server_messages import parse_server_message
 from probe.sdk.settings import workspace_limit as _workspace_limit
 
 from ... import errors, routes
+from ...settings.hosted import HOSTED_API_URLS, get_non_api_name, is_hosted_api
 from .team_key import explain_key_refusal
 from ...settings.key_refusal import record_ended_login
 
@@ -17,6 +19,122 @@ from ...settings.key_refusal import record_ended_login
 #: Answers a gateway gives IN PLACE of the app's: the request may have been
 #: processed and only its response lost.
 _AMBIGUOUS_STATUSES = frozenset({502, 503, 504})
+
+
+#: Times a 2xx web page is sent again before it is the address's fault (C3, Decision 31): once, so a brief CDN or
+#: ingress page in front of the real API does not trip a run. Probe's API never answers HTML (PRB-013).
+WEB_PAGE_RESENDS = 1
+_WEB_PAGE_TYPES = frozenset({"text/html", "application/xhtml+xml"})
+#: Methods that change nothing: a page answering one means nothing reached Probe.
+_READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+def is_web_page(response: httpx.Response) -> bool:
+    """Whether ``response`` is an HTML page: what a dashboard, website or CDN answers, never Probe's API. A file
+    Probe hands over as an attachment to a GET (a Benchling attachment keeps its own media type) is not a page."""
+    if _is_file_download(response):
+        return False
+    kind = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    return kind in _WEB_PAGE_TYPES
+
+
+def _is_file_download(response: httpx.Response) -> bool:
+    """A GET answered with a file handed over as an attachment; a write is never answered with one."""
+    try:
+        method = response.request.method
+    except RuntimeError:  # a response built without its request
+        return False
+    disposition = response.headers.get("content-disposition", "").strip().lower()
+    return method == "GET" and disposition.startswith("attachment")
+
+
+def should_resend_web_page(response: httpx.Response, resends: int) -> bool:
+    """Whether a replay-safe request answered with a 2xx web page is sent again (``resends`` so far)."""
+    return 200 <= response.status_code < 300 and is_web_page(response) and resends < WEB_PAGE_RESENDS
+
+
+def _get_printable_url(url: str) -> str:
+    """``url`` without a user:password part, query or fragment: it goes into a warning."""
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        port = f":{parts.port}" if parts.port else ""
+    except ValueError:
+        return "(unreadable address)"
+    return f"{parts.scheme}://{host}{port}{parts.path}" if parts.scheme else parts.path
+
+
+def _get_fix(setting: str | None, target: str) -> str:
+    """The sentence telling the user to point the setting that chose the address at ``target``: ``setting``, or
+    PROBE_BASE_URL (which `base_url` in Probe's config also sets) when None. Naming another would leave it broken."""
+    if setting is None:
+        return f"Set PROBE_BASE_URL, or `base_url` in Probe's config, to {target}."
+    return f"Set {setting} to {target}, or unset it."
+
+
+def get_client_base_url(base_url: str) -> str:
+    """``base_url`` for an httpx client, "" for one of Probe's hosts that is not its API: nothing is ever sent there
+    (`refuse_non_api_endpoint` refuses each request first), and httpx cannot parse some spellings of those hosts
+    (fullwidth letters), so building a client must not fail before that typed refusal."""
+    return "" if get_non_api_name(base_url) else base_url
+
+
+def refuse_non_api_endpoint(base_url: str, *, setting: str | None = None) -> None:
+    """Raise `InvalidEndpointError` before sending when ``base_url`` is one of Probe's own hosts that is not its API
+    (its dashboard, website, docs or MCP): nothing there records, and no key goes to it from this transport.
+    ``setting`` names what chose ``base_url`` when it is not PROBE_BASE_URL (the MCP's PROBE_LIVE_BASE_URL)."""
+    name = get_non_api_name(base_url)
+    if name is None:
+        return
+    shown, right = _get_printable_url(base_url), HOSTED_API_URLS[0]
+    raise errors.InvalidEndpointError(
+        f"{shown} is {name}, not Probe's API, so nothing reaches Probe from here (nothing was sent). "
+        f"{_get_fix(setting, right)}",
+        base_url=base_url,
+        suggested_url=right,
+    )
+
+
+def get_endpoint_error(
+    response: httpx.Response,
+    base_url: str,
+    method: str,
+    path: str,
+    *,
+    is_redirect_expected: bool = False,
+    setting: str | None = None,
+) -> errors.InvalidEndpointError | None:
+    """The error for an answer Probe's API never gives: a redirect (unless the caller asked for one) or a 2xx web
+    page (after `WEB_PAGE_RESENDS`). None for any other answer. ``setting`` as in `refuse_non_api_endpoint`."""
+    status = response.status_code
+    if 300 <= status < 400 and not is_redirect_expected:
+        location = response.headers.get("location")
+        what = f"a redirect ({status} to {_get_printable_url(location)})" if location else f"a redirect ({status})"
+    elif 200 <= status < 300 and is_web_page(response):
+        what = f"a web page ({status} HTML)"
+    else:
+        return None
+    shown = _get_printable_url(base_url)
+    chosen = f" ({setting} chose this address)" if setting else ""
+    # A read reached nothing; a write may have, if what answered sits in front of Probe and passed it on
+    # (`is_possibly_landed`): it never says the write was not recorded, which invites sending it twice.
+    is_read = method in _READ_METHODS
+    if is_hosted_api(base_url):
+        outcome = ("this request was not recorded" if is_read else
+                   "it may have passed this write on: read before sending it again")
+        message = (f"Probe's API at {shown}{chosen} answered {method} {path} with {what}, not its JSON answer "
+                   f"(a page in front of it, or a path it moved); {outcome}.")
+        right = None
+    else:
+        right = HOSTED_API_URLS[0]
+        fix = _get_fix(setting, "your Probe API's address")
+        reach = ("so nothing reaches Probe from here" if is_read else
+                 "though if it sits in front of Probe it may have passed this write on: read before sending it again")
+        message = (f"{shown} answered {method} {path} with {what}, which Probe's API never sends: it is not "
+                   f"Probe's API, {reach}. {fix} Probe's hosted API is {right}.")
+    error = errors.InvalidEndpointError(message, base_url=base_url, suggested_url=right, status=status)
+    _add_refusal_cause(error, response)
+    return error
 
 
 def outcome_unknown(exc: BaseException) -> bool:
@@ -33,6 +151,8 @@ def outcome_unknown(exc: BaseException) -> bool:
     if isinstance(exc, errors.TransportError):
         cause = exc.__cause__
         return isinstance(cause, httpx.HTTPError) and not isinstance(cause, _CONNECT_ERRORS)
+    if isinstance(exc, errors.InvalidEndpointError):
+        return exc.status is not None  # a page or redirect answered in the app's place: it may have passed it on (C3)
     return isinstance(exc, errors.RosError) and exc.status in _AMBIGUOUS_STATUSES
 
 
@@ -49,6 +169,8 @@ def is_possibly_landed(exc: BaseException) -> bool:
         return not exc.unreachable
     if not isinstance(exc, errors.RosError) or exc.status is None:
         return False
+    if isinstance(exc, errors.InvalidEndpointError):
+        return True  # something answered for Probe's API (C3): a page or proxy in front may have passed it on
     return exc.status >= 500 or (exc.status == 409 and errors.get_idempotency_code(exc) == errors.IDEMPOTENCY_IN_PROGRESS)
 
 

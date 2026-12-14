@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: localstack-py-avro-schema
-Version: 3.9.19
+Version: 3.9.20
 Summary: Generate Apache Avro schemas for Python types including standard library data-classes and Pydantic data models.
 Author-email: LocalStack Contributors <info@localstack.cloud>, "J.P. Morgan Chase & Co." <open_source@jpmorgan.com>
 License:                                  Apache License
@@ -189,14 +189,14 @@ Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python :: 3
 Classifier: Typing :: Typed
-Requires-Python: >=3.9
+Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
 License-File: LICENSE_HEADER.txt
 Requires-Dist: avro~=1.10
 Requires-Dist: memoization~=0.4
 Requires-Dist: more-itertools~=10.0
-Requires-Dist: orjson~=3.5
+Requires-Dist: meteorjson~=3.13.0
 Requires-Dist: typeguard==2.13.3
 Provides-Extra: docs
 Requires-Dist: sphinx; extra == "docs"

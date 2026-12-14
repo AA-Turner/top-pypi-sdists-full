@@ -113,6 +113,21 @@ def _download_passes(host: str | None, path: str, http_method: str) -> bool:
     return True
 
 
+def downloads_from(host: str) -> bool:
+    sandbox = _slack_sandbox()
+    return (
+        service_calls.normal_host(host) == UPLOAD_HOST
+        and sandbox is not None
+        and sandbox.mode not in FROM_TRACE_MODES
+    )
+
+
+def downloads(host: str, http_method: str, url: str) -> bool:
+    return downloads_from(host) and _is_file_download(
+        service_calls.normal_host(host), transports.request_path(url), http_method
+    )
+
+
 def _is_slack_host(host: str | None) -> bool:
     return host == "slack.com" or bool(host and host.endswith(".slack.com"))
 

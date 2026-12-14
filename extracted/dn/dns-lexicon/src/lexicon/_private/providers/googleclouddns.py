@@ -51,7 +51,7 @@ class Provider(BaseProvider):
     """
 
     @staticmethod
-    def get_nameservers() -> list[str]:
+    def get_ns_domains() -> list[str]:
         return ["googledomains.com"]
 
     @staticmethod
@@ -311,7 +311,7 @@ class Provider(BaseProvider):
             {
                 "name": self._fqdn_name(name),
                 "type": rtype,
-                "ttl": self._get_lexicon_option("ttl"),
+                "ttl": self._get_lexicon_ttl(),
                 "rrdatas": rrdatas,
             }
         ]

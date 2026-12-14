@@ -177,16 +177,22 @@ def _bounded_attributes(
     normalized: Mapping[str, AttributeValue],
 ) -> BoundedAttributes:
     original = dict(source)
+    dropped_additions = 0
     if source.maxlen is None or len(normalized) <= source.maxlen:
         attributes = normalized
     else:
-        additions = {
-            key: value for key, value in normalized.items() if key not in original
-        }
-        attributes = dict(reversed(tuple(additions.items())))
-        attributes.update(original)
+        # Fill only the free capacity: when full, opentelemetry-sdk <1.46 evicts
+        # the oldest key and >=1.46 drops the new one, so overflowing would lose
+        # different keys depending on the installed version.
+        additions = [
+            (key, value) for key, value in normalized.items() if key not in original
+        ]
+        capacity = max(source.maxlen - len(original), 0)
+        attributes = dict(original)
         if PROVIDER_NAME in original:
             attributes[PROVIDER_NAME] = normalized[PROVIDER_NAME]
+        attributes.update(additions[:capacity])
+        dropped_additions = max(len(additions) - capacity, 0)
 
     bounded = BoundedAttributes(
         maxlen=source.maxlen,
@@ -202,7 +208,7 @@ def _bounded_attributes(
         for key, value in original.items()
     ):
         raise ValueError("normalization changed existing span attributes")
-    bounded.dropped += source.dropped
+    bounded.dropped += source.dropped + dropped_additions
     return bounded
 
 

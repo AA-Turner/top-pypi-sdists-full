@@ -68,16 +68,31 @@ if [ "$IS_CONDA" == "1" ]; then
     # Cleanup
     $CONDA_EXE config --remove-key solver 2>/dev/null || true
     $CONDA_EXE config --remove channels conda-pypi 2>/dev/null || true
-    $CONDA_EXE clean --all --quiet --yes
+    $CONDA_EXE clean --all --quiet --yes 2>/dev/null || true
+    # Python
+    if ! which python &>/dev/null; then
+        $CONDA_EXE install -c conda-forge python -S --quiet --yes
+    fi
+    ABI_THREAD=$(python -c "import sysconfig; print(sysconfig.get_config_var('abi_thread') or '', end='')")
+    PY_PLATFORM=$(python -c "import sysconfig; print(sysconfig.get_platform(), end='')")
+    IS_MACOS_X64=$([[ $PY_PLATFORM == macosx-*-x86_64 ]] && echo "1")
     # Install rattler-solver for faster solves
     echo "Update conda to use rattler-solver with conda-pypi plugin"
     $CONDA_EXE install -n base "conda>=26.5" --quiet --yes
-    $CONDA_EXE config --set solver rattler
-    if ! which python &>/dev/null; then
-        $CONDA_EXE install -c conda-forge python -S -q -y
+    if ! [ "$IS_MACOS_X64" == "1" ]; then
+        $CONDA_EXE self update --quiet --yes
     fi
+    $CONDA_EXE config --set solver rattler
+
     # Packages to install
     pkgs=("python-build")
+
+    # Add metapackage python-freethreading or python-gil
+    if [ "$ABI_THREAD" == "t" ]; then
+        pkgs+=("python-freethreading")
+    else
+        pkgs+=("python-gil")
+    fi
 
     # Dependencies of the project
     if [ -f requirements.txt ]; then
@@ -133,13 +148,18 @@ if [ "$IS_CONDA" == "1" ]; then
 
     echo "Install packages"
     echo "${pkgs[@]}"
-    $CONDA_EXE install -c conda-forge "${pkgs[@]}" -S -q -y
+    $CONDA_EXE install -c conda-forge "${pkgs[@]}" -S --quiet --yes
 elif [ "$IS_MINGW" == "1" ]; then
     # Packages to install
-    pkgs=("$MINGW_PACKAGE_PREFIX-python-build")
-    if ! which python &>/dev/null; then
-        pkgs+=("$MINGW_PACKAGE_PREFIX-python")
-    fi
+    pkgs=(
+      "${MINGW_PACKAGE_PREFIX}-ca-certificates"
+      "${MINGW_PACKAGE_PREFIX}-cc"
+      "${MINGW_PACKAGE_PREFIX}-tools"
+      "${MINGW_PACKAGE_PREFIX}-python"
+      "${MINGW_PACKAGE_PREFIX}-python-build"
+      "${MINGW_PACKAGE_PREFIX}-python-installer"
+      "${MINGW_PACKAGE_PREFIX}-python-setuptools"
+    )
 
     # Dependencies of the project
     if [ -f requirements.txt ]; then
@@ -184,6 +204,7 @@ elif [ "$IS_MINGW" == "1" ]; then
     echo "Install packages"
     pacman -S --needed --noconfirm --quiet "${pkgs[@]}"
 else
+    export UV_NO_SYNC="1"
     if [ "$CI" == "true" ]; then
         if [ "$IS_WINDOWS" == "1" ]; then
             export UV_LINK_MODE=copy
@@ -206,14 +227,17 @@ else
     fi
 
     # Install dev tools
-    PY_VER_FOR_TOOLS="3.12"
+    PY_VER_FOR_TOOLS="3.14"
     if [ "$INSTALL_DEV" == "1" ] && [ -f requirements-dev.txt ]; then
         while read -r line; do
-            name=$(echo "$line" | awk -F '[><=]+' '{ print $1 }')
-            if [ "$name" == "cibuildwheel" ] && [ "$IS_UV" == "1" ]; then
-                uv tool install -p "$PY_VER_FOR_TOOLS" "$line"
-            else
-                uv pip install "$name"
+            if [[ $line != *sys_platform* ]] || \
+               [[ $line == *sys_platform*==*${PY_PLATFORM}* ]]; then
+                name=$(echo "$line" | awk -F '[><=]+' '{ print $1 }')
+                if [ "$name" == "cibuildwheel" ] && [ "$IS_UV" == "1" ]; then
+                    uv tool install -p "$PY_VER_FOR_TOOLS" "$line"
+                else
+                    uv pip install --upgrade "$name"
+                fi
             fi
         done < requirements-dev.txt
     fi

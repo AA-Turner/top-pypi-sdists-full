@@ -148,7 +148,7 @@ class _BaseGraphQLClient(abc.ABC):
         consistency_token_cache: TokenCache | None = None,
         headers: dict[str, Any] | None = None,
         schema: str | None = None,
-        fetch_schema_from_transport: bool = True,
+        fetch_schema_from_transport: bool = False,
         timeout: Timeout = DEFAULT_REQUEST_TIMEOUT,
         transport_options: dict[str, Any] | None = None,
         client_options: dict[str, Any] | None = None,
@@ -168,7 +168,7 @@ class _BaseGraphQLClient(abc.ABC):
         schema : list of str, Optional
             The string version of the GQL schema. (Default value = None)
         fetch_schema_from_transport : bool
-            Whether the schema should be fetched from the transport using an introspection query. (Default value = True)
+            Whether the schema should be fetched from the transport using an introspection query. (Default value = False)
         timeout : Timeout
             A `httpx.Timeout` object specifying timeout parameters for graphql requests. (Default value = Timeout(60.0))
         transport_options : dict

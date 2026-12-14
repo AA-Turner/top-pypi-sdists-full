@@ -137,6 +137,52 @@ fn compile_pattern_refuses_a_pattern_that_parses_only_wrapped() {
     assert!(!commented.is_match("xa"));
 }
 
+/// A union of literals finds a value among its constants' addresses by the
+/// bit each sets and then by comparing them in turn, up to
+/// [`UNION_POOLED_MAX`] of them, and past that through a set behind the same
+/// bits. An address whose bit is set by another is compared and not found, an
+/// address whose bit the plan does not hold is never compared, and a constant
+/// pinned twice keeps its bit.
+#[test]
+fn a_union_plan_asks_an_address_its_bit_and_then_compares() {
+    let at = |slot: usize| 0x7f00_0000_0000 + 16 * slot;
+    let full = Pooled::of(&(0..UNION_POOLED_MAX).map(at).collect::<Vec<_>>());
+    assert_eq!(full.held, UNION_POOLED_MAX);
+    assert!(full.many.is_empty());
+    let wide = Pooled::of(&(0..=UNION_POOLED_MAX).map(at).collect::<Vec<_>>());
+    assert_eq!(wide.held, 0);
+    assert_eq!(wide.many.len(), UNION_POOLED_MAX + 1);
+    for pooled in [&full, &wide] {
+        for slot in 0..UNION_POOLED_MAX {
+            assert!(pooled.holds(at(slot)), "{slot}");
+        }
+        // The slot sixty-four on sets the first slot's bit, and is no constant.
+        assert_eq!(address_bit(at(64)), address_bit(at(0)));
+        assert!(!pooled.holds(at(64)));
+        assert!(!pooled.holds(at(40)));
+    }
+    assert!(wide.holds(at(UNION_POOLED_MAX)));
+    assert!(!Pooled::of(&[]).holds(at(0)));
+    let twice = Pooled::of(&[at(3), at(3)]);
+    assert_eq!(twice.bits, address_bit(at(3)));
+    assert!(twice.holds(at(3)));
+    // A plan holding an address whose bit it does not hold never finds it.
+    let unmasked = Pooled {
+        bits: 0,
+        held: 1,
+        few: [at(0); UNION_POOLED_MAX],
+        many: FxHashSet::default(),
+    };
+    assert!(!unmasked.holds(at(0)));
+    let unmasked = Pooled {
+        bits: 0,
+        held: 0,
+        few: [0; UNION_POOLED_MAX],
+        many: [at(0)].into_iter().collect(),
+    };
+    assert!(!unmasked.holds(at(0)));
+}
+
 // Tests that need a live interpreter; compiled and run only under the
 // `interpreter-tests` feature, which links an embedded Python.
 #[cfg(feature = "interpreter-tests")]
@@ -196,6 +242,144 @@ mod interpreter {
         });
     }
 
+    /// A pooled `int` or `str` constant is answered by its address, before
+    /// its type is read, and an equal object that is another object by its
+    /// value: the plan holds the address of each constant it buckets, and of
+    /// no other. The integer is a million, since `CPython` 3.15 keeps one
+    /// object for each integer up to 1024, which every spelling of it is.
+    #[test]
+    fn a_union_plan_answers_its_constants_by_address() {
+        Python::attach(|py| {
+            let pool: Vec<Py<PyAny>> = vec![
+                PyString::new(py, "ok").into_any().unbind(),
+                1_000_000i64.into_pyobject(py).unwrap().into_any().unbind(),
+                PyString::new(py, "yes").into_any().unbind(),
+                1.5f64.into_pyobject(py).unwrap().into_any().unbind(),
+                (1i128 << 70).into_pyobject(py).unwrap().into_any().unbind(),
+                7i64.into_pyobject(py).unwrap().into_any().unbind(),
+            ];
+            let members: Vec<Schema> = (0..pool.len())
+                .map(|i| Schema::Literal(ConstIx::new(i)))
+                .collect();
+            let plan = literal_union_plan(py, &members, &pool).expect("every member is a literal");
+            let address = |slot: usize| pool[slot].bind(py).as_ptr() as usize;
+            assert_eq!(
+                plan.pooled.few.get(..plan.pooled.held),
+                Some(&[0, 1, 2, 5].map(address)[..])
+            );
+            for slot in [0, 1, 2, 5] {
+                assert!(plan.pooled.holds(address(slot)), "{slot}");
+                assert_eq!(plan.decide_object(pool[slot].bind(py)), Some(true));
+            }
+            for slot in [3, 4] {
+                assert!(!plan.pooled.holds(address(slot)), "{slot}");
+                assert_eq!(plan.decide_object(pool[slot].bind(py)), None);
+            }
+            let copies = [
+                PyString::new(py, "ok").into_any(),
+                1_000_000i64.into_pyobject(py).unwrap().into_any(),
+            ];
+            for (copy, slot) in copies.iter().zip([0, 1]) {
+                assert!(!copy.is(pool[slot].bind(py)), "{slot} is another object");
+                assert!(!plan.pooled.holds(copy.as_ptr() as usize));
+                assert_eq!(plan.decide_object(copy), Some(true));
+            }
+            let other = PyString::new(py, "no").into_any();
+            assert_eq!(plan.decide_object(&other), Some(false));
+        });
+    }
+
+    /// The table answers a parsed JSON string and machine integer as the scan
+    /// answers the object `json.loads` builds of it, against literals of every
+    /// kind the table buckets and every kind it leaves out: a `str` subclass,
+    /// the members of a `StrEnum` and an `IntEnum`, a `str` holding a lone
+    /// surrogate, a big integer, a boolean, `None` and a float. Every parsed
+    /// string and integer is answered, and every other parsed value is left to
+    /// the scan; the table's answer for a live object answers none of them.
+    #[test]
+    fn union_plan_decides_a_parsed_value_as_the_scan_does() {
+        use pyo3::types::{PyList, PyModule};
+        Python::attach(|py| {
+            let module = PyModule::from_code(
+                py,
+                c"import enum\n\
+                  class Text(str):\n\
+                  \x20   pass\n\
+                  class Color(enum.StrEnum):\n\
+                  \x20   RED = 'red'\n\
+                  class Level(enum.IntEnum):\n\
+                  \x20   THREE = 3\n\
+                  POOL = ['ok', '', '\\u00e9', Text('zz'), Color.RED, '\\ud800', 1, 7,\n\
+                  \x20   Level.THREE, 2**70, True, None, 1.5]\n",
+                c"pool.py",
+                c"pool",
+            )
+            .expect("the module compiles");
+            let pool: Vec<Py<PyAny>> = module
+                .getattr("POOL")
+                .expect("the pool is defined")
+                .cast_into::<PyList>()
+                .expect("a list")
+                .iter()
+                .map(Bound::unbind)
+                .collect();
+            let members: Vec<Schema> = (0..pool.len())
+                .map(|i| Schema::Literal(ConstIx::new(i)))
+                .collect();
+            let plan = literal_union_plan(py, &members, &pool).expect("every member is a literal");
+            let parsed = JsonValue::parse(
+                r#"["ok", "", "\u00e9", "zz", "red", "no", 1, 7, 3, 42, -1,
+                    1180591620717411303424, true, false, null, 1.5, [], {}]"#
+                    .as_bytes(),
+                false,
+            )
+            .expect("the JSON parses");
+            let JsonValue::Array(parsed) = parsed else {
+                panic!("an array")
+            };
+            let (mut committed, mut admitted) = (0, 0);
+            for json in parsed.iter() {
+                let built = Value::Json(py, json).to_python().expect("the value builds");
+                let scan = pool
+                    .iter()
+                    .any(|lit| literal_matches(&built, lit.bind(py)).unwrap_or(false));
+                assert_eq!(plan.decide(&Value::Json(py, json)), None, "{json:?}");
+                let decided = plan.decide_parsed(json);
+                let answerable = matches!(json, JsonValue::Str(_) | JsonValue::Int(_));
+                assert_eq!(decided.is_some(), answerable, "{json:?}");
+                if let Some(decided) = decided {
+                    assert_eq!(decided, scan, "{json:?}");
+                    committed += 1;
+                    admitted += usize::from(decided);
+                }
+            }
+            assert_eq!(committed, 11, "every parsed string and machine integer");
+            assert_eq!(admitted, 5, "\"ok\", \"\", \"\u{e9}\", 1 and 7");
+        });
+    }
+
+    /// A record pinning `kind` to `tag`, beside an optional `v`.
+    fn kind_record(tag: Schema) -> Schema {
+        use valgebra_core::Field;
+
+        Schema::KeyedMap {
+            fields: vec![
+                Field {
+                    name: "v".into(),
+                    schema: Schema::Int,
+                    required: false,
+                },
+                Field {
+                    name: "kind".into(),
+                    schema: tag,
+                    required: true,
+                },
+            ]
+            .into(),
+            defaults: Vec::new().into(),
+        }
+    }
+
     /// A union of records one required key pins to constants no two share is
     /// tagged by it: an exact tag names its record or none, and any other tag
     /// is the scan's. Records sharing a constant, a key pinned to no constant,
@@ -203,8 +387,6 @@ mod interpreter {
     /// union.
     #[test]
     fn a_tagged_plan_names_the_record_its_tag_pins() {
-        use valgebra_core::Field;
-
         Python::attach(|py| {
             let pool: Vec<Py<PyAny>> = vec![
                 PyString::new(py, "a").into_any().unbind(),
@@ -212,22 +394,7 @@ mod interpreter {
                 PyString::new(py, "b").into_any().unbind(),
                 PyString::new(py, "c").into_any().unbind(),
             ];
-            let record = |tag: Schema| Schema::KeyedMap {
-                fields: vec![
-                    Field {
-                        name: "v".into(),
-                        schema: Schema::Int,
-                        required: false,
-                    },
-                    Field {
-                        name: "kind".into(),
-                        schema: tag,
-                        required: true,
-                    },
-                ]
-                .into(),
-                defaults: Vec::new().into(),
-            };
+            let record = kind_record;
             let literal = |slot: usize| Schema::Literal(ConstIx::new(slot));
             let both = Schema::Union(vec![literal(1), literal(2)].into());
             let three = [record(literal(0)), record(both), record(literal(3))];
@@ -257,11 +424,92 @@ mod interpreter {
                 tag((1i128 << 70).into_pyobject(py).unwrap().into_any()),
                 None
             );
-
             let shared = [record(literal(0)), record(literal(0)), record(literal(3))];
             assert!(tagged_union_plan(py, &shared, &pool).is_none());
             let unpinned = [record(literal(0)), record(Schema::Str), record(literal(3))];
             assert!(tagged_union_plan(py, &unpinned, &pool).is_none());
+        });
+    }
+
+    /// A tag that is a pooled `str` constant names its record by the constant's
+    /// address, which the plan holds for each such constant alone, beside the
+    /// bit each address sets, and for none past [`TAGGED_POOLED_MAX`] of them.
+    /// The bit turns an address away before any is compared, and a constant
+    /// pinned twice keeps its bit.
+    #[test]
+    fn a_tagged_plan_finds_its_constants_by_address() {
+        Python::attach(|py| {
+            let pool: Vec<Py<PyAny>> = vec![
+                PyString::new(py, "a").into_any().unbind(),
+                1i64.into_pyobject(py).unwrap().into_any().unbind(),
+                PyString::new(py, "b").into_any().unbind(),
+                PyString::new(py, "c").into_any().unbind(),
+            ];
+            let record = kind_record;
+            let literal = |slot: usize| Schema::Literal(ConstIx::new(slot));
+            let both = Schema::Union(vec![literal(1), literal(2)].into());
+            let three = [record(literal(0)), record(both), record(literal(3))];
+            let plan = tagged_union_plan(py, &three, &pool).expect("one key pins every record");
+            let found = [(0, 0), (2, 1), (3, 2)].map(|(slot, position)| {
+                let constant = pool[slot].bind(py);
+                assert_eq!(plan.branch(constant), Some(Tagged::Branch(position)));
+                let address = constant.as_ptr() as usize;
+                assert_eq!(plan.constant_at(address), Some(position));
+                (address, position)
+            });
+            assert_eq!(*plan.pooled, found);
+            let bits = found.map(|(address, _)| address_bit(address));
+            assert_eq!(plan.pooled_bits, bits[0] | bits[1] | bits[2]);
+
+            // Past the most addresses a plan compares, a tag is read by its text.
+            let words: Vec<Py<PyAny>> = (0..=TAGGED_POOLED_MAX)
+                .map(|at| PyString::new(py, &format!("w{at}")).into_any().unbind())
+                .collect();
+            let records = |count: usize| {
+                let rest = Schema::Union((2..count).map(literal).collect());
+                [record(literal(0)), record(literal(1)), record(rest)]
+            };
+            let full = tagged_union_plan(py, &records(TAGGED_POOLED_MAX), &words)
+                .expect("one key pins every record");
+            assert_eq!(full.pooled.len(), TAGGED_POOLED_MAX);
+            let wide = tagged_union_plan(py, &records(words.len()), &words)
+                .expect("one key pins every record");
+            assert!(wide.pooled.is_empty());
+            assert_eq!(wide.pooled_bits, 0);
+            for (at, position) in [(0, 0), (1, 1), (TAGGED_POOLED_MAX, 2)] {
+                assert_eq!(
+                    wide.branch(words[at].bind(py)),
+                    Some(Tagged::Branch(position))
+                );
+            }
+            // An address's bit is read from the six bits above its four lowest.
+            for (address, bit) in [(0, 0), (15, 0), (16, 1), (16 * 63 + 15, 63), (16 * 64, 0)] {
+                assert_eq!(address_bit(address), 1 << bit, "{address:#x}");
+            }
+            // A plan holding an address whose bit it does not hold never finds it.
+            let unmasked = TaggedPlan {
+                key: PyString::intern(py, "kind").unbind(),
+                name: "kind".into(),
+                ints: FxHashMap::default(),
+                strs: FxHashMap::default(),
+                pooled: found.into(),
+                pooled_bits: 0,
+            };
+            for (address, _) in found {
+                assert_eq!(unmasked.constant_at(address), None);
+            }
+            // A constant a record pins twice keeps its bit.
+            let twice = Schema::Union(vec![literal(0), literal(0)].into());
+            let ints: Vec<Py<PyAny>> = vec![
+                pool[0].clone_ref(py),
+                2i64.into_pyobject(py).unwrap().into_any().unbind(),
+                3i64.into_pyobject(py).unwrap().into_any().unbind(),
+            ];
+            let pinned = [record(twice), record(literal(1)), record(literal(2))];
+            let doubled = tagged_union_plan(py, &pinned, &ints).expect("one key pins every record");
+            let constant = ints[0].bind(py).as_ptr() as usize;
+            assert_eq!(doubled.pooled_bits, address_bit(constant));
+            assert_eq!(doubled.constant_at(constant), Some(0));
         });
     }
 

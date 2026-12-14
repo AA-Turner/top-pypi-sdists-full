@@ -33,7 +33,7 @@ from anyscale.controllers.kubernetes_verifier import (
     KubernetesCloudDeploymentVerifier,
     KubernetesConfig,
 )
-from anyscale.shared_anyscale_utils.conf import ANYSCALE_CORS_ORIGIN, ANYSCALE_HOST
+import anyscale.shared_anyscale_utils.conf as shared_anyscale_conf
 from anyscale.util import AWS_PRM_USER_AGENT_STRING
 
 
@@ -547,9 +547,7 @@ class KubernetesCloudSetupCommand:
 
         service_account_name = "anyscale-operator"
 
-        # Use ANYSCALE_CORS_ORIGIN from shared config
-        # This respects the ANYSCALE_HOST environment variable
-        allowed_origin = ANYSCALE_CORS_ORIGIN
+        allowed_origin = shared_anyscale_conf.get_cors_origin()
 
         template = {
             "AWSTemplateFormatVersion": "2010-09-09",
@@ -727,9 +725,7 @@ class KubernetesCloudSetupCommand:
                 bucket.labels = {"anyscale-cloud-id": cloud_id.replace("-", "_")}
 
                 # Set CORS
-                # Use ANYSCALE_CORS_ORIGIN from shared config
-                # This respects the ANYSCALE_HOST environment variable
-                allowed_origin = ANYSCALE_CORS_ORIGIN
+                allowed_origin = shared_anyscale_conf.get_cors_origin()
                 bucket.cors = [
                     {
                         "origin": [allowed_origin],
@@ -1458,7 +1454,7 @@ class KubernetesCloudSetupCommand:
                         "cors": {
                             "corsRules": [
                                 {
-                                    "allowedOrigins": [ANYSCALE_CORS_ORIGIN],
+                                    "allowedOrigins": [shared_anyscale_conf.get_cors_origin()],
                                     "allowedMethods": ["GET", "HEAD", "PUT"],
                                     "maxAgeInSeconds": 3600,
                                     "exposedHeaders": ["*"],
@@ -1997,10 +1993,10 @@ class KubernetesCloudSetupCommand:
         if provider == "aws":
             self._set_nested_value(values, "global.aws.region", region)
 
-        # Add control plane URL from ANYSCALE_HOST environment variable
-        if ANYSCALE_HOST:
-            self._set_nested_value(values, "global.controlPlaneURL", ANYSCALE_HOST)
-            self.log.info(f"Using control plane URL: {ANYSCALE_HOST}")
+        control_plane_url = shared_anyscale_conf.get_host()
+        if control_plane_url:
+            self._set_nested_value(values, "global.controlPlaneURL", control_plane_url)
+            self.log.info(f"Using control plane URL: {control_plane_url}")
 
         if custom_path:
             values_file_path = custom_path
@@ -2387,7 +2383,9 @@ class KubernetesCloudSetupCommand:
                 self.log.error(
                     "   - To find the resource name, run: anyscale cloud get --name '{name}'"
                 )
-                self.log.error(f"   - Console: {ANYSCALE_HOST}/clouds (if using custom host)")
+                self.log.error(
+                    f"   - Console: {shared_anyscale_conf.get_host()}/clouds (if using custom host)"
+                )
             else:
                 self.log.error("3. Anyscale Cloud Registration:")
                 self.log.error(f"   - Delete the cloud '{name}' (ID: {cloud_id}) from Anyscale")
@@ -2431,12 +2429,16 @@ class KubernetesCloudSetupCommand:
                 self.log.error(
                     f"   - To find the resource name, run: anyscale cloud get --name '{name}'"
                 )
-                self.log.error(f"   - Console: {ANYSCALE_HOST}/clouds (if using custom host)")
+                self.log.error(
+                    f"   - Console: {shared_anyscale_conf.get_host()}/clouds (if using custom host)"
+                )
             else:
                 self.log.error("2. Anyscale Cloud Registration:")
                 self.log.error(f"   - Delete the cloud '{name}' (ID: {cloud_id}) from Anyscale")
                 self.log.error(f"   - CLI: anyscale cloud delete --name '{name}'")
-                self.log.error(f"   - Console: {ANYSCALE_HOST}/clouds (if using custom host)")
+                self.log.error(
+                    f"   - Console: {shared_anyscale_conf.get_host()}/clouds (if using custom host)"
+                )
             self.log.error("")
 
         if not infrastructure:

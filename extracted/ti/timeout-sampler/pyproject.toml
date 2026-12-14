@@ -19,15 +19,19 @@ no_implicit_optional = true
 show_error_codes = true
 warn_unused_ignores = true
 
+[[tool.mypy.overrides]]
+module = ["simple_logger.*"]
+ignore_missing_imports = true
+
 [tool.hatch.build.targets.wheel]
 packages = [ "timeout_sampler" ]
 
-[tool.uv]
-dev-dependencies = [ "ipdb>=0.13.13", "ipython>=8.18.1" ]
+[dependency-groups]
+dev = [ "ipdb>=0.13.13", "ipython>=8.18.1" ]
 
 [project]
 name = "timeout-sampler"
-version = "1.1.4"
+version = "1.2.0"
 description = "Timeout utility class to wait for any function output and interact with it in given time"
 license = "Apache-2.0"
 readme = "README.md"

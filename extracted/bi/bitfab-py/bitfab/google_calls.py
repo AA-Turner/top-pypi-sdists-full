@@ -183,7 +183,9 @@ def might_reach_sandboxed_service(request: Any) -> bool:
     if host != GOOGLE_API_DOMAIN and not host.endswith(f".{GOOGLE_API_DOMAIN}"):
         return False
     found = _PATH_PREFIX.match(parsed.path)
-    return found is None or found.group("service") in SERVICES
+    if found is None:
+        return host == SHARED_API_HOST
+    return found.group("service") in SERVICES
 
 
 def refused(what: str) -> SandboxedCallRefusedError:

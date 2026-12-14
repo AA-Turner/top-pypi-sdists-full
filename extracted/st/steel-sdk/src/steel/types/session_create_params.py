@@ -26,6 +26,8 @@ __all__ = [
     "SessionContextIndexedDBData",
     "SessionContextIndexedDBDataRecord",
     "SessionContextIndexedDBDataRecordBlobFile",
+    "Stealth",
+    "StealthOptions",
     "StealthConfig",
     "UseProxy",
     "UseProxyGeolocation",
@@ -82,7 +84,9 @@ class SessionCreateParams(TypedDict, total=False):
     extension_ids: Annotated[SequenceNotStr[str], PropertyInfo(alias="extensionIds")]
     """Array of extension IDs to install in the session.
 
-    Use ['all_ext'] to install all uploaded extensions.
+    Use ['all_ext'] to install all uploaded extensions. With ['all_ext'], if several
+    uploads share a name, only the most recently uploaded one is installed. A
+    session can load at most 5 extensions.
     """
 
     fullscreen: bool
@@ -159,8 +163,10 @@ class SessionCreateParams(TypedDict, total=False):
     region: object
     """The desired region for the session.
 
-    Available: us-east, us-west, us-central, eu-west, eu-central, ap-northeast,
-    ap-southeast, sa-east. Legacy codes (iad, lax, ord) are also accepted.
+    Sessions are only scheduled in regions with live capacity; any other region
+    returns 400 listing the regions available right now. Recognized codes: us-east,
+    us-west, us-central, eu-west, eu-central, ap-northeast, ap-southeast, sa-east.
+    Legacy codes (iad, lax, ord) are also accepted.
     """
 
     session_context: Annotated[SessionContext, PropertyInfo(alias="sessionContext")]
@@ -180,8 +186,23 @@ class SessionCreateParams(TypedDict, total=False):
     solve_captcha: Annotated[bool, PropertyInfo(alias="solveCaptcha")]
     """Enable automatic captcha solving. Default is false."""
 
+    stealth: Stealth
+    """Stealth for the session.
+
+    `true` uses the Stealth browser with human-like input and automatic CAPTCHA
+    solving. `false` turns all three off and applies no fingerprint. An object
+    changes only the settings it names and keeps the rest of `true`, e.g. `{
+    autoCaptchaSolving: false }`. When omitted, verified organizations get `true`,
+    except that a reused profile keeps the browser it was saved with.
+    """
+
     stealth_config: Annotated[StealthConfig, PropertyInfo(alias="stealthConfig")]
-    """Stealth configuration for the session"""
+    """Deprecated.
+
+    Use `stealth` instead; this stops working on 2027-03-09. Until then, a request
+    that sets any of these fields keeps the browser it got before and `stealth` is
+    ignored. `humanizeInteractions` is on unless set to false.
+    """
 
     api_timeout: Annotated[int, PropertyInfo(alias="timeout")]
     """Session timeout duration in milliseconds.
@@ -447,8 +468,31 @@ class SessionContext(TypedDict, total=False):
     """Domain-specific sessionStorage items to initialize in the session"""
 
 
+class StealthOptions(TypedDict, total=False):
+    auto_captcha_solving: Annotated[bool, PropertyInfo(alias="autoCaptchaSolving")]
+    """
+    Solve CAPTCHAs as soon as they are detected; when false, start solving with the
+    solve endpoints. Applies only when `solveCaptcha` is on. Default true.
+    """
+
+    humanize_interactions: Annotated[bool, PropertyInfo(alias="humanizeInteractions")]
+    """Move the mouse and type the way a person does. Default true."""
+
+    skip_fingerprint_injection: Annotated[bool, PropertyInfo(alias="skipFingerprintInjection")]
+    """
+    Apply no fingerprint, and launch without stealth instead of in the Stealth
+    browser. Default false.
+    """
+
+
+Stealth: TypeAlias = Union[bool, StealthOptions]
+
+
 class StealthConfig(TypedDict, total=False):
-    """Stealth configuration for the session"""
+    """Deprecated.
+
+    Use `stealth` instead; this stops working on 2027-03-09. Until then, a request that sets any of these fields keeps the browser it got before and `stealth` is ignored. `humanizeInteractions` is on unless set to false.
+    """
 
     auto_captcha_solving: Annotated[bool, PropertyInfo(alias="autoCaptchaSolving")]
     """When true, captchas will be automatically solved when detected.
@@ -459,11 +503,11 @@ class StealthConfig(TypedDict, total=False):
     humanize_interactions: Annotated[bool, PropertyInfo(alias="humanizeInteractions")]
     """
     This flag will make the browser act more human-like by moving the mouse in a
-    more natural way.
+    more natural way. Defaults to true.
     """
 
     skip_fingerprint_injection: Annotated[bool, PropertyInfo(alias="skipFingerprintInjection")]
-    """This flag will skip the fingerprint generation for the session."""
+    """Skips fingerprint injection for the session."""
 
 
 class UseProxyGeolocationGeolocation(TypedDict, total=False):

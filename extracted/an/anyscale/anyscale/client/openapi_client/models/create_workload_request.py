@@ -37,7 +37,8 @@ class CreateWorkloadRequest(object):
         'cloud_id': 'str',
         'project_id': 'str',
         'name': 'str',
-        'priority': 'int'
+        'priority': 'int',
+        'in_place': 'bool'
     }
 
     attribute_map = {
@@ -45,10 +46,11 @@ class CreateWorkloadRequest(object):
         'cloud_id': 'cloud_id',
         'project_id': 'project_id',
         'name': 'name',
-        'priority': 'priority'
+        'priority': 'priority',
+        'in_place': 'in_place'
     }
 
-    def __init__(self, spec=None, cloud_id=None, project_id=None, name=None, priority=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, spec=None, cloud_id=None, project_id=None, name=None, priority=None, in_place=False, local_vars_configuration=None):  # noqa: E501
         """CreateWorkloadRequest - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -59,6 +61,7 @@ class CreateWorkloadRequest(object):
         self._project_id = None
         self._name = None
         self._priority = None
+        self._in_place = None
         self.discriminator = None
 
         self.spec = spec
@@ -69,6 +72,8 @@ class CreateWorkloadRequest(object):
             self.name = name
         if priority is not None:
             self.priority = priority
+        if in_place is not None:
+            self.in_place = in_place
 
     @property
     def spec(self):
@@ -188,6 +193,29 @@ class CreateWorkloadRequest(object):
         """
 
         self._priority = priority
+
+    @property
+    def in_place(self):
+        """Gets the in_place of this CreateWorkloadRequest.  # noqa: E501
+
+        RayService only: update the running service's Serve config in place instead of rolling out a new version. Only spec.serveConfigV2 may differ from the applied RayService.  # noqa: E501
+
+        :return: The in_place of this CreateWorkloadRequest.  # noqa: E501
+        :rtype: bool
+        """
+        return self._in_place
+
+    @in_place.setter
+    def in_place(self, in_place):
+        """Sets the in_place of this CreateWorkloadRequest.
+
+        RayService only: update the running service's Serve config in place instead of rolling out a new version. Only spec.serveConfigV2 may differ from the applied RayService.  # noqa: E501
+
+        :param in_place: The in_place of this CreateWorkloadRequest.  # noqa: E501
+        :type: bool
+        """
+
+        self._in_place = in_place
 
     def to_dict(self):
         """Returns the model properties as a dict"""

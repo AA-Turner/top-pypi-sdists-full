@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import shutil
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 from time import perf_counter
 from typing import Any, Generic
 
 import numpy as np
-import orjson
 from numpy import typing as npt
-from orjson import JSONEncodeError
 
 from vicinity import Metric
 from vicinity.backends import AbstractBackend, BasicBackend, BasicVectorStore, get_backend_class
@@ -178,8 +178,8 @@ class Vicinity(Generic[T]):
         :param folder: The path to which to save the JSON file. The vectors are saved separately. The JSON contains a path to the numpy file.
         :param overwrite: Whether to overwrite the JSON and numpy files if they already exist.
         :raises ValueError: If the path is not a directory.
-        :raises JSONEncodeError: If the items are not JSON-serializable. ``save()`` and ``load()``
-            only support item types that orjson can encode (e.g. strings, numbers, dicts).
+        :raises TypeError: If the items are not JSON-serializable. ``save()`` and ``load()``
+            only support item types that the standard library ``json`` module can encode (e.g. strings, numbers, dicts).
             Use ``Vicinity[str]`` or another serializable type if you need persistence.
         """
         path = Path(folder)
@@ -191,15 +191,17 @@ class Vicinity(Generic[T]):
         items_dict = {"items": self.items, "metadata": self.metadata, "backend_type": self.backend.backend_type.value}
         try:
             with open(path / "data.json", "wb") as file_handle:
-                file_handle.write(orjson.dumps(items_dict))
-        except JSONEncodeError as e:
-            raise JSONEncodeError(f"Items could not be encoded to JSON because they are not serializable: {e}")
+                file_handle.write(json.dumps(items_dict).encode("utf-8"))
+        except TypeError as e:
+            raise TypeError(f"Items could not be encoded to JSON because they are not serializable: {e}")
 
         self.backend.save(path)
+        store_path = path / "store"
         if self.vector_store is not None:
-            store_path = path / "store"
             store_path.mkdir(exist_ok=overwrite)
             self.vector_store.save(store_path)
+        elif store_path.exists():
+            shutil.rmtree(store_path)
 
     @classmethod
     def load(cls, filename: PathLike) -> Vicinity[Any]:
@@ -216,7 +218,7 @@ class Vicinity(Generic[T]):
         folder_path = Path(filename)
 
         with open(folder_path / "data.json", "rb") as file_handle:
-            data: dict[str, Any] = orjson.loads(file_handle.read())
+            data: dict[str, Any] = json.loads(file_handle.read())
         items: Sequence[Any] = data["items"]
 
         metadata: dict[str, Any] = data["metadata"]

@@ -2519,6 +2519,23 @@ def test_aot_pop_keeps_the_entry_it_hands_back() -> None:
     assert _reparses(out) == doc.to_dict()
 
 
+def test_pop_entry_after_renaming_aot() -> None:
+    doc = tomlrt.loads(
+        td("""
+        [[servers]]
+        port=8080
+        """)
+    )
+    doc["backups"] = doc.pop("servers")
+    doc["primary"] = doc.aot("backups").pop()
+    assert tomlrt.dumps(doc) == td("""
+        backups = []
+
+        [primary]
+        port=8080
+        """)
+
+
 def test_aot_pop_insert_reattaches_empty_entry() -> None:
     doc = tomlrt.loads(
         td("""
@@ -2541,6 +2558,29 @@ def test_aot_pop_insert_reattaches_empty_entry() -> None:
         x=2
         """)
     assert _reparses(out) == doc.to_dict()
+
+
+def test_popped_synthetic_entry_can_become_an_implicit_section() -> None:
+    doc = tomlrt.Document()
+    doc["rows"] = AoT([{}])
+    rows = doc.aot("rows")
+    entry = rows.pop()
+    entry["child"] = Table.section({"k": 1})
+    doc["out"] = entry
+    assert tomlrt.dumps(doc) == td("""
+        rows = []
+
+        [out.child]
+        k = 1
+        """)
+    rows.append(doc.pop("out"))
+    assert rows[0] is entry
+    assert tomlrt.dumps(doc) == td("""
+        [[rows]]
+
+        [rows.child]
+        k = 1
+        """)
 
 
 def test_aot_replace_with_removed_section_preserves_nested_live_view() -> None:
@@ -3025,9 +3065,11 @@ def test_aot_setitem_negative_index() -> None:
 
 def test_aot_extended_slice_captures_source_bodies() -> None:
     src = td("""
+        # first above
         [[items]] # first
         x = 0x01 # one
 
+        # second above
         [[items]] # second
         x = 0x02 # two
         """)
@@ -3040,10 +3082,12 @@ def test_aot_extended_slice_captures_source_bodies() -> None:
     second["held"] = False
     out = tomlrt.dumps(doc)
     assert out == td("""
-        [[items]] # first
+        # second above
+        [[items]] # second
         x = 0x02 # two
 
-        [[items]] # second
+        # first above
+        [[items]] # first
         x = 0x01 # one
         """)
     assert _reparses(out) == doc.to_dict()
@@ -3129,10 +3173,10 @@ def test_aot_whole_body_capture_preserves_layout(
     else:
         items[:] = [body, {"tail": 2}]
     header = "[[items]]"
-    if operation in {"replace", "resize"}:
-        header += " # retained"
-    elif kind in {"section", "aot"}:
+    if kind in {"section", "aot"}:
         header += " # source"
+    elif operation in {"replace", "resize"}:
+        header += " # retained"
     expected = f"{header}\n'x'  =  0x01 # keep\n"
     if operation == "resize":
         expected += td("""
@@ -3764,13 +3808,13 @@ def test_aot_extended_slice_captures_nested_entry_blocks() -> None:
     displaced[0]["n"] = 99
     out = tomlrt.dumps(doc)
     assert out == td("""
-        [[items]] # first
+        [[items]] # second
         x = 0x02
 
         [[items.sub]]
         n = 0x22 # two
 
-        [[items]] # second
+        [[items]] # first
         x = 0x01
 
         [[items.sub]]
@@ -9957,6 +10001,23 @@ def test_has_header_partitions_sections_from_leaves() -> None:
     assert doc.table("dotted").has_header("x") is False
 
 
+def test_sort_preserves_missing_priorities_table_created_by_lookup() -> None:
+    doc = tomlrt.loads(
+        td("""
+            build = true
+            test = true
+            """)
+    )
+    with pytest.raises(ValueError, match="modified during sort"):
+        doc.sort(key=lambda name: doc.ensure_table("priorities").get(name, 0))
+    assert tomlrt.dumps(doc) == td("""
+        build = true
+        test = true
+
+        [priorities]
+        """)
+
+
 def test_has_header_drives_custom_sort_key() -> None:
     src = td("""
         b = 1
@@ -9987,6 +10048,66 @@ def test_has_header_drives_custom_sort_key() -> None:
 
         [zeta]
         x = 1
+        """)
+
+
+def test_has_header_finds_borrowed_layout_in_factories() -> None:
+    child = tomlrt.loads("[s]\nx=23\n").table("s")
+    factory = Table.section({"child": child})
+    assert factory.has_header("child")
+    assert tomlrt.dumps(factory) == td("""
+        [child]
+        x=23
+        """)
+    wrapper = Table.section({"rows": AoT([{"id": 1}, {"nested": factory}])})
+    assert wrapper.has_header("rows")
+    assert tomlrt.dumps(wrapper) == td("""
+        [[rows]]
+        id = 1
+
+        [[rows]]
+
+        [rows.nested.child]
+        x=23
+        """)
+
+
+def test_has_header_after_removing_scattered_last_child() -> None:
+    doc = tomlrt.loads(
+        td("""
+        [p.first]
+        [q.foreign]
+        [p.last]
+        """)
+    )
+    parent = doc.table("p")
+    del parent["last"]
+    assert doc.has_header("p")
+    parent["new"] = Table.section()
+    assert tomlrt.dumps(doc) == td("""
+        [p.first]
+        [p.new]
+        [q.foreign]
+        """)
+
+
+def test_dotted_table_regains_header_after_removing_its_only_section() -> None:
+    doc = tomlrt.loads(
+        td("""
+        p.keep = 1
+        [q.foreign]
+        [p.last]
+        """)
+    )
+    parent = doc.table("p")
+    del parent["last"]
+    assert not doc.has_header("p")
+    parent["new"] = Table.section()
+    assert doc.has_header("p")
+    assert tomlrt.dumps(doc) == td("""
+        p.keep = 1
+        [p.new]
+        [q.foreign]
         """)
 
 
@@ -10497,6 +10618,76 @@ def test_sort_inline_groups_scattered_dotted_keys_with_ordered_dict() -> None:
         """)
     assert tomlrt.dumps(doc) == expected
     assert _reparses(expected) == doc.to_dict()
+
+
+def test_sort_inline_preserves_indent_at_stationary_entry() -> None:
+    doc = tomlrt.loads(
+        td("""
+            t = {
+              g.c=3,
+              foreign=0,
+            # middle
+            g.b=2,
+              g.a=1,
+            }
+            """)
+    )
+    doc.table("t").table("g").sort()
+    assert tomlrt.dumps(doc) == td("""
+        t = {
+          g.a=1,
+          foreign=0,
+        # middle
+        g.b=2,
+          g.c=3,
+        }
+        """)
+
+
+def test_sort_inline_keeps_foreign_comment_after_new_eol() -> None:
+    doc = tomlrt.loads(
+        td("""
+            t = {
+              g.c=3
+              # middle
+              ,foreign=0,
+              g.a=1, # a
+            }
+            """)
+    )
+    doc.table("t").table("g").sort()
+    assert dict(doc.table("t").leading_comments) == {"foreign": ("middle",)}
+    assert tomlrt.dumps(doc) == td("""
+        t = {
+          g.a=1
+          , # a
+          # middle
+          foreign=0,
+          g.c=3,
+        }
+        """)
+
+
+def test_reverse_preserves_stationary_comment_indent_after_new_eol() -> None:
+    doc = tomlrt.loads(
+        td("""
+            x = [
+              3,
+            # middle
+            2,
+              1, # one
+            ]
+            """)
+    )
+    doc.array("x").reverse()
+    assert tomlrt.dumps(doc) == td("""
+        x = [
+          1, # one
+        # middle
+        2,
+          3,
+        ]
+        """)
 
 
 def test_sort_detached_table_reorders_dict_storage() -> None:
@@ -12595,7 +12786,7 @@ def test_overwrite_aot_entry_key_with_own_grandchild_then_pop_owning_entry() -> 
 
 def test_clone_section_into_fresh_implicit_intermediate_anchors_locally() -> None:
     """Cloning a live header-bearing section into a fresh implicit
-    intermediate (no ``_refs`` of its own yet, e.g. a key of an AoT
+    intermediate (no slots of its own yet, e.g. a key of an AoT
     entry that has no other content) must anchor via the nearest
     header-bearing ancestor's own extent, not fall through to a
     ``None`` anchor that lands the block at the document's absolute
@@ -12711,7 +12902,7 @@ def test_adopt_private_section_unfiles_stale_bindings_for_nested_headers() -> No
     out = tomlrt.dumps(doc)
     assert out == td("""
         [albums]
-            [albums.name]
+          [albums.name]
         [albums.name.k2]
         w = 1
         """)
@@ -12996,16 +13187,10 @@ def test_materialise_empty_aot_anchors_within_owning_entry() -> None:
 
 
 def test_dotted_kv_chain_ref_files_before_unrelated_descendant_header() -> None:
-    """``install_dotted_kv_slot``'s ancestor-chain ref-filing reused one
-    shared anchor slot (computed at ``host``'s level) for every ancestor
-    in the chain, including ones that don't themselves hold a ref to
-    it. When such an ancestor's only existing ref was a nested
-    descendant's header, the fallback filed the new ref *after* that
-    header — even though a headerless ancestor's own dotted content
-    always physically precedes any of its descendant headers. The
-    ancestor's ``_refs`` ended up out of doc-stream order, and a later
-    structural replacement keyed off that ordering silently detached
-    an entire cloned AoT from the document."""
+    """Inserting a dotted KV under an implicit ancestor that only had a
+    descendant header must keep the ancestor's dotted body ordered before
+    that descendant header, so a later structural replacement does not
+    detach a cloned AoT from the document."""
     doc = tomlrt.loads(
         td("""
         top.key = 1
@@ -13527,3 +13712,298 @@ def test_overwrite_aot_entry_key_with_ancestor_aot_snapshots_first() -> None:
         b = 2
         """)
     assert _reparses(out) == doc.to_dict()
+
+
+def test_clear_mixed_implicit_section_unfiles_ancestor_dotted_kvs() -> None:
+    """Clearing a mixed implicit section whose last key is a child section
+    materialises its header and scrubs the departing dotted KVs from every
+    implicit ancestor so subsequent sibling inserts stay in the document."""
+    doc = tomlrt.loads(
+        td("""
+        [x]
+        a.b.d = 2
+
+        [x.a.b.c]
+        k = 1
+        """)
+    )
+    doc["x"]["a"]["b"].clear()
+    doc["x"]["a"]["z"] = 3
+    out = tomlrt.dumps(doc)
+    assert out == td("""
+        [x]
+
+        [x.a]
+        z = 3
+
+        [x.a.b]
+        """)
+    assert _reparses(out) == doc.to_dict()
+
+
+def test_overwrite_forward_declared_mixed_implicit_prefers_body_position() -> None:
+    """Overwriting a mixed implicit table whose child header precedes its
+    own dotted body replaces it at the dotted body position, without
+    spuriously promoting an implicit parent."""
+    doc = tomlrt.loads(
+        td("""
+        [a.b.c]
+        k = 1
+
+        [a]
+        first = 1
+        b.d = 2
+        last = 3
+        """)
+    )
+    doc["a"]["b"] = 99
+    assert tomlrt.dumps(doc) == td("""
+        [a]
+        first = 1
+        b = 99
+        last = 3
+        """)
+
+    nested = tomlrt.loads(
+        td("""
+        [x.a.b.c]
+        k = 1
+
+        [x]
+        first = 1
+        a.b.d = 2
+        last = 3
+        """)
+    )
+    nested["x"]["a"]["b"] = 99
+    assert tomlrt.dumps(nested) == td("""
+        [x]
+        first = 1
+        a.b = 99
+        last = 3
+        """)
+
+
+def test_overwrite_header_with_mixed_implicit_relocates_contiguous_run() -> None:
+    """Replacing the first section right after a parent body with a mixed
+    implicit section relocates both its dotted KVs and child headers."""
+    src = tomlrt.loads(
+        td("""
+        [m]
+        k.a = 1
+
+        [m.k.sub]
+        x = 2
+        """)
+    )
+    doc = tomlrt.loads(
+        td("""
+        [s]
+        p = 1
+
+        [s.target]
+        r = 3
+
+        [s.other]
+        q = 2
+        """)
+    )
+    doc["s"]["target"] = src["m"]["k"]
+    out = tomlrt.dumps(doc)
+    assert out == td("""
+        [s]
+        p = 1
+
+        target.a = 1
+
+        [s.target.sub]
+        x = 2
+
+        [s.other]
+        q = 2
+        """)
+    assert _reparses(out) == doc.to_dict()
+
+
+def test_sort_implicit_table_before_trailing_host_kv_keeps_host_tail() -> None:
+    """Sorting an implicit table whose leaves sit before a trailing host KV
+    preserves the host's body tail for subsequent inserts."""
+    doc = tomlrt.loads("a.z = 1\na.a = 2\nother = 3\n")
+    doc.table("a").sort()
+    doc["after"] = 4
+    out = tomlrt.dumps(doc)
+    assert out == "a.a = 2\na.z = 1\nother = 3\nafter = 4\n"
+    assert _reparses(out) == doc.to_dict()
+
+
+def test_popped_dotted_implicit_table_from_section_supports_sort_edit_and_subpop() -> (
+    None
+):
+    """Popping a dotted implicit table from inside a headed section rebases
+    its outer-hosted KVs to the orphan root so sort, edits, overwrites, and
+    sub-pops stay isolated and self-consistent."""
+    doc = tomlrt.loads("[x]\na.b.z = 2\na.b.a = 1\n")
+    b = doc["x"]["a"].pop("b")
+    b.sort()
+    out_doc = tomlrt.Document()
+    out_doc["res"] = b
+    assert tomlrt.dumps(out_doc) == "res.a = 1\nres.z = 2\n"
+
+    src = tomlrt.loads(
+        td("""
+        [x]
+        a.b.d = 2
+
+        [x.a.sub]
+        k = 1
+        """)
+    )
+    a = src["x"].pop("a")
+    a["b"]["e"] = 3
+    sub_b = a.pop("b")
+    a["new"] = tomlrt.loads("p.q = 7\n")["p"]
+    doc2 = tomlrt.Document()
+    doc2["out"] = a
+    doc2["extra"] = "separate"
+    assert tomlrt.dumps(sub_b) == "d = 2\ne = 3\n"
+    assert tomlrt.dumps(doc2) == td("""
+        out.new.q = 7
+        extra = "separate"
+
+        [out.sub]
+        k = 1
+        """)
+
+    # Overwriting a key inside a popped dotted table preserves its position.
+    src2 = tomlrt.loads("[x]\na.b.d = 2\na.b.e = 3\n")
+    held = src2["x"]["a"].pop("b")
+    held["e"] = tomlrt.loads("p.q = 1\n")["p"]
+    assert tomlrt.dumps(held) == "d = 2\ne.q = 1\n"
+
+    # Forward-declared mixed implicit orphan hoists body cleanly and supports edits.
+    fwd = tomlrt.loads(
+        td("""
+        [x.a.sub]
+        k = 1
+
+        [x.a.sub2]
+        m = 2
+
+        [x]
+        a.b = 1
+        """)
+    )
+    popped = fwd["x"].pop("a")
+    popped["sub"] = 99
+    popped["c"] = 2
+    del popped["c"]
+    assert tomlrt.dumps(popped) == td("""
+        b = 1
+
+        sub = 99
+
+        [sub2]
+        m = 2
+        """)
+
+    # Hoisting an EOF-unterminated body KV ahead of blocks adds a terminator.
+    eof_fwd = tomlrt.loads("[x.a.sub]\nk = 1\n\n[x]\na.b1 = 1\na.b2 = 2")
+    eof_popped = eof_fwd["x"].pop("a")
+    eof_popped.sort(reverse=True)
+    assert tomlrt.dumps(eof_popped) == td("""
+        b2 = 2
+        b1 = 1
+
+        [sub]
+        k = 1
+        """)
+
+
+def test_overwrite_root_section_with_mixed_implicit_preserves_spacing() -> None:
+    """Replacing a document-root section with a mixed implicit table
+    preserves the replaced binding's leading and successor spacing."""
+    src = tomlrt.loads("k.a = 1\n\n[k.sub]\nx = 2\n")
+    doc = tomlrt.loads("p = 1\n\n\n[target]\nr = 3\n\n\n[other]\nq = 2\n")
+    doc["target"] = src["k"]
+    out = tomlrt.dumps(doc)
+    assert out == td("""
+        p = 1
+
+
+        target.a = 1
+
+        [target.sub]
+        x = 2
+
+
+        [other]
+        q = 2
+        """)
+    assert _reparses(out) == doc.to_dict()
+
+
+def test_detached_forward_declared_table_keeps_compact_section_spacing() -> None:
+    source = tomlrt.loads(
+        td("""
+        [p.a.x]
+        k=1
+        [p]
+        a.q=2
+        """)
+    )
+    a = source.table("p").pop("a")
+    a["y"] = Table.section({"n": 2})
+    assert tomlrt.dumps(a) == td("""
+        q=2
+        [x]
+        k=1
+        [y]
+        n = 2
+        """)
+
+
+def test_clear_reordered_children_does_not_retain_departing_tail_header() -> None:
+    """Clearing a table whose dict key order differs from physical header
+    order must not retain a departing child header as its subtree tail."""
+    # Implicit parent cleared (materialises [a]) then gets a new child section.
+    doc = tomlrt.loads(
+        td("""
+        [a.c.sub]
+        k = 1
+        [a.b]
+        x = 1
+        [a.c]
+        y = 2
+        """)
+    )
+    doc["a"].clear()
+    doc["a"]["z"] = Table.section({"v": 99})
+    out = tomlrt.dumps(doc)
+    assert out == td("""
+        [a.z]
+        v = 99
+        """)
+    assert _reparses(out) == doc.to_dict()
+
+    # Headed parent cleared then gets a new child section.
+    headed = tomlrt.loads(
+        td("""
+        [a]
+        lead = 0
+        [a.c.sub]
+        k = 1
+        [a.b]
+        x = 1
+        [a.c]
+        y = 2
+        """)
+    )
+    headed["a"].clear()
+    headed["a"]["z"] = Table.section({"v": 99})
+    out_headed = tomlrt.dumps(headed)
+    assert out_headed == td("""
+        [a]
+        [a.z]
+        v = 99
+        """)
+    assert _reparses(out_headed) == headed.to_dict()

@@ -18,10 +18,11 @@ from sarj_python_lint.rules._declared_contracts import DeclaredClass, DeclaredCo
 from sarj_python_lint.rules._enum_declarations import class_enum_members, stdlib_enum_base
 from sarj_python_lint.rules._paths import is_test_path
 from sarj_python_lint.rules._state_machine_ast import scope_expressions, scope_statements, statement_blocks
+from sarj_python_lint.rules._tag_dependent_constructions import tag_dependent_records
 
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping, Sequence, Set as AbstractSet
 
     from sarj_python_lint._file_context import PythonFileContext
 
@@ -47,6 +48,19 @@ _NO_MATCH = (
     "@dataclass(frozen=True)\nclass Ready:\n    url: str\n\n"
     "def link(report: Pending | Ready) -> str:\n    match report:\n        case Ready(url=url):\n            return url\n"
     "        case Pending():\n            raise ValueError('not ready')\n"
+)
+_CONSTRUCTED = (
+    _ENUM + "from dataclasses import dataclass\n\n@dataclass(frozen=True)\nclass Export:\n    status: Status\n"
+    "    url: str | None = None\n\n"
+    "def export(data: bytes) -> Export:\n    if not data:\n        return Export(Status.PENDING)\n"
+    "    return Export(Status.READY, 'https://files.example/export')\n"
+)
+_CONSTRUCTED_INDEPENDENT = (
+    _ENUM + "from dataclasses import dataclass\n\n@dataclass(frozen=True)\nclass Export:\n    status: Status\n"
+    "    size: int | None = None\n\n"
+    "def export(data: bytes | None) -> Export:\n    if data is None:\n        return Export(Status.PENDING)\n"
+    "    if len(data) < 10:\n        return Export(Status.PENDING, len(data))\n    return Export(Status.READY, len(data))\n\n"
+    "TABLE = {'a': Export(Status.READY, 1), 'b': Export(Status.PENDING)}\n"
 )
 
 
@@ -128,6 +142,8 @@ class NoStateDependentNullable(ProjectRule):
             "A raising `or`-chain that rejects the wrong state or a missing field is often one function's precondition on two independent requirements, so it is reported only when the receiver's class, from its annotation or a `not isinstance(...)` term in the same chain, itself tests both fields in one `if` or `assert`. The guard compares `receiver.state` with `is`, `is not`, `==`, `!=`, `in` or `not in` against members of one first-party enum with a direct standard enum base, resolved through imports, or against members of a `Literal[...]` state attribute on `self`, a Pydantic model, or a dataclass. The receiver is a name or an attribute chain on a name, compared by its spelling, and must not be rebound inside the guarded block.",
             "Seven shapes are reported: five raising/asserting guards on any receiver (`or`-chain with negative state and `is None`, `and`-chain with positive state and `is None`, nested `if field is None: raise` or `assert field is not None` inside a positive `if`/`match` on state, and an early-exit negative state guard clause followed by `if field is None: raise` or `assert field is not None` in the same block), plus two stateful-class shapes on `self` when `self.<state>` is mutated across methods: a positive conjunction combining `self.<state>` with `self.<payload> is not None`, and a phase transition that resets `self.<payload>` to `None` (or `''`) for one state while another transition populates it for a different state.",
             "A None check on a non-`self` receiver that returns, continues or falls back to a default is not reported, because a filter cannot be told apart from a broken invariant. Immutable config attributes on `self` that are never mutated after `__init__`, Pydantic validator methods, tests and generated files are skipped.",
+            "Construction evidence is reported as a warning on the class: a dataclass or direct `BaseModel`/`NamedTuple` record whose two or more constructions in the same module (by class name, or `cls(...)` in its own methods; at least one inside a function, so tables of module-level constants are skipped) all pass one tag field as `Enum.MEMBER` with at least two members, and pass a field annotated with `None` or defaulting to a placeholder (None, '', 0, -1, an empty collection) a real value only for members that never omit it. Calls unpacking `*args`/`**kwargs` skip the class; positional arguments are bound only for classes without other bases; constructions in other modules are not seen.",
+            "Keyword-only constructions that pass a `bool` tag as both `True` and `False` also warn when two or more nullable fields are always supplied together for one value and always explicitly None or omitted with a None default for the other. An expression supplied as an argument may still evaluate to None. Project-indexed producer findings from SARJ510 take precedence at the same class; SARJ571 covers nullable outcomes and SARJ744 covers a flag explicitly derived from a single sibling's presence.",
         ),
         examples={
             "status-guarded-none-check": RuleExample(
@@ -137,6 +153,24 @@ class NoStateDependentNullable(ProjectRule):
                 files={"app/reports.py": _MATCH},
                 focus_path="app/reports.py",
                 expected_count=1,
+                public=True,
+            ),
+            "field-passed-only-for-one-state": RuleExample(
+                scenario="constructed-state-field",
+                title="Only constructions with the READY state pass a URL",
+                outcome=ExampleOutcome.MATCH,
+                files={"app/exports.py": _CONSTRUCTED},
+                focus_path="app/exports.py",
+                expected_count=1,
+                public=True,
+            ),
+            "field-independent-of-state": RuleExample(
+                scenario="constructed-state-field",
+                title="A size passed and omitted for the same state, and a module-level table",
+                outcome=ExampleOutcome.NO_MATCH,
+                files={"app/exports.py": _CONSTRUCTED_INDEPENDENT},
+                focus_path="app/exports.py",
+                expected_count=0,
                 public=True,
             ),
             "state-variants": RuleExample(
@@ -165,7 +199,7 @@ class NoStateDependentNullable(ProjectRule):
         for cls in context.nodes(ast.ClassDef):
             for finding in _class_checks(cls, contracts, context):
                 found.setdefault(finding.node, finding)
-        return [
+        diagnostics = [
             Diagnostic(
                 context.path,
                 finding.node.lineno,
@@ -177,6 +211,19 @@ class NoStateDependentNullable(ProjectRule):
             for finding in sorted(found.values(), key=lambda item: (item.node.lineno, item.node.col_offset))
             if not context.suppressions.is_suppressed(finding.node.lineno, self.code)
         ]
+        diagnostics.extend(
+            Diagnostic(
+                context.path,
+                record.cls.lineno,
+                record.cls.col_offset + 1,
+                self.code,
+                record.message,
+                severity=Severity.WARNING,
+            )
+            for record in tag_dependent_records(context.tree)
+            if not context.suppressions.is_suppressed(record.cls.lineno, self.code)
+        )
+        return diagnostics
 
 
 def _is_pydantic_validator(function: ast.FunctionDef | ast.AsyncFunctionDef, context: PythonFileContext) -> bool:
@@ -209,7 +256,7 @@ def _checks(body: list[ast.stmt], contracts: DeclaredContracts, context: PythonF
 
 
 def _block_checks(
-    block: list[ast.stmt], contracts: DeclaredContracts, context: PythonFileContext
+    block: Sequence[ast.stmt], contracts: DeclaredContracts, context: PythonFileContext
 ) -> Iterator[_Finding]:
     for index, statement in enumerate(block):
         match statement:
@@ -222,7 +269,7 @@ def _block_checks(
 
 
 def _if_statement_checks(
-    statement: ast.If, remaining: list[ast.stmt], contracts: DeclaredContracts, context: PythonFileContext
+    statement: ast.If, remaining: Sequence[ast.stmt], contracts: DeclaredContracts, context: PythonFileContext
 ) -> Iterator[_Finding]:
     yield from _chain(statement, contracts, context)
     for term in _terms(statement.test, ast.And):
@@ -238,7 +285,7 @@ def _if_statement_checks(
 
 def _guard_clause_checks(
     test: ast.expr,
-    remaining: list[ast.stmt],
+    remaining: Sequence[ast.stmt],
     contracts: DeclaredContracts,
     context: PythonFileContext,
     *,
@@ -258,7 +305,7 @@ def _guard_clause_checks(
                 yield finding
 
 
-def _until_rebound(statements: list[ast.stmt], receiver: str) -> list[ast.stmt]:
+def _until_rebound(statements: Sequence[ast.stmt], receiver: str) -> list[ast.stmt]:
     collected: list[ast.stmt] = []
     for stmt in statements:
         if _rebinds([stmt], receiver):
@@ -274,7 +321,7 @@ def _terminates(body: list[ast.stmt]) -> bool:
 def _match_checks(
     receiver: ast.expr,
     field: str,
-    cases: list[ast.match_case],
+    cases: Sequence[ast.match_case],
     contracts: DeclaredContracts,
     context: PythonFileContext,
 ) -> Iterator[_Finding]:
@@ -297,14 +344,14 @@ def _chain(statement: ast.If, contracts: DeclaredContracts, context: PythonFileC
 
 
 def _chain_findings(
-    terms: list[ast.expr], state: _State, contracts: DeclaredContracts, *, positive: bool
+    terms: Sequence[ast.expr], state: _State, contracts: DeclaredContracts, *, positive: bool
 ) -> Iterator[_Finding]:
     for finding in _sibling_checks(terms, state, is_none=True):
         if positive or _tied(terms, state, finding, contracts):
             yield finding
 
 
-def _tied(terms: list[ast.expr], state: _State, finding: _Finding, contracts: DeclaredContracts) -> bool:
+def _tied(terms: Sequence[ast.expr], state: _State, finding: _Finding, contracts: DeclaredContracts) -> bool:
     match finding.node:
         case ast.Compare(
             left=ast.Attribute(value=receiver, attr=field)
@@ -323,7 +370,7 @@ def _tests_together(cls: ast.ClassDef, fields: set[str]) -> bool:
     return any(fields <= _self_fields(node.test) for node in ast.walk(cls) if isinstance(node, ast.If | ast.Assert))
 
 
-def _narrowed_class(terms: list[ast.expr], receiver: str, contracts: DeclaredContracts) -> DeclaredClass | None:
+def _narrowed_class(terms: Sequence[ast.expr], receiver: str, contracts: DeclaredContracts) -> DeclaredClass | None:
     for term in terms:
         match term:
             case ast.UnaryOp(
@@ -343,7 +390,7 @@ def _self_fields(test: ast.expr) -> set[str]:
     }
 
 
-def _presence(body: list[ast.stmt], state: _State) -> Iterator[_Finding]:
+def _presence(body: Sequence[ast.stmt], state: _State) -> Iterator[_Finding]:
     for statement in scope_statements(body):
         match statement:
             case ast.If(test=test, body=inner) if _raises(inner):
@@ -354,7 +401,7 @@ def _presence(body: list[ast.stmt], state: _State) -> Iterator[_Finding]:
                 pass
 
 
-def _sibling_checks(tests: list[ast.expr], state: _State, *, is_none: bool) -> Iterator[_Finding]:
+def _sibling_checks(tests: Sequence[ast.expr], state: _State, *, is_none: bool) -> Iterator[_Finding]:
     for test in tests:
         read = _none_test(test, is_none=is_none)
         if read is not None and read.receiver == state.receiver and read.field != state.field:
@@ -379,7 +426,7 @@ def _receiver(node: ast.expr) -> bool:
     return isinstance(node, ast.Name)
 
 
-def _rebinds(body: list[ast.stmt], receiver: str) -> bool:
+def _rebinds(body: Sequence[ast.stmt], receiver: str) -> bool:
     root = receiver.split(".", 1)[0]
     return any(
         isinstance(node, ast.Name) and node.id == root and isinstance(node.ctx, ast.Store)
@@ -554,7 +601,7 @@ def _enum_or_literal_patterns(
     return None
 
 
-def _spelled(members: list[ast.expr]) -> str:
+def _spelled(members: Sequence[ast.expr]) -> str:
     return " or ".join(f"`{ast.unparse(member)}`" for member in members)
 
 
@@ -592,7 +639,7 @@ def _class_checks(cls: ast.ClassDef, contracts: DeclaredContracts, context: Pyth
 
 def _state_domains(
     cls: ast.ClassDef,
-    methods: list[ast.FunctionDef | ast.AsyncFunctionDef],
+    methods: Sequence[ast.FunctionDef | ast.AsyncFunctionDef],
     contracts: DeclaredContracts,
     context: PythonFileContext,
 ) -> dict[str, _StateDomain]:
@@ -618,7 +665,7 @@ def _class_annotations(cls: ast.ClassDef) -> dict[str, ast.expr]:
 
 
 def _collect_self_writes(
-    methods: list[ast.FunctionDef | ast.AsyncFunctionDef], annotations: dict[str, ast.expr]
+    methods: Sequence[ast.FunctionDef | ast.AsyncFunctionDef], annotations: dict[str, ast.expr]
 ) -> _SelfWrites:
     writes: dict[str, list[ast.expr]] = {}
     mutated: set[str] = set()
@@ -636,7 +683,7 @@ def _collect_self_writes(
 
 def _infer_state_domain(
     annotation: ast.expr | None,
-    values: list[ast.expr],
+    values: Sequence[ast.expr],
     contracts: DeclaredContracts,
     context: PythonFileContext,
 ) -> _StateDomain | None:
@@ -654,7 +701,7 @@ def _infer_state_domain(
 
 def _nullable_self_fields(
     cls: ast.ClassDef,
-    methods: list[ast.FunctionDef | ast.AsyncFunctionDef],
+    methods: Sequence[ast.FunctionDef | ast.AsyncFunctionDef],
     state_attrs: set[str],
     context: PythonFileContext,
 ) -> dict[str, str]:
@@ -671,7 +718,7 @@ def _nullable_self_fields(
 
 def _record_init_nullables(
     method: ast.FunctionDef | ast.AsyncFunctionDef,
-    state_attrs: set[str],
+    state_attrs: AbstractSet[str],
     nullable: dict[str, str],
     context: PythonFileContext,
 ) -> None:
@@ -692,9 +739,9 @@ def _method_self_assignments(method: ast.FunctionDef | ast.AsyncFunctionDef) -> 
 
 
 def _self_conjunction_checks(
-    body: list[ast.stmt],
+    body: Sequence[ast.stmt],
     state_domains: dict[str, _StateDomain],
-    nullable_fields: dict[str, str],
+    nullable_fields: Mapping[str, str],
     contracts: DeclaredContracts,
 ) -> Iterator[_Finding]:
     for expr in scope_expressions(body):
@@ -706,9 +753,9 @@ def _self_conjunction_checks(
 
 
 def _conjunction_findings(
-    terms: list[ast.expr],
+    terms: Sequence[ast.expr],
     state_domains: dict[str, _StateDomain],
-    nullable_fields: dict[str, str],
+    nullable_fields: Mapping[str, str],
     contracts: DeclaredContracts,
 ) -> Iterator[_Finding]:
     states = [state for term in terms if (state := _self_state_test(term, state_domains, contracts))]
@@ -717,7 +764,7 @@ def _conjunction_findings(
 
 
 def _conjunction_payload_hits(
-    terms: list[ast.expr], state: _State, nullable_fields: dict[str, str]
+    terms: Sequence[ast.expr], state: _State, nullable_fields: Mapping[str, str]
 ) -> Iterator[_Finding]:
     for term in terms:
         read = _none_test(term, is_none=False)
@@ -726,9 +773,9 @@ def _conjunction_payload_hits(
 
 
 def _phase_transition_resets(
-    methods: list[ast.FunctionDef | ast.AsyncFunctionDef],
-    state_domains: dict[str, _StateDomain],
-    nullable_fields: dict[str, str],
+    methods: Sequence[ast.FunctionDef | ast.AsyncFunctionDef],
+    state_domains: Mapping[str, _StateDomain],
+    nullable_fields: Mapping[str, str],
     contracts: DeclaredContracts,
 ) -> Iterator[_Finding]:
     resets: dict[_StatePayloadKey, list[_TransitionWrite]] = {}
@@ -750,7 +797,7 @@ def _phase_transition_resets(
 
 
 def _transition_reset_findings(
-    key: _StatePayloadKey, reset_list: list[_TransitionWrite], pop_list: list[_TransitionWrite]
+    key: _StatePayloadKey, reset_list: Sequence[_TransitionWrite], pop_list: Sequence[_TransitionWrite]
 ) -> Iterator[_Finding]:
     if not pop_list:
         return
@@ -773,11 +820,11 @@ def _reset_message(field: str, state: str, reset_member: str, populated_members:
 
 
 def _record_block_transitions(
-    block: list[ast.stmt],
+    block: Sequence[ast.stmt],
     *,
     is_init: bool,
-    state_domains: dict[str, _StateDomain],
-    nullable_fields: dict[str, str],
+    state_domains: Mapping[str, _StateDomain],
+    nullable_fields: Mapping[str, str],
     contracts: DeclaredContracts,
     resets: dict[_StatePayloadKey, list[_TransitionWrite]],
     populates: dict[_StatePayloadKey, list[_TransitionWrite]],
@@ -796,9 +843,9 @@ def _record_block_transitions(
 
 
 def _extract_block_writes(
-    block: list[ast.stmt],
-    state_domains: dict[str, _StateDomain],
-    nullable_fields: dict[str, str],
+    block: Sequence[ast.stmt],
+    state_domains: Mapping[str, _StateDomain],
+    nullable_fields: Mapping[str, str],
     contracts: DeclaredContracts,
 ) -> _BlockWrites:
     state_writes: list[_StateWrite] = []
@@ -854,7 +901,7 @@ def _self_assignments(statement: ast.stmt) -> Iterator[_SelfAssign]:
 
 
 def _self_state_test(
-    node: ast.expr, state_domains: dict[str, _StateDomain], contracts: DeclaredContracts
+    node: ast.expr, state_domains: Mapping[str, _StateDomain], contracts: DeclaredContracts
 ) -> _State | None:
     match node:
         case ast.Compare(

@@ -3,6 +3,7 @@
 import sys
 from collections.abc import Generator
 from pathlib import Path
+from textwrap import dedent
 
 import pytest
 
@@ -14,22 +15,25 @@ from sybil_extras.integrations.karva import generate_karva_tests
 
 
 @pytest.fixture(name="reference")
-def fixture_reference(*, tmp_path: Path) -> Generator[str, None, None]:  # pylint: disable=unnecessary-default-type-args
+def fixture_reference(*, tmp_path: Path) -> Generator[str]:
     """Provide an importable configuration with disjoint Sybil
     instances.
     """
     _ = (tmp_path / "generation_config.py").write_text(
-        data="""from pathlib import Path
-from sybil import Sybil
-from sybil.parsers.rest import DocTestParser
-root = str(Path(__file__).parent)
-rst = Sybil(parsers=[DocTestParser()], path=root, patterns=["*.rst"],
-            excludes=["excluded.rst"])
-python = Sybil(parsers=[DocTestParser()], path=root, patterns=["*.py"])
-combined = rst + python
-overlapping = rst + rst
-invalid = 42
-""",
+        data=dedent(
+            text="""\
+        from pathlib import Path
+        from sybil import Sybil
+        from sybil.parsers.rest import DocTestParser
+        root = str(Path(__file__).parent)
+        rst = Sybil(parsers=[DocTestParser()], path=root, patterns=["*.rst"],
+                    excludes=["excluded.rst"])
+        python = Sybil(parsers=[DocTestParser()], path=root, patterns=["*.py"])
+        combined = rst + python
+        overlapping = rst + rst
+        invalid = 42
+        """
+        ),
         encoding="utf-8",
     )
     sys.path.insert(0, str(object=tmp_path))
@@ -96,7 +100,7 @@ def test_destination(*, tmp_path: Path, reference: str) -> None:
     argnames="reference",
     argvalues=("", "module", ":attribute", "module:", "module:bad-name"),
 )
-def test_invalid_reference(reference: str) -> None:
+def test_invalid_reference(*, reference: str) -> None:
     """Reject invalid references before importing a module."""
     with pytest.raises(expected_exception=ValueError, match="Configuration"):
         _ = load_configuration(reference=reference)

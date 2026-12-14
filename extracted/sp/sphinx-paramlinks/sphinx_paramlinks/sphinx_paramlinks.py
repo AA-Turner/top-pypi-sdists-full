@@ -14,7 +14,6 @@ from sphinx.util import logging
 from sphinx.util.console import bold
 from sphinx.util.osutil import copyfile
 
-
 # the searchindex.js system relies upon the object types
 # in the PythonDomain to create search entries
 
@@ -301,8 +300,12 @@ def lookup_params(app, env, node, contnode):
         #
         # node.source is expected to look like:
         # /path/to/file.py:docstring of module.clsname.methname
+        # or:
+        # docstring of module.clsname.methname
         #
-        docstring_match = re.match(r".*?:docstring of (.*)", node.source)
+        # as the path component can be optional - we use non-capturing group
+        # (?:<regex>) to potentially discard it.
+        docstring_match = re.match(r"(?:.*?:|^)docstring of (.*)", node.source)
         if docstring_match:
             full_attr_path = docstring_match.group(1)
             fn_name = full_attr_path.split(".")[-1]
@@ -421,7 +424,11 @@ def setup(app):
     # sphinx node along with contextual information.
     app.add_role_to_domain("py", "paramref", PyXRefRole())
 
-    app.connect("autodoc-process-docstring", autodoc_process_docstring)
+    # sphinx-autodoc-typehints needs the original parameter names at
+    # priority 501 to insert the corresponding :type: fields.
+    app.connect(
+        "autodoc-process-docstring", autodoc_process_docstring, priority=502
+    )
     app.connect("builder-inited", add_stylesheet)
     app.connect("build-finished", copy_stylesheet)
     app.connect("doctree-read", build_index)

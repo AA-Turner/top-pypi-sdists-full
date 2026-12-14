@@ -80,6 +80,8 @@ class PhaseCreditSchemaUpsertLicense2TypedDict(TypedDict):
     r"""Credits consumed per billing-unit group."""
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
     dimensions: NotRequired[Dict[str, CreditDimensionInputUnionTypedDict]]
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
     multipliers: NotRequired[Dict[str, PhaseUpsertLicenseMultipliers4TypedDict]]
@@ -96,6 +98,9 @@ class PhaseCreditSchemaUpsertLicense2(BaseModel):
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
 
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
     dimensions: Optional[Dict[str, CreditDimensionInputUnion]] = None
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
 
@@ -104,7 +109,9 @@ class PhaseCreditSchemaUpsertLicense2(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_units", "dimensions", "multipliers"])
+        optional_fields = set(
+            ["billing_units", "starts_at", "dimensions", "multipliers"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -202,6 +209,8 @@ class PhaseCreditSchemaUpsertLicense1TypedDict(TypedDict):
     tiers: List[PhaseUpsertLicenseFeatureOverrideTier2TypedDict]
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
     dimensions: NotRequired[Dict[str, CreditDimensionInputUnionTypedDict]]
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
     multipliers: NotRequired[Dict[str, PhaseUpsertLicenseMultipliers3TypedDict]]
@@ -218,6 +227,9 @@ class PhaseCreditSchemaUpsertLicense1(BaseModel):
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
 
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
     dimensions: Optional[Dict[str, CreditDimensionInputUnion]] = None
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
 
@@ -231,7 +243,9 @@ class PhaseCreditSchemaUpsertLicense1(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_units", "dimensions", "multipliers"])
+        optional_fields = set(
+            ["billing_units", "starts_at", "dimensions", "multipliers"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -787,6 +801,8 @@ class CreateSchedulePlan2TypedDict(TypedDict):
     r"""The ID of the plan to schedule in this phase."""
     entity_id: NotRequired[Nullable[str]]
     r"""The plan scope. Omit to inherit the request entity, pass null for customer-level, or pass an entity ID. On phases after the first, the entity must already be scoped by the first phase — a schedule cannot change scope mid-flight."""
+    customer_id: NotRequired[str]
+    r"""set_plans billing groups only: the member this plan is for. Omit for the request's customer (the payer). The member must be listed in `members` or already bill through the payer."""
     feature_quantities: NotRequired[List[PhaseFeatureQuantity2TypedDict]]
     r"""Optional prepaid feature quantities for this phase's plan."""
     license_quantities: NotRequired[List[PhaseLicenseQuantity2TypedDict]]
@@ -805,6 +821,9 @@ class CreateSchedulePlan2(BaseModel):
 
     entity_id: OptionalNullable[str] = UNSET
     r"""The plan scope. Omit to inherit the request entity, pass null for customer-level, or pass an entity ID. On phases after the first, the entity must already be scoped by the first phase — a schedule cannot change scope mid-flight."""
+
+    customer_id: Optional[str] = None
+    r"""set_plans billing groups only: the member this plan is for. Omit for the request's customer (the payer). The member must be listed in `members` or already bill through the payer."""
 
     feature_quantities: Optional[List[PhaseFeatureQuantity2]] = None
     r"""Optional prepaid feature quantities for this phase's plan."""
@@ -826,6 +845,7 @@ class CreateSchedulePlan2(BaseModel):
         optional_fields = set(
             [
                 "entity_id",
+                "customer_id",
                 "feature_quantities",
                 "license_quantities",
                 "version",
@@ -1158,6 +1178,143 @@ class CreateScheduleRequiredAction(BaseModel):
     r"""A human-readable explanation of why this action is required."""
 
 
+MemberStatus = Union[
+    Literal[
+        "created",
+        "pending_payment",
+    ],
+    UnrecognizedStr,
+]
+
+
+class MemberInvoiceTypedDict(TypedDict):
+    r"""Invoice details if an invoice was created. Only present when a charge was made."""
+
+    status: Nullable[str]
+    r"""The status of the invoice (e.g., 'paid', 'open', 'draft')."""
+    stripe_id: str
+    r"""The Stripe invoice ID."""
+    total: float
+    r"""The total amount of the invoice in cents."""
+    currency: str
+    r"""The three-letter ISO currency code (e.g., 'usd')."""
+    hosted_invoice_url: Nullable[str]
+    r"""URL to the hosted invoice page where the customer can view and pay the invoice."""
+
+
+class MemberInvoice(BaseModel):
+    r"""Invoice details if an invoice was created. Only present when a charge was made."""
+
+    status: Nullable[str]
+    r"""The status of the invoice (e.g., 'paid', 'open', 'draft')."""
+
+    stripe_id: str
+    r"""The Stripe invoice ID."""
+
+    total: float
+    r"""The total amount of the invoice in cents."""
+
+    currency: str
+    r"""The three-letter ISO currency code (e.g., 'usd')."""
+
+    hosted_invoice_url: Nullable[str]
+    r"""URL to the hosted invoice page where the customer can view and pay the invoice."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                m[k] = val
+
+        return m
+
+
+MemberCode = Union[
+    Literal[
+        "3ds_required",
+        "payment_method_required",
+        "payment_failed",
+        "payment_processing",
+    ],
+    UnrecognizedStr,
+]
+r"""The type of action required to complete the payment."""
+
+
+class MemberRequiredActionTypedDict(TypedDict):
+    r"""Details about any action required to complete the payment. Present when the payment could not be processed automatically."""
+
+    code: MemberCode
+    r"""The type of action required to complete the payment."""
+    reason: str
+    r"""A human-readable explanation of why this action is required."""
+
+
+class MemberRequiredAction(BaseModel):
+    r"""Details about any action required to complete the payment. Present when the payment could not be processed automatically."""
+
+    code: MemberCode
+    r"""The type of action required to complete the payment."""
+
+    reason: str
+    r"""A human-readable explanation of why this action is required."""
+
+
+class MemberTypedDict(TypedDict):
+    customer_id: str
+    status: MemberStatus
+    invoice: NotRequired[MemberInvoiceTypedDict]
+    r"""Invoice details if an invoice was created. Only present when a charge was made."""
+    payment_url: NotRequired[Nullable[str]]
+    required_action: NotRequired[MemberRequiredActionTypedDict]
+    r"""Details about any action required to complete the payment. Present when the payment could not be processed automatically."""
+
+
+class Member(BaseModel):
+    customer_id: str
+
+    status: MemberStatus
+
+    invoice: Optional[MemberInvoice] = None
+    r"""Invoice details if an invoice was created. Only present when a charge was made."""
+
+    payment_url: OptionalNullable[str] = UNSET
+
+    required_action: Optional[MemberRequiredAction] = None
+    r"""Details about any action required to complete the payment. Present when the payment could not be processed automatically."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["invoice", "payment_url", "required_action"])
+        nullable_fields = set(["payment_url"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
+
+
 class CreateScheduleResponseTypedDict(TypedDict):
     r"""OK"""
 
@@ -1176,6 +1333,8 @@ class CreateScheduleResponseTypedDict(TypedDict):
     invoice: NotRequired[CreateScheduleInvoiceTypedDict]
     r"""Invoice details if an invoice was created. Only present when a charge was made."""
     required_action: NotRequired[CreateScheduleRequiredActionTypedDict]
+    members: NotRequired[List[MemberTypedDict]]
+    r"""Billing groups: the result for each member the request changed. The top-level fields describe the payer."""
 
 
 class CreateScheduleResponse(BaseModel):
@@ -1204,9 +1363,12 @@ class CreateScheduleResponse(BaseModel):
 
     required_action: Optional[CreateScheduleRequiredAction] = None
 
+    members: Optional[List[Member]] = None
+    r"""Billing groups: the result for each member the request changed. The top-level fields describe the payer."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["invoice", "required_action"])
+        optional_fields = set(["invoice", "required_action", "members"])
         nullable_fields = set(["entity_id", "schedule_id", "payment_url"])
         serialized = handler(self)
         m = {}

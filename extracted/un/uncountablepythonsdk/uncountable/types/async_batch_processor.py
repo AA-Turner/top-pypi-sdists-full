@@ -8,6 +8,7 @@ import typing  # noqa: F401
 import datetime as dt  # noqa: F401
 from decimal import Decimal  # noqa: F401
 import uncountable.types.api.entity.add_entity_comment as add_entity_comment_t
+import uncountable.types.api.notebooks.add_notebook_content as add_notebook_content_t
 import uncountable.types.api.equipment.associate_equipment_input as associate_equipment_input_t
 import uncountable.types.api.recipes.associate_recipe_as_input as associate_recipe_as_input_t
 import uncountable.types.api.recipes.associate_recipe_as_lot as associate_recipe_as_lot_t
@@ -95,6 +96,45 @@ class AsyncBatchProcessorBase(ABC):
 
         req = async_batch_t.AsyncBatchRequest(
             path=async_batch_t.AsyncBatchRequestPath.ADD_ENTITY_COMMENT,
+            data=json_data,
+            depends_on=depends_on,
+            batch_reference=batch_reference,
+        )
+
+        self._enqueue(req)
+
+        return async_batch_t.QueuedAsyncBatchRequest(
+            path=req.path,
+            batch_reference=req.batch_reference,
+        )
+
+    def add_notebook_content(
+        self,
+        *,
+        notebook_key: identifier_t.IdentifierKey,
+        location: add_notebook_content_t.Location,
+        contents: list[add_notebook_content_t.InputContent],
+        depends_on: list[str] | None = None,
+        _request_options: client_config_t.RequestOptions | None = None,
+    ) -> async_batch_t.QueuedAsyncBatchRequest:
+        """Appends content cells to an existing notebook. Resolves the notebook by identifier key and requires SET_FIELD_VALUE permission on the notebook entity. A write to a locked entity fails ([Locked entities](#locked_entities)). Supports multiple content types: markdown text, HTML text, tables with styled cells, chemical structures (SMILES, Ketcher, MOL 2000/3000, RXN, SDF, CDX), equations, file attachments, images, and reaction tables with reactants/products/catalysts/solvents. Appends the content to the first page of the notebook, or inserts it after a cell of the notebook, such as a placeholder cell of a report. To replace the first page, call clear_notebook_content first, then this endpoint. In an async batch, chain the two with depends_on.
+
+        :param notebook_key: Identifier key of the notebook to add the content to: its id, or a batch reference in an async batch. Notebooks have no ref name, so a ref name key fails.
+        :param location: The location to add the content to in the notebook
+        :param contents: List of input content to add to the notebook
+        :param depends_on: A list of batch reference keys to process before processing this request
+        """
+        args = add_notebook_content_t.Arguments(
+            notebook_key=notebook_key,
+            location=location,
+            contents=contents,
+        )
+        json_data = serialize_for_api(args)
+
+        batch_reference = str(uuid.uuid4())
+
+        req = async_batch_t.AsyncBatchRequest(
+            path=async_batch_t.AsyncBatchRequestPath.ADD_NOTEBOOK_CONTENT,
             data=json_data,
             depends_on=depends_on,
             batch_reference=batch_reference,
@@ -226,7 +266,7 @@ class AsyncBatchProcessorBase(ABC):
         depends_on: list[str] | None = None,
         _request_options: client_config_t.RequestOptions | None = None,
     ) -> async_batch_t.QueuedAsyncBatchRequest:
-        """Permanently removes every cell from the first page of an existing notebook, along with the comments on those cells. This cannot be undone. Subpages and their cells are not changed. Resolves the notebook by identifier key and requires SET_FIELD_VALUE permission on the notebook entity. A write to a locked entity fails ([Locked entities](#locked_entities)). A notebook that does not exist returns a 410 not found error. Clearing a page that holds no cells is a no-op. The response sets only modification_made: true when cells were removed, false when the page already held no cells. To replace the first page, call this endpoint and then add_notebook_content. These are two separate calls: add_notebook_content is not available in async batch, so the two cannot be chained with depends_on, and if the add fails the first page is left empty.
+        """Permanently removes every cell from the first page of an existing notebook, along with the comments on those cells. This cannot be undone. Subpages and their cells are not changed. Resolves the notebook by identifier key and requires SET_FIELD_VALUE permission on the notebook entity. A write to a locked entity fails ([Locked entities](#locked_entities)). A notebook that does not exist returns a 410 not found error. Clearing a page that holds no cells is a no-op. The response sets only modification_made: true when cells were removed, false when the page already held no cells. To replace the first page, call this endpoint and then add_notebook_content. In an async batch, chain the two with depends_on. The clear and the add commit separately, also in an async batch, so a failed add leaves the first page empty.
 
         :param notebook_key: Identifier key of the notebook to clear: its id, or a batch reference in an async batch. Notebooks have no ref name, so a ref name key fails.
         :param location: The page of the notebook to clear. Only the first page is supported.
@@ -699,6 +739,7 @@ class AsyncBatchProcessorBase(ABC):
         """Processes one or more uploaded files through a configured uploader, parsing and writing the extracted data to a recipe destination. Resolves the uploader by its identifier key, or selects it by detection keyword and file extension when uploader_key is null. Requires READ_ALL permission on the uploader entity. The file_ids parameter is preferred; file_id is deprecated. Non-SDK users should use file_upload/external_create_file_record to upload files first. SDK users can use the client.upload_files() helper method. Supports async batch execution.
 
         :param file_id: DEPRECATED: use file_ids
+        :param file_ids: Ids of the files that the caller uploaded with file_upload/external_create_file_record or the SDK client.upload_files() helper. The id of a file attached to an entity or a notebook is a different kind of id.
         :param uploader_key: Name an uploader, or pass null to select one by detection keyword and file extension, which fails unless exactly one uploader matches.
         :param depends_on: A list of batch reference keys to process before processing this request
         """

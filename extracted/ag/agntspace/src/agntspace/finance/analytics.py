@@ -33,6 +33,7 @@ end to end and stringified only at the boundary.
 
 from __future__ import annotations
 
+import asyncio
 import calendar
 import logging
 from dataclasses import dataclass, field
@@ -367,487 +368,495 @@ async def build_spend_analytics(
 
     try:
         coverage = await ledger.coverage(status="verified")
-        all_verified = await ledger.list_transactions(status="verified", limit=1_000_000)
+        from agntspace.finance.ledger import load_verified
+
+        all_verified = await load_verified(ledger)
     except Exception:
         log.debug("spend analytics: ledger unreachable", exc_info=True)
         coverage = {"oldest": "", "newest": "", "count": 0}
         all_verified = []
 
-    ix = _build_index(all_verified)
+    # Everything below is pure CPU over the whole ledger (~0.7 s on a
+    # 6,000-row ledger): it runs in a worker thread so the event loop keeps
+    # serving other requests meanwhile.
+    def _compute() -> dict[str, Any]:
+        ix = _build_index(all_verified)
 
-    currencies = sorted(
-        ix.currency_totals, key=lambda c: ix.currency_totals[c], reverse=True
-    )
-    primary_currency = currencies[0] if currencies else ""
+        currencies = sorted(
+            ix.currency_totals, key=lambda c: ix.currency_totals[c], reverse=True
+        )
+        primary_currency = currencies[0] if currencies else ""
 
-    # ── Year windows ─────────────────────────────────────────────
-    # Current year compares Jan 1..today against Jan 1..same-date last year
-    # (apples to apples). A past year compares full year to full year.
-    if is_current_year:
-        this_end = today_d
-        prior_end = _same_window_end(prior_year, today_d)
-    else:
-        this_end = date(this_year, 12, 31)
-        prior_end = date(prior_year, 12, 31)
-    this_start = date(this_year, 1, 1)
-    prior_start = date(prior_year, 1, 1)
+        # ── Year windows ─────────────────────────────────────────────
+        # Current year compares Jan 1..today against Jan 1..same-date last year
+        # (apples to apples). A past year compares full year to full year.
+        if is_current_year:
+            this_end = today_d
+            prior_end = _same_window_end(prior_year, today_d)
+        else:
+            this_end = date(this_year, 12, 31)
+            prior_end = date(prior_year, 12, 31)
+        this_start = date(this_year, 1, 1)
+        prior_start = date(prior_year, 1, 1)
 
-    def _in_window(d: date | None, start: date, end: date) -> bool:
-        return d is not None and start <= d <= end
+        def _in_window(d: date | None, start: date, end: date) -> bool:
+            return d is not None and start <= d <= end
 
-    # ── Per-currency year series ─────────────────────────────────
-    def _months_for(y: int, cur: str) -> list[str | None]:
-        return [
-            _month_value(ix, f"{y:04d}-{m:02d}", cur, current_ym)
-            for m in range(1, 13)
-        ]
+        # ── Per-currency year series ─────────────────────────────────
+        def _months_for(y: int, cur: str) -> list[str | None]:
+            return [
+                _month_value(ix, f"{y:04d}-{m:02d}", cur, current_ym)
+                for m in range(1, 13)
+            ]
 
-    years_out: list[dict[str, Any]] = []
-    for cur in currencies:
-        this_months = _months_for(this_year, cur)
-        prior_months = _months_for(prior_year, cur)
-
-        def _year_total(months: list[str | None]) -> Decimal:
-            return sum((_dec(v) for v in months if v is not None), Decimal("0"))
-
-        def _year_txn_count(y: int) -> int:
-            return sum(
-                n for ym, n in ix.month_counts.items() if ym.startswith(f"{y:04d}-")
-            )
-
-        # YTD windows walk the txn list (day precision, not month precision).
-        # Spend rows only — the money-flow axis keeps income/transfers/debt
-        # service out of every "you spent X" figure.
-        this_ytd = Decimal("0")
-        prior_ytd = Decimal("0")
-        for t in all_verified:
-            if not is_spend_type(getattr(t, "txn_type", None)):
-                continue
-            if (getattr(t, "currency", "") or "").upper() != cur:
-                continue
-            d = _parse_date(getattr(t, "txn_date", "") or "")
-            if _in_window(d, this_start, this_end):
-                this_ytd += _dec(t.total)
-            elif _in_window(d, prior_start, prior_end):
-                prior_ytd += _dec(t.total)
-
-        years_out.append({
-            "currency": cur,
-            "this_year": {
-                "year": this_year,
-                "months": this_months,
-                "total": _fmt(_year_total(this_months)),
-                "txn_count": _year_txn_count(this_year),
-                "partial_month": current_ym if is_current_year else None,
-            },
-            "prior_year": {
-                "year": prior_year,
-                "months": prior_months,
-                "total": _fmt(_year_total(prior_months)),
-                "txn_count": _year_txn_count(prior_year),
-            },
-            "ytd": {
-                "through": this_end.isoformat(),
-                "prior_through": prior_end.isoformat(),
-                "this": _fmt(this_ytd),
-                "prior": _fmt(prior_ytd),
-                "delta": _fmt(this_ytd - prior_ytd),
-                "delta_pct": _pct_change(this_ytd, prior_ytd),
-            },
-        })
-
-    # ── Trailing trend + rolling average ─────────────────────────
-    months_back = max(1, min(int(trend_cfg.get("months_back", 12) or 12), 24))
-    rolling_window = max(1, int(trend_cfg.get("rolling_window", 3) or 3))
-    trend_labels = [
-        _shift_ym(current_ym, -(months_back - 1 - i)) for i in range(months_back)
-    ]
-    trend_series: list[dict[str, Any]] = []
-    for cur in currencies:
-        totals = [_month_value(ix, ym, cur, current_ym) for ym in trend_labels]
-        rolling: list[str | None] = []
-        for i in range(len(totals)):
-            window = totals[max(0, i - rolling_window + 1): i + 1]
-            if len(window) < rolling_window or any(v is None for v in window):
-                rolling.append(None)
-                continue
-            avg = sum((_dec(v) for v in window), Decimal("0")) / Decimal(len(window))
-            rolling.append(_fmt(avg))
-        trend_series.append({
-            "currency": cur,
-            "totals": totals,
-            "rolling_avg": rolling,
-            "window": rolling_window,
-        })
-
-    # ── Category / project year-over-year (YTD windows) ──────────
-    # Categories live on LINE ITEMS (a headless receipt has no category —
-    # same semantics as /aggregations and build_spend_summary). Projects use
-    # the shared effective_project rule, headless receipts included.
-    cat_now: dict[tuple[str, str], Decimal] = {}
-    cat_prior: dict[tuple[str, str], Decimal] = {}
-    cat_prior_full: dict[tuple[str, str], Decimal] = {}
-    proj_now: dict[tuple[str, str], Decimal] = {}
-    proj_prior: dict[tuple[str, str], Decimal] = {}
-    proj_prior_full: dict[tuple[str, str], Decimal] = {}
-    # Month x slug matrices for the focus year (the pivot charts). Same
-    # windows and same attribution rules as the YoY rows above — one walk,
-    # one truth.
-    cat_pivot: dict[tuple[str, str], list[Decimal]] = {}
-    proj_pivot: dict[tuple[str, str], list[Decimal]] = {}
-    prior_full_start, prior_full_end = prior_start, date(prior_year, 12, 31)
-
-    def _pivot_add(
-        matrix: dict[tuple[str, str], list[Decimal]],
-        key: tuple[str, str],
-        month_idx: int,
-        amt: Decimal,
-    ) -> None:
-        arr = matrix.get(key)
-        if arr is None:
-            arr = [Decimal("0")] * 12
-            matrix[key] = arr
-        arr[month_idx] += amt
-
-    for t in all_verified:
-        # Consumption breakdowns: spend rows only. A loan payment tagged
-        # category "loans" must never appear as a category of SPENDING —
-        # that mislabel is the reason this axis exists.
-        if not is_spend_type(getattr(t, "txn_type", None)):
-            continue
-        d = _parse_date(getattr(t, "txn_date", "") or "")
-        in_this = _in_window(d, this_start, this_end)
-        in_prior = _in_window(d, prior_start, prior_end)
-        in_prior_full = _in_window(d, prior_full_start, prior_full_end)
-        if not (in_this or in_prior or in_prior_full):
-            continue
-        month_idx = (d.month - 1) if (in_this and d is not None) else -1
-        cur = (getattr(t, "currency", "") or "").upper() or "—"
-        items = list(getattr(t, "items", None) or ())
-        if not items:
-            slug = getattr(t, "project_slug", "") or UNATTRIBUTED_PROJECT
-            total = _dec(getattr(t, "total", "0.00"))
-            key = (slug, cur)
-            if in_this:
-                proj_now[key] = proj_now.get(key, Decimal("0")) + total
-                _pivot_add(proj_pivot, key, month_idx, total)
-            if in_prior:
-                proj_prior[key] = proj_prior.get(key, Decimal("0")) + total
-            if in_prior_full:
-                proj_prior_full[key] = proj_prior_full.get(key, Decimal("0")) + total
-            continue
-        for item in items:
-            amt = _dec(getattr(item, "amount", "0.00"))
-            ckey = (getattr(item, "category_slug", "") or UNCATEGORIZED, cur)
-            pkey = (effective_project(item, t), cur)
-            if in_this:
-                cat_now[ckey] = cat_now.get(ckey, Decimal("0")) + amt
-                proj_now[pkey] = proj_now.get(pkey, Decimal("0")) + amt
-                _pivot_add(cat_pivot, ckey, month_idx, amt)
-                _pivot_add(proj_pivot, pkey, month_idx, amt)
-            if in_prior:
-                cat_prior[ckey] = cat_prior.get(ckey, Decimal("0")) + amt
-                proj_prior[pkey] = proj_prior.get(pkey, Decimal("0")) + amt
-            if in_prior_full:
-                cat_prior_full[ckey] = cat_prior_full.get(ckey, Decimal("0")) + amt
-                proj_prior_full[pkey] = proj_prior_full.get(pkey, Decimal("0")) + amt
-
-    top_n = max(1, int(cfg.get("top_n", 8) or 8))
-
-    def _yoy_rows(
-        now: dict[tuple[str, str], Decimal],
-        prior: dict[tuple[str, str], Decimal],
-        prior_full: dict[tuple[str, str], Decimal],
-    ) -> tuple[list[dict[str, Any]], int]:
-        # One row per slug in its PRIMARY currency (largest this-window
-        # figure); slugs only in the prior window still appear (delta down
-        # to zero is information). Never sums across currencies.
-        slugs: dict[str, list[tuple[str, Decimal]]] = {}
-        for (slug, cur), amt in now.items():
-            slugs.setdefault(slug, []).append((cur, amt))
-        for (slug, cur), amt in prior.items():
-            if slug not in slugs:
-                slugs.setdefault(slug, []).append((cur, Decimal("0")))
-        per_currency_total: dict[str, Decimal] = {}
-        for (_, cur), amt in now.items():
-            per_currency_total[cur] = per_currency_total.get(cur, Decimal("0")) + amt
-        rows: list[dict[str, Any]] = []
-        for slug, buckets in slugs.items():
-            cur, this_amt = max(buckets, key=lambda kv: kv[1])
-            prior_amt = prior.get((slug, cur), Decimal("0"))
-            prior_full_amt = prior_full.get((slug, cur), Decimal("0"))
-            cur_total = per_currency_total.get(cur, Decimal("0"))
-            rows.append({
-                "slug": slug,
-                "currency": cur,
-                "this_ytd": _fmt(this_amt),
-                "prior_ytd": _fmt(prior_amt),
-                "delta": _fmt(this_amt - prior_amt),
-                "delta_pct": _pct_change(this_amt, prior_amt),
-                "prior_full_year": _fmt(prior_full_amt),
-                "share_pct": (
-                    round(float(this_amt / cur_total) * 100, 1)
-                    if cur_total > 0 else 0.0
-                ),
-            })
-        rows.sort(key=lambda r: _dec(r["this_ytd"]), reverse=True)
-        return rows[:top_n], len(rows)
-
-    by_category, total_categories = _yoy_rows(cat_now, cat_prior, cat_prior_full)
-    by_project, total_projects = _yoy_rows(proj_now, proj_prior, proj_prior_full)
-
-    # ── Pivot blocks (month x slug, per dimension per currency) ──
-    pivot_rows_n = max(1, min(int(cfg.get("pivot_rows", 7) or 7), 8))
-    pivot_months = [f"{this_year:04d}-{m:02d}" for m in range(1, 13)]
-    pivots: list[dict[str, Any]] = []
-    for dimension, matrix in (("category", cat_pivot), ("project", proj_pivot)):
+        years_out: list[dict[str, Any]] = []
         for cur in currencies:
-            block = _build_pivot(
-                dimension=dimension,
-                matrix=matrix,
-                currency=cur,
-                months=pivot_months,
-                pivot_rows=pivot_rows_n,
-                ix=ix,
-                current_ym=current_ym,
-            )
-            if block is not None:
-                pivots.append(block)
+            this_months = _months_for(this_year, cur)
+            prior_months = _months_for(prior_year, cur)
 
-    # ── Recurring committed (monthly equivalent, per currency) ───
-    # Only named cadences count as commitments — a shop visited every few
-    # days is a habit, not a subscription (SUBSCRIPTION_FREQUENCIES).
-    from .recurring import SUBSCRIPTION_FREQUENCIES
+            def _year_total(months: list[str | None]) -> Decimal:
+                return sum((_dec(v) for v in months if v is not None), Decimal("0"))
 
-    recurring_monthly: dict[str, Decimal] = {}
-    recurring_charges: list[Any] = []
-    try:
-        spend_only = [
-            t for t in all_verified if is_spend_type(getattr(t, "txn_type", None))
-        ]
-        recurring_charges = detect_recurring_charges(spend_only, min_occurrences=3)
-        for r in recurring_charges:
-            if r.frequency not in SUBSCRIPTION_FREQUENCIES:
-                continue
-            monthly = _dec(r.estimated_annual_cost) / Decimal("12")
-            recurring_monthly[r.currency] = (
-                recurring_monthly.get(r.currency, Decimal("0")) + monthly
-            )
-    except Exception:
-        log.debug("spend analytics: recurring detection failed", exc_info=True)
+            def _year_txn_count(y: int) -> int:
+                return sum(
+                    n for ym, n in ix.month_counts.items() if ym.startswith(f"{y:04d}-")
+                )
 
-    # ── Cash flow (income vs outflow vs net, focus year) ─────────
-    def _typed_month_value(
-        bucket: dict[str, dict[str, Decimal]], ym: str, cur: str,
-    ) -> str | None:
-        if not _observed(ix, ym, current_ym):
-            return None
-        return _fmt(bucket.get(ym, {}).get(cur, Decimal("0")))
-
-    cash_flow: list[dict[str, Any]] = []
-    cf_currencies = sorted(
-        {c for m in ix.month_income.values() for c in m}
-        | {c for m in ix.month_outflow.values() for c in m}
-    )
-    for cur in cf_currencies:
-        months_income: list[str | None] = []
-        months_outflow: list[str | None] = []
-        months_net: list[str | None] = []
-        for m in range(1, 13):
-            ym = f"{this_year:04d}-{m:02d}"
-            inc = _typed_month_value(ix.month_income, ym, cur)
-            out = _typed_month_value(ix.month_outflow, ym, cur)
-            months_income.append(inc)
-            months_outflow.append(out)
-            months_net.append(
-                _fmt(_dec(inc) - _dec(out)) if inc is not None else None
-            )
-
-        def _window_sums(
-            start: date, end: date, cur: str = cur,
-        ) -> tuple[Decimal, Decimal]:
-            inc_total = Decimal("0")
-            out_total = Decimal("0")
+            # YTD windows walk the txn list (day precision, not month precision).
+            # Spend rows only — the money-flow axis keeps income/transfers/debt
+            # service out of every "you spent X" figure.
+            this_ytd = Decimal("0")
+            prior_ytd = Decimal("0")
             for t in all_verified:
+                if not is_spend_type(getattr(t, "txn_type", None)):
+                    continue
                 if (getattr(t, "currency", "") or "").upper() != cur:
                     continue
                 d = _parse_date(getattr(t, "txn_date", "") or "")
-                if not _in_window(d, start, end):
+                if _in_window(d, this_start, this_end):
+                    this_ytd += _dec(t.total)
+                elif _in_window(d, prior_start, prior_end):
+                    prior_ytd += _dec(t.total)
+
+            years_out.append({
+                "currency": cur,
+                "this_year": {
+                    "year": this_year,
+                    "months": this_months,
+                    "total": _fmt(_year_total(this_months)),
+                    "txn_count": _year_txn_count(this_year),
+                    "partial_month": current_ym if is_current_year else None,
+                },
+                "prior_year": {
+                    "year": prior_year,
+                    "months": prior_months,
+                    "total": _fmt(_year_total(prior_months)),
+                    "txn_count": _year_txn_count(prior_year),
+                },
+                "ytd": {
+                    "through": this_end.isoformat(),
+                    "prior_through": prior_end.isoformat(),
+                    "this": _fmt(this_ytd),
+                    "prior": _fmt(prior_ytd),
+                    "delta": _fmt(this_ytd - prior_ytd),
+                    "delta_pct": _pct_change(this_ytd, prior_ytd),
+                },
+            })
+
+        # ── Trailing trend + rolling average ─────────────────────────
+        months_back = max(1, min(int(trend_cfg.get("months_back", 12) or 12), 24))
+        rolling_window = max(1, int(trend_cfg.get("rolling_window", 3) or 3))
+        trend_labels = [
+            _shift_ym(current_ym, -(months_back - 1 - i)) for i in range(months_back)
+        ]
+        trend_series: list[dict[str, Any]] = []
+        for cur in currencies:
+            totals = [_month_value(ix, ym, cur, current_ym) for ym in trend_labels]
+            rolling: list[str | None] = []
+            for i in range(len(totals)):
+                window = totals[max(0, i - rolling_window + 1): i + 1]
+                if len(window) < rolling_window or any(v is None for v in window):
+                    rolling.append(None)
                     continue
-                ttype = normalize_txn_type(getattr(t, "txn_type", None))
-                if is_income_type(ttype):
-                    inc_total += _dec(t.total)
-                if is_outflow_type(ttype):
-                    out_total += _dec(t.total)
-            return inc_total, out_total
+                avg = sum((_dec(v) for v in window), Decimal("0")) / Decimal(len(window))
+                rolling.append(_fmt(avg))
+            trend_series.append({
+                "currency": cur,
+                "totals": totals,
+                "rolling_avg": rolling,
+                "window": rolling_window,
+            })
 
-        ytd_income, ytd_outflow = _window_sums(this_start, this_end)
-        prior_income, prior_outflow = _window_sums(prior_start, prior_end)
-        if ytd_income == 0 and ytd_outflow == 0 and prior_income == 0:
-            continue  # nothing to say about this currency's cash flow
-        net = ytd_income - ytd_outflow
-        cash_flow.append({
-            "currency": cur,
-            "months": {
-                "income": months_income,
-                "outflow": months_outflow,
-                "net": months_net,
-            },
-            "ytd": {
-                "income": _fmt(ytd_income),
-                "outflow": _fmt(ytd_outflow),
-                "net": _fmt(net),
-                # A rate over zero income is a fabrication, not a number.
-                "savings_rate_pct": (
-                    round(float(net / ytd_income) * 100, 1)
-                    if ytd_income > 0 else None
-                ),
-                "prior_income": _fmt(prior_income),
-                "prior_outflow": _fmt(prior_outflow),
-            },
-        })
-    has_income = any(_dec(r["ytd"]["income"]) > 0 for r in cash_flow)
+        # ── Category / project year-over-year (YTD windows) ──────────
+        # Categories live on LINE ITEMS (a headless receipt has no category —
+        # same semantics as /aggregations and build_spend_summary). Projects use
+        # the shared effective_project rule, headless receipts included.
+        cat_now: dict[tuple[str, str], Decimal] = {}
+        cat_prior: dict[tuple[str, str], Decimal] = {}
+        cat_prior_full: dict[tuple[str, str], Decimal] = {}
+        proj_now: dict[tuple[str, str], Decimal] = {}
+        proj_prior: dict[tuple[str, str], Decimal] = {}
+        proj_prior_full: dict[tuple[str, str], Decimal] = {}
+        # Month x slug matrices for the focus year (the pivot charts). Same
+        # windows and same attribution rules as the YoY rows above — one walk,
+        # one truth.
+        cat_pivot: dict[tuple[str, str], list[Decimal]] = {}
+        proj_pivot: dict[tuple[str, str], list[Decimal]] = {}
+        prior_full_start, prior_full_end = prior_start, date(prior_year, 12, 31)
 
-    # ...and the same question WITHOUT the year filter. `has_income` is
-    # year-scoped, so a vault that has income rows in earlier years reads
-    # exactly like one that has none — and the locked-panel copy then tells
-    # the user to go create rows that already exist. Seen live the hour a
-    # backfill produced 91 income and 345 loan-payment rows, none of them
-    # dated in the focus year.
-    nonspend_all_time: dict[str, int] = {"income": 0, "loan_payment": 0}
-    latest_nonspend_year = ""
-    for t in all_verified:
-        ttype = normalize_txn_type(getattr(t, "txn_type", None))
-        if ttype not in nonspend_all_time:
-            continue
-        nonspend_all_time[ttype] += 1
-        year = (getattr(t, "txn_date", "") or "")[:4]
-        if year > latest_nonspend_year:
-            latest_nonspend_year = year
+        def _pivot_add(
+            matrix: dict[tuple[str, str], list[Decimal]],
+            key: tuple[str, str],
+            month_idx: int,
+            amt: Decimal,
+        ) -> None:
+            arr = matrix.get(key)
+            if arr is None:
+                arr = [Decimal("0")] * 12
+                matrix[key] = arr
+            arr[month_idx] += amt
 
-    # ── Capital vs operating, for the focus year ────────────────────
-    # The second axis (SPEND_KINDS). Without it a one-off asset purchase
-    # sits in the same total as groceries and "what do I spend per year"
-    # cannot be answered: on this vault 9.24M of 13.66M SEK of spend is
-    # capital. Unknown is reported as its own bucket rather than folded
-    # into operating — folding it would be the same lie one level down.
-    capital_split: dict[str, dict[str, Decimal]] = {}
-    for t in all_verified:
-        if not is_spend_type(getattr(t, "txn_type", None)):
-            continue
-        d = _parse_date(getattr(t, "txn_date", "") or "")
-        if d is None or d.year != this_year:
-            continue
-        cur = (getattr(t, "currency", "") or "").upper()
-        if not cur:
-            continue
-        bucket = capital_split.setdefault(
-            cur, {"operating": Decimal("0"), "capital": Decimal("0"),
-                  "unknown": Decimal("0")},
-        )
-        kind = normalize_spend_kind(getattr(t, "spend_kind", None)) or "unknown"
-        bucket[kind] += _dec(getattr(t, "total", "0"))
-
-    # ── Tax: deductible spend in the focus year ──────────────────
-    tax_by_currency: dict[str, Decimal] = {}
-    tax_by_category: dict[tuple[str, str], Decimal] = {}
-    tax_item_count = 0
-    for t in all_verified:
-        if not is_spend_type(getattr(t, "txn_type", None)):
-            continue
-        d = _parse_date(getattr(t, "txn_date", "") or "")
-        if not _in_window(d, this_start, this_end):
-            continue
-        cur = (getattr(t, "currency", "") or "").upper() or "—"
-        for item in (getattr(t, "items", None) or ()):
-            if not getattr(item, "tax_deductible", False):
+        for t in all_verified:
+            # Consumption breakdowns: spend rows only. A loan payment tagged
+            # category "loans" must never appear as a category of SPENDING —
+            # that mislabel is the reason this axis exists.
+            if not is_spend_type(getattr(t, "txn_type", None)):
                 continue
-            amt = _dec(getattr(item, "amount", "0.00"))
-            tax_by_currency[cur] = tax_by_currency.get(cur, Decimal("0")) + amt
-            key = (getattr(item, "category_slug", "") or UNCATEGORIZED, cur)
-            tax_by_category[key] = tax_by_category.get(key, Decimal("0")) + amt
-            tax_item_count += 1
-    tax_block = {
-        "year": this_year,
-        "deductible": [
-            {"currency": c, "total": _fmt(v)}
-            for c, v in sorted(tax_by_currency.items())
-        ],
-        "by_category": sorted(
-            (
-                {"slug": slug, "currency": c, "total": _fmt(v)}
-                for (slug, c), v in tax_by_category.items()
+            d = _parse_date(getattr(t, "txn_date", "") or "")
+            in_this = _in_window(d, this_start, this_end)
+            in_prior = _in_window(d, prior_start, prior_end)
+            in_prior_full = _in_window(d, prior_full_start, prior_full_end)
+            if not (in_this or in_prior or in_prior_full):
+                continue
+            month_idx = (d.month - 1) if (in_this and d is not None) else -1
+            cur = (getattr(t, "currency", "") or "").upper() or "—"
+            items = list(getattr(t, "items", None) or ())
+            if not items:
+                slug = getattr(t, "project_slug", "") or UNATTRIBUTED_PROJECT
+                total = _dec(getattr(t, "total", "0.00"))
+                key = (slug, cur)
+                if in_this:
+                    proj_now[key] = proj_now.get(key, Decimal("0")) + total
+                    _pivot_add(proj_pivot, key, month_idx, total)
+                if in_prior:
+                    proj_prior[key] = proj_prior.get(key, Decimal("0")) + total
+                if in_prior_full:
+                    proj_prior_full[key] = proj_prior_full.get(key, Decimal("0")) + total
+                continue
+            for item in items:
+                amt = _dec(getattr(item, "amount", "0.00"))
+                ckey = (getattr(item, "category_slug", "") or UNCATEGORIZED, cur)
+                pkey = (effective_project(item, t), cur)
+                if in_this:
+                    cat_now[ckey] = cat_now.get(ckey, Decimal("0")) + amt
+                    proj_now[pkey] = proj_now.get(pkey, Decimal("0")) + amt
+                    _pivot_add(cat_pivot, ckey, month_idx, amt)
+                    _pivot_add(proj_pivot, pkey, month_idx, amt)
+                if in_prior:
+                    cat_prior[ckey] = cat_prior.get(ckey, Decimal("0")) + amt
+                    proj_prior[pkey] = proj_prior.get(pkey, Decimal("0")) + amt
+                if in_prior_full:
+                    cat_prior_full[ckey] = cat_prior_full.get(ckey, Decimal("0")) + amt
+                    proj_prior_full[pkey] = proj_prior_full.get(pkey, Decimal("0")) + amt
+
+        top_n = max(1, int(cfg.get("top_n", 8) or 8))
+
+        def _yoy_rows(
+            now: dict[tuple[str, str], Decimal],
+            prior: dict[tuple[str, str], Decimal],
+            prior_full: dict[tuple[str, str], Decimal],
+        ) -> tuple[list[dict[str, Any]], int]:
+            # One row per slug in its PRIMARY currency (largest this-window
+            # figure); slugs only in the prior window still appear (delta down
+            # to zero is information). Never sums across currencies.
+            slugs: dict[str, list[tuple[str, Decimal]]] = {}
+            for (slug, cur), amt in now.items():
+                slugs.setdefault(slug, []).append((cur, amt))
+            for (slug, cur), amt in prior.items():
+                if slug not in slugs:
+                    slugs.setdefault(slug, []).append((cur, Decimal("0")))
+            per_currency_total: dict[str, Decimal] = {}
+            for (_, cur), amt in now.items():
+                per_currency_total[cur] = per_currency_total.get(cur, Decimal("0")) + amt
+            rows: list[dict[str, Any]] = []
+            for slug, buckets in slugs.items():
+                cur, this_amt = max(buckets, key=lambda kv: kv[1])
+                prior_amt = prior.get((slug, cur), Decimal("0"))
+                prior_full_amt = prior_full.get((slug, cur), Decimal("0"))
+                cur_total = per_currency_total.get(cur, Decimal("0"))
+                rows.append({
+                    "slug": slug,
+                    "currency": cur,
+                    "this_ytd": _fmt(this_amt),
+                    "prior_ytd": _fmt(prior_amt),
+                    "delta": _fmt(this_amt - prior_amt),
+                    "delta_pct": _pct_change(this_amt, prior_amt),
+                    "prior_full_year": _fmt(prior_full_amt),
+                    "share_pct": (
+                        round(float(this_amt / cur_total) * 100, 1)
+                        if cur_total > 0 else 0.0
+                    ),
+                })
+            rows.sort(key=lambda r: _dec(r["this_ytd"]), reverse=True)
+            return rows[:top_n], len(rows)
+
+        by_category, total_categories = _yoy_rows(cat_now, cat_prior, cat_prior_full)
+        by_project, total_projects = _yoy_rows(proj_now, proj_prior, proj_prior_full)
+
+        # ── Pivot blocks (month x slug, per dimension per currency) ──
+        pivot_rows_n = max(1, min(int(cfg.get("pivot_rows", 7) or 7), 8))
+        pivot_months = [f"{this_year:04d}-{m:02d}" for m in range(1, 13)]
+        pivots: list[dict[str, Any]] = []
+        for dimension, matrix in (("category", cat_pivot), ("project", proj_pivot)):
+            for cur in currencies:
+                block = _build_pivot(
+                    dimension=dimension,
+                    matrix=matrix,
+                    currency=cur,
+                    months=pivot_months,
+                    pivot_rows=pivot_rows_n,
+                    ix=ix,
+                    current_ym=current_ym,
+                )
+                if block is not None:
+                    pivots.append(block)
+
+        # ── Recurring committed (monthly equivalent, per currency) ───
+        # Only named cadences count as commitments — a shop visited every few
+        # days is a habit, not a subscription (SUBSCRIPTION_FREQUENCIES).
+        from .recurring import SUBSCRIPTION_FREQUENCIES
+
+        recurring_monthly: dict[str, Decimal] = {}
+        recurring_charges: list[Any] = []
+        try:
+            spend_only = [
+                t for t in all_verified if is_spend_type(getattr(t, "txn_type", None))
+            ]
+            recurring_charges = detect_recurring_charges(spend_only, min_occurrences=3)
+            for r in recurring_charges:
+                if r.frequency not in SUBSCRIPTION_FREQUENCIES:
+                    continue
+                monthly = _dec(r.estimated_annual_cost) / Decimal("12")
+                recurring_monthly[r.currency] = (
+                    recurring_monthly.get(r.currency, Decimal("0")) + monthly
+                )
+        except Exception:
+            log.debug("spend analytics: recurring detection failed", exc_info=True)
+
+        # ── Cash flow (income vs outflow vs net, focus year) ─────────
+        def _typed_month_value(
+            bucket: dict[str, dict[str, Decimal]], ym: str, cur: str,
+        ) -> str | None:
+            if not _observed(ix, ym, current_ym):
+                return None
+            return _fmt(bucket.get(ym, {}).get(cur, Decimal("0")))
+
+        cash_flow: list[dict[str, Any]] = []
+        cf_currencies = sorted(
+            {c for m in ix.month_income.values() for c in m}
+            | {c for m in ix.month_outflow.values() for c in m}
+        )
+        for cur in cf_currencies:
+            months_income: list[str | None] = []
+            months_outflow: list[str | None] = []
+            months_net: list[str | None] = []
+            for m in range(1, 13):
+                ym = f"{this_year:04d}-{m:02d}"
+                inc = _typed_month_value(ix.month_income, ym, cur)
+                out = _typed_month_value(ix.month_outflow, ym, cur)
+                months_income.append(inc)
+                months_outflow.append(out)
+                months_net.append(
+                    _fmt(_dec(inc) - _dec(out)) if inc is not None else None
+                )
+
+            def _window_sums(
+                start: date, end: date, cur: str = cur,
+            ) -> tuple[Decimal, Decimal]:
+                inc_total = Decimal("0")
+                out_total = Decimal("0")
+                for t in all_verified:
+                    if (getattr(t, "currency", "") or "").upper() != cur:
+                        continue
+                    d = _parse_date(getattr(t, "txn_date", "") or "")
+                    if not _in_window(d, start, end):
+                        continue
+                    ttype = normalize_txn_type(getattr(t, "txn_type", None))
+                    if is_income_type(ttype):
+                        inc_total += _dec(t.total)
+                    if is_outflow_type(ttype):
+                        out_total += _dec(t.total)
+                return inc_total, out_total
+
+            ytd_income, ytd_outflow = _window_sums(this_start, this_end)
+            prior_income, prior_outflow = _window_sums(prior_start, prior_end)
+            if ytd_income == 0 and ytd_outflow == 0 and prior_income == 0:
+                continue  # nothing to say about this currency's cash flow
+            net = ytd_income - ytd_outflow
+            cash_flow.append({
+                "currency": cur,
+                "months": {
+                    "income": months_income,
+                    "outflow": months_outflow,
+                    "net": months_net,
+                },
+                "ytd": {
+                    "income": _fmt(ytd_income),
+                    "outflow": _fmt(ytd_outflow),
+                    "net": _fmt(net),
+                    # A rate over zero income is a fabrication, not a number.
+                    "savings_rate_pct": (
+                        round(float(net / ytd_income) * 100, 1)
+                        if ytd_income > 0 else None
+                    ),
+                    "prior_income": _fmt(prior_income),
+                    "prior_outflow": _fmt(prior_outflow),
+                },
+            })
+        has_income = any(_dec(r["ytd"]["income"]) > 0 for r in cash_flow)
+
+        # ...and the same question WITHOUT the year filter. `has_income` is
+        # year-scoped, so a vault that has income rows in earlier years reads
+        # exactly like one that has none — and the locked-panel copy then tells
+        # the user to go create rows that already exist. Seen live the hour a
+        # backfill produced 91 income and 345 loan-payment rows, none of them
+        # dated in the focus year.
+        nonspend_all_time: dict[str, int] = {"income": 0, "loan_payment": 0}
+        latest_nonspend_year = ""
+        for t in all_verified:
+            ttype = normalize_txn_type(getattr(t, "txn_type", None))
+            if ttype not in nonspend_all_time:
+                continue
+            nonspend_all_time[ttype] += 1
+            year = (getattr(t, "txn_date", "") or "")[:4]
+            if year > latest_nonspend_year:
+                latest_nonspend_year = year
+
+        # ── Capital vs operating, for the focus year ────────────────────
+        # The second axis (SPEND_KINDS). Without it a one-off asset purchase
+        # sits in the same total as groceries and "what do I spend per year"
+        # cannot be answered: on this vault 9.24M of 13.66M SEK of spend is
+        # capital. Unknown is reported as its own bucket rather than folded
+        # into operating — folding it would be the same lie one level down.
+        capital_split: dict[str, dict[str, Decimal]] = {}
+        for t in all_verified:
+            if not is_spend_type(getattr(t, "txn_type", None)):
+                continue
+            d = _parse_date(getattr(t, "txn_date", "") or "")
+            if d is None or d.year != this_year:
+                continue
+            cur = (getattr(t, "currency", "") or "").upper()
+            if not cur:
+                continue
+            bucket = capital_split.setdefault(
+                cur, {"operating": Decimal("0"), "capital": Decimal("0"),
+                      "unknown": Decimal("0")},
+            )
+            kind = normalize_spend_kind(getattr(t, "spend_kind", None)) or "unknown"
+            bucket[kind] += _dec(getattr(t, "total", "0"))
+
+        # ── Tax: deductible spend in the focus year ──────────────────
+        tax_by_currency: dict[str, Decimal] = {}
+        tax_by_category: dict[tuple[str, str], Decimal] = {}
+        tax_item_count = 0
+        for t in all_verified:
+            if not is_spend_type(getattr(t, "txn_type", None)):
+                continue
+            d = _parse_date(getattr(t, "txn_date", "") or "")
+            if not _in_window(d, this_start, this_end):
+                continue
+            cur = (getattr(t, "currency", "") or "").upper() or "—"
+            for item in (getattr(t, "items", None) or ()):
+                if not getattr(item, "tax_deductible", False):
+                    continue
+                amt = _dec(getattr(item, "amount", "0.00"))
+                tax_by_currency[cur] = tax_by_currency.get(cur, Decimal("0")) + amt
+                key = (getattr(item, "category_slug", "") or UNCATEGORIZED, cur)
+                tax_by_category[key] = tax_by_category.get(key, Decimal("0")) + amt
+                tax_item_count += 1
+        tax_block = {
+            "year": this_year,
+            "deductible": [
+                {"currency": c, "total": _fmt(v)}
+                for c, v in sorted(tax_by_currency.items())
+            ],
+            "by_category": sorted(
+                (
+                    {"slug": slug, "currency": c, "total": _fmt(v)}
+                    for (slug, c), v in tax_by_category.items()
+                ),
+                key=lambda r: _dec(r["total"]),
+                reverse=True,
             ),
-            key=lambda r: _dec(r["total"]),
-            reverse=True,
-        ),
-        "item_count": tax_item_count,
-    }
+            "item_count": tax_item_count,
+        }
 
-    # ── Forecast ─────────────────────────────────────────────────
-    forecast = _build_forecast(
-        ix,
-        currencies=currencies,
-        years_out=years_out,
-        recurring_monthly=recurring_monthly,
-        fc_cfg=fc_cfg,
-        today_d=today_d,
-        this_year=this_year,
-        is_current_year=is_current_year,
-        current_ym=current_ym,
-    )
+        # ── Forecast ─────────────────────────────────────────────────
+        forecast = _build_forecast(
+            ix,
+            currencies=currencies,
+            years_out=years_out,
+            recurring_monthly=recurring_monthly,
+            fc_cfg=fc_cfg,
+            today_d=today_d,
+            this_year=this_year,
+            is_current_year=is_current_year,
+            current_ym=current_ym,
+        )
 
-    payload: dict[str, Any] = {
-        "today": today_d.isoformat(),
-        "year": this_year,
-        "prior_year": prior_year,
-        "is_current_year": is_current_year,
-        "currencies": currencies,
-        "primary_currency": primary_currency,
-        "coverage": coverage,
-        # Rule 20: what year math CANNOT see, counted out loud.
-        "undated_count": ix.undated_count,
-        "undated_spend": [
-            {"currency": c, "total": _fmt(v)}
-            for c, v in sorted(ix.undated_spend.items())
-        ],
-        "years": years_out,
-        "trend": {"months": trend_labels, "series": trend_series},
-        "by_category_yoy": by_category,
-        "total_categories": total_categories,
-        "by_project_yoy": by_project,
-        "total_projects": total_projects,
-        # Month x slug matrices for the focus year — the pivot charts
-        # (stacked composition / heatmap). Top rows + an explicit "Other"
-        # fold, with the true slug count beside the cap (Rule 20).
-        "pivots": pivots,
-        "recurring_monthly": [
-            {"currency": c, "total": _fmt(v)}
-            for c, v in sorted(recurring_monthly.items())
-        ],
-        "forecast": forecast,
-        # Cash flow (2026-08-04): the money-flow axis the spend series
-        # exclude. Empty until the user types income/transfer rows —
-        # has_income gates every savings-rate claim (Rule 16).
-        "cash_flow": cash_flow,
-        "has_income": has_income,
-        # Whether such rows exist AT ALL, so a panel locked purely by the
-        # year filter can say so instead of claiming they do not exist.
-        "nonspend_all_time": nonspend_all_time,
-        # Per-currency capital/operating split of the focus year's spend.
-        "capital_split": [
-            {"currency": cur, "operating": _fmt(v["operating"]),
-             "capital": _fmt(v["capital"]), "unknown": _fmt(v["unknown"])}
-            for cur, v in sorted(capital_split.items())
-        ],
-        "latest_nonspend_year": latest_nonspend_year,
-        # Deductible spend for the focus year (items carry tax_deductible).
-        "tax": tax_block,
-    }
-    payload["insights"] = _compute_yearly_insights(
-        payload, ins_cfg, recurring_charges=recurring_charges,
-    )
-    return payload
+        payload: dict[str, Any] = {
+            "today": today_d.isoformat(),
+            "year": this_year,
+            "prior_year": prior_year,
+            "is_current_year": is_current_year,
+            "currencies": currencies,
+            "primary_currency": primary_currency,
+            "coverage": coverage,
+            # Rule 20: what year math CANNOT see, counted out loud.
+            "undated_count": ix.undated_count,
+            "undated_spend": [
+                {"currency": c, "total": _fmt(v)}
+                for c, v in sorted(ix.undated_spend.items())
+            ],
+            "years": years_out,
+            "trend": {"months": trend_labels, "series": trend_series},
+            "by_category_yoy": by_category,
+            "total_categories": total_categories,
+            "by_project_yoy": by_project,
+            "total_projects": total_projects,
+            # Month x slug matrices for the focus year — the pivot charts
+            # (stacked composition / heatmap). Top rows + an explicit "Other"
+            # fold, with the true slug count beside the cap (Rule 20).
+            "pivots": pivots,
+            "recurring_monthly": [
+                {"currency": c, "total": _fmt(v)}
+                for c, v in sorted(recurring_monthly.items())
+            ],
+            "forecast": forecast,
+            # Cash flow (2026-08-04): the money-flow axis the spend series
+            # exclude. Empty until the user types income/transfer rows —
+            # has_income gates every savings-rate claim (Rule 16).
+            "cash_flow": cash_flow,
+            "has_income": has_income,
+            # Whether such rows exist AT ALL, so a panel locked purely by the
+            # year filter can say so instead of claiming they do not exist.
+            "nonspend_all_time": nonspend_all_time,
+            # Per-currency capital/operating split of the focus year's spend.
+            "capital_split": [
+                {"currency": cur, "operating": _fmt(v["operating"]),
+                 "capital": _fmt(v["capital"]), "unknown": _fmt(v["unknown"])}
+                for cur, v in sorted(capital_split.items())
+            ],
+            "latest_nonspend_year": latest_nonspend_year,
+            # Deductible spend for the focus year (items carry tax_deductible).
+            "tax": tax_block,
+        }
+        payload["insights"] = _compute_yearly_insights(
+            payload, ins_cfg, recurring_charges=recurring_charges,
+        )
+        return payload
+
+    return await asyncio.to_thread(_compute)
 
 
 def _run_rate(

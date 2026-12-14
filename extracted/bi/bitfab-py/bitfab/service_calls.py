@@ -113,6 +113,22 @@ def sends_own_call() -> bool:
     return _sending_own_call.get()
 
 
+_allowed_host: ContextVar[str | None] = ContextVar("bitfab_allowed_host", default=None)
+
+
+@contextlib.contextmanager
+def connecting_to(host: str) -> Iterator[None]:
+    token = _allowed_host.set(normal_host(host))
+    try:
+        yield
+    finally:
+        _allowed_host.reset(token)
+
+
+def may_connect_to(host: str) -> bool:
+    return _allowed_host.get() == normal_host(host)
+
+
 def sandboxing() -> bool:
     return replaying() or seeding_session() is not None
 

@@ -112,7 +112,7 @@ class Edge:
         layer: This edge's own layer id, or ``None`` when the file
             carries no explicit override (SketchUp's own display then
             falls back to whatever layer the containing instance/
-            placement is on - resolve via :attr:`SkpModel.layers`).
+            placement is on). For the tag's name use ``layer_name``.
             Only meaningful for a *loose* edge (one no face uses) - a
             face-bounded edge's layer is cosmetic, since the face itself
             carries the layer that actually matters for rendering. Added
@@ -126,6 +126,8 @@ class Edge:
             Edges sharing the same curve_id were drawn as one continuous
             multi-segment line/arc by the author; see
             :func:`loose_edge_runs` to walk them back into ordered runs.
+        layer_name: Name of the layer (tag) this edge is assigned to, or
+            ``""`` when the edge carries no explicit layer reference.
     """
 
     id: int
@@ -134,9 +136,11 @@ class Edge:
     soft: bool = False
     smooth: bool = False
     hidden: bool = False
+    casts_shadows: bool = True
     layer: Optional[int] = None
     curve_id: Optional[int] = None
     persistent_id: int = 0
+    layer_name: str = ""
 
 
 @dataclass
@@ -179,14 +183,17 @@ class Face:
         uv_projected_back: Same for the face's back side.
         hidden: Whether the face is hidden (SketchUp's "Hide" on this
             specific face, not a layer/tag visibility toggle).
-        layer: This face's own layer id, or ``None`` when the file
-            carries no explicit override (falls back to whatever layer
-            the containing instance/placement is on - resolve via
-            :attr:`SkpModel.layers`). Previously only reachable through
+        layer: This face's own layer id; ``None``, or ``0`` in classic
+            files, when the file carries no explicit override (falls back
+            to whatever layer the containing instance/placement is on).
+            For the tag's name use ``layer_name``. Previously only reachable through
             :func:`SkpFile.build_scene`/``build_instanced_scene``'s
             internal, private builder state - a consumer working
             directly with :func:`SkpFile.parse`'s typed model had no way
             to read a face's own layer at all.
+        layer_name: Name of the layer (tag) this face is assigned to, or
+            ``""`` when the face carries no explicit layer reference
+            (default layer).
     """
 
     id: int
@@ -202,6 +209,7 @@ class Face:
     layer: Optional[int] = None
     persistent_id: int = 0
     attribute_dictionaries: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    layer_name: str = ""
 
 
 # ── Layers & Materials ────────────────────────────────────────────────────
@@ -550,7 +558,7 @@ class Page:
             under "Properties to save" in SketchUp's Scenes panel), as the
             u32 the file stores, or ``None`` when the reader found none
             (or, in the classic fallback scan, a word with bits above
-            ``0x1FF``, which are not these flags).
+            ``0x3FF``, which are not these flags).
             The ``use_*`` properties below read its bits. It tells an empty
             ``hidden_entity_ids`` that means "this scene hides nothing" from
             one that means "this scene leaves hidden objects alone".
@@ -1088,6 +1096,10 @@ class SkpFile:
                 return ""
             return layer_id_to_name.get(lid, str(raw_layer))
 
+        def _layer_name(layer_id: Optional[int]) -> str:
+            # 0 is the classic format's "no layer reference", like None.
+            return layer_id_to_name.get(layer_id, str(layer_id)) if layer_id else ""
+
         # Convert defs_dict to Definition dataclasses
         for def_id, d in parsed["defs_dict"].items():
             builder = d["builder"]
@@ -1124,9 +1136,11 @@ class SkpFile:
                                             soft=bool(flags & 0x08),
                                             smooth=bool(flags & 0x10),
                                             hidden=bool(flags & 0x01),
+                                            casts_shadows=bool(flags & 0x02) if e_id in flags_map else True,
                                             layer=edge_layers_map.get(e_id),
                                             curve_id=edge_curves_map.get(e_id),
-                                            persistent_id=e_id if is_vff else edge_pids_map.get(e_id, 0))
+                                            persistent_id=e_id if is_vff else edge_pids_map.get(e_id, 0),
+                                            layer_name=_layer_name(edge_layers_map.get(e_id)))
                 # Populate faces
                 for f_id, f_data in faces.items():
                     defn.faces[f_id] = Face(
@@ -1136,6 +1150,7 @@ class SkpFile:
                         material_id=f_data.get("material_id"),
                         back_material_id=f_data.get("back_material_id"),
                         layer=f_data.get("layer"),
+                        layer_name=_layer_name(f_data.get("layer")),
                         uv_transform=f_data.get("uv_transform"),
                         uv_transform_back=f_data.get("uv_transform_back"),
                         uv_projected=f_data.get("uv_projected", False),
@@ -1340,6 +1355,54 @@ class SkpFile:
         if face_colors:
             model.face_front_color, model.face_back_color = face_colors
         model.color_by_tag = bool(parsed.get("color_by_tag", False))
+
+        root_entry = parsed["defs_dict"].get("ROOT")
+        root_is_vff = bool(
+            root_entry is not None
+            and isinstance(root_entry.get("builder"), _core._GeometryBuilder)
+        )
+        extra_used_mat_ids: set[int] = set()
+        extra_used_mat_ids_by_owner: Dict[Any, set[int]] = {}
+        extra_used_layer_ids: set[int] = set()
+        for owner_key, d_entry in parsed["defs_dict"].items():
+            bldr = d_entry["builder"]
+            owner_mats = set(getattr(bldr, "used_material_ids", ()))
+            if owner_mats:
+                extra_used_mat_ids.update(owner_mats)
+                extra_used_mat_ids_by_owner[owner_key] = owner_mats
+            olid = getattr(bldr, "owner_layer_id", None)
+            if olid is not None:
+                extra_used_layer_ids.add(olid)
+        mat_sources: Dict[int, Any] = {}
+        mat_texture_entries: Dict[int, str] = {}
+        image_owned_mat_ids: set[int] = set()
+        for mat_data in parsed["materials"].values():
+            mat_obj = mat_for_data.get(id(mat_data))
+            if mat_obj is not None:
+                mat_sources[id(mat_obj)] = (
+                    mat_data.get("folder") if root_is_vff else mat_data.get("slot")
+                )
+                tex_d = mat_data.get("texture")
+                if isinstance(tex_d, dict) and tex_d.get("zip_entry"):
+                    mat_texture_entries[id(mat_obj)] = tex_d["zip_entry"]
+                if mat_data.get("owner_type") == 1:
+                    image_owned_mat_ids.add(id(mat_obj))
+        model._parse_context = {
+            "format": "vff" if root_is_vff else "classic",
+            "file_path": str(self.path),
+            "layer_id_to_name": dict(layer_id_to_name),
+            "material_id_to_name": dict(parsed.get("material_id_to_name") or {}),
+            "material_sources": mat_sources,
+            "material_texture_entries": mat_texture_entries,
+            "extra_used_material_ids": extra_used_mat_ids,
+            "extra_used_material_ids_by_owner": extra_used_mat_ids_by_owner,
+            "extra_used_layer_ids": extra_used_layer_ids,
+            "image_owned_material_ids": image_owned_mat_ids,
+            "style_catalog": parsed.get("style_catalog"),
+            "vff_def_sizes": parsed.get("vff_def_sizes"),
+            "vff_root_bytes": parsed.get("vff_root_bytes", 0),
+            "classic_size_stats": parsed.get("classic_size_stats"),
+        }
 
         # Store raw parsed data for export use
         self._parsed = parsed

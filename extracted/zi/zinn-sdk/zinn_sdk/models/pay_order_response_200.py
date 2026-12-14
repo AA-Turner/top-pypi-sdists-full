@@ -51,6 +51,17 @@ class PayOrderResponse200:
             stored on the order. `false` means the balance is never drawn for this order: every payment press charges the
             chosen rail the whole total, so a client must not offer "Pay with balance" for it, nor say the balance covers
             it. Always present on output; orders from before the choice existed read `true`.
+        partner (None | str | Unset): The partner whose checkout placed this order (its slug, e.g. `pbn-v1`), or `null`
+            for our own checkout (ANS-029). We are the seller either way; this is the sales channel only, so a client can
+            say where the order was placed.
+        partner_stale (bool | Unset): `true` for a partner-placed order still unpaid (`pending_payment` or
+            `payment_failed`) 30 or more days after it was placed (ANS-029). A client shows it as an old partner order the
+            customer may pay or cancel, and must not count it in a "you owe" total or banner. Always `false` for our own
+            checkout.
+        partner_pay_url (None | str | Unset): The partner's own page where the customer pays this order, as the partner
+            set it with `setPartnerOrderPayUrl` (ANS-029). Present only on a partner-placed order still unpaid
+            (`pending_payment` or `payment_failed`); `null` otherwise or when the partner sent none. A client links it as
+            "Pay on your partner's site".
         coverage (None | PaymentCoverage | Unset): What paying this order buys, said BEFORE the customer pays: the
             subscription period it covers, the periods still owed after it, and whether the services come back. Present only
             on an UNPAID order that pays for subscription time (a renewal, a prepayment or a pay-everything order); `null`
@@ -88,6 +99,9 @@ class PayOrderResponse200:
     placed_at: datetime.datetime | None | Unset = UNSET
     updated_at: datetime.datetime | Unset = UNSET
     use_credit: bool | Unset = UNSET
+    partner: None | str | Unset = UNSET
+    partner_stale: bool | Unset = UNSET
+    partner_pay_url: None | str | Unset = UNSET
     coverage: None | PaymentCoverage | Unset = UNSET
     payment_failure: None | PaymentFailure | Unset = UNSET
     renewal: None | OrderRenewalPreview | Unset = UNSET
@@ -153,6 +167,20 @@ class PayOrderResponse200:
 
         use_credit = self.use_credit
 
+        partner: None | str | Unset
+        if isinstance(self.partner, Unset):
+            partner = UNSET
+        else:
+            partner = self.partner
+
+        partner_stale = self.partner_stale
+
+        partner_pay_url: None | str | Unset
+        if isinstance(self.partner_pay_url, Unset):
+            partner_pay_url = UNSET
+        else:
+            partner_pay_url = self.partner_pay_url
+
         coverage: dict[str, Any] | None | Unset
         if isinstance(self.coverage, Unset):
             coverage = UNSET
@@ -211,6 +239,12 @@ class PayOrderResponse200:
             field_dict["updated_at"] = updated_at
         if use_credit is not UNSET:
             field_dict["use_credit"] = use_credit
+        if partner is not UNSET:
+            field_dict["partner"] = partner
+        if partner_stale is not UNSET:
+            field_dict["partner_stale"] = partner_stale
+        if partner_pay_url is not UNSET:
+            field_dict["partner_pay_url"] = partner_pay_url
         if coverage is not UNSET:
             field_dict["coverage"] = coverage
         if payment_failure is not UNSET:
@@ -305,6 +339,26 @@ class PayOrderResponse200:
 
         use_credit = d.pop("use_credit", UNSET)
 
+        def _parse_partner(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        partner = _parse_partner(d.pop("partner", UNSET))
+
+        partner_stale = d.pop("partner_stale", UNSET)
+
+        def _parse_partner_pay_url(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        partner_pay_url = _parse_partner_pay_url(d.pop("partner_pay_url", UNSET))
+
         def _parse_coverage(data: object) -> None | PaymentCoverage | Unset:
             if data is None:
                 return data
@@ -382,6 +436,9 @@ class PayOrderResponse200:
             placed_at=placed_at,
             updated_at=updated_at,
             use_credit=use_credit,
+            partner=partner,
+            partner_stale=partner_stale,
+            partner_pay_url=partner_pay_url,
             coverage=coverage,
             payment_failure=payment_failure,
             renewal=renewal,

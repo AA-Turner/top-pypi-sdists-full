@@ -150,6 +150,11 @@ class UploadsMixin:
             # The op asks again at send time and records the reference row only on a server known to lack it.
             if strict or not is_queueable(exc):
                 return _NOT_QUEUED
+            if not _multipart.can_queue_multipart():
+                # A jailed daemon child's outbox drops `multipart/` ops on exit: a queued op would lose the bytes
+                # unsaid, so this is refused as any failed upload is (a warning and a pointer row), never raised.
+                return refused(f"Artifact upload refused: Probe did not answer, and this process cannot queue "
+                               f"an upload in parts ({exc})")
             return self._queue_multipart(path, fields=self._get_multipart_fields(
                 name, path, kind=kind, content_type=content_type, span_id=span_id, step_index=step_index,
                 meta=meta, coords=coords, labels=labels), refused=refused)
@@ -165,7 +170,7 @@ class UploadsMixin:
         # A deferred run's own transport sends nothing, so its file always queues, `sync=True` or strict: sending
         # now could only fail, with an offline run's message (#6897 R4).
         deferred = getattr(client, "deferred_drainer", None) is not None
-        queue = os.path.isfile(path) and (deferred or (
+        queue = os.path.isfile(path) and _multipart.can_queue_multipart() and (deferred or (
             sync is not True
             and not strict
             and getattr(client, "async_writes", False)
@@ -178,7 +183,7 @@ class UploadsMixin:
         except errors.RosError as exc:
             if strict:
                 raise
-            if is_queueable(exc):
+            if is_queueable(exc) and _multipart.can_queue_multipart():
                 return self._queue_multipart(path, fields=fields, refused=refused)  # A3: never a pointer for a blip
             return refused(f"Artifact upload refused: the multipart upload failed ({exc})")
         except (OSError, _multipart.StageRefused) as exc:

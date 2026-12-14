@@ -271,6 +271,7 @@ class SourcePlatform(Enum):
     hive = 'hive'
     informatica = 'informatica'
     netezza = 'netezza'
+    odi = 'odi'
     oracle = 'oracle'
     pentaho = 'pentaho'
     postgres = 'postgres'

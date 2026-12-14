@@ -87,16 +87,21 @@ struct BypassDecodeLoaderT {
         // Same for V (same head_dim assumed).
         int k_dim_bytes;
         int v_dim_bytes;
+        float q_scale;
     };
 
-    // The host wrapper pre-scales Q, so the softmax scale is already in
-    // the register file when the prologue runs and LoaderTensors carries
-    // no q_scale. See MlaDecodeLoader for the arm that folds it instead.
-    static constexpr bool folds_q_scale = false;
+    // Fold the softmax scale into Q in registers (1.0f when the caller already scaled Q).
+    static constexpr bool folds_q_scale = true;
 
     template <int VEC>
     __device__ __forceinline__ static void apply_q_scale(
-        float (&)[VEC], const LoaderTensors&) {}
+        float (&q_reg)[VEC], const LoaderTensors& lt)
+    {
+        if (lt.q_scale != 1.0f) {
+            #pragma unroll
+            for (int i = 0; i < VEC; ++i) q_reg[i] *= lt.q_scale;
+        }
+    }
 
     // No codec metadata — bypass has no centroids / no LUT.
     template <int K_BW, int V_BW>

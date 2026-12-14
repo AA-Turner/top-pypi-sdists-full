@@ -162,4 +162,9 @@ class EventStream:
 
 
 def _is_retryable(exc: errors.RosError) -> bool:
+    if isinstance(exc, errors.InvalidEndpointError):
+        # A page in front of Probe's own API passes, as a 5xx does; a wrong address never does (C3).
+        from ..settings.hosted import is_hosted_api
+
+        return exc.status is not None and is_hosted_api(exc.base_url)
     return exc.status in RETRYABLE_STATUSES or (exc.status is not None and exc.status >= 500)

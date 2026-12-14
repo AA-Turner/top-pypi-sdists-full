@@ -141,9 +141,9 @@ def files(app: Application, paths: List[Path], user: bool = False) -> None:
 
         messages = []
         if discovered_by == DiscoverdBy.NOT_FOUND:
-            messages += ["Cannot detect root folder. 😥"]
+            messages += ["Cannot detect root folder."]
         elif not config_files:
-            messages += ["Cannot find any configuration file. 😥"]
+            messages += ["Cannot find any configuration file."]
         if messages:
             result["messages"] = messages
 
@@ -185,7 +185,7 @@ def root(app: Application, paths: Tuple[Path, ...]) -> None:
     )
 
     if root_folder is None and (app.config.output_format is None or app.config.output_format == OutputFormat.TEXT):
-        raise click.ClickException("Cannot detect root folder. 😥")
+        raise click.ClickException("Cannot detect root folder.")
 
     result: Dict[str, Any] = {
         "root": {
@@ -196,7 +196,7 @@ def root(app: Application, paths: Tuple[Path, ...]) -> None:
 
     messages = []
     if discovered_by == DiscoverdBy.NOT_FOUND:
-        messages += ["Cannot detect root folder. 😥"]
+        messages += ["Cannot detect root folder."]
 
     if messages:
         result["messages"] = messages
@@ -287,7 +287,7 @@ def list(app: Application, name: Optional[List[str]] = None) -> None:
     result = []
     for n in name:
         for field in config_fields.keys():
-            if fnmatchcase(field, n):
+            if field == n or fnmatchcase(field, n):
                 result.append(field)
 
     if app.config.output_format is None or app.config.output_format == OutputFormat.TEXT:
@@ -327,7 +327,9 @@ def desc(app: Application, name: Optional[List[str]] = None) -> None:
         name = ["*"]
 
     config_fields = [
-        (field, value) for field, value in get_config_fields().items() if any(fnmatchcase(field, n) for n in name)
+        (field, value)
+        for field, value in get_config_fields().items()
+        if any(field == n or fnmatchcase(field, n) for n in name)
     ]
 
     if app.config.output_format is None or app.config.output_format == OutputFormat.TEXT:

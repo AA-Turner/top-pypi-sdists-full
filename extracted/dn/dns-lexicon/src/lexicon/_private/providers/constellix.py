@@ -36,7 +36,7 @@ class Provider(BaseProvider):
     """Provider clss for Constellix"""
 
     @staticmethod
-    def get_nameservers() -> list[str]:
+    def get_ns_domains() -> list[str]:
         return ["constellix.com"]
 
     @staticmethod
@@ -77,7 +77,7 @@ class Provider(BaseProvider):
     def create_record(self, rtype, name, content):
         record = {
             "name": self._relative_name(name),
-            "ttl": self._get_lexicon_option("ttl"),
+            "ttl": self._get_lexicon_ttl(),
             "roundRobin": [{"disableFlag": False, "value": content}],
         }
         payload = {}
@@ -165,7 +165,7 @@ class Provider(BaseProvider):
 
         data = {
             "id": identifier,
-            "ttl": self._get_lexicon_option("ttl"),
+            "ttl": self._get_lexicon_ttl(),
             "name": self._relative_name(name),
         }
 

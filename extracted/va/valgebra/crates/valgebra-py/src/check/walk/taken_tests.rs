@@ -14,7 +14,7 @@ use super::record::{RecordReading, SMALL_OBJECT, keyed_map_matches_json};
 use super::sequence::SNAPSHOT_BAND;
 use super::taken::{Reading, counted};
 use super::*;
-use crate::check::index::ValidatorIndex;
+use crate::check::index::{ListPlan, ValidatorIndex};
 use crate::check::{WalkState, build_index};
 
 /// How many times one walk of `value` in `mode` took `reading`, and its answer.
@@ -154,6 +154,45 @@ fn a_mapping_of_str_to_int_takes_the_loop_written_for_it() {
     });
 }
 
+/// A mapping of `str` keys to `str` values is read by the loop over those two
+/// type tests, which the instruction gate's text mapping shape measures,
+/// admitted or refused at a value or a key; a mapping of other kinds, the
+/// `str` key to `int` value among them, by another loop.
+#[test]
+fn a_mapping_of_str_to_str_takes_the_loop_written_for_it() {
+    Python::attach(|py| {
+        let mapping = |key, value| Schema::mapping(MapClause { key, value });
+        for (schema, source, admitted, written) in [
+            (
+                mapping(Schema::Str, Schema::Str),
+                "{'a': 'x', 'b': 'y'}",
+                true,
+                1,
+            ),
+            (
+                mapping(Schema::Str, Schema::Str),
+                "{'a': 'x', 'b': 1}",
+                false,
+                1,
+            ),
+            (mapping(Schema::Str, Schema::Str), "{1: 'x'}", false, 1),
+            (mapping(Schema::Str, Schema::Int), "{'a': 1}", true, 0),
+            (mapping(Schema::Int, Schema::Str), "{1: 'x'}", true, 0),
+            (mapping(Schema::Str, Schema::Bytes), "{'a': b'x'}", true, 0),
+        ] {
+            let index = build_index(py, &schema, &[], &[]);
+            let value = evaluated(py, None, source);
+            assert!(value.is_instance_of::<PyDict>());
+            let walk = (&schema, &[][..], &[][..]);
+            assert_eq!(
+                taken(Reading::StrStrMap, walk, &index, &value, WalkMode::Fast),
+                (admitted, written),
+                "{schema:?} at {source}"
+            );
+        }
+    });
+}
+
 /// A mapping whose `str` keys a pattern narrows, holding scalar values, is
 /// read with the program found once for the dict, which the instruction gate's
 /// narrowed key shape measures, admitted or refused; a walk that explains, a
@@ -264,6 +303,100 @@ fn a_record_reading_its_keys_searches_a_small_parsed_object() {
                 "{width} fields beside {} clauses",
                 defaults.len()
             );
+        }
+    });
+}
+
+/// A parsed object's entries, as jiter holds them.
+type Entries<'a> = Vec<(std::borrow::Cow<'a, str>, JsonValue<'a>)>;
+
+/// A parsed object's keys are found among a record's names by comparing them in
+/// turn where the record is at most `SMALL_OBJECT` wide and through the plan's
+/// map where it is wider, and among a small record's names where its clause
+/// reads the keys left over; each finds a key as the others do: a key the
+/// length of a name and not it, a key a name begins, and a repeated key's last
+/// value.
+#[test]
+fn a_small_record_finds_a_parsed_key_among_its_names() {
+    Python::attach(|py| {
+        let reads_keys = vec![MapClause {
+            key: Schema::Str,
+            value: Schema::Str,
+        }];
+        for (width, defaults, scanned) in [
+            (1, Vec::new(), 1),
+            (SMALL_OBJECT, Vec::new(), 1),
+            (SMALL_OBJECT + 1, Vec::new(), 0),
+            (2, reads_keys.clone(), 0),
+            (SMALL_OBJECT + 1, reads_keys, 0),
+        ] {
+            let fields = (0..width)
+                .map(|at| Field {
+                    name: format!("f{at}").into(),
+                    schema: Schema::Int,
+                    required: at == 0,
+                })
+                .collect();
+            let schema = Schema::keyed_map(fields, defaults);
+            let Schema::KeyedMap { fields, defaults } = &schema else {
+                unreachable!("a keyed map")
+            };
+            let index = build_index(py, &schema, &[], &[]);
+            let state = WalkState::new();
+            let ctx = Ctx {
+                pool: &[],
+                defs: &[],
+                index: &index,
+                state: &state,
+                mode: WalkMode::Fast,
+            };
+            let reading = RecordReading::of(fields, defaults, &ctx);
+            let reads = !defaults.is_empty();
+            let last = format!("f{}", width - 1);
+            let word = || JsonValue::Str("s".into());
+            let cases: [(Entries<'_>, bool); 7] = [
+                (
+                    vec![
+                        (last.clone().into(), JsonValue::Int(2)),
+                        ("f0".into(), JsonValue::Int(1)),
+                    ],
+                    true,
+                ),
+                (
+                    vec![
+                        ("f0".into(), JsonValue::Int(1)),
+                        ("g0".into(), JsonValue::Int(1)),
+                    ],
+                    false,
+                ),
+                (
+                    vec![("f0".into(), JsonValue::Int(1)), ("g0".into(), word())],
+                    reads,
+                ),
+                (
+                    vec![("f0".into(), JsonValue::Int(1)), ("f".into(), word())],
+                    reads,
+                ),
+                (
+                    vec![("f0".into(), word()), ("f0".into(), JsonValue::Int(1))],
+                    true,
+                ),
+                (
+                    vec![("f0".into(), JsonValue::Int(1)), ("f0".into(), word())],
+                    false,
+                ),
+                (vec![(last.clone().into(), JsonValue::Int(2))], width == 1),
+            ];
+            for (object, admits) in cases {
+                assert_eq!(
+                    counted(Reading::NamesScanned, || {
+                        keyed_map_matches_json(&reading, py, &object, ctx)
+                    }),
+                    (admits, scanned),
+                    "{object:?} against {width} fields beside {} clauses",
+                    defaults.len()
+                );
+            }
         }
     });
 }
@@ -417,4 +550,1052 @@ fn a_kept_list_of_a_tree_reads_its_scalars_by_their_type() {
         assert!(state.memo.in_use(), "the memo was not armed");
         assert_eq!(read, (true, 3));
     });
+}
+
+/// A union of three records whose required `t` pins each to one of the pool's
+/// `"a"`, `"b"` and `"c"`, beside an `a` each reads through the pool's
+/// counting predicate and an `x` the third holds to a list of `str` and the
+/// others to a list of `int`: the plan tags it, and each record reads `t`
+/// before `a`, which is declared before it, and `x` after `a`, since neither
+/// is decided by its own value.
+fn tagged_by_t(py: Python<'_>, module: &Bound<'_, PyModule>) -> (Schema, Vec<Py<PyAny>>) {
+    let field = |name: &str, schema: Schema| valgebra_core::Field {
+        name: name.into(),
+        schema,
+        required: true,
+    };
+    let counted = Schema::Refine {
+        base: Arc::new(Schema::Int),
+        constraints: vec![Constraint::Predicate(PredIx::new(3))].into(),
+    };
+    let record = |tag: usize, x: Schema| {
+        Schema::record(
+            vec![
+                field("a", counted.clone()),
+                field("t", Schema::Literal(ConstIx::new(tag))),
+                field("x", x),
+            ],
+            valgebra_core::Openness::Closed,
+        )
+    };
+    let union = Schema::Union(
+        vec![
+            record(0, Schema::list(SeqShape::homogeneous(Schema::Int))),
+            record(1, Schema::list(SeqShape::homogeneous(Schema::Int))),
+            record(2, Schema::list(SeqShape::homogeneous(Schema::Str))),
+        ]
+        .into(),
+    );
+    let mut pool: Vec<Py<PyAny>> = ["a", "b", "c"]
+        .iter()
+        .map(|text| pyo3::types::PyString::new(py, text).into_any().unbind())
+        .collect();
+    pool.push(module.getattr("counted").expect("the predicate").unbind());
+    (union, pool)
+}
+
+/// An explaining walk of a tagged union decides the record the tag names before
+/// the others, and answers and reports as the scan does with the plan
+/// forgotten: a value that record admits, one it refuses, a tag naming no
+/// record, a tag of another type, a missing tag, and a value that is no dict,
+/// alone and in a list, in the full report and the first failure. The named
+/// record is decided once whether or not it admits, so the predicate it reads
+/// runs as often as the scan runs it.
+#[test]
+fn an_explained_tagged_union_decides_the_named_record_first() {
+    Python::attach(|py| {
+        let module = module(
+            py,
+            "tagged_explained",
+            "calls = 0\n\
+             def counted(value):\n\
+             \x20   global calls\n\
+             \x20   calls += 1\n\
+             \x20   return True\n\
+             class S(str):\n\
+             \x20   pass\n",
+        );
+        let (union, pool) = tagged_by_t(py, &module);
+        let calls = || {
+            module
+                .getattr("calls")
+                .and_then(|calls| calls.extract::<usize>())
+                .expect("the count reads")
+        };
+        let list = Schema::list(SeqShape::homogeneous(union.clone()));
+        // How often each walk decides the named record first, in the full
+        // report and in the first failure, which stops a list at its first
+        // refused element.
+        let cases: [(&Schema, &str, bool, [usize; 2]); 12] = [
+            (&union, "{'a': 1, 't': 'a', 'x': [1]}", true, [1, 1]),
+            (&union, "{'a': 1, 't': 'c', 'x': ['s']}", true, [1, 1]),
+            (&union, "{'a': 1, 't': 'b', 'x': 's'}", false, [1, 1]),
+            (
+                &union,
+                "{'a': 1, 't': 'c', 'x': ['s'], 'y': 2}",
+                false,
+                [1, 1],
+            ),
+            (&union, "{'a': 1, 't': 'd', 'x': [1]}", false, [0, 0]),
+            (&union, "{'a': 1, 't': 1, 'x': [1]}", false, [0, 0]),
+            (&union, "{'a': 1, 't': S('a'), 'x': [1]}", false, [0, 0]),
+            (&union, "{'a': 1, 'x': [1]}", false, [0, 0]),
+            (&union, "[1]", false, [0, 0]),
+            (
+                &list,
+                "[{'a': 1, 't': 'b', 'x': [2]}, {'a': 1, 't': 'c', 'x': ['s']}]",
+                true,
+                [2, 2],
+            ),
+            (
+                &list,
+                "[{'a': 1, 't': 'a', 'x': ['s']}, {'a': 1, 't': 'c', 'x': [1]}]",
+                false,
+                [2, 1],
+            ),
+            (
+                &list,
+                "[{'t': 'z'}, {'a': 1, 't': 'a', 'x': [1]}]",
+                false,
+                [1, 0],
+            ),
+        ];
+        for (schema, source, admits, named) in cases {
+            let value = evaluated(py, Some(&module), source);
+            let read = build_index(py, schema, &[], &pool);
+            let mut scanned = build_index(py, schema, &[], &pool);
+            scanned.forget_tags();
+            for (mode, named) in [WalkMode::Explain, WalkMode::ExplainFailFast]
+                .into_iter()
+                .zip(named)
+            {
+                let explained = |index: &ValidatorIndex| {
+                    let state = WalkState::new();
+                    let ctx = Ctx {
+                        pool: &pool,
+                        defs: &[],
+                        index,
+                        state: &state,
+                        mode,
+                    };
+                    let mut out = Vec::new();
+                    let before = calls();
+                    let (admitted, taken) = counted(Reading::NamedRecord, || {
+                        member(
+                            schema,
+                            &Value::Py(&value),
+                            &mut Frame::new(&mut Vec::new(), &mut out, ctx),
+                        )
+                    });
+                    (admitted, format!("{out:?}"), taken, calls() - before)
+                };
+                let (admitted, report, taken, ran) = explained(&read);
+                let (scan_admitted, scan_report, scan_taken, scan_ran) = explained(&scanned);
+                assert_eq!(admitted, admits, "{source} in {mode:?}");
+                assert_eq!(
+                    (admitted, &report),
+                    (scan_admitted, &scan_report),
+                    "{source}"
+                );
+                assert_eq!((taken, scan_taken), (named, 0), "{source} in {mode:?}");
+                assert_eq!(ran, scan_ran, "{source} in {mode:?}: the predicate's runs");
+            }
+        }
+    });
+}
+
+/// A tagged union wider than the closest-branch probe decides the record its
+/// tag names once, past the probe as within it, and answers and reports as the
+/// scan does with the plan forgotten: seventy records pinning `t` to the
+/// integers below seventy, each reading an `a` through a counting predicate
+/// before an `x` of a list of `int`.
+#[test]
+fn a_wide_tagged_union_decides_its_named_record_once() {
+    Python::attach(|py| {
+        const RECORDS: usize = 70;
+        let module = module(
+            py,
+            "wide_tagged_explained",
+            "calls = 0\n\
+             def counted(value):\n\
+             \x20   global calls\n\
+             \x20   calls += 1\n\
+             \x20   return True\n",
+        );
+        let field = |name: &str, schema: Schema| valgebra_core::Field {
+            name: name.into(),
+            schema,
+            required: true,
+        };
+        let counted_int = Schema::Refine {
+            base: Arc::new(Schema::Int),
+            constraints: vec![Constraint::Predicate(PredIx::new(RECORDS))].into(),
+        };
+        let union = Schema::Union(
+            (0..RECORDS)
+                .map(|tag| {
+                    Schema::record(
+                        vec![
+                            field("a", counted_int.clone()),
+                            field("t", Schema::Literal(ConstIx::new(tag))),
+                            field("x", Schema::list(SeqShape::homogeneous(Schema::Int))),
+                        ],
+                        valgebra_core::Openness::Closed,
+                    )
+                })
+                .collect::<Vec<_>>()
+                .into(),
+        );
+        let mut pool: Vec<Py<PyAny>> = (0..RECORDS)
+            .map(|tag| pyo3::types::PyInt::new(py, tag).into_any().unbind())
+            .collect();
+        pool.push(module.getattr("counted").expect("the predicate").unbind());
+        let calls = || {
+            module
+                .getattr("calls")
+                .and_then(|calls| calls.extract::<usize>())
+                .expect("the count reads")
+        };
+        let read = build_index(py, &union, &[], &pool);
+        let mut scanned = build_index(py, &union, &[], &pool);
+        scanned.forget_tags();
+        for (source, admits) in [
+            ("{'a': 1, 't': 66, 'x': [1]}", true),
+            ("{'a': 1, 't': 66, 'x': 's'}", false),
+            ("{'a': 1, 't': 3, 'x': 's'}", false),
+        ] {
+            let value = evaluated(py, Some(&module), source);
+            for mode in [WalkMode::Explain, WalkMode::ExplainFailFast] {
+                let explained = |index: &ValidatorIndex| {
+                    let state = WalkState::new();
+                    let ctx = Ctx {
+                        pool: &pool,
+                        defs: &[],
+                        index,
+                        state: &state,
+                        mode,
+                    };
+                    let mut out = Vec::new();
+                    let before = calls();
+                    let (admitted, taken) = counted(Reading::NamedRecord, || {
+                        member(
+                            &union,
+                            &Value::Py(&value),
+                            &mut Frame::new(&mut Vec::new(), &mut out, ctx),
+                        )
+                    });
+                    (admitted, format!("{out:?}"), taken, calls() - before)
+                };
+                let (admitted, report, taken, ran) = explained(&read);
+                let (scan_admitted, scan_report, _, scan_ran) = explained(&scanned);
+                assert_eq!(admitted, admits, "{source} in {mode:?}");
+                assert_eq!(
+                    (admitted, &report),
+                    (scan_admitted, &scan_report),
+                    "{source}"
+                );
+                assert_eq!(taken, 1, "{source} in {mode:?}");
+                assert_eq!(ran, scan_ran, "{source} in {mode:?}: the predicate's runs");
+            }
+        }
+    });
+}
+
+/// A tagged union's tag that is a constant the plan pools is found by its
+/// address, and a tag equal to it that is another object, or of another type,
+/// is read as the plan reads it otherwise, with the same answers: in the walk
+/// that decides and in the one that explains, which reads the tag before any
+/// branch. The tags are three letters long, since `CPython` keeps one object
+/// for each one-letter string, which every spelling of the letter is.
+#[test]
+fn a_pooled_tag_is_found_by_its_address() {
+    Python::attach(|py| {
+        let pool: Vec<Py<PyAny>> = ["cat", "dog", "owl"]
+            .iter()
+            .map(|text| pyo3::types::PyString::new(py, text).into_any().unbind())
+            .collect();
+        let record = |tag: usize| {
+            Schema::record(
+                vec![
+                    valgebra_core::Field {
+                        name: "kind".into(),
+                        schema: Schema::Literal(ConstIx::new(tag)),
+                        required: true,
+                    },
+                    valgebra_core::Field {
+                        name: "n".into(),
+                        schema: Schema::Int,
+                        required: true,
+                    },
+                ],
+                valgebra_core::Openness::Closed,
+            )
+        };
+        let union = Schema::Union(vec![record(0), record(1), record(2)].into());
+        let index = build_index(py, &union, &[], &pool);
+        let dog = pool[1].bind(py);
+        let copy = pyo3::types::PyString::new(py, "dog").into_any();
+        assert!(!copy.is(dog), "the copy is another object");
+        let int = 1i64.into_pyobject(py).expect("an int").into_any();
+        let two = 2i64.into_pyobject(py).expect("an int").into_any();
+        for (tag, n, admitted, pooled) in [
+            (dog, &int, true, 1),
+            (dog, &copy, false, 1),
+            (&copy, &int, true, 0),
+            (&int, &int, false, 0),
+            (&two, &int, false, 0),
+        ] {
+            let value = PyDict::new(py);
+            value.set_item("kind", tag).expect("a field");
+            value.set_item("n", n).expect("a field");
+            for mode in [WalkMode::Fast, WalkMode::Explain] {
+                let read = taken(
+                    Reading::PooledTag,
+                    (&union, &[], &pool),
+                    &index,
+                    value.as_any(),
+                    mode,
+                );
+                assert_eq!(read, (admitted, pooled), "{value} in {mode:?}");
+            }
+        }
+    });
+}
+
+/// A parsed string or machine integer under a union of literals is answered by
+/// the union's table in a deciding walk, once for each element the walk reads,
+/// and its answer is the walk's: in a list it stops at the first the table
+/// refuses, and a list is read by the table found once for it. An item the
+/// table does not decide is walked. An explaining walk, one settling a
+/// complement, a parsed value of another kind and a live object never take
+/// it.
+#[test]
+fn a_parsed_word_under_a_union_of_literals_is_answered_by_its_table() {
+    Python::attach(|py| {
+        let pool: Vec<Py<PyAny>> = ["red", "blue"]
+            .iter()
+            .map(|text| pyo3::types::PyString::new(py, text).into_any().unbind())
+            .chain([7i64.into_pyobject(py).expect("an int").into_any().unbind()])
+            .collect();
+        let union = Schema::Union(
+            (0..pool.len())
+                .map(|at| Schema::Literal(ConstIx::new(at)))
+                .collect::<Vec<_>>()
+                .into(),
+        );
+        let words = Schema::list(SeqShape::homogeneous(union.clone()));
+        let walk = |schema: &Schema, source: &str, mode| {
+            let json = JsonValue::parse(source.as_bytes(), false).expect("the JSON parses");
+            let index = build_index(py, schema, &[], &pool);
+            let state = WalkState::new();
+            let ctx = Ctx {
+                pool: &pool,
+                defs: &[],
+                index: &index,
+                state: &state,
+                mode,
+            };
+            let (answered, arrays) = counted(Reading::ParsedLiteralArray, || {
+                counted(Reading::ParsedLiteral, || {
+                    member(
+                        schema,
+                        &Value::Json(py, &json),
+                        &mut Frame::new(&mut Vec::new(), &mut Vec::new(), ctx),
+                    )
+                })
+            });
+            (answered, arrays)
+        };
+        for (schema, source, admitted, answered, arrays) in [
+            (&words, r#"["red", "blue", 7, "red"]"#, true, 4, 1),
+            (&words, r#"["red", "green", "blue"]"#, false, 2, 1),
+            (&words, r#"["red", 8]"#, false, 2, 1),
+            (&words, r#"["red", 7.0]"#, false, 1, 1),
+            (&words, r#"["red", null, true]"#, false, 1, 1),
+            (&words, "[]", true, 0, 1),
+            (&union, r#""blue""#, true, 1, 0),
+            (&union, r#"{"red": 7}"#, false, 0, 0),
+        ] {
+            assert_eq!(
+                walk(schema, source, WalkMode::Fast),
+                ((admitted, answered), arrays),
+                "{source}"
+            );
+            for mode in [WalkMode::Explain, WalkMode::Settle] {
+                assert_eq!(
+                    walk(schema, source, mode),
+                    ((admitted, 0), 0),
+                    "{source} in {mode:?}"
+                );
+            }
+        }
+        let index = build_index(py, &words, &[], &pool);
+        let value = evaluated(py, None, "['red', 'blue', 7]");
+        for mode in [WalkMode::Fast, WalkMode::Explain] {
+            assert_eq!(
+                taken(
+                    Reading::ParsedLiteral,
+                    (&words, &[], &pool),
+                    &index,
+                    &value,
+                    mode
+                ),
+                (true, 0),
+                "a live list in {mode:?}"
+            );
+        }
+    });
+}
+
+/// At the walk's depth bound a list of literals, live or parsed, answers as its
+/// union's walk does in every mode: the table answers for the union's branches
+/// only where both their levels are free, and a list whose union would open
+/// the last level is refused, with the stop recorded, as the scan refuses it.
+#[test]
+fn a_list_of_literals_stops_at_the_depth_its_union_stops_at() {
+    Python::attach(|py| {
+        let pool: Vec<Py<PyAny>> = ["red", "blue"]
+            .iter()
+            .map(|text| pyo3::types::PyString::new(py, text).into_any().unbind())
+            .chain([7i64.into_pyobject(py).expect("an int").into_any().unbind()])
+            .collect();
+        let union = Schema::Union(
+            (0..pool.len())
+                .map(|at| Schema::Literal(ConstIx::new(at)))
+                .collect::<Vec<_>>()
+                .into(),
+        );
+        let words = Schema::list(SeqShape::homogeneous(union));
+        let read = build_index(py, &words, &[], &pool);
+        let mut scanned = build_index(py, &words, &[], &pool);
+        scanned.forget_literal_tables();
+        let object = evaluated(py, None, "['red', 7, 'blue']");
+        let parsed = JsonValue::parse(br#"["red", 7, "blue"]"#, false).expect("the JSON parses");
+        let modes = [
+            WalkMode::Fast,
+            WalkMode::Settle,
+            WalkMode::Explain,
+            WalkMode::ExplainFailFast,
+        ];
+        // The parsed words are answered by the table where the table answers,
+        // and never by the index without it, which the rows compare it with.
+        let (mut by_table, mut by_scan) = (0, 0);
+        for value in [Value::Py(&object), Value::Json(py, &parsed)] {
+            let mut admitted = Vec::new();
+            for depth in MAX_WALK_DEPTH - 4..=MAX_WALK_DEPTH {
+                for mode in modes {
+                    let walk = |index: &ValidatorIndex| {
+                        let state = WalkState::new();
+                        state.depth.set(depth);
+                        let ctx = Ctx {
+                            pool: &pool,
+                            defs: &[],
+                            index,
+                            state: &state,
+                            mode,
+                        };
+                        let mut out = Vec::new();
+                        let held = member(
+                            &words,
+                            &value,
+                            &mut Frame::new(&mut Vec::new(), &mut out, ctx),
+                        );
+                        (held, state.signals.stopped.get(), format!("{out:?}"))
+                    };
+                    let (answer, tabled) = counted(Reading::ParsedLiteral, || walk(&read));
+                    let (scan, scanned_by_table) =
+                        counted(Reading::ParsedLiteral, || walk(&scanned));
+                    assert_eq!(answer, scan, "at {depth} in {mode:?}");
+                    by_table += tabled;
+                    by_scan += scanned_by_table;
+                    if mode == WalkMode::Fast {
+                        admitted.push(answer.0);
+                    }
+                }
+            }
+            assert_eq!(admitted, [true, true, false, false, false], "{admitted:?}");
+        }
+        assert!(by_table > 0, "the table answered no parsed word");
+        assert_eq!(by_scan, 0, "the index without tables read one by a table");
+    });
+}
+
+/// A narrow parsed object under a clause whose value is no scalar walks the
+/// entries it means by a loop of their own, admitted or refused; one under a
+/// scalar's clause, and one wider than the look forward, is read otherwise.
+#[test]
+fn a_narrow_parsed_map_walks_a_value_no_scalar_test_reads() {
+    Python::attach(|py| {
+        let clause = |value: Schema| MapClause {
+            key: Schema::Str,
+            value,
+        };
+        let lists = Schema::keyed_map(
+            Vec::new(),
+            vec![clause(Schema::list(SeqShape::homogeneous(Schema::Int)))],
+        );
+        let ints = Schema::keyed_map(Vec::new(), vec![clause(Schema::Int)]);
+        let wide = (0..=SMALL_OBJECT)
+            .map(|i| format!("\"k{i}\": [1]"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let cases = [
+            (&lists, r#"{"a": [1], "b": [2]}"#.to_owned(), true, 1),
+            (&lists, r#"{"a": [1], "b": ["x"]}"#.to_owned(), false, 1),
+            (&lists, format!("{{{wide}}}"), true, 0),
+            (&ints, r#"{"a": 1, "b": 2}"#.to_owned(), true, 0),
+        ];
+        for (schema, text, admitted, taken) in cases {
+            let index = build_index(py, schema, &[], &[]);
+            let parsed = JsonValue::parse(text.as_bytes(), false).expect("the JSON parses");
+            let state = WalkState::new();
+            let ctx = Ctx {
+                pool: &[],
+                defs: &[],
+                index: &index,
+                state: &state,
+                mode: WalkMode::Fast,
+            };
+            let mut out = Vec::new();
+            let answer = counted(Reading::WalkedEntries, || {
+                member(
+                    schema,
+                    &Value::Json(py, &parsed),
+                    &mut Frame::new(&mut Vec::new(), &mut out, ctx),
+                )
+            });
+            assert_eq!(answer, (admitted, taken), "{text}");
+        }
+    });
+}
+
+/// A parsed object wider than a small one, under a clause whose value is a
+/// scalar, answers as the dict `json.loads` builds from it does: at every depth
+/// up to the bound, in both deciding modes, and after a fatal signal. Where
+/// every undeclared value holds and no signal is recorded, it is answered
+/// without the table of the entries it means. The rows hold a later entry
+/// replacing a refused one, one replacing an admitted one, a declared key the
+/// clause would refuse, a value that is no scalar and a union of scalars; the
+/// last two are the procedure's.
+#[test]
+fn a_wide_parsed_map_of_scalars_answers_as_the_dict_it_loads_to() {
+    Python::attach(|py| {
+        let cases = wide_map_cases();
+        // The two modes a parsed value is read in: `validate_json` explains the
+        // objects it parses into, which `loaded` is.
+        let modes = [WalkMode::Fast, WalkMode::Settle];
+        for (schema, text, admitted, taken) in &cases {
+            let (schema, admitted, taken) = (schema, *admitted, *taken);
+            let index = build_index(py, schema, &[], &[]);
+            let parsed = JsonValue::parse(text.as_bytes(), false).expect("the JSON parses");
+            let loaded = evaluated(py, None, &format!("__import__('json').loads({text:?})"));
+            for depth in MAX_WALK_DEPTH - 3..=MAX_WALK_DEPTH {
+                for (mode, fatal) in modes
+                    .into_iter()
+                    .flat_map(|mode| [(mode, false), (mode, true)])
+                {
+                    let walk = |value: &Value<'_, '_>| {
+                        let state = WalkState::new();
+                        state.depth.set(depth);
+                        state.signals.fatal_seen.set(fatal);
+                        let ctx = Ctx {
+                            pool: &[],
+                            defs: &[],
+                            index: &index,
+                            state: &state,
+                            mode,
+                        };
+                        let mut out = Vec::new();
+                        let (held, read) = counted(Reading::ScalarEntries, || {
+                            member(
+                                schema,
+                                value,
+                                &mut Frame::new(&mut Vec::new(), &mut out, ctx),
+                            )
+                        });
+                        (
+                            (held, state.signals.stopped.get(), format!("{out:?}")),
+                            read,
+                        )
+                    };
+                    let at = format!("{text} at {depth} in {mode:?}, fatal {fatal}");
+                    let (answer, read) = walk(&Value::Json(py, &parsed));
+                    assert_eq!(answer, walk(&Value::Py(&loaded)).0, "{at}");
+                    if depth == MAX_WALK_DEPTH - 3 && mode == WalkMode::Fast && !fatal {
+                        assert_eq!((answer.0, read), (admitted, taken), "{at}");
+                    } else if depth == MAX_WALK_DEPTH || fatal {
+                        assert_eq!(read, 0, "{at}");
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// The rows of [`a_wide_parsed_map_of_scalars_answers_as_the_dict_it_loads_to`]:
+/// each map, an object wider than a small one, whether the map admits it, and
+/// how often the scalar entries answer it.
+fn wide_map_cases() -> Vec<(Schema, String, bool, usize)> {
+    let clause = |value: Schema| MapClause {
+        key: Schema::Str,
+        value,
+    };
+    let ints = Schema::keyed_map(Vec::new(), vec![clause(Schema::Int)]);
+    let record = Schema::keyed_map(
+        vec![Field {
+            name: "f0".into(),
+            schema: Schema::Int,
+            required: true,
+        }],
+        vec![clause(Schema::Str)],
+    );
+    let lists = Schema::keyed_map(
+        Vec::new(),
+        vec![clause(Schema::list(SeqShape::homogeneous(Schema::Int)))],
+    );
+    let either = Schema::keyed_map(
+        Vec::new(),
+        vec![clause(Schema::Union(vec![Schema::Int, Schema::Str].into()))],
+    );
+    let entries = |value: &str| {
+        (0..=SMALL_OBJECT)
+            .map(|at| format!(r#""k{at}": {value}"#))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    vec![
+        (ints.clone(), format!("{{{}}}", entries("1")), true, 1),
+        (
+            ints.clone(),
+            format!(r#"{{"k0": "x", {}}}"#, entries("1")),
+            true,
+            0,
+        ),
+        (
+            ints.clone(),
+            format!(r#"{{{}, "k0": "x"}}"#, entries("1")),
+            false,
+            0,
+        ),
+        (
+            ints.clone(),
+            format!(r#"{{"z": "x", {}}}"#, entries("1")),
+            false,
+            0,
+        ),
+        (
+            record.clone(),
+            format!(r#"{{"f0": 1, {}}}"#, entries(r#""s""#)),
+            true,
+            1,
+        ),
+        (
+            record.clone(),
+            format!(r#"{{"f0": "x", {}}}"#, entries(r#""s""#)),
+            false,
+            0,
+        ),
+        (
+            record.clone(),
+            format!("{{{}}}", entries(r#""s""#)),
+            false,
+            0,
+        ),
+        (lists.clone(), format!("{{{}}}", entries("[1]")), true, 0),
+        (either.clone(), format!("{{{}}}", entries("1")), true, 0),
+    ]
+}
+
+/// A parsed array of a tagged union reads each object at its tag, in the
+/// deciding walk, and answers as the scan with the plan forgotten answers and
+/// as the walk of the list `json.loads` builds of it does: the last of a
+/// repeated tag names the record, as `json.loads` keeps it; a string or machine
+/// integer naming no record, and a missing tag, are no record's; a tag of
+/// another kind, an integer past a machine word and an item that is no object
+/// are the union's own check. It stops at the first element refused. An
+/// explaining walk and a union outside an array are the scan's, and report
+/// what it reports, the predicate a record reads running as often.
+#[test]
+fn a_parsed_array_of_a_tagged_union_reads_the_record_each_last_tag_names() {
+    Python::attach(|py| {
+        let module = module(
+            py,
+            "tagged_parsed",
+            "calls = 0\n\
+             def counted(value):\n\
+             \x20   global calls\n\
+             \x20   calls += 1\n\
+             \x20   return True\n",
+        );
+        let (union, pool) = tagged_by_t(py, &module);
+        let calls = || {
+            module
+                .getattr("calls")
+                .and_then(|calls| calls.extract::<usize>())
+                .expect("the count reads")
+        };
+        let loads = py.import("json").expect("the json module");
+        let list = Schema::list(SeqShape::homogeneous(union.clone()));
+        let cases: [(&Schema, &str, bool, usize); 15] = [
+            (&list, r#"[{"a": 1, "t": "a", "x": [1]}]"#, true, 1),
+            (&list, r#"[{"a": 1, "t": "c", "x": ["s"]}]"#, true, 1),
+            (&list, r#"[{"a": 1, "t": "b", "x": "s"}]"#, false, 1),
+            (
+                &list,
+                r#"[{"a": 1, "t": "b", "t": "a", "x": [1]}]"#,
+                true,
+                1,
+            ),
+            (
+                &list,
+                r#"[{"a": 1, "t": "a", "t": "c", "x": [1]}]"#,
+                false,
+                1,
+            ),
+            (&list, r#"[{"a": 1, "t": "d", "x": [1]}]"#, false, 1),
+            (&list, r#"[{"a": 1, "t": 1, "x": [1]}]"#, false, 1),
+            (&list, r#"[{"a": 1, "x": [1]}]"#, false, 1),
+            (&list, r#"[{"a": 1, "t": true, "x": [1]}]"#, false, 0),
+            (
+                &list,
+                r#"[{"a": 1, "t": 100000000000000000000, "x": [1]}]"#,
+                false,
+                0,
+            ),
+            (&list, "[[1]]", false, 0),
+            (
+                &list,
+                r#"[{"a": 1, "t": "b", "x": [2]}, {"a": 1, "t": "c", "x": ["s"]}]"#,
+                true,
+                2,
+            ),
+            (
+                &list,
+                r#"[{"a": 1, "t": "d", "x": [2]}, {"a": 1, "t": "c", "x": ["s"]}]"#,
+                false,
+                1,
+            ),
+            (&list, "[]", true, 0),
+            (&union, r#"{"a": 1, "t": "a", "x": [1]}"#, true, 0),
+        ];
+        for (schema, source, admits, tags) in cases {
+            let parsed = JsonValue::parse(source.as_bytes(), false).expect("the JSON parses");
+            let built = loads
+                .call_method1("loads", (source,))
+                .expect("json.loads reads it");
+            let read = build_index(py, schema, &[], &pool);
+            let mut scanned = build_index(py, schema, &[], &pool);
+            scanned.forget_tags();
+            for mode in [WalkMode::Fast, WalkMode::Explain, WalkMode::ExplainFailFast] {
+                let walked = |index: &ValidatorIndex, value: &Value<'_, '_>| {
+                    walked_counting_tags(schema, value, index, &pool, mode, 0, &calls)
+                };
+                let json = Value::Json(py, &parsed);
+                let (admitted, report, taken, ran) = walked(&read, &json);
+                let (scan_admitted, scan_report, scan_taken, scan_ran) = walked(&scanned, &json);
+                let (object_admitted, ..) = walked(&scanned, &Value::Py(&built));
+                assert_eq!(admitted, admits, "{source} in {mode:?}");
+                assert_eq!(object_admitted, admits, "{source} as json.loads builds it");
+                assert_eq!(
+                    (admitted, &report),
+                    (scan_admitted, &scan_report),
+                    "{source} in {mode:?}"
+                );
+                let read_tags = if mode == WalkMode::Fast { tags } else { 0 };
+                assert_eq!((taken, scan_taken), (read_tags, 0), "{source} in {mode:?}");
+                if mode.explains() {
+                    assert_eq!(ran, scan_ran, "{source} in {mode:?}: the predicate's runs");
+                }
+            }
+        }
+    });
+}
+
+/// At the walk's depth bound a parsed array of a tagged union answers as the
+/// scan does: the array holds the element's level only where it is free, and a
+/// record past the bound is refused as the scan refuses it.
+#[test]
+fn a_parsed_array_of_a_tagged_union_stops_at_the_depth_the_scan_stops_at() {
+    Python::attach(|py| {
+        let module = module(
+            py,
+            "tagged_parsed_deep",
+            "def counted(value):\n\
+             \x20   return True\n",
+        );
+        let (union, pool) = tagged_by_t(py, &module);
+        let list = Schema::list(SeqShape::homogeneous(union));
+        let parsed =
+            JsonValue::parse(br#"[{"a": 1, "t": "a", "x": [1]}]"#, false).expect("the JSON parses");
+        let json = Value::Json(py, &parsed);
+        let read = build_index(py, &list, &[], &pool);
+        let mut scanned = build_index(py, &list, &[], &pool);
+        scanned.forget_tags();
+        let uncounted = || 0;
+        let mut answers = Vec::new();
+        for depth in MAX_WALK_DEPTH - 6..=MAX_WALK_DEPTH {
+            let walked = |index| {
+                walked_counting_tags(
+                    &list,
+                    &json,
+                    index,
+                    &pool,
+                    WalkMode::Fast,
+                    depth,
+                    &uncounted,
+                )
+            };
+            let (admitted, _, taken, _) = walked(&read);
+            let (scan_admitted, ..) = walked(&scanned);
+            assert_eq!(admitted, scan_admitted, "at {depth}");
+            answers.push((admitted, taken));
+        }
+        assert_eq!(answers.first(), Some(&(true, 1)), "{answers:?}");
+        assert_eq!(answers.last(), Some(&(false, 0)), "{answers:?}");
+        assert!(answers.contains(&(false, 1)), "{answers:?}");
+    });
+}
+
+/// A list of a tagged union reads each exact dict at its tag, in the deciding
+/// walk, and answers and reports as the scan with the plan forgotten does: a
+/// tag naming a record, one naming none, a missing tag and an integer naming
+/// none are read off the tag; a tag of a `str` subclass or a `bool`, a dict
+/// subclass and an element that is no dict are the union's walk. It stops at
+/// the first element refused, in place and wide enough for a snapshot. An
+/// explaining walk and a union outside a list are the scan's, and report what
+/// it reports, the predicate a record reads running as often.
+#[test]
+fn a_list_of_a_tagged_union_reads_the_record_each_tag_names() {
+    Python::attach(|py| {
+        let module = module(
+            py,
+            "tagged_listed",
+            "calls = 0\n\
+             def counted(value):\n\
+             \x20   global calls\n\
+             \x20   calls += 1\n\
+             \x20   return True\n\
+             class S(str):\n\
+             \x20   pass\n\
+             class D(dict):\n\
+             \x20   pass\n",
+        );
+        let (union, pool) = tagged_by_t(py, &module);
+        let calls = || {
+            module
+                .getattr("calls")
+                .and_then(|calls| calls.extract::<usize>())
+                .expect("the count reads")
+        };
+        let list = Schema::list(SeqShape::homogeneous(union.clone()));
+        let cases: [(&Schema, &str, bool, usize); 17] = [
+            (&list, "[{'a': 1, 't': 'a', 'x': [1]}]", true, 1),
+            (&list, "[{'a': 1, 't': 'c', 'x': ['s']}]", true, 1),
+            (&list, "[{'a': 1, 't': 'b', 'x': 's'}]", false, 1),
+            (&list, "[{'a': 1, 't': 'c', 'x': ['s'], 'y': 2}]", false, 1),
+            (&list, "[{'a': 1, 't': 'd', 'x': [1]}]", false, 1),
+            (&list, "[{'a': 1, 't': 1, 'x': [1]}]", false, 1),
+            (&list, "[{'a': 1, 'x': [1]}]", false, 1),
+            (&list, "[{'a': 1, 't': S('a'), 'x': [1]}]", false, 0),
+            (&list, "[{'a': 1, 't': True, 'x': [1]}]", false, 0),
+            (&list, "[D(a=1, t='a', x=[1])]", true, 0),
+            (&list, "[[1]]", false, 0),
+            (
+                &list,
+                "[{'a': 1, 't': 'b', 'x': [2]}, {'a': 1, 't': 'c', 'x': ['s']}]",
+                true,
+                2,
+            ),
+            (
+                &list,
+                "[{'a': 1, 't': 'd', 'x': [2]}, {'a': 1, 't': 'c', 'x': ['s']}]",
+                false,
+                1,
+            ),
+            (&list, "[{'a': 1, 't': 'a', 'x': [1]}] * 40", true, 40),
+            (
+                &list,
+                "[{'a': 1, 't': 'a', 'x': [1]}] * 39 + [{'a': 1, 't': 'a'}]",
+                false,
+                40,
+            ),
+            (&list, "[]", true, 0),
+            (&union, "{'a': 1, 't': 'a', 'x': [1]}", true, 0),
+        ];
+        for (schema, source, admits, tags) in cases {
+            let value = evaluated(py, Some(&module), source);
+            let read = build_index(py, schema, &[], &pool);
+            let mut scanned = build_index(py, schema, &[], &pool);
+            scanned.forget_tags();
+            for mode in [WalkMode::Fast, WalkMode::Explain, WalkMode::ExplainFailFast] {
+                let walked = |index: &ValidatorIndex| {
+                    walked_counting_tags(schema, &Value::Py(&value), index, &pool, mode, 0, &calls)
+                };
+                let (admitted, report, taken, ran) = walked(&read);
+                let (scan_admitted, scan_report, scan_taken, scan_ran) = walked(&scanned);
+                assert_eq!(admitted, admits, "{source} in {mode:?}");
+                assert_eq!(
+                    (admitted, &report),
+                    (scan_admitted, &scan_report),
+                    "{source} in {mode:?}"
+                );
+                let read_tags = if mode == WalkMode::Fast { tags } else { 0 };
+                assert_eq!((taken, scan_taken), (read_tags, 0), "{source} in {mode:?}");
+                if mode.explains() {
+                    assert_eq!(ran, scan_ran, "{source} in {mode:?}: the predicate's runs");
+                }
+            }
+        }
+    });
+}
+
+/// A list of a tagged union holds the mark its reader asks for, and a mapping
+/// of one holds no reading: the reader of a mapping's values asks for leaves
+/// alone, and a validator holding a reading asks for it at every list of a
+/// union.
+#[test]
+fn a_tagged_union_is_marked_under_a_list_alone() {
+    Python::attach(|py| {
+        let module = module(
+            py,
+            "tagged_marked",
+            "def counted(value):\n\x20   return True\n",
+        );
+        let (union, pool) = tagged_by_t(py, &module);
+        let list = Schema::list(SeqShape::homogeneous(union.clone()));
+        let Schema::Seq { shape, .. } = &list else {
+            panic!("a list");
+        };
+        let element = shape.tail.as_deref().expect("a homogeneous tail");
+        let index = build_index(py, &list, &[], &pool);
+        assert!(matches!(index.list_plan(element), Some(ListPlan::Tagged)));
+        let mapping = Schema::keyed_map(
+            Vec::new(),
+            vec![MapClause {
+                key: Schema::Str,
+                value: union,
+            }],
+        );
+        assert!(!build_index(py, &mapping, &[], &pool).has_readings());
+    });
+}
+
+/// At the walk's depth bound a list of a tagged union answers as the scan does:
+/// the list reads an element at its tag only where the union's level is free,
+/// and a record past the bound is refused as the scan refuses it. After a fatal signal it refuses an element it reads nothing of,
+/// as [`member`] refuses every node after one.
+#[test]
+fn a_list_of_a_tagged_union_stops_where_the_scan_stops() {
+    Python::attach(|py| {
+        let module = module(
+            py,
+            "tagged_listed_deep",
+            "def counted(value):\n\
+             \x20   return True\n",
+        );
+        let (union, pool) = tagged_by_t(py, &module);
+        let list = Schema::list(SeqShape::homogeneous(union));
+        let value = evaluated(py, Some(&module), "[{'a': 1, 't': 'a', 'x': [1]}]");
+        let listed = Value::Py(&value);
+        let read = build_index(py, &list, &[], &pool);
+        let mut scanned = build_index(py, &list, &[], &pool);
+        scanned.forget_tags();
+        let uncounted = || 0;
+        let mut answers = Vec::new();
+        for depth in MAX_WALK_DEPTH - 6..=MAX_WALK_DEPTH {
+            let walked = |index| {
+                walked_counting_tags(
+                    &list,
+                    &listed,
+                    index,
+                    &pool,
+                    WalkMode::Fast,
+                    depth,
+                    &uncounted,
+                )
+            };
+            let (admitted, _, taken, _) = walked(&read);
+            let (scan_admitted, ..) = walked(&scanned);
+            assert_eq!(admitted, scan_admitted, "at {depth}");
+            // The list opens a level, and the union one below it: the tag is
+            // read where both are free.
+            assert_eq!(
+                taken,
+                usize::from(depth + 2 <= MAX_WALK_DEPTH),
+                "at {depth}"
+            );
+            answers.push(admitted);
+        }
+        assert_eq!(answers.first(), Some(&true), "{answers:?}");
+        assert_eq!(answers.last(), Some(&false), "{answers:?}");
+        let state = WalkState::new();
+        state.signals.fatal_seen.set(true);
+        let ctx = Ctx {
+            pool: &pool,
+            defs: &[],
+            index: &read,
+            state: &state,
+            mode: WalkMode::Fast,
+        };
+        let Schema::Seq { shape, .. } = &list else {
+            panic!("a list");
+        };
+        let element = shape.tail.as_deref().expect("a homogeneous tail");
+        let Schema::Union(members) = element else {
+            panic!("a union");
+        };
+        let items = value.cast::<pyo3::types::PyList>().expect("a list");
+        let (answer, taken) = counted(Reading::ListTag, || {
+            super::sequence::tagged_list_matches(
+                items,
+                &[],
+                element,
+                members,
+                &listed,
+                &mut Frame::new(&mut Vec::new(), &mut Vec::new(), ctx),
+            )
+        });
+        assert_eq!((answer, taken), (Some(false), 0));
+    });
+}
+
+/// Walk `value` against `schema` in `mode` with `index`, `depth` levels into the
+/// walk: whether it is admitted, the report it leaves, how many elements a
+/// parsed array or a list read off their tag, and how often the predicate
+/// `calls` counts ran.
+fn walked_counting_tags(
+    schema: &Schema,
+    value: &Value<'_, '_>,
+    index: &ValidatorIndex,
+    pool: &[Py<PyAny>],
+    mode: WalkMode,
+    depth: usize,
+    calls: &dyn Fn() -> usize,
+) -> (bool, String, usize, usize) {
+    let state = WalkState::new();
+    state.depth.set(depth);
+    let ctx = Ctx {
+        pool,
+        defs: &[],
+        index,
+        state: &state,
+        mode,
+    };
+    let mut out = Vec::new();
+    let before = calls();
+    let ((admitted, listed), parsed) = counted(Reading::ParsedTag, || {
+        counted(Reading::ListTag, || {
+            member(
+                schema,
+                value,
+                &mut Frame::new(&mut Vec::new(), &mut out, ctx),
+            )
+        })
+    });
+    (
+        admitted,
+        format!("{out:?}"),
+        listed + parsed,
+        calls() - before,
+    )
 }

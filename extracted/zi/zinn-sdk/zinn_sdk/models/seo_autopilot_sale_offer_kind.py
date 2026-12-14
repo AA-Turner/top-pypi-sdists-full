@@ -2,6 +2,8 @@ from enum import StrEnum
 
 
 class SeoAutopilotSaleOfferKind(StrEnum):
+    ADDON = "addon"
+    BUNDLE = "bundle"
     PACKAGE = "package"
     PLAN = "plan"
 

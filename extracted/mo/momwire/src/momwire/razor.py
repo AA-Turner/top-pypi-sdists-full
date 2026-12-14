@@ -385,6 +385,7 @@ from . import (
     _schedule,
     _sommerfeld,
     _sommerfeld_below,
+    _thread_policy,
     _wire_loading,
     _wire_spec,
 )
@@ -733,9 +734,14 @@ _IX_SLAB_BYTES = 8 * 2**20
 # False is the in-process reference (the whole below block, then one fold);
 # `_BELOW_FOLD_CONTROL = "shift"` is TEST-ONLY and subtracts each window's
 # image rows one row out of step — the lockstep pairing gone wrong.
-_BELOW_FOLD_ROUTES = {"windows": 0}
+_BELOW_FOLD_ROUTES = {"windows": 0, "fused": 0}
 _BELOW_FOLD_INTO = True
 _BELOW_FOLD_CONTROL = None
+# momwire#2345: each window's `D − I` and its fold into Z in one threaded
+# pass (`razor_fold_rows_diff`); False is the numpy pair it replaced, the
+# in-process reference. "fused" counts the windows that took the kernel.
+_HAVE_RAZOR_FOLD_ACCEL = _acc is not None and hasattr(_acc, "razor_fold_rows_diff")
+_BELOW_FOLD_FUSED = True
 
 
 # Hand the heap's free pages back to the OS after each crossing block
@@ -1339,6 +1345,22 @@ _HAVE_RAZOR_FRONT_CXX = _acc is not None and bool(
     getattr(_acc, "razor_front_proto", False)
 )
 _CXX_FRONT_ROUTE = {}
+# The buried decks the front route served (momwire#2344), by the core's
+# name for the deck: "crossing", "detached" or "below_plane". Each also
+# counts "front" above; tests read both, so a gate can prove the buried
+# branch ran and not the Python one.
+_CXX_FRONT_BURIED = {}
+# The near-interface levers razor's buried fill reads (`ni_eval::Features`),
+# each as this solver resolved it: the front route's buried fill reads the
+# process's REQUESTED set (`FeatureFill`) instead, so it takes a solve only
+# where the two agree lever for lever (`_cxx_front_buried_refusal`).
+_BURIED_FRONT_LEVERS = (
+    ("factored_columns", "_factored_columns"),
+    ("height_sheet_recal", "_height_sheet_recal"),
+    ("crossing_table", "_crossing_table"),
+    ("crossing_sheet_retune", "_crossing_sheet_retune"),
+    ("crossing_cheb", "_crossing_cheb"),
+)
 # crossing_cheb's fills, by what took their cross terms: "table" (the C++
 # table route), else why it did not (`_crossing_cheb_terms`): "small" for one
 # under the size scope (`ni_eval::crossing_cheb_in_scope`).
@@ -2158,6 +2180,10 @@ class RazorSolver(
             "wavelength": wavelength,
             "extended_kernel": extended_kernel,
             "exact_kernel": exact_kernel,
+            # "auto"'s skipped wires (momwire#1649), which the core reads as
+            # the constructor does; without them it engaged the exact kernel
+            # on a deck whose only short segments were the skipped wires'.
+            "exact_kernel_auto_skip": exact_kernel_auto_skip,
             "n_qp_path": n_qp_path,
             "n_qp_source": n_qp_source,
             "n_qp_sommerfeld": n_qp_sommerfeld,
@@ -2752,6 +2778,12 @@ class RazorSolver(
         # solve reads changes, and no route code runs.
         self._rotational_map = None
         self._rotational_copy_spread = None
+        # Either symmetry switch on, whatever the check decided: the buried
+        # front route leaves such a solve to Python (momwire#2344), as the
+        # executable refuses both.
+        self._rotational_asked = bool(
+            bound["rotational_symmetry"] or bound["partial_rotational_symmetry"]
+        )
         self.rotational_symmetry, self._rotational_map = _rotational_symmetry.resolve(
             self,
             rotational_symmetry,
@@ -5717,6 +5749,28 @@ class RazorSolver(
             mu=self.mu,
             eps=self.eps,
             cancel=self._cancel,
+            near_factor=self._near_plane_factor(geom),
+        )
+
+    def _near_plane_factor(self, geom):
+        """`_crossing_fill.near_plane_factor` on a deck with both media and
+        no crossing node (momwire#2354 follow-up, shared with bs2): a source
+        segment nearer the other medium than its own length takes the field
+        form's raised order. None on every other deck, so a crossing deck's
+        fill is the shipped one bit for bit. The C++ route computes the same
+        factors from its front (`_razor_crossing_core.cpp`)."""
+        if self.ground_z is None or self._crossing_junctions():
+            return None
+        media = self._wire_media()
+        wire_of = self._wire_of_seg(geom)
+        below = np.array([media[w] == _medium_spec.BELOW for w in wire_of], dtype=bool)
+        seg_p0, seg_h = geom["seg_p0"], geom["seg_h"]
+        return _crossing_fill.near_plane_factor(
+            seg_p0,
+            seg_p0 + seg_h[:, None] * geom["seg_t"],
+            seg_h,
+            below,
+            float(self.ground_z),
         )
 
     def _path_test_rows(
@@ -6096,6 +6150,14 @@ class RazorSolver(
                 eps=eps_m,
                 restrict=restrict,
             )
+            # The kernel takes `Z[z_rows[lo:hi], rows] += D − I` whole: the
+            # same two componentwise operations on the same operands, each
+            # entry written once (`razor_fold_rows_diff`), so no thread
+            # count moves a bit.
+            fused = _HAVE_RAZOR_FOLD_ACCEL and _BELOW_FOLD_FUSED and not _FORCE_NUMPY
+            if fused:
+                z_rows = np.ascontiguousarray(z_rows, dtype=np.int64)
+                cols = np.ascontiguousarray(rows, dtype=np.int64)
             for (lo, hi, d_rows), (lo_i, hi_i, i_rows) in zip(
                 direct, image, strict=True
             ):
@@ -6103,11 +6165,14 @@ class RazorSolver(
                     raise AssertionError("the image walks other row windows")
                 if _BELOW_FOLD_CONTROL == "shift":
                     i_rows = np.roll(i_rows, 1, axis=0)  # TEST-ONLY: misaligned
-                d_rows -= i_rows
-                del i_rows
                 _BELOW_FOLD_ROUTES["windows"] += 1
-                _ix_accumulate(Z, z_rows[lo:hi], rows, d_rows)
-                del d_rows
+                if fused:
+                    _acc.razor_fold_rows_diff(Z, z_rows[lo:hi], cols, d_rows, i_rows)
+                    _BELOW_FOLD_ROUTES["fused"] += 1
+                else:
+                    d_rows -= i_rows
+                    _ix_accumulate(Z, z_rows[lo:hi], rows, d_rows)
+                del d_rows, i_rows
             return None
         Z = self._assemble_Z_source_block(
             geom, prepared, prepared, k_m, omega, eps=eps_m, restrict=restrict
@@ -8055,9 +8120,11 @@ class RazorSolver(
             basis=_RazorBasis(geom=geom, k=self.k),
         )
 
-    def _fill_report_cxx(self, ctx, before):
+    def _fill_report_cxx(self, ctx, before, buried=False):
         """A solve a C++ route ran whole: its own clocks' share of it and the
-        plan the core read (momwire#2016)."""
+        plan the core read (momwire#2016). A buried fill reads no plan
+        (`_cxx_front_buried_refusal`), so the context's last one, an earlier
+        fill's, is not this solve's."""
         after = ctx.counters
         ledger = _fill_report.ledger_of(self)
         ledger.pending = None
@@ -8066,14 +8133,18 @@ class RazorSolver(
             after["fill_seconds"] - before["fill_seconds"],
             after["lu_seconds"] - before["lu_seconds"],
         )
-        last = ctx.reuse_last
+        last = None if buried else ctx.reuse_last
         if last is not None:
             ref, stats, built, q = last
             self._fill_report_plan(
                 ref, stats, built, self.ground_eps is not None and not q
             )
         if self._pair_reuse:
-            self.pair_reuse_declined = ctx.reuse_declined_reason or None
+            # A buried fill reads no plan and declines none, as on the Python
+            # route (the report says `_fill_report.NO_PLAN_READ`).
+            self.pair_reuse_declined = (
+                None if buried else ctx.reuse_declined_reason or None
+            )
         self._fill_report_end(ledger, route="cxx")
         _fill_report.fill_ended(self, ledger)
         ledger.pending = None
@@ -8084,8 +8155,10 @@ class RazorSolver(
         Read off the CONSTRUCTED solver, so it costs nothing: the routes the
         core does not serve (`_razor_front_core.h`'s scope) as `__init__`
         resolved them. The core then reads the constructor's own arguments
-        and may still decline by name (a wire below the plane, the exact
-        kernel engaging, ...), which is counted the same way.
+        and may still decline by name (an order past the frozen quadrature
+        table, the exact kernel engaging, ...), which is counted the same
+        way. A buried deck is served through the core's buried fill
+        (momwire#2344) as far as `_cxx_front_buried_refusal` says.
         """
         if not _HAVE_RAZOR_FRONT_CXX:
             return "no-kernel"
@@ -8102,13 +8175,18 @@ class RazorSolver(
             return "path-rule"
         if self.eps != RazorSolver.eps or self.mu != RazorSolver.mu:
             return "medium"
-        if (
+        buried = (
             getattr(self, "_crossing", False)
             or getattr(self, "_detached", False)
             or getattr(self, "_below_plane", False)
-        ):
-            return "buried-route"
-        if self._loading_active or self.lumped_loads or self._has_jacket_charge():
+        )
+        if buried:
+            why = self._cxx_front_buried_refusal()
+            if why is not None:
+                return why
+        elif self._loading_active or self.lumped_loads or self._has_jacket_charge():
+            # Above ground the front route adds no loading (its binding fills
+            # with `fill_front` alone).
             return "loading"
         if self.ground_eps is not None and self.ground_model != "sommerfeld":
             # The composing ground is the C++ front half's (momwire#1479 S3);
@@ -8149,6 +8227,42 @@ class RazorSolver(
             return "snap-tally"
         return None
 
+    def _cxx_front_buried_refusal(self):
+        """Why the front route does not take this BURIED solve, or None
+        (momwire#2344).
+
+        The core's buried fill (`_razor_buried_core.h`, the executable's) is
+        the Python route's bit for bit on what it serves: the media's
+        blocks, the cross terms and node charges under the requested
+        near-interface levers, and the LD 5 / LD 2-3 wire loading. What it
+        does not serve stays Python's, by name.
+        """
+        if self.insulation_radius is not None:
+            # No jacket reaches the C++ front (`_cxx_kwargs` carry none), and
+            # a jacket in the soil adds a charge-side term (momwire#1154).
+            return "loading-jacket"
+        if self.lumped_loads:
+            return "loading-lumped"
+        if self._has_jacket_charge():
+            return "loading-jacket"
+        if self._rotational_asked:
+            # Neither symmetry is the executable's; the sector routes and
+            # the dense fill they decline to stay Python's.
+            return "rotational-symmetry"
+        # `pair_reuse` is served as the Python route serves it here: neither
+        # buried fill reads a plan (`_assemble_Z_from_prepared_scoped` takes
+        # its buried branches before `_pair_reuse_begin`; the core's medium
+        # fronts carry none), so on or off the matrix is the same.
+        if self._crossing_anchors:
+            return "crossing-anchors"
+        if self._mixed_lu:
+            return "mixed-lu"
+        requested = _acc.near_interface_feature_sets()["requested"]
+        for name, attr in _BURIED_FRONT_LEVERS:
+            if bool(getattr(self, attr, False)) != bool(requested[name]):
+                return "levers"
+        return None
+
     def _cxx_front_port_solution(self):
         """`compute_port_solution` with the front half in C++ too, or None.
 
@@ -8171,10 +8285,28 @@ class RazorSolver(
             self._cxx_kwargs["exact_kernel_series"] = (
                 bool(self.exact_kernel) and self._exact_kernel_series_on()
             )
+            # The core factors with SciPy's own zgetrf, reached through the
+            # capsule it imports on first use. That import is what loads
+            # SciPy's OpenBLAS, after the answer's pools were set, so the
+            # first LU ran at the library's default width. The Python route
+            # holds the pools before each LU (`_lapack.lu_factor`); this route
+            # has no such call, so load the library here and hold (#2353).
+            import scipy.linalg.cython_lapack
+
+            _thread_policy.hold()
             ctx = _cxx_context()
             clocks = ctx.counters
+            kwargs = self._cxx_kwargs
+            if self._loading_active:
+                # The loading as `configure_loading` normalised it (one entry
+                # per wire), which only a buried deck reaches here with.
+                kwargs = dict(
+                    kwargs,
+                    wire_conductivity=self.wire_conductivity,
+                    distributed_rlc=self.distributed_rlc,
+                )
             out = ctx.front_port_solution(
-                self._cxx_kwargs,
+                kwargs,
                 _CHUNK_ELEMS,
                 self._cancel_flag,
                 _CXX_WANT_Z,
@@ -8186,7 +8318,10 @@ class RazorSolver(
             return None
         _CXX_FRONT_ROUTE["front"] = _CXX_FRONT_ROUTE.get("front", 0) + 1
         _CXX_ROUTE["cxx-front"] = _CXX_ROUTE.get("cxx-front", 0) + 1
-        self._fill_report_cxx(ctx, clocks)
+        buried = out.get("buried")
+        if buried is not None:
+            _CXX_FRONT_BURIED[buried] = _CXX_FRONT_BURIED.get(buried, 0) + 1
+        self._fill_report_cxx(ctx, clocks, buried=buried is not None)
         cols = out["cols"]
         if cols.shape[0] > _CXX_POOL_MAX_BASIS:
             ctx.release()

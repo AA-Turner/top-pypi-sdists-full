@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio.base_events
 import contextvars
 import functools
+import http.client
 import os
 import re
 import shlex
@@ -12,7 +13,9 @@ import threading
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from bitfab import service_calls
+from urllib3.connectionpool import HTTPConnectionPool
+
+from bitfab import service_calls, slack_calls
 from bitfab.github_sandbox import GITHUB_SANDBOX_NAME
 from bitfab.gmail_sandbox import GMAIL_SANDBOX_NAME
 from bitfab.linear_sandbox import LINEAR_SANDBOX_NAME
@@ -24,6 +27,58 @@ GITHUB_HOSTS = frozenset({"api.github.com", "uploads.github.com"})
 SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish"})
 SHELL_BREAKS = frozenset({";", "&&", "||", "|", "&", "(", ")", ";;", "|&"})
 COMMAND_PREFIXES = frozenset({"env", "sudo", "command", "exec", "nohup", "time"})
+GIT_OPTIONS_WITH_VALUES = frozenset(
+    {
+        "-C",
+        "-c",
+        "--attr-source",
+        "--config-env",
+        "--git-dir",
+        "--namespace",
+        "--super-prefix",
+        "--work-tree",
+    }
+)
+GIT_COMMANDS_THAT_NEVER_PUSH = frozenset(
+    {
+        "add",
+        "blame",
+        "branch",
+        "cat-file",
+        "checkout",
+        "cherry-pick",
+        "clone",
+        "commit",
+        "config",
+        "describe",
+        "diff",
+        "fetch",
+        "grep",
+        "help",
+        "init",
+        "log",
+        "ls-files",
+        "merge",
+        "mv",
+        "notes",
+        "pull",
+        "rebase",
+        "reflog",
+        "remote",
+        "reset",
+        "restore",
+        "rev-list",
+        "rev-parse",
+        "rm",
+        "shortlog",
+        "show",
+        "stash",
+        "status",
+        "switch",
+        "tag",
+        "worktree",
+    }
+)
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 COMMAND_FLAG = re.compile(r"^-[A-Za-z]*c[A-Za-z]*$")
 ROUGH_WORD = re.compile(r"&&|\|\||[;&|()]|[^\s;&|()]+")
@@ -81,13 +136,39 @@ def _guarded_lookup(original: Any) -> Any:
     @functools.wraps(original)
     def getaddrinfo(host: Any, *args: Any, **kwargs: Any) -> Any:
         text = _host_text(host)
-        name = None if text is None else _held_back(_owners(text))
-        if text is not None and name is not None:
+        if text is None or service_calls.may_connect_to(text):
+            return original(host, *args, **kwargs)
+        name = _held_back(_owners(text))
+        if name is not None:
             raise _refused(f"A connection to {text}", name)
         return original(host, *args, **kwargs)
 
     setattr(getaddrinfo, MARKER, True)
     return getaddrinfo
+
+
+def _connect_for_downloads(original: Any) -> Any:
+    @functools.wraps(original)
+    def connect(self: Any, *args: Any, **kwargs: Any) -> Any:
+        if not slack_calls.downloads_from(self.host):
+            return original(self, *args, **kwargs)
+        with service_calls.connecting_to(self.host):
+            return original(self, *args, **kwargs)
+
+    setattr(connect, MARKER, True)
+    return connect
+
+
+def _urlopen_for_downloads(original: Any) -> Any:
+    @functools.wraps(original)
+    def urlopen(self: Any, method: str, url: str, *args: Any, **kwargs: Any) -> Any:
+        if not slack_calls.downloads(self.host, method, url):
+            return original(self, method, url, *args, **kwargs)
+        with service_calls.connecting_to(self.host):
+            return original(self, method, url, *args, **kwargs)
+
+    setattr(urlopen, MARKER, True)
+    return urlopen
 
 
 def _lookup_in_context(original: Any) -> Any:
@@ -168,11 +249,27 @@ def _program(command: list[str]) -> tuple[str, list[str]]:
     return os.path.basename(rest[0]), rest[1:]
 
 
+def _git_command(words: list[str]) -> str:
+    rest = list(words)
+    while rest and rest[0].startswith("-"):
+        del rest[: 2 if rest[0] in GIT_OPTIONS_WITH_VALUES else 1]
+    return rest[0] if rest else ""
+
+
+def _git_pushes(words: list[str]) -> bool:
+    if "push" not in words:
+        return False
+    runs_another_command = any("`" in word for word in words)
+    return (
+        runs_another_command or _git_command(words) not in GIT_COMMANDS_THAT_NEVER_PUSH
+    )
+
+
 def _programs_writing(words: list[str]) -> list[str]:
     names: list[str] = []
     for command in _commands(words):
         program, rest = _program(command)
-        if program == "gh" or (program == "git" and "push" in rest):
+        if program == "gh" or (program == "git" and _git_pushes(rest)):
             names.append(GITHUB_SANDBOX_NAME)
         flag = next(
             (i for i, word in enumerate(rest[:-1]) if COMMAND_FLAG.match(word)), None
@@ -242,6 +339,8 @@ def install() -> None:
     with _lock:
         _wrap_once(socket, "getaddrinfo", _guarded_lookup)
         _wrap_once(asyncio.base_events.BaseEventLoop, "getaddrinfo", _lookup_in_context)
+        _wrap_once(http.client.HTTPConnection, "connect", _connect_for_downloads)
+        _wrap_once(HTTPConnectionPool, "urlopen", _urlopen_for_downloads)
         _wrap_once(subprocess.Popen, "__init__", _guarded_popen_init)
         for attribute, at in PROCESS_STARTERS:
             _wrap_once(os, attribute, lambda run, at=at: _guarded_command(run, at))

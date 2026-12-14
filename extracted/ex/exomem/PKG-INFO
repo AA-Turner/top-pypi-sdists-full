@@ -1,7 +1,7 @@
 Metadata-Version: 2.5
 Name: exomem
-Version: 0.241.0
-Summary: Local knowledge substrate for owned markdown/Obsidian vaults, exposed through MCP, REST, and CLI with multimodal OCR/ASR/CLIP search
+Version: 0.245.0
+Summary: Memory and knowledge for AI assistants, over owned markdown/Obsidian vaults, exposed through MCP, REST, and CLI with multimodal OCR/ASR/CLIP search
 Project-URL: Homepage, https://evermatter.ai
 Project-URL: Documentation, https://github.com/substrate-systems/evermatter/blob/main/QUICKSTART.md
 Project-URL: Source, https://github.com/substrate-systems/evermatter
@@ -140,7 +140,7 @@ Description-Content-Type: text/markdown
 [![CI](https://github.com/substrate-systems/evermatter/actions/workflows/ci.yml/badge.svg)](https://github.com/substrate-systems/evermatter/actions/workflows/ci.yml)
 [![License: FSL-1.1-ALv2](https://img.shields.io/badge/license-FSL--1.1--ALv2-blue.svg)](LICENSE)
 
-Durable memory with sources, proof, history, and review for MCP-capable agents.
+Durable memory and knowledge with sources, proof, history, and review for MCP-capable agents.
 
 Evermatter turns an owned Markdown/Obsidian vault into a local knowledge substrate
 for Codex, Claude Code, Cursor, chatbots, CLI agents, and any client that can
@@ -251,7 +251,8 @@ After you update the package, an install made before the rename keeps working un
 hooks, permission rules and managed instruction block still match. Those two commands
 install the `evermatter` skills. They move each old `exomem` skill folder, with your
 edits, to `exomem-retired-skills` beside the client's `skills` folder, where the client
-does not load it.
+does not load it. When a later release renames a skill, `evermatter install-skill --force`
+moves the old copy the same way.
 
 To rename the server key and the instruction block too, run:
 
@@ -740,8 +741,9 @@ The server reads environment variables or a `.env` file. The main ones are:
 | `EVERMATTER_DEVICE` / `EVERMATTER_TORCH_DEVICE` | Force all torch models to `cuda`, `mps`, or `cpu`. Normally leave unset and use `evermatter mode`. |
 | `EVERMATTER_MPS_FP16` | On Apple Silicon, run bge/CLIP in fp16 on the Metal GPU — ~half the memory, faster encodes (default on; set `0` to keep fp32). |
 | `EVERMATTER_VIDEO_SCENE_FRAMES` | Set to enable video scene detection + persisted, OCR'd scene-frame JPEGs (default off). |
-| `EVERMATTER_VIDEO_SCENE_THRESHOLD` | Scene-boundary hash threshold in bits of 64 (default 10). |
-| `EVERMATTER_VIDEO_SCENE_MIN_SECS` | Minimum scene duration in seconds; closer boundaries merge (default 4). |
+| `EVERMATTER_VIDEO_SCENE_THRESHOLD` | Scene-boundary hash threshold in bits, 1 to 64 (default 10). Config file key: `video_scene_threshold`. |
+| `EVERMATTER_VIDEO_SCENE_HIST_THRESHOLD` | Scene-boundary brightness-histogram threshold, 0 to 2 (default 0.35). Config file key: `video_scene_hist_threshold`. |
+| `EVERMATTER_VIDEO_SCENE_MIN_SECS` | Minimum scene duration in seconds; closer boundaries merge (default 4). Config file key: `video_scene_min_secs`. |
 | `EVERMATTER_SEMANTIC_SEGMENTS` | Set to enable timed transcripts + semantic segment retrieval for audio/video (default off). |
 | `EVERMATTER_WHISPER_MODEL` | faster-whisper model size for ASR, such as `base` or `small`. |
 | `EVERMATTER_ASR_BACKEND` | ASR engine: `mlx` (Apple Silicon Metal GPU, needs the `media-mlx` extra) or `faster-whisper` (CUDA/CPU). Default auto-selects MLX on Apple Silicon, else faster-whisper. |

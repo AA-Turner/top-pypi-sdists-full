@@ -145,6 +145,23 @@ impl HarnessEngine {
         self.with_session(handle, |session| session.pending_model_input())
     }
 
+    #[cfg(feature = "python-binding")]
+    pub(crate) fn core_tool_names(
+        &self,
+        handle: SessionHandle,
+    ) -> Result<Vec<&'static str>, String> {
+        self.with_session(handle, |session| session.core_tool_names())
+    }
+
+    #[cfg(feature = "python-binding")]
+    pub(crate) fn direct_tool_keys(
+        &self,
+        handle: SessionHandle,
+        names: &[String],
+    ) -> Result<Vec<Option<crate::core::HookToolKey>>, String> {
+        self.with_session(handle, |session| session.direct_tool_keys(names))
+    }
+
     pub(crate) fn close(&self, handle: SessionHandle) -> Result<(), String> {
         self.sessions
             .write()

@@ -5,10 +5,11 @@ alone, a bad `[usage.compact]` alone (the model windows then serve), an unknown 
 sessions then show no usage)."""
 
 import logging
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
+from muxtower.runtimes.kinds import ATOMIC, MERGE_KEYED, MERGE_TABLE
 from muxtower.tokens.readers import USAGE_READERS
 
 logger = logging.getLogger("muxtower.tokens")
@@ -18,10 +19,12 @@ PLACES = ("{home}/", "{cwd}/")  # where a settings file may be: the agent's home
 
 
 class ModelUsage(BaseModel):
-    """One model, or a family (`match`: its id, or how its id starts). Prices are USD per million tokens, the
-    provider's list prices for its API: an estimate of what the tokens would cost there, never a bill."""
+    """One model, or a family (`match`: its id, or how its id starts; `exact`: its id only, so a model not listed is
+    never given a listed one's numbers). Prices are USD per million tokens, the provider's list prices for its API:
+    an estimate of what the tokens would cost there, never a bill."""
 
     match: str = Field(min_length=1)
+    exact: bool = False
     context_window: int | None = Field(default=None, ge=1000)
     # What the agent's "auto" auto-compact window comes to for this model, where it is known; else the window.
     auto_compact: int | None = Field(default=None, ge=1000)
@@ -42,7 +45,7 @@ class CompactSetting(BaseModel):
     `key` within one file. A number of at least `min_tokens` is the window; anything else (`"auto"`) is not."""
 
     format: str
-    files: list[str] = Field(min_length=1)
+    files: Annotated[list[str], ATOMIC] = Field(min_length=1)
     key: str | None = None
     model_key: str | None = None
     min_tokens: int = Field(default=0, ge=0)
@@ -66,14 +69,17 @@ class CompactSetting(BaseModel):
 class UsageConfig(BaseModel):
     reader: str  # a format of USAGE_READERS
     context_window: int | None = Field(default=None, ge=1000)  # for a model no entry names, unless its log says
-    compact: CompactSetting | None = None
-    models: list[ModelUsage] = Field(default_factory=list)
+    compact: Annotated[CompactSetting | None, MERGE_TABLE] = None
+    # Writing its prompt cache costs more than plain input (Claude's): advice on when to compact or start fresh is
+    # worth giving. Without it the cache's state is shown where its log says it, without advice.
+    cache_write_premium: bool = False
+    models: Annotated[list[ModelUsage], MERGE_KEYED("match")] = Field(default_factory=list)
 
     def model(self, model_id: str | None) -> ModelUsage | None:
         """The entry for `model_id`: the longest `match` it equals or starts with."""
         if not model_id:
             return None
-        found = [m for m in self.models if model_id == m.match or model_id.startswith(m.match)]
+        found = [m for m in self.models if model_id == m.match or (not m.exact and model_id.startswith(m.match))]
         return max(found, key=lambda m: len(m.match), default=None)
 
 

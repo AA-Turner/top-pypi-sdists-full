@@ -24,9 +24,11 @@ class OfflineTransport(Transport):
 
     def __init__(self, settings: Settings):
         from ....foundation.tls.tls import ssl_context
+        from ..transport.failures import get_client_base_url
 
         http = httpx.Client(
-            base_url=settings.base_url or "http://offline.invalid",
+            # Nothing is sent, so a refused host httpx cannot parse (C3) must not stop the run recording offline.
+            base_url=get_client_base_url(settings.base_url or "") or "http://offline.invalid",
             transport=httpx.MockTransport(self._refuse),
             # Never used (nothing is sent), but every client in the package
             # carries the one shared trust (plan item l).

@@ -8,6 +8,9 @@ class CredentialsApiMock:
         self.mock_get_object_credential = MagicMock()
         self.mock_list_object_credential_existence_info = MagicMock()
         self.mock_list_object_credentials = MagicMock()
+        self.mock_patch_object_credential = MagicMock()
+        self.mock_patch_object_credential_merge = MagicMock()
+        self.mock_patch_object_credential_json = MagicMock()
         self.mock_replace_object_credential = MagicMock()
 
     def create_object_credential(self, *args, **kwargs):
@@ -39,6 +42,24 @@ class CredentialsApiMock:
         This method mocks the original api CredentialsApi.list_object_credentials with MagicMock.
         """
         return self.mock_list_object_credentials(self, *args, **kwargs)
+
+    def patch_object_credential(self, *args, **kwargs):
+        """
+        This method mocks the original api CredentialsApi.patch_object_credential with MagicMock.
+        """
+        return self.mock_patch_object_credential(self, *args, **kwargs)
+
+    def patch_object_credential_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api CredentialsApi.patch_object_credential_merge with MagicMock.
+        """
+        return self.mock_patch_object_credential_merge(self, *args, **kwargs)
+
+    def patch_object_credential_json(self, *args, **kwargs):
+        """
+        This method mocks the original api CredentialsApi.patch_object_credential_json with MagicMock.
+        """
+        return self.mock_patch_object_credential_json(self, *args, **kwargs)
 
     def replace_object_credential(self, *args, **kwargs):
         """

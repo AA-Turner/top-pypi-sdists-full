@@ -19,6 +19,9 @@ class MeSignInSecurity:
         passkeys (int): Passkeys and security keys set up.
         two_step (bool): An authenticator app or at least one passkey.
         nudge (bool): Show the "protect your account" prompt.
+        password (bool): A password is set.
+        email_link_only (bool): No password, no passkey and no linked identity provider, so the e-mailed sign-in link is
+            the only way in (a passwordless trial sign-up). The dashboard offers a password or a passkey at once.
     """
 
     checked: bool
@@ -26,6 +29,8 @@ class MeSignInSecurity:
     passkeys: int
     two_step: bool
     nudge: bool
+    password: bool
+    email_link_only: bool
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -39,6 +44,10 @@ class MeSignInSecurity:
 
         nudge = self.nudge
 
+        password = self.password
+
+        email_link_only = self.email_link_only
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -48,6 +57,8 @@ class MeSignInSecurity:
                 "passkeys": passkeys,
                 "two_step": two_step,
                 "nudge": nudge,
+                "password": password,
+                "email_link_only": email_link_only,
             }
         )
 
@@ -66,12 +77,18 @@ class MeSignInSecurity:
 
         nudge = d.pop("nudge")
 
+        password = d.pop("password")
+
+        email_link_only = d.pop("email_link_only")
+
         me_sign_in_security = cls(
             checked=checked,
             authenticator=authenticator,
             passkeys=passkeys,
             two_step=two_step,
             nudge=nudge,
+            password=password,
+            email_link_only=email_link_only,
         )
 
         me_sign_in_security.additional_properties = d

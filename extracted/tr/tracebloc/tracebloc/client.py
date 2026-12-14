@@ -53,7 +53,7 @@ from urllib3.util.retry import Retry
 
 from tracebloc.api.responses import extract_error_message as _extract_error_message
 from tracebloc.api.retry_after import retry_after_seconds
-from tracebloc.auth.cli_profile import account_id_or_none, cli_account_choice
+from tracebloc.auth.cli_profile import account_ref_or_none, cli_account_choice
 from tracebloc.auth import two_factor
 from tracebloc.config import TraceblocConfig
 from tracebloc.exceptions import APIError, AuthenticationError
@@ -246,8 +246,10 @@ class TraceblocClient:
             file-streaming one with the default retry adapter mounted.
         token_scheme: ``Authorization`` scheme for ``token`` (``Token``
             or ``Bearer``). Required together with ``token``.
-        account: Id of the account every request works in, sent as
-            ``X-Tracebloc-Account``. Without it, :meth:`login` takes the
+        account: The account every request works in, sent as
+            ``X-Tracebloc-Account``: its account key (12 characters). Its
+            number, the account id, is still accepted but deprecated: the
+            backend will stop taking it. Without it, :meth:`login` takes the
             account the tracebloc CLI chose for this stage, if the CLI is
             signed in as the same person; with neither, no header is sent
             and the person's default account applies.
@@ -268,9 +270,9 @@ class TraceblocClient:
         self.set_token(token, token_scheme)
         self._account: str | None = None
         if account is not None:
-            self._account = account_id_or_none(account)
+            self._account = account_ref_or_none(account)
             if self._account is None:
-                raise ValueError("account must be a positive account id")
+                raise ValueError("account must be an account key or a positive account id")
 
         if session is None:
             from tracebloc.api.multipart import StreamingMultipartSession

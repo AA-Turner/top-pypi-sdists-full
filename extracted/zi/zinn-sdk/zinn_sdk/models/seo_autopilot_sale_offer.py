@@ -24,7 +24,11 @@ class SeoAutopilotSaleOffer:
         currency (str):
         interval (SeoAutopilotSaleOfferInterval):
         niche (SeoAutopilotSaleOfferNiche): `adult_gambling` rows are the adult / gambling variants (+30%).
-        kind (SeoAutopilotSaleOfferKind): `plan` is a base SEO Autopilot plan, `package` a link package.
+        kind (SeoAutopilotSaleOfferKind): `plan` is a base SEO Autopilot plan, `package` a link package, `bundle` a
+            managed SEO bundle (Boost/Growth/Pro/Authority, monthly or one month), `addon` a one-off add-on bought on top of
+            a plan (`seo_addon_*`: extra guest posts, citations and the like; also the one-off site audit `seo_site_audit`
+            and the fix packs `seo_fix_pack_small` / `seo_fix_pack_full`). Readers must show an `addon` as an add-on, never
+            as a plan, and must skip a kind they do not know.
         custom_amount (bool): True for the custom budget row, whose amount the customer chooses at checkout.
         on_sale (bool): Always true; a row that is not on sale is not listed.
         checkout_url (str): The Zinn Digital® checkout for this row, with `source=zinnhub`.

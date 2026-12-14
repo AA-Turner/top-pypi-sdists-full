@@ -7,7 +7,7 @@ import uuid
 from typing import Optional
 
 from websockets import serve
-from websockets.exceptions import ConnectionClosed
+from websockets.exceptions import ConnectionClosed, InvalidMessage
 
 from adp_operator.c2c.handlers.operator import collect_info
 from adp_operator.c2c.handlers.scan import collect_scan
@@ -19,8 +19,35 @@ from adp_operator.c2c.network_topology import (
 from adp_operator.c2c.operator import PermanentOperator
 
 
+class _WebSocketProtocolLogFilter(logging.Filter):
+    """将端口扫描产生的空握手异常压缩成一行日志。"""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        error = record.exc_info[1] if record.exc_info else None
+        if (
+            record.getMessage() == "opening handshake failed"
+            and isinstance(error, InvalidMessage)
+            and str(error) == "did not receive a valid HTTP request"
+        ):
+            cause = error.__cause__
+            if isinstance(cause, EOFError) and str(cause) == (
+                "connection closed while reading HTTP request line"
+            ):
+                record.levelno = logging.WARNING
+                record.levelname = logging.getLevelName(logging.WARNING)
+                record.msg = (
+                    "[面板] WebSocket 握手未完成：对端未发送 HTTP 请求便断开"
+                    "（通常是端口扫描）"
+                )
+                record.args = ()
+                record.exc_info = None
+                record.exc_text = None
+        return True
+
+
 protocol_logger = logging.getLogger("adp_operator.panel.websocket_protocol")
 protocol_logger.setLevel(logging.WARNING)
+protocol_logger.addFilter(_WebSocketProtocolLogFilter())
 
 RUN_STATE_EVENTS = {"run_start", "run_error", "run_end"}
 GENERATION_STATE_EVENTS = {"generation_state"}

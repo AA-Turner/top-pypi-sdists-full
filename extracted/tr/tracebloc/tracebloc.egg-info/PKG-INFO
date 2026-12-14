@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tracebloc
-Version: 7.1.12
+Version: 7.1.14
 Summary: Build AI with anyone. On data that can't move. SDK for the tracebloc collaborative AI workspace.
 Author-email: tracebloc <lukas@tracebloc.io>
 License-Expression: MIT
@@ -129,7 +129,7 @@ Upgrading from an earlier version? See [MIGRATION.md](MIGRATION.md).
 ```python
 from tracebloc import User
 
-# 1. Log in (User(account=<id>) works in one of your organisations)
+# 1. Log in (User(account=<account key>) works in one of your organisations)
 user = User()
 user.login()
 
@@ -203,18 +203,22 @@ organisation, name its account when you log in:
 ```python
 from tracebloc import User
 
-user = User(account=1234)  # the organisation's id
+user = User(account="kNorth_9Lab0")  # the organisation's account key
 ```
 
-`tracebloc account list` shows your accounts and their ids. The account
+An account is named by its account key, 12 characters;
+`tracebloc account list --json` shows each account's `key`. The account
 you name wins over the one the tracebloc CLI works in on this machine.
 Name none and the SDK works where the CLI does, if the CLI is signed in as
 you, or else in your default account. To work in your Personal, name its
-id the same way.
+account key the same way. An account's number (its id,
+`User(account=1234)`) still works but is deprecated: tracebloc will stop
+taking it.
 
-An id that isn't a positive number raises `ValueError` before you are
-asked to log in. An account you aren't a member of is refused by the
-platform: "You aren't a member of this account, or it doesn't exist."
+A value that is neither an account key nor a positive number raises
+`ValueError` before you are asked to log in. An account you aren't a member
+of is refused by the platform: "You aren't a member of this account, or it
+doesn't exist."
 
 ## Supported Frameworks
 

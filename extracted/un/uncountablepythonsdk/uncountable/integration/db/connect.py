@@ -47,12 +47,13 @@ def _resolve_db_uri(service: IntegrationDBService) -> str:
 
 
 def _with_file_password(*, uri: str) -> URL:
+    parsed_uri = make_url(uri)
     password_file = os.environ.get(_DB_PASSWORD_FILE_ENV_VAR)
     if password_file is None:
-        return make_url(uri)
+        return parsed_uri
     with open(password_file, encoding="utf-8") as file:
         password = file.read().rstrip("\n")
-    return make_url(uri).set(password=password)
+    return parsed_uri.set(password=password)
 
 
 def create_db_engine(service: IntegrationDBService) -> Engine:

@@ -651,7 +651,12 @@ def device_card(device=None) -> tuple[tuple[int, int], str] | None:
 #: Fidelity (qwen-8588-i8sk-fidelity-4090-r3, teacher-forced top-64 vs BYPASS): TVD 0.01822 /
 #: KL 0.00228, vs 0.01873 / 0.00273 for the int8 route with the ring (paired CI95 below zero).
 _VERIFY_STREAMK_INT8_CARDS: dict[str, frozenset[int]] = {
-    "NVIDIA GeForce RTX 4090": frozenset({256})
+    "NVIDIA GeForce RTX 4090": frozenset({256}),
+    # RTX 5090 (sm_120, gq-tkv-verify-routes-sweep-5090-v2-740564, L2-cold, ring off):
+    # int8 stream-K beats both split MMA and int8 prefill at B8 8K for D=128 GQA=3
+    # (k=1..7, e.g. k=7: 108.8 vs 140.5/136.5 us, -20.3%) and D=256 GQA=6
+    # (k=1..3, e.g. k=1: 74.8 vs 107.3 us, -30.3%; k=3: 100.7 vs 108.3 us, -7.0%).
+    "NVIDIA GeForce RTX 5090": frozenset({128, 256}),
 }
 #: Pins the arithmetic for a bench or test; None reads :data:`_VERIFY_STREAMK_INT8_CARDS`.
 _VERIFY_STREAMK_INT8: bool | None = None
@@ -828,6 +833,16 @@ def mma_precision_tag(wide: bool = False, bypass: bool = False) -> str:
 _VERIFY_MMA_MAX_K_BY_ARCH: dict[tuple[int, int], dict[int, int]] = {
     (8, 0): {64: 1, 128: 2, 256: 3, 512: 0},
     (8, 9): {64: 0, 128: 3, 256: 0, 512: 3},
+    # Hopper / datacenter Blackwell: conservative split-MMA crossover matching the
+    # sm_120 strong-win band (D=128 k<=3 geomean 0.77-0.81, D=512 k=1 geomean 0.98).
+    (9, 0): {64: 0, 128: 3, 256: 0, 512: 1},
+    (10, 0): {64: 0, 128: 3, 256: 0, 512: 1},
+    # RTX 5090 (sm_120, gq-tkv-verify-routes-sweep-5090-v2-740564, 1x4096/1x32768/8x8192):
+    # D=128 GQA=3 wins geomean through k=7 (k=1: 0.780, k=3: 0.770, k=5: 0.931, k=7: 0.932);
+    # D=512 GQA=4 wins k=1 (0.977) and loses k>=2 (1.41+); D=64/256 lose all k.
+    # GB10 (sm_121) shares the sm_120 Blackwell tensor-core ISA and schedule.
+    (12, 0): {64: 0, 128: 7, 256: 0, 512: 1},
+    (12, 1): {64: 0, 128: 7, 256: 0, 512: 1},
 }
 #: Where the stream-K GQA verify (the packed body at head_dim <= 256) serves, per card: GPU
 #: architecture -> device name -> ``(head_dim, gqa, ring) -> {k: batch widths}`` (None: every
@@ -877,6 +892,27 @@ _VERIFY_STREAMK_K_BY_CARD: dict[
         # RTX A5500: Inkling's head dim 128 at ring 128, k1 only (3-57% over the faster arm);
         # Qwen3.8's (256, 6) at ring 128, k1: 18-50% in every cell (gqa-8520-xover-ampere24-a).
         "NVIDIA RTX A5500": {(128, 3, True): {1: None}, (256, 6, True): {1: None}},
+    },
+    (12, 0): {
+        # RTX 5090 (gq-tkv-verify-routes-sweep-5090-v2-740564, int8 arithmetic, ring off):
+        # At B1 4K the split MMA body (12.8-15.8 us) beats stream-K (18.4-27.9 us), while at
+        # B8 8K int8 stream-K beats BOTH split MMA and int8 prefill across Inkling D=128 GQA=3
+        # k=1..7 (e.g. k=1 78.7 vs 115.3/131.2, k=3 85.7 vs 113.5/132.6, k=7 108.8 vs 140.5/136.5)
+        # and Qwen3.8 D=256 GQA=6 k=1..3 (k=1 74.8 vs 107.3, k=2 100.5 vs 108.2, k=3 100.7 vs 108.3).
+        "NVIDIA GeForce RTX 5090": {
+            (128, 3, False): {
+                1: frozenset({8}),
+                2: frozenset({8}),
+                3: frozenset({8}),
+                5: frozenset({8}),
+                7: frozenset({8}),
+            },
+            (256, 6, False): {
+                1: frozenset({8}),
+                2: frozenset({8}),
+                3: frozenset({8}),
+            },
+        },
     },
 }
 
@@ -1104,16 +1140,29 @@ def verify_mma_stage_warps(rows: int, gqa_ratio: int, vec_size: int, tile_tokens
 
 
 def verify_mma_smem_bytes(
-    rows: int, gqa_ratio: int, vec_size: int, tile_tokens: int, k_bit_width: int, v_bit_width: int
+    rows: int,
+    gqa_ratio: int,
+    vec_size: int,
+    tile_tokens: int,
+    k_bit_width: int = 4,
+    v_bit_width: int = 4,
+    *,
+    loader_kind: str = "codec",
 ) -> int:
     "Return shared-memory usage for a narrow verify CTA."
     d = 32 * int(vec_size)
     units = verify_mma_units(rows, gqa_ratio, vec_size)
     groups = min(8, max(1, int(tile_tokens) // 4))
-    row_bytes = (4 * int(vec_size) * (int(k_bit_width) + int(v_bit_width)) + 8 + 15) // 16 * 16
-    group = 2 * 16 * (d + 8) * 2 + 2 * 16 * row_bytes
-    cent = sum(4**bw if bw <= 4 else 2**bw for bw in (int(k_bit_width), int(v_bit_width)))
-    codec = (4 * cent + 15) // 16 * 16
+    if loader_kind == "bypass":
+        group = 3 * 16 * (d + 8) * 2
+        fit = max(1, (verify_mma_smem_budget() - 3 * 1024) // group)
+        groups = min(groups, fit)
+        codec = 0
+    else:
+        row_bytes = (4 * int(vec_size) * (int(k_bit_width) + int(v_bit_width)) + 8 + 15) // 16 * 16
+        group = 2 * 16 * (d + 8) * 2 + 2 * 16 * row_bytes
+        cent = sum(4**bw if bw <= 4 else 2**bw for bw in (int(k_bit_width), int(v_bit_width)))
+        codec = (4 * cent + 15) // 16 * 16
     qf = units * (d // 8) * 32 * 4
     scratch = groups * units * 8 * 20 * 4
     state = 2 * groups * units * 8 * 4
@@ -1127,15 +1176,29 @@ def verify_mma_row_tile(
     tile_tokens: int,
     k_bit_width: int = 4,
     v_bit_width: int = 4,
+    *,
+    loader_kind: str = "codec",
 ) -> int:
     "Return the narrow tensor-core verify rows per CTA."
     groups = min(8, max(1, int(tile_tokens) // 4))
+    if loader_kind == "bypass":
+        d = 32 * int(vec_size)
+        fit = max(1, (verify_mma_smem_budget() - 3 * 1024) // (3 * 16 * (d + 8) * 2))
+        groups = min(groups, fit)
     budget = verify_mma_smem_budget()
     for r in range(int(block_m), 0, -1):
         if int(block_m) % r:
             continue
         if groups * verify_mma_units(r, gqa_ratio, vec_size) <= 32 and (
-            verify_mma_smem_bytes(r, gqa_ratio, vec_size, tile_tokens, k_bit_width, v_bit_width)
+            verify_mma_smem_bytes(
+                r,
+                gqa_ratio,
+                vec_size,
+                tile_tokens,
+                k_bit_width,
+                v_bit_width,
+                loader_kind=loader_kind,
+            )
             <= budget
         ):
             return r
@@ -1253,10 +1316,24 @@ def verify_bake_builds(
 
 
 def verify_mma_tile_decline(
-    gqa_ratio: int, vec_size: int, tile_tokens: int, k_bit_width: int, v_bit_width: int
+    gqa_ratio: int,
+    vec_size: int,
+    tile_tokens: int,
+    k_bit_width: int,
+    v_bit_width: int,
+    *,
+    loader_kind: str = "codec",
 ) -> str | None:
     "Return why the narrow tensor-core verify cannot run at this tile width, or None if eligible."
-    need = verify_mma_smem_bytes(1, gqa_ratio, vec_size, tile_tokens, k_bit_width, v_bit_width)
+    need = verify_mma_smem_bytes(
+        1,
+        gqa_ratio,
+        vec_size,
+        tile_tokens,
+        k_bit_width,
+        v_bit_width,
+        loader_kind=loader_kind,
+    )
     budget = verify_mma_smem_budget()
     if need <= budget:
         return None
@@ -1283,16 +1360,24 @@ def verify_mma_on(
     tile_tokens: int | None = None,
 ) -> bool:
     "Whether an MTP verify build uses the narrow tensor-core body."
+    is_bypass = loader_kind == "bypass"
     return (
         bool(_VERIFY_MMA)
         and bool(layout_ok)
         and (
             tile_tokens is None
-            or verify_mma_tile_decline(gqa_ratio, vec_size, tile_tokens, k_bit_width, v_bit_width)
+            or verify_mma_tile_decline(
+                gqa_ratio,
+                vec_size,
+                tile_tokens,
+                k_bit_width,
+                v_bit_width,
+                loader_kind=loader_kind,
+            )
             is None
         )
-        and bool(int(smem_half or 0))
-        and loader_kind == "codec"
+        and (is_bypass or bool(int(smem_half or 0)))
+        and loader_kind in ("codec", "bypass")
         and not emit_aging_scores
         and not fuse_q_rot
         and int(vec_size) in _VERIFY_MMA_VECS
@@ -1783,7 +1868,8 @@ torch::Tensor tq_decode_unified_splitk_bypass(
     c10::optional<torch::Tensor> attn_sink_opt,
     c10::optional<torch::Tensor> q_prescale_opt,
     int reduce_groups,
-    c10::optional<torch::Tensor> plan_opt);
+    c10::optional<torch::Tensor> plan_opt,
+    float q_scale);
 """.strip()
 
 
@@ -1826,7 +1912,8 @@ torch::Tensor tq_decode_splitk_mtp_bypass(
     int sliding_window,
     c10::optional<torch::Tensor> lse_out_opt,
     c10::optional<torch::Tensor> attn_sink_opt,
-    c10::optional<torch::Tensor> q_prescale_opt);
+    c10::optional<torch::Tensor> q_prescale_opt,
+    float q_scale);
 """.strip()
 
 
@@ -4003,6 +4090,7 @@ def tq_splitk_batch_mtp_decode(
     softcap: float = 0.0,
     alibi_slopes: torch.Tensor | None = None,
     rel_bias: RelBias | None = None,
+    reduce_epilogue: ReduceEpilogue | None = None,
 ) -> torch.Tensor:
     """Split-K MTP verification — the per-row-state counterpart to
     `tq_splitk_batch_decode`.
@@ -4114,24 +4202,24 @@ def tq_splitk_batch_mtp_decode(
         )
     # The tensor-core verify bodies copy the cache in 16-byte chunks; a
     # cache laid out otherwise builds the SIMT body for this call, loudly.
-    mma_shape = (
-        not is_bypass
-        and verify_mma_on(
-            gqa_ratio,
-            vec_size=vec_size,
-            k_bit_width=loader.k_bw,
-            v_bit_width=loader.v_bw,
-            smem_half=mtp_smem_half(),
-            emit_aging_scores=aging_scores_out is not None,
-            loader_kind="codec",
-            fuse_q_rot=fuse_q_rot,
-            ring=ring_build(loader),
-            tile_tokens=tile_tokens,
-        )
+    loader_kind_str = "bypass" if is_bypass else "codec"
+    k_bw_arg = 4 if is_bypass else loader.k_bw
+    v_bw_arg = 4 if is_bypass else loader.v_bw
+    mma_shape = verify_mma_on(
+        gqa_ratio,
+        vec_size=vec_size,
+        k_bit_width=k_bw_arg,
+        v_bit_width=v_bw_arg,
+        smem_half=mtp_smem_half(),
+        emit_aging_scores=aging_scores_out is not None,
+        loader_kind=loader_kind_str,
+        fuse_q_rot=fuse_q_rot,
+        ring=ring_build(loader),
+        tile_tokens=tile_tokens,
     ) or verify_mma_wide_on(
         vec_size,
         gqa_ratio,
-        loader_kind="bypass" if is_bypass else "codec",
+        loader_kind=loader_kind_str,
         emit_aging_scores=aging_scores_out is not None,
         ring=ring_build(loader),
     )
@@ -4148,22 +4236,21 @@ def tq_splitk_batch_mtp_decode(
     # and under the accept-invariant pins too: a row's arithmetic does not
     # depend on its siblings.
     mma_rows = (
-        not is_bypass
-        and mtp_row_tile_flag() <= 0
+        mtp_row_tile_flag() <= 0
         and verify_mma_on(
             gqa_ratio,
             vec_size=vec_size,
-            k_bit_width=loader.k_bw,
-            v_bit_width=loader.v_bw,
+            k_bit_width=k_bw_arg,
+            v_bit_width=v_bw_arg,
             smem_half=mtp_smem_half(),
             emit_aging_scores=aging_scores_out is not None,
-            loader_kind="codec",
+            loader_kind=loader_kind_str,
             fuse_q_rot=fuse_q_rot,
             ring=ring_build(loader),
             tile_tokens=tile_tokens,
         )
+        and layout_ok
     )
-    mma_rows = mma_rows and layout_ok
     # The body is the launch card's (verify_streamk_on): keyed per block_m, so a
     # card's stream-K and split verify builds coexist.
     streamk = (
@@ -4180,18 +4267,28 @@ def tq_splitk_batch_mtp_decode(
     )
     if mma_rows:
         row_tile = verify_mma_row_tile(
-            block_m, gqa_ratio, vec_size, tile_tokens, loader.k_bw, loader.v_bw
-        )
-        if row_tile < int(block_m) and verify_packed_block(
             block_m,
             gqa_ratio,
             vec_size,
-            loader.k_bw,
-            loader.v_bw,
-            streamk=bool(streamk),
-            logical_head_dim=head_dim,
-            score_mod=bool(softcap) or alibi_slopes is not None or rel_bias is not None,
-            oscar_out=oscar_out is not None,
+            tile_tokens,
+            k_bw_arg,
+            v_bw_arg,
+            loader_kind=loader_kind_str,
+        )
+        if (
+            not is_bypass
+            and row_tile < int(block_m)
+            and verify_packed_block(
+                block_m,
+                gqa_ratio,
+                vec_size,
+                loader.k_bw,
+                loader.v_bw,
+                streamk=bool(streamk),
+                logical_head_dim=head_dim,
+                score_mod=bool(softcap) or alibi_slopes is not None or rel_bias is not None,
+                oscar_out=oscar_out is not None,
+            )
         ):
             row_tile = int(block_m)
     elif _pins is not None and _pins.mtp_row_tile_full_block:
@@ -4291,8 +4388,13 @@ def tq_splitk_batch_mtp_decode(
             prescale_t=prescale_t,
             alibi_t=alibi_t,
             rb_t=rb_t,
+            **epilogue_operands(reduce_epilogue),
         )
-        return mod.tq_decode_splitk_mtp_bypass(*launch_args.call_args(q.contiguous()))
+        return finish_epilogue(
+            mod,
+            reduce_epilogue,
+            mod.tq_decode_splitk_mtp_bypass(*launch_args.call_args(q.contiguous())),
+        )
 
     _require_tkv_load_alignment(loader, vec_size, "tq_splitk_batch_mtp_decode")
     compile_args = MtpUnifiedSplitKCompileArgs(
@@ -4343,5 +4445,10 @@ def tq_splitk_batch_mtp_decode(
         vec_dequant=_VEC_DEQUANT_ENABLED,
         alibi_t=alibi_t,
         rb_t=rb_t,
+        **epilogue_operands(reduce_epilogue),
     )
-    return mod.tq_decode_splitk_mtp(*launch_args.call_args(q.contiguous()))
+    return finish_epilogue(
+        mod,
+        reduce_epilogue,
+        mod.tq_decode_splitk_mtp(*launch_args.call_args(q.contiguous())),
+    )

@@ -1,20 +1,26 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import logging
+import os
+import sys
 from asyncio import timeout as asyncio_timeout
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import lru_cache
 from struct import Struct
 from struct import error as struct_error
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
+from bleak.assigned_numbers import AdvertisementDataType
 from bluetooth_data_tools import monotonic_time_coarse
 from btsocket import btmgmt_socket
 from btsocket.btmgmt_socket import BluetoothSocketError
 
 from ..const import (
+    BDADDR_LE_PUBLIC,
+    BDADDR_LE_RANDOM,
     FAST_CONN_LATENCY,
     FAST_CONN_TIMEOUT,
     FAST_MAX_CONN_INTERVAL,
@@ -23,6 +29,7 @@ from ..const import (
     MEDIUM_CONN_TIMEOUT,
     MEDIUM_MAX_CONN_INTERVAL,
     MEDIUM_MIN_CONN_INTERVAL,
+    PASSIVE_SCAN_FLAGS,
     ConnectParams,
 )
 
@@ -33,11 +40,46 @@ if TYPE_CHECKING:
     from ..base_scanner import BaseHaScanner
 
 _LOGGER = logging.getLogger(__name__)
+
+# Seconds between ENOMEM warnings for load conn params on one adapter.
+CONN_PARAM_ENOMEM_WARN_INTERVAL = 3600.0
+
 _int = int
 _bytes = bytes
+
+try:
+    import cython
+
+    _COMPILED = cython.compiled  # pragma: no cover - needs Cython installed
+except ImportError:  # Cython is only a build dependency
+    _COMPILED = False
+
+if TYPE_CHECKING:
+    # Inline C declared in bluez.pxd; see _read_ready_c.
+    _mgmt_recv: Callable[[int, bytearray, int], int]
+
+# Compiled builds read with a C recv that reports an empty queue through its
+# return value. Windows has no mgmt sockets, so its build only has a stub.
+_USE_C_RECV = _COMPILED and sys.platform != "win32"
+
+_EAGAIN = errno.EAGAIN
 # Everything is little endian
 
 HEADER_SIZE = 6
+# Each recv on the mgmt socket returns exactly one message (the kernel queues
+# one skb per event), and a message is a 6 byte header plus up to 65535 bytes
+# of parameters.
+_RECV_SIZE = HEADER_SIZE + 0xFFFF
+# Messages read per wake-up. Reading the queue down in one callback keeps it
+# from filling during scan bursts (a full queue makes the kernel drop events
+# and command replies with ENOMEM), while the bound stops a flood from
+# starving the rest of the event loop.
+_MAX_READS_PER_WAKEUP = 64
+# Advertising devices whose address string and BlueZ details are kept per
+# protocol; the cache is cleared when it reaches this size.
+_MAX_CACHED_DEVICES = 1024
+# LE random address type, as a C constant for the device cache key.
+_BDADDR_LE_RANDOM = BDADDR_LE_RANDOM
 # Header is event_code (2 bytes), controller_idx (2 bytes), param_len (2 bytes)
 DEVICE_FOUND = 0x0012
 ADV_MONITOR_DEVICE_FOUND = 0x002F
@@ -65,6 +107,8 @@ MGMT_EV_NEW_LONG_TERM_KEY = 0x000A
 MGMT_EV_USER_CONFIRM_REQUEST = 0x000F
 MGMT_EV_USER_PASSKEY_REQUEST = 0x0010
 MGMT_EV_AUTH_FAILED = 0x0011
+# Discovery started or stopped on a controller, by any mgmt client.
+MGMT_EV_DISCOVERING = 0x0013
 MGMT_OP_USER_CONFIRM_REPLY = 0x001C
 MGMT_OP_USER_CONFIRM_NEG_REPLY = 0x001D
 MGMT_OP_USER_PASSKEY_REPLY = 0x001E
@@ -80,6 +124,9 @@ MGMT_STATUS_SUCCESS = 0x00
 # device-found events are still delivered to every open socket, so we treat it
 # as success for our purposes.
 MGMT_STATUS_BUSY = 0x0A
+# Rejected: for Stop Discovery, discovery was not running (the kernel window
+# already ended), so the stop has nothing left to do.
+MGMT_STATUS_REJECTED = 0x0B
 # Not Powered, Invalid Index and Permission Denied are used by the capability
 # check, see MGMTBluetoothCtl._has_mgmt_capabilities_from_status.
 MGMT_STATUS_NOT_POWERED = 0x0F
@@ -98,6 +145,15 @@ DISCOVERY_PACK = DISCOVERY_STRUCT.pack
 MONITOR_HANDLE_STRUCT = Struct("<H")
 MONITOR_HANDLE_PACK = MONITOR_HANDLE_STRUCT.pack
 MONITOR_HANDLE_UNPACK = MONITOR_HANDLE_STRUCT.unpack
+# One mgmt_adv_pattern: AD type, offset, length, then a fixed 31-byte value.
+ADV_PATTERN_STRUCT = Struct("<BBB31s")
+# ADD_ADV_PATTERNS_MONITOR parameters: pattern count, then the patterns. The
+# kernel rejects a monitor without patterns (INVALID_PARAMS), and mgmt has no
+# match-all, so match the FLAGS values HaScanner's passive scan uses.
+PASSIVE_MONITOR_PATTERNS = bytes((len(PASSIVE_SCAN_FLAGS),)) + b"".join(
+    ADV_PATTERN_STRUCT.pack(AdvertisementDataType.FLAGS, 0, 1, bytes((flags,)))
+    for flags in PASSIVE_SCAN_FLAGS
+)
 # DISCONNECT carries bdaddr (6) + address type (1).
 DISCONNECT_STRUCT = Struct("<6sB")
 DISCONNECT_PACK = DISCONNECT_STRUCT.pack
@@ -139,6 +195,8 @@ CONNECTION_ERRORS = (
     asyncio.TimeoutError,
     PermissionError,
 )
+# BluetoothSocketError derives from BaseException, so list it with Exception.
+_RECONNECT_ERRORS = (Exception, *CONNECTION_ERRORS)
 
 
 def _set_future_if_not_done(future: asyncio.Future[None] | None) -> None:
@@ -249,15 +307,25 @@ def bytes_mac_to_str(mac: bytes) -> str:
 
 
 @lru_cache(maxsize=512)
-def make_bluez_details(address: str, adapter: str) -> dict[str, Any]:
-    """Make the BlueZ details dict for a raw advertisement."""
+def make_bluez_details(
+    address: str, adapter: str, address_type: int = BDADDR_LE_PUBLIC
+) -> dict[str, Any]:
+    """Make the details dict for a raw advert, with BlueZ's props.AddressType."""
     base_path = f"/org/bluez/{adapter}"
+    random = address_type == BDADDR_LE_RANDOM
     return {
         "path": f"{base_path}/dev_{address.replace(':', '_')}",
+        "address_type": BDADDR_LE_RANDOM if random else BDADDR_LE_PUBLIC,
         "props": {
             "Adapter": base_path,
+            "AddressType": "random" if random else "public",
         },
     }
+
+
+def _is_enomem(ex: BaseException) -> bool:
+    """Return whether an exception is an OSError with errno ENOMEM."""
+    return isinstance(ex, OSError) and ex.errno == errno.ENOMEM
 
 
 class BluetoothMGMTProtocol:
@@ -265,7 +333,6 @@ class BluetoothMGMTProtocol:
 
     def __init__(
         self,
-        connection_made_future: asyncio.Future[None],
         scanners: dict[int, BaseHaScanner],
         on_connection_lost: Callable[[], None],
         is_shutting_down: Callable[[], bool],
@@ -273,11 +340,10 @@ class BluetoothMGMTProtocol:
         pairing_handlers: dict[tuple[int, str], PairingHandler],
     ) -> None:
         """Initialize the protocol."""
-        self.transport: asyncio.Transport | None = None
-        self.connection_made_future = connection_made_future
-        self._buffer: bytes | None = None
-        self._buffer_len = 0
-        self._pos = 0
+        # True from start_reading() until the socket is closed. The reader
+        # registered in start_reading() is the only code that reads the socket.
+        self.connected = False
+        self._loop: asyncio.AbstractEventLoop | None = None
         self._scanners = scanners
         # Shared by reference with MGMTBluetoothCtl; keyed by
         # (controller_idx, peer address) so pairing events route to the client
@@ -291,15 +357,134 @@ class BluetoothMGMTProtocol:
             tuple[int, int], asyncio.Future[tuple[int, bytes]]
         ] = {}
         self._sock = sock
+        # The C reader receives every message into this buffer and parses it
+        # in place, so a read allocates nothing until an event needs its payload.
+        self._recv_buffer = bytearray(_RECV_SIZE)
+        self._fd = -1
+        # (controller_idx << 48 | address) -> (address, BlueZ details, adapter)
+        self._devices: dict[int, tuple[str, dict[str, Any], str]] = {}
+        # The first malformed message is logged at warning so a framing
+        # mismatch, which would drop every event, shows up in normal logs.
+        self._warned_malformed = False
 
-    def connection_made(self, transport: asyncio.BaseTransport) -> None:
-        """Handle connection made."""
-        _set_future_if_not_done(self.connection_made_future)
-        self.transport = cast("asyncio.Transport", transport)
+    def start_reading(self, loop: asyncio.AbstractEventLoop) -> None:
+        """Register the socket's only reader with the event loop."""
+        self._loop = loop
+        self._fd = self._sock.fileno()
+        loop.add_reader(
+            self._fd, self._read_ready_c if _USE_C_RECV else self._read_ready_py
+        )
+        self.connected = True
 
-    def _write_to_socket(self, data: bytes) -> None:
+    # The reader lifecycle below (_read_ready_*, _fail, close) deliberately
+    # mirrors L2CAPSocket in channels/l2cap.py; keep the two in step.
+    def _read_ready_c(self) -> None:  # pragma: no cover - compiled builds only
+        """Read the queued messages with the C recv, up to a bound per wake-up."""
+        if not self.connected:
+            # A reader left behind by a failed remove_reader; the fd may
+            # already belong to another socket.
+            return
+        fd = self._fd
+        # A pointer into _recv_buffer, which is never resized.
+        cstr = self._recv_buffer
+        now = monotonic_time_coarse()
+        for _ in range(_MAX_READS_PER_WAKEUP):
+            size = _mgmt_recv(fd, cstr, _RECV_SIZE)  # noqa: F821
+            if size < 0:
+                if size != -_EAGAIN:
+                    self._fail(OSError(-size, os.strerror(-size)))
+                return
+            if not self._handle_message(cstr, size, now):  # type: ignore[arg-type]
+                return
+
+    def _read_ready_py(self) -> None:
+        """Read the queued messages with socket.recv, up to a bound per wake-up."""
+        if not self.connected:
+            return
+        sock = self._sock
+        now = monotonic_time_coarse()
+        for _ in range(_MAX_READS_PER_WAKEUP):
+            try:
+                data = sock.recv(_RECV_SIZE)
+            except (BlockingIOError, InterruptedError):
+                return
+            except OSError as exc:
+                self._fail(exc)
+                return
+            if not self._handle_message(data, len(data), now):
+                return
+
+    def _handle_message(self, header: _bytes, size: _int, now: float) -> bool:
+        """Process one received message; return False once reading must stop."""
+        if not size:
+            self._fail(None)
+            return False
+        # Each recv returns exactly one whole message; anything else is not a
+        # frame we can parse.
+        if size < HEADER_SIZE or size != HEADER_SIZE + (header[4] | (header[5] << 8)):
+            self._log_malformed(header, size)
+            return True
+        try:
+            self._process_frame(header, now)
+        except Exception as exc:
+            _LOGGER.exception("Failed to process Bluetooth management event")
+            self._fail(exc)
+            return False
+        # A callback may have closed the protocol; stop before reading again.
+        return self.connected
+
+    def _log_malformed(self, header: _bytes, size: _int) -> None:
+        """Log a message that is not one whole frame; warn only the first time."""
+        param_len = header[4] | (header[5] << 8) if size >= HEADER_SIZE else -1
+        _LOGGER.log(
+            logging.DEBUG if self._warned_malformed else logging.WARNING,
+            "Ignoring malformed Bluetooth management message: %d bytes, "
+            "header parameter length %d",
+            size,
+            param_len,
+        )
+        self._warned_malformed = True
+
+    def _fail(self, exc: Exception | None) -> None:
+        """Close the socket and report the loss once."""
+        if self.close(exc):
+            self.connection_lost(exc)
+
+    def close(self, exc: Exception | None = None) -> bool:
         """
-        Write data directly to the socket, bypassing asyncio transport.
+        Stop reading and close the socket; return False if already closed.
+
+        Commands still waiting for a reply fail now with ConnectionError (an
+        OSError, which their callers already handle) instead of timing out.
+        """
+        if not self.connected:
+            return False
+        self.connected = False
+        if TYPE_CHECKING:
+            assert self._loop is not None
+        # Neither step may skip failing the waiting commands or the loss
+        # report, so the protocol never ends up closed but unreported.
+        try:
+            self._loop.remove_reader(self._fd)
+        except Exception:
+            _LOGGER.warning("Failed to remove the mgmt socket reader", exc_info=True)
+        try:
+            self._sock.close()
+        except Exception:
+            _LOGGER.debug("Failed to close the mgmt socket", exc_info=True)
+        if self._pending_commands:
+            pending = self._pending_commands
+            self._pending_commands = {}
+            for future in pending.values():
+                if not future.done():
+                    error = ConnectionError("Bluetooth management socket closed")
+                    error.__cause__ = exc
+                    future.set_exception(error)
+        return True
+
+    def _write_to_socket(self, data: bytes, *, quiet_enomem: bool = False) -> None:
+        """
+        Write data directly to the socket.
 
         This works around a kernel bug where sendto() on Bluetooth management
         sockets returns 0 instead of the number of bytes sent on some platforms
@@ -308,6 +493,9 @@ class BluetoothMGMTProtocol:
 
         Since mgmt sockets are SOCK_RAW, sends are atomic - either the entire
         packet is sent or nothing is sent.
+
+        With ``quiet_enomem`` an ENOMEM error is re-raised without being
+        logged, for callers that handle it themselves.
         """
         try:
             n = self._sock.send(data)
@@ -319,8 +507,9 @@ class BluetoothMGMTProtocol:
                     "Bluetooth mgmt socket returned 0 for %d bytes (kernel bug fix)",
                     len(data),
                 )
-        except Exception:
-            _LOGGER.exception("Failed to write to mgmt socket")
+        except Exception as ex:
+            if not (quiet_enomem and _is_enomem(ex)):
+                _LOGGER.exception("Failed to write to mgmt socket")
             raise
 
     @asynccontextmanager
@@ -337,7 +526,7 @@ class BluetoothMGMTProtocol:
 
         Usage:
             async with protocol.command_response(opcode, controller_idx) as future:
-                transport.write(command)
+                protocol._write_to_socket(command)
                 status, data = await future
         """
         future: asyncio.Future[tuple[int, bytes]] = (
@@ -351,130 +540,99 @@ class BluetoothMGMTProtocol:
             # Clean up if the future wasn't resolved
             self._pending_commands.pop(key, None)
 
-    def _add_to_buffer(self, data: bytes | bytearray | memoryview) -> None:
-        """Add data to the buffer."""
-        # Protractor sends a bytearray, so we need to convert it to bytes
-        # https://github.com/esphome/issues/issues/5117
-        # type(data) should not be isinstance(data, bytes) because we want to
-        # to explicitly check for bytes and not for subclasses of bytes
-        bytes_data = bytes(data) if type(data) is not bytes else data
-        if self._buffer_len == 0:
-            # This is the best case scenario, we don't have to copy the data
-            # and can just use the buffer directly. This is the most common
-            # case as well.
-            self._buffer = bytes_data
-        else:
-            if TYPE_CHECKING:
-                assert self._buffer is not None, "Buffer should be set"
-            # This is the worst case scenario, we have to copy the bytes_data
-            # and can't just use the buffer directly. This is also very
-            # uncommon since we usually read the entire frame at once.
-            self._buffer += bytes_data
-        self._buffer_len += len(bytes_data)
-
-    def _remove_from_buffer(self) -> None:
-        """Remove data from the buffer."""
-        end_of_frame_pos = self._pos
-        self._buffer_len -= end_of_frame_pos
-        if self._buffer_len == 0:
-            # This is the best case scenario, we can just set the buffer to None
-            # and don't have to copy the data. This is the most common case as well.
-            self._buffer = None
+    def _process_frame(self, header: _bytes, now: float) -> None:  # noqa: C901
+        """Handle one complete mgmt message that starts at header."""
+        event_code = header[0] | (header[1] << 8)
+        controller_idx = header[2] | (header[3] << 8)
+        param_len = header[4] | (header[5] << 8)
+        frame_end = HEADER_SIZE + param_len
+        if event_code == DEVICE_FOUND:
+            parse_offset = 6
+        elif event_code == ADV_MONITOR_DEVICE_FOUND:
+            parse_offset = 8
+        elif event_code in (MGMT_EV_CMD_COMPLETE, MGMT_EV_CMD_STATUS):
+            # Handle management command responses
+            if param_len >= 3:
+                opcode = header[6] | (header[7] << 8)
+                status = header[8]
+                if opcode == MGMT_OP_LOAD_CONN_PARAM:
+                    # Fire-and-forget command, no waiter to resolve.
+                    self._handle_load_conn_param_response(status, controller_idx)
+                # Resolve whatever awaited this (opcode, controller_idx):
+                # capability check, discovery, advertisement monitor, etc.
+                elif (
+                    future := self._pending_commands.pop((opcode, controller_idx), None)
+                ) is not None and not future.done():
+                    response_data = header[9:frame_end] if param_len > 3 else b""
+                    future.set_result((status, response_data))
             return
-        if TYPE_CHECKING:
-            assert self._buffer is not None, "Buffer should be set"
-        # This is the worst case scenario, we have to copy the data
-        # and can't just use the buffer directly. This should only happen
-        # when we read multiple frames at once because the event loop
-        # is blocked and we cannot pull the data out of the buffer fast enough.
-        cstr = self._buffer
-        # Important: we must use the explicit length for the slice
-        # since Cython will stop at any '\0' character if we don't
-        self._buffer = cstr[end_of_frame_pos : self._buffer_len + end_of_frame_pos]
-
-    def data_received(self, data: _bytes) -> None:  # noqa: C901
-        """Handle data received."""
-        self._add_to_buffer(data)
-        while self._buffer_len >= 6:
-            if TYPE_CHECKING:
-                assert self._buffer is not None, "Buffer should be set"
-            self._pos = 6
-            header = self._buffer
-            event_code = header[0] | (header[1] << 8)
-            controller_idx = header[2] | (header[3] << 8)
-            param_len = header[4] | (header[5] << 8)
-            if self._buffer_len < self._pos + param_len:
-                # We don't have the entire frame yet, so we need to wait
-                # for more data to arrive.
-                return
-            self._pos += param_len
-            if event_code == DEVICE_FOUND:
-                parse_offset = 6
-            elif event_code == ADV_MONITOR_DEVICE_FOUND:
-                parse_offset = 8
-            elif event_code in {MGMT_EV_CMD_COMPLETE, MGMT_EV_CMD_STATUS}:
-                # Handle management command responses
-                if param_len >= 3:
-                    opcode = header[6] | (header[7] << 8)
-                    status = header[8]
-                    if opcode == MGMT_OP_LOAD_CONN_PARAM:
-                        # Fire-and-forget command, no waiter to resolve.
-                        self._handle_load_conn_param_response(status, controller_idx)
-                    elif (
-                        future := self._pending_commands.get((opcode, controller_idx))
-                    ) is not None:
-                        # Resolve whatever awaited this (opcode, controller_idx):
-                        # capability check, discovery, advertisement monitor, etc.
-                        del self._pending_commands[(opcode, controller_idx)]
-                        if not future.done():
-                            response_data = (
-                                header[9 : self._pos] if param_len > 3 else b""
-                            )
-                            future.set_result((status, response_data))
-                self._remove_from_buffer()
-                continue
-            elif event_code == MGMT_EV_NEW_LONG_TERM_KEY:
-                self._handle_new_long_term_key(controller_idx, header[6 : self._pos])
-                self._remove_from_buffer()
-                continue
-            elif event_code == MGMT_EV_AUTH_FAILED:
-                self._handle_auth_failed(controller_idx, header[6 : self._pos])
-                self._remove_from_buffer()
-                continue
-            elif event_code == MGMT_EV_USER_CONFIRM_REQUEST:
-                self._handle_user_confirm_request(controller_idx, header[6 : self._pos])
-                self._remove_from_buffer()
-                continue
-            elif event_code == MGMT_EV_USER_PASSKEY_REQUEST:
-                self._handle_user_passkey_request(controller_idx, header[6 : self._pos])
-                self._remove_from_buffer()
-                continue
-            else:
-                self._remove_from_buffer()
-                continue
-            address = header[parse_offset : parse_offset + 6]
-            rssi = header[parse_offset + 7]
-            if rssi > 127:
-                rssi -= 256
-
-            # Skip address_type (+6), flags (+8..+11) and AD_Data_Length
-            # (+12..+13); the advertising data payload starts at +14.
-            data = header[parse_offset + 14 : self._pos]
-            self._remove_from_buffer()
-
-            if (scanner := self._scanners.get(controller_idx)) is not None:
-                # Adapt the raw BlueZ advertisement onto the generic ingestion
-                # path. The BlueZ-specific bits (MAC byte order, object path)
-                # live here in the channel rather than on the scanner classes,
-                # which only expose the platform-agnostic _async_on_raw_advertisement.
-                address_str = bytes_mac_to_str(address)
-                scanner._async_on_raw_advertisement(
-                    address_str,
-                    rssi,
-                    data,
-                    make_bluez_details(address_str, scanner.adapter),
-                    monotonic_time_coarse(),
-                )
+        elif event_code == MGMT_EV_DISCOVERING:
+            # Params: address type (1 byte), discovering (1 byte).
+            if param_len < 2:
+                self._log_malformed(header, frame_end)
+            elif (scanner := self._scanners.get(controller_idx)) is not None:
+                scanner._async_on_discovering(header[7] != 0)
+            return
+        elif event_code == MGMT_EV_NEW_LONG_TERM_KEY:
+            self._handle_new_long_term_key(controller_idx, header[6:frame_end])
+            return
+        elif event_code == MGMT_EV_AUTH_FAILED:
+            self._handle_auth_failed(controller_idx, header[6:frame_end])
+            return
+        elif event_code == MGMT_EV_USER_CONFIRM_REQUEST:
+            self._handle_user_confirm_request(controller_idx, header[6:frame_end])
+            return
+        elif event_code == MGMT_EV_USER_PASSKEY_REQUEST:
+            self._handle_user_passkey_request(controller_idx, header[6:frame_end])
+            return
+        else:
+            return
+        # Address (6), address type, rssi, flags (4) and AD_Data_Length (2)
+        # come before the advertising data; drop a truncated event visibly.
+        if frame_end < parse_offset + 14:
+            self._log_malformed(header, frame_end)
+            return
+        if (scanner := self._scanners.get(controller_idx)) is None:
+            return
+        rssi = header[parse_offset + 7]
+        if rssi > 127:
+            rssi -= 256
+        address_type = header[parse_offset + 6]
+        # Adapt the raw BlueZ advertisement onto the generic ingestion path.
+        # The BlueZ-specific bits (MAC byte order, object path, address type)
+        # live here in the channel rather than on the scanner classes, which
+        # only expose the platform-agnostic _async_on_raw_advertisement. Both
+        # are cached per device under an integer key, so a repeat
+        # advertisement builds no address bytes or cache-key tuples.
+        # Key layout, 64 bits: controller index (bits 63-49, 15 bits), LE
+        # random address flag (bit 48; make_bluez_details maps every other
+        # type to public, so one bit covers its output), address (bits 47-0).
+        # A controller index past 15 bits would collide, so it is not cached.
+        key = controller_idx
+        key = (key << 1) | (address_type == _BDADDR_LE_RANDOM)
+        for i in range(parse_offset + 5, parse_offset - 1, -1):
+            key = (key << 8) | header[i]
+        adapter = scanner.adapter
+        device = self._devices.get(key) if controller_idx <= 0x7FFF else None
+        if device is None or device[2] is not adapter:
+            address_str = bytes_mac_to_str(header[parse_offset : parse_offset + 6])
+            device = (
+                address_str,
+                make_bluez_details(address_str, adapter, address_type),
+                adapter,
+            )
+            if controller_idx <= 0x7FFF:
+                if len(self._devices) >= _MAX_CACHED_DEVICES:
+                    self._devices.clear()
+                self._devices[key] = device
+        # The advertising data payload starts at +14.
+        scanner._async_on_raw_advertisement(
+            device[0],
+            rssi,
+            header[parse_offset + 14 : frame_end],
+            device[1],
+            now,
+        )
 
     def _handle_new_long_term_key(self, controller_idx: _int, param: _bytes) -> None:
         """Decode a NEW_LONG_TERM_KEY event and route it to its handler."""
@@ -544,7 +702,7 @@ class BluetoothMGMTProtocol:
         self, handler: PairingHandler, event: PairingEvent
     ) -> None:
         """Call a pairing handler, isolating it from the socket read loop."""
-        # data_received runs in the read loop, so a raising handler must not tear
+        # Frames are parsed in the read loop, so a raising handler must not tear
         # down event demux for the whole mgmt connection.
         try:
             handler(event)
@@ -575,7 +733,6 @@ class BluetoothMGMTProtocol:
                 _LOGGER.warning("Bluetooth management socket connection lost: %s", exc)
         else:
             _LOGGER.info("Bluetooth management socket connection closed")
-        self.transport = None
         self._on_connection_lost()
 
 
@@ -596,6 +753,9 @@ class MGMTBluetoothCtl:
         self._reconnect_task: asyncio.Task[None] | None = None
         self._on_connection_lost_future: asyncio.Future[None] | None = None
         self._shutting_down = False
+        # Per adapter: when an ENOMEM on MGMT_OP_LOAD_CONN_PARAM last logged
+        # a WARNING, and how many have logged at debug since then.
+        self._conn_param_enomem_log: dict[int, tuple[float, int]] = {}
         # Set once setup() confirms NET_ADMIN/NET_RAW; the same privileges that
         # allow the capability probe allow driving discovery over the socket.
         self.can_discover = False
@@ -605,10 +765,15 @@ class MGMTBluetoothCtl:
         self._shutting_down = True
         if self._reconnect_task:
             self._reconnect_task.cancel()
-        if self.protocol and self.protocol.transport:
-            self.protocol.transport.close()
-            self.protocol = None
-        btmgmt_socket.close(self.sock)
+        self._close_socket()
+        self.protocol = None
+
+    def _close_socket(self) -> None:
+        """Close the socket, through the protocol that reads it if there is one."""
+        if self.protocol:
+            self.protocol.close()
+        elif self.sock:
+            self.sock.close()
 
     def _on_connection_lost(self) -> None:
         """Handle connection lost."""
@@ -616,11 +781,14 @@ class MGMTBluetoothCtl:
             _LOGGER.debug("Bluetooth management socket connection lost during shutdown")
         else:
             _LOGGER.debug("Bluetooth management socket connection lost, reconnecting")
+        # A new socket starts with an empty receive queue; warn afresh.
+        self._conn_param_enomem_log.clear()
         _set_future_if_not_done(self._on_connection_lost_future)
         self._on_connection_lost_future = None
 
     async def reconnect_task(self) -> None:
         """Monitor the connection and reconnect if needed."""
+        failures = 0
         while not self._shutting_down:
             if self._on_connection_lost_future:
                 await self._on_connection_lost_future
@@ -629,42 +797,58 @@ class MGMTBluetoothCtl:
             _LOGGER.debug("Reconnecting to Bluetooth management socket")
             try:
                 await self._establish_connection()
-            except CONNECTION_ERRORS:
-                _LOGGER.debug("Bluetooth management socket connection timed out")
-                # If we get a timeout, we should try to reconnect
-                # after a short delay
+            except _RECONNECT_ERRORS as ex:
+                # Not only connection errors: add_reader can raise ValueError or
+                # RuntimeError, and the retry loop must never die silently.
+                failures += 1
+                # The first failure is visible so a dead side channel shows up
+                # in normal logs; the retries every second stay at debug.
+                if failures == 1:
+                    _LOGGER.warning(
+                        "Bluetooth management socket reconnect failed, retrying: %s",
+                        ex,
+                        exc_info=not isinstance(ex, CONNECTION_ERRORS),
+                    )
+                else:
+                    _LOGGER.debug(
+                        "Bluetooth management socket reconnect attempt %d failed",
+                        failures,
+                        exc_info=True,
+                    )
                 await asyncio.sleep(1)
+                continue
+            if failures:
+                _LOGGER.info(
+                    "Bluetooth management socket reconnected after %d failed attempts",
+                    failures,
+                )
+                failures = 0
 
     async def _establish_connection(self) -> None:
-        """Establish a connection to the Bluetooth management socket."""
+        """Open the Bluetooth management socket and start reading from it."""
         _LOGGER.debug("Establishing Bluetooth management socket connection")
-        self.sock = btmgmt_socket.open()
+        sock = btmgmt_socket.open()
         loop = asyncio.get_running_loop()
-        connection_made_future: asyncio.Future[None] = loop.create_future()
+        protocol = BluetoothMGMTProtocol(
+            self.scanners,
+            self._on_connection_lost,
+            lambda: self._shutting_down,
+            sock,
+            self._pairing_handlers,
+        )
         try:
-            async with asyncio_timeout(self.timeout):
-                # _create_connection_transport accessed
-                # directly to avoid SOCK_STREAM check
-                # see https://bugs.python.org/issue38285
-                _, protocol = await loop._create_connection_transport(  # type: ignore[attr-defined]
-                    self.sock,
-                    lambda: BluetoothMGMTProtocol(
-                        connection_made_future,
-                        self.scanners,
-                        self._on_connection_lost,
-                        lambda: self._shutting_down,
-                        self.sock,
-                        self._pairing_handlers,
-                    ),
-                    None,
-                    None,
-                )
-                await connection_made_future
-        except TimeoutError:
-            btmgmt_socket.close(self.sock)
+            sock.setblocking(False)
+            protocol.start_reading(loop)
+        except BaseException:
+            # Keep the registration error, not a close error, as the cause.
+            try:
+                sock.close()
+            except Exception:
+                _LOGGER.debug("Failed to close the mgmt socket", exc_info=True)
             raise
         _LOGGER.debug("Bluetooth management socket connection established")
-        self.protocol = cast("BluetoothMGMTProtocol", protocol)
+        self.sock = sock
+        self.protocol = protocol
         self._on_connection_lost_future = loop.create_future()
 
     def _has_mgmt_capabilities_from_status(self, status: int) -> bool:
@@ -717,7 +901,7 @@ class MGMTBluetoothCtl:
         socket is not connected, sending fails for another reason, the command
         times out or the kernel answers with an unexpected status.
         """
-        if not self.protocol or not self.protocol.transport:
+        if not self.protocol or not self.protocol.connected:
             msg = "Bluetooth management capability check failed: not connected"
             raise OSError(msg)
 
@@ -751,7 +935,6 @@ class MGMTBluetoothCtl:
         """Send a MGMT_OP_GET_CONNECTIONS command and return the status."""
         if TYPE_CHECKING:
             assert self.protocol is not None
-            assert self.protocol.transport is not None
 
         async with self.protocol.command_response(
             MGMT_OP_GET_CONNECTIONS, 0
@@ -766,9 +949,7 @@ class MGMTBluetoothCtl:
         """Close the connection when setup fails, without reconnecting."""
         # Mark as shutting down to prevent reconnection attempts
         self._shutting_down = True
-        if self.protocol and self.protocol.transport:
-            self.protocol.transport.close()
-        btmgmt_socket.close(self.sock)
+        self._close_socket()
 
     async def setup(self) -> None:
         """Set up management interface."""
@@ -797,7 +978,7 @@ class MGMTBluetoothCtl:
         Returns ``(status, response_params)``, or ``None`` if the socket is
         down, the write fails, or no response arrives within the timeout.
         """
-        if not self.protocol or not self.protocol.transport:
+        if not self.protocol or not self.protocol.connected:
             _LOGGER.error("Cannot send mgmt command %#x: no connection", opcode)
             return None
         header = COMMAND_HEADER_PACK(opcode, adapter_idx, len(cmd_data))
@@ -841,14 +1022,19 @@ class MGMTBluetoothCtl:
         """
         Stop LE discovery on an adapter over the management socket.
 
-        Only MGMT_STATUS_SUCCESS means discovery actually stopped. Unlike start,
-        a BUSY status here means the kernel did NOT stop discovery (e.g. another
-        mgmt client is still discovering), so it is not treated as success.
+        MGMT_STATUS_SUCCESS means discovery stopped, and REJECTED means it was
+        not running (the kernel window had already ended), so both count as
+        stopped. Unlike start, a BUSY status here means the kernel did NOT stop
+        discovery (e.g. another mgmt client is still discovering), so it is not
+        treated as success.
         """
         result = await self._send_command_await(
             MGMT_OP_STOP_DISCOVERY, adapter_idx, DISCOVERY_PACK(SCAN_TYPE_LE)
         )
-        if _command_succeeded(result):
+        if result is not None and result[0] in (
+            MGMT_STATUS_SUCCESS,
+            MGMT_STATUS_REJECTED,
+        ):
             return True
         # Best-effort cleanup on a shared socket, so this stays at debug, but
         # log the no-response case too for parity with the other wrappers.
@@ -861,14 +1047,15 @@ class MGMTBluetoothCtl:
 
     async def add_adv_pattern_monitor(self, adapter_idx: int) -> int | None:
         """
-        Register a match-all advertisement monitor for passive scanning.
+        Register an advertisement monitor for passive scanning.
 
-        A pattern_count of 0 tells the controller to report every
-        advertisement via ADV_MONITOR_DEVICE_FOUND. Returns the assigned
-        monitor handle (for later removal), or None on failure.
+        The monitor matches the PASSIVE_SCAN_FLAGS FLAGS values, like
+        HaScanner's passive scan, and the controller reports matches via
+        ADV_MONITOR_DEVICE_FOUND. Returns the assigned monitor handle (for
+        later removal), or None on failure.
         """
         result = await self._send_command_await(
-            MGMT_OP_ADD_ADV_PATTERNS_MONITOR, adapter_idx, b"\x00"
+            MGMT_OP_ADD_ADV_PATTERNS_MONITOR, adapter_idx, PASSIVE_MONITOR_PATTERNS
         )
         if result is None:
             return None
@@ -1180,7 +1367,7 @@ class MGMTBluetoothCtl:
             True if command was sent successfully
 
         """
-        if not self.protocol or not self.protocol.transport:
+        if not self.protocol or not self.protocol.connected:
             _LOGGER.error("Cannot load conn params: no connection")
             return False
 
@@ -1230,27 +1417,82 @@ class MGMTBluetoothCtl:
             timeout,  # timeout
         )
 
-        # Send the command
+        return self._send_load_conn_param(
+            adapter_idx,
+            address,
+            cmd_data,
+            "Loaded conn params for %s: interval=%d-%d, latency=%d, timeout=%d",
+            min_interval,
+            max_interval,
+            latency,
+            timeout,
+        )
+
+    def _send_load_conn_param(
+        self,
+        adapter_idx: int,
+        address: str,
+        cmd_data: bytes,
+        loaded_msg: str,
+        *loaded_args: int,
+    ) -> bool:
+        """
+        Send MGMT_OP_LOAD_CONN_PARAM; return False only when sending failed.
+
+        ``loaded_msg`` is logged at debug with the address and ``loaded_args``
+        once the command is sent.
+
+        ENOMEM is reported as sent, on a best-effort basis. Its usual cause is
+        our mgmt receive queue being full: the kernel stores the parameters and
+        then cannot queue the command-complete reply, so send() fails even
+        though the parameters are most likely applied. The same error is also
+        returned when the kernel cannot queue a rejection (an invalid index or
+        invalid parameters) or cannot allocate the command, so ENOMEM logs a
+        warning at most once per adapter per ``CONN_PARAM_ENOMEM_WARN_INTERVAL``
+        and at debug in between.
+        """
+        if TYPE_CHECKING:
+            assert self.protocol is not None
         try:
             header = COMMAND_HEADER_PACK(
-                MGMT_OP_LOAD_CONN_PARAM,  # opcode
-                adapter_idx,  # controller index
-                len(cmd_data),  # parameter length
+                MGMT_OP_LOAD_CONN_PARAM, adapter_idx, len(cmd_data)
             )
-            self.protocol._write_to_socket(header + cmd_data)
-            _LOGGER.debug(
-                "Loaded conn params for %s: interval=%d-%d, latency=%d, timeout=%d",
-                address,
-                min_interval,
-                max_interval,
-                latency,
-                timeout,
-            )
-        except Exception:
-            _LOGGER.exception("Failed to load conn params")
-            return False
-        else:
+            self.protocol._write_to_socket(header + cmd_data, quiet_enomem=True)
+        except Exception as ex:
+            if not _is_enomem(ex):
+                _LOGGER.exception("Failed to load conn params")
+                return False
+            self._log_conn_param_enomem(adapter_idx, address)
             return True
+        _LOGGER.debug(loaded_msg, address, *loaded_args)
+        return True
+
+    def _log_conn_param_enomem(self, adapter_idx: int, address: str) -> None:
+        """Log an ENOMEM from load conn params, rate limited per adapter."""
+        now = monotonic_time_coarse()
+        last_warned, suppressed = self._conn_param_enomem_log.get(
+            adapter_idx, (None, 0)
+        )
+        if (
+            last_warned is not None
+            and now - last_warned < CONN_PARAM_ENOMEM_WARN_INTERVAL
+        ):
+            self._conn_param_enomem_log[adapter_idx] = (last_warned, suppressed + 1)
+            _LOGGER.debug(
+                "hci%u: Sending conn params for %s returned ENOMEM",
+                adapter_idx,
+                address,
+            )
+            return
+        self._conn_param_enomem_log[adapter_idx] = (now, 0)
+        _LOGGER.warning(
+            "hci%u: Sending conn params for %s returned ENOMEM (%d more since the"
+            " last warning): most likely the mgmt receive queue was full and the"
+            " parameters were applied, but the command may have been rejected",
+            adapter_idx,
+            address,
+            suppressed,
+        )
 
     def load_conn_params_explicit(
         self,
@@ -1278,7 +1520,7 @@ class MGMTBluetoothCtl:
             True if command was sent successfully
 
         """
-        if not self.protocol or not self.protocol.transport:
+        if not self.protocol or not self.protocol.connected:
             _LOGGER.error("Cannot load conn params: no connection")
             return False
 
@@ -1299,25 +1541,14 @@ class MGMTBluetoothCtl:
             timeout,
         )
 
-        # Send the command
-        try:
-            header = COMMAND_HEADER_PACK(
-                MGMT_OP_LOAD_CONN_PARAM,  # opcode
-                adapter_idx,  # controller index
-                len(cmd_data),  # parameter length
-            )
-            self.protocol._write_to_socket(header + cmd_data)
-            _LOGGER.debug(
-                "Loaded explicit conn params for %s:"
-                " interval=%d-%d, latency=%d, timeout=%d",
-                address,
-                min_interval,
-                max_interval,
-                latency,
-                timeout,
-            )
-        except Exception:
-            _LOGGER.exception("Failed to load conn params")
-            return False
-        else:
-            return True
+        return self._send_load_conn_param(
+            adapter_idx,
+            address,
+            cmd_data,
+            "Loaded explicit conn params for %s:"
+            " interval=%d-%d, latency=%d, timeout=%d",
+            min_interval,
+            max_interval,
+            latency,
+            timeout,
+        )

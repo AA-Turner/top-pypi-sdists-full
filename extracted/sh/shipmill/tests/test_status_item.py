@@ -34,8 +34,9 @@ from shipmill.item_status import (
 )
 from shipmill.land_window import LandWindow
 from shipmill.launchd import label
-from shipmill.model import Holder, Kind, Who
+from shipmill.model import Holder, Kind, Labels, Who
 from shipmill.moves import state_line
+from shipmill.state import triage
 from shipmill.status import CLOSED_STATES, TRIAGE_VERDICTS, Facts, Issue, Pull, Row, parse_issues, report
 from shipmill.status_summary import split
 from shipmill.triage_states import ISSUE_BUCKETS, issue_bucket
@@ -44,7 +45,7 @@ from tests import test_app
 from tests.test_status_picture import REPO, VERSION_JSON, facts, gate, host, repo_with_release
 from tests.triage_out import answer_triage_out
 
-NONE = PullDetail((), "", ())
+NONE = PullDetail((), "", Labels())
 ITEM = re.compile(r"repos/[^/]+/[^/]+/issues/(\d+)")  # #1469: the item's own state, read first
 OPEN, CLOSED = {4, 9}, {7}  # the Fake's open issue and pull request, and a closed issue
 NO_PULLS: dict[str, object] = {"closedByPullRequestsReferences": {"nodes": []}}
@@ -350,7 +351,7 @@ def test_s088_7_triage_state_prints_the_verdict_on_a_triaged_line_only() -> None
     ts = triage_state()
     issue = {"comments": {"nodes": [said("Triage: **opportunity**. x")]}}
     assert ts.triage_verdict(issue, "Triage:") == "opportunity"
-    source = (skills_dir() / "github-issue-triage" / "scripts" / "triage_state.py").read_text(encoding="utf-8")
+    source = Path(str(triage.__file__)).read_text(encoding="utf-8")  # triage_state.py's logic (S-148-5)
     assert 'if state == "TRIAGED":  # spec 088' in source
 
 
@@ -529,7 +530,7 @@ def test_s088_10_a_pull_request_names_what_holds_its_merge() -> None:
     assert "the land window is closed for rollout:high" in reasons
     assert "conflicts with main" in why(facts(pulls=[Pull(9, False, "DIRTY", "main")]), 9)
     assert "a review is required" in why(
-        facts(pulls=[Pull(9, False, "BLOCKED", "main")]), 9, PullDetail((), "REVIEW_REQUIRED", ())
+        facts(pulls=[Pull(9, False, "BLOCKED", "main")]), 9, PullDetail((), "REVIEW_REQUIRED", Labels())
     )
     merge = facts(Row("PRS_OPEN", REPO, "#9", False), pulls=[Pull(9, False, "CLEAN", "main", ready=True)])
     assert 'labelled shipmill-ready under [autonomy] land = "propose"' in why(merge, 9)
@@ -545,7 +546,7 @@ def test_s088_11_json_is_one_object(tmp_path: Path, capsys: pytest.CaptureFixtur
     found = json.loads(out)
     reason = "triaged as opportunity: waits on the maintainer to accept or decline it"
     assert found == {
-        "schema": 1,  # S-094-9
+        "schema": 2,  # S-094-9, S-141-11
         "repo": REPO,
         "number": 4,
         "kind": "issue",
@@ -568,11 +569,16 @@ def test_s088_11_json_is_one_object(tmp_path: Path, capsys: pytest.CaptureFixtur
         "pulls": [],
         "blocks_unread": None,
         # S-094-8: the summary's record of the item
-        "holder": "maintainer",
-        "via": None,
+        "holder": "maintainer",  # S-141-11: the record's own while the listing is unread
         "accept": "opportunity",
-        "why": reason,
-        "clears": "accept or decline the opportunity",
+        "walk": None,  # S-141-11: the gate's listing, which a stand-in state never runs
+        "reason": None,
+        "until": None,
+        "session": None,
+        "verdict": None,
+        "verdict_error": None,
+        "checkout": None,
+        "walk_error": "the gate's listing was not run",
         "step_kind": "accept",  # S-117-3
         "waits_on": [],
         "parent": None,  # S-094-16
@@ -694,20 +700,15 @@ class LinkingFake(Fake):
         return super().__call__(cmd)
 
 
-# proves: S-094-8
-def test_2156_json_of_an_item_that_links_reads_the_open_items_rows_as_queue_does(
+def test_2156_json_of_an_item_that_links_reads_the_open_items_rows(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """#2156: an item that counts with other open items reads watch_state.py --open-items, the
-    rows queue reads, not the full report, and its record equals queue --json's"""
+    """#2156: an item that counts with other open items reads watch_state.py --open-items, not
+    the full report"""
     root = repo_with_release(tmp_path / "repo")
-    assert main(["--repo", str(root), "queue", "--json"], state=LinkingFake(), login=host) == 0
-    queued = {i["number"]: i for i in json.loads(capsys.readouterr().out)["items"]}
-    assert queued[4]["via"] == 9  # it links
     fake = LinkingFake()
     assert main(["--repo", str(root), "status", "--item", "4", "--json"], state=fake, login=host) == 0
-    item = json.loads(capsys.readouterr().out)
-    assert {k: item[k] for k in queued[4] if k != "number"} == {k: v for k, v in queued[4].items() if k != "number"}
+    assert "via" not in json.loads(capsys.readouterr().out)  # S-141-11: it links, and via left
     watch = [c for c in fake.seen if c[1].endswith("watch_state.py")]
     assert len(watch) == 1 and "--open-items" in watch[0] and "--item" not in watch[0]
     # the text form and an item with no links keep --item N

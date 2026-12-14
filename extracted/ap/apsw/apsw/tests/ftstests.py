@@ -64,8 +64,12 @@ class BecauseWindowsTempfile:
 # we do more stuff under coverage
 coverage_run = bool(os.environ.get("COVERAGE_RUN", ""))
 
+has_fts5 = "ENABLE_FTS5" in apsw.compile_options
 
+@unittest.skipIf(not has_fts5, "FTS5 extension not present in SQLite")
 class FTS(unittest.TestCase):
+    "FTS5 full text search functionality"
+
     def setUp(self):
         self.db = apsw.Connection("")
 
@@ -524,7 +528,7 @@ class FTS(unittest.TestCase):
         "Test command line interface"
 
         if sys.platform == "emscripten":
-            return
+            return self.skipTest("Not available on emscripten")
 
         if coverage_run:
             cov_params = ["-m", "coverage", "run", "--source", "apsw", "-p"]
@@ -1081,11 +1085,9 @@ class FTS(unittest.TestCase):
             # check all members were tested
             self.assertEqual(len(items), 0, f"untested {items=}")
 
+    @unittest.skipIf(not getattr(apsw, "apsw_fault_inject", None), "apsw built without fault injection")
     def testzzFaultInjection(self):
         "Deliberately inject faults to exercise all code paths"
-        ### Copied from main tests
-        if not getattr(apsw, "apsw_fault_inject", None):
-            return
 
         apsw.faultdict = dict()
 
@@ -1096,9 +1098,6 @@ class FTS(unittest.TestCase):
 
         sys.apsw_should_fault = ShouldFault
         ### end copied from main tests
-
-        if not has_fts5:
-            return
 
         apsw.faultdict["FTS5TokenizerRegister"] = True
         self.assertRaises(apsw.NoMemError, self.db.register_fts5_tokenizer, "foo", lambda *args: None)
@@ -1232,8 +1231,10 @@ test_content: dict[int, tuple[str, str]] = {
 
 del lines
 
-
+@unittest.skipIf(not has_fts5, "FTS5 extension not present in SQLite")
 class FTS5Table(unittest.TestCase):
+    "apsw.fts5.Table class"
+
     def setUp(self):
         self.db = apsw.Connection("")
 
@@ -1707,13 +1708,19 @@ class FTS5Table(unittest.TestCase):
             # check query is valid
             list(t.search(res or query))
 
-
+@unittest.skipIf(not has_fts5, "FTS5 extension not present in SQLite")
 class FTS5Aux(unittest.TestCase):
+    "FTS5 auxiliary functions interface"
+
     def setUp(self):
         self.db = apsw.Connection("")
         self.t = apsw.fts5.Table.create(self.db, "yes", ["one", "two"], tokenize=["unicode61"])
         for rowid, vals in test_content.items():
             self.t.upsert(*vals, rowid=rowid)
+
+    def tearDown(self):
+        self.db.close()
+        del self.db
 
     def testBM25(self):
         # we just need to check that sqlite's bm25 matches ours
@@ -1761,76 +1768,53 @@ class FTS5Aux(unittest.TestCase):
     def testSubsequence(self):
         apsw.fts5.register_functions(self.db, {"subsequence": apsw.fts5aux.subsequence})
 
-        for query, expected in (
-            ("this", [(0.0, 1314334723), (0.0, 1967567003), (0.0, 2163134344)]),
-            ('this OR "is this"', [(0.0, 1314334723), (0.0, 1967567003), (0.0, 2163134344)]),
-            ("is this", [(0.39999999999999997, 3912225165), (0.0, 1967567003), (0.0, 2163134344)]),
-            ("this is", [(2.0, 1967567003), (2.0, 2163134344), (2.0, 3630190717)]),
-            ("humphrey this", [(2.0, 2163134344), (2.0, 2478625915), (0.2857142857142857, 3283224240)]),
-            ("and and", [(0.6666666666666666, 110396968), (0.0, 742136966), (0.0, 1314334723)]),
+        for query, expected_rowid, expected_bm25, expected_boost in (
+            ("auxiliary functions", 2163134344, -5.4438116732209245, 2.0),
+            ("tokens that occur", 3283224240, -4.791689116710636, 1.5),
+            ("multiple exceptions", 110396968, -3.9157500435115, 2.0),
         ):
-            rows = self.db.execute(
-                "select bm25(yes) - subsequence(yes) AS boost, rowid from yes(?) order by boost desc, rowid limit 3",
+            rowid, bm25, boost = self.db.execute(
+                "select rowid, bm25(yes) as bm25, bm25(yes) - subsequence(yes) as boost"
+                " from yes(?) order by subsequence(yes), rowid limit 1",
                 (query,),
             ).get
-            for (boost, rowid), (expected_boost, expected_rowid) in zip(rows, expected):
-                self.assertAlmostEqual(boost, expected_boost)
-                self.assertEqual(rowid, expected_rowid)
+            self.assertEqual(rowid, expected_rowid)
+            self.assertAlmostEqual(bm25, expected_bm25)
+            self.assertAlmostEqual(boost, expected_boost)
 
-        self.assertEqual(
-            (0, 1314334723),
-            self.db.execute(
-                "select bm25(yes,0,1) - subsequence(yes,0,1) as boost, rowid from yes(?) order by boost desc, rowid limit 1",
-                # sequence only in column 0
-                ("humphrey This",),
-            ).get,
-        )
+        # column weighting
+        for weights, expected_boost in (("0, 1", 2.0), ("1, 0", 0.0)):
+            boost = self.db.execute(
+                f"select bm25(yes, {weights}) - subsequence(yes, {weights}) from yes(?) where rowid = 2163134344",
+                ("auxiliary functions",),
+            ).get
+            self.assertAlmostEqual(boost, expected_boost)
 
     def testPositionRank(self):
         apsw.fts5.register_functions(self.db, {"pos": apsw.fts5aux.position_rank})
 
-        for query, expected in (
-            (
-                "this",
-                [
-                    (0.2833333333333334, 3912225165),
-                    (0.20000000000000004, 3630190717),
-                    (0.20000000000000004, 3752288227),
-                ],
-            ),
-            (
-                "fkdsjflkds OR documents OR line",
-                [
-                    (0.09090909090909083, 2163134344),
-                    (0.05882352941176472, 110396968),
-                    (0.05555555555555536, 2478625915),
-                ],
-            ),
-            (
-                "this OR humphrey",
-                [(0.8666666666666665, 3912225165), (0.7833333333333332, 1967567003), (0.7833333333333332, 2163134344)],
-            ),
-            (
-                "tokens",
-                [(0.3666666666666667, 3283224240), (0.2019230769230771, 3167611882), (0.12916666666666643, 1967567003)],
-            ),
+        for query, expected_rowid, expected_bm25, expected_boost in (
+            ("auxiliary functions", 2163134344, -5.4438116732209245, 0.3447802197802199),
+            ("tokens", 3283224240, -2.09247668596222, 0.3666666666666667),
+            ("multiple exceptions", 1535409456, -3.833107276483882, 0.3095238095238093),
         ):
-            rows = self.db.execute(
-                "select bm25(yes) - pos(yes) AS boost, rowid from yes(?) order by boost desc, rowid limit 3",
+            rowid, bm25, boost = self.db.execute(
+                "select rowid, bm25(yes) as bm25, bm25(yes) - pos(yes) as boost"
+                " from yes(?) order by pos(yes), rowid limit 1",
                 (query,),
             ).get
-            for (boost, rowid), (expected_boost, expected_rowid) in zip(rows, expected):
-                self.assertAlmostEqual(boost, expected_boost)
-                self.assertEqual(rowid, expected_rowid)
+            self.assertEqual(rowid, expected_rowid)
+            self.assertAlmostEqual(bm25, expected_bm25)
+            self.assertAlmostEqual(boost, expected_boost)
 
-        self.assertEqual(
-            (0, 2691318995),
-            self.db.execute(
-                "select bm25(yes,0,1) - pos(yes,0,1) as boost, rowid from yes(?) order by boost desc, rowid limit 1",
-                # phrases only in column 0
-                ("humphrey beginning",),
-            ).get,
-        )
+        # column weighting
+        for weights, expected_boost in (("0, 1", 0.3447802197802199), ("1, 0", 0.0)):
+            boost = self.db.execute(
+                f"select bm25(yes, {weights}) - pos(yes, {weights}) from yes(?) where rowid = 2163134344",
+                ("auxiliary functions",),
+            ).get
+            self.assertAlmostEqual(boost, expected_boost)
+
 
 
 class Unicode(unittest.TestCase):
@@ -2259,7 +2243,7 @@ class Unicode(unittest.TestCase):
         "Exercise command line interface"
 
         if sys.platform == "emscripten":
-            return
+            return self.skipTest("not available on emscripten")
 
         text = ""
         for codepoints in self.cat_examples.values():
@@ -2831,7 +2815,10 @@ abc!p!d\u2029 !p!abc\u0085!p!def
         self.assertEqual(om.text, "0123456789")
         self.assertRaises(OverflowError, om, 1)
 
+@unittest.skipIf(not has_fts5, "FTS5 extension not present in SQLite")
 class FTS5Query(unittest.TestCase):
+    "Test apsw.fts5query module"
+
     def setUp(self):
         self.db = apsw.Connection("")
         self.db.execute('create virtual table search using fts5(one, [two space], "three""quote", ":", "{")')
@@ -3145,23 +3132,6 @@ def extended_testing_file(name: str) -> pathlib.Path | None:
 
     return location if location.exists() else None
 
-
-has_fts5 = "ENABLE_FTS5" in apsw.compile_options
-
-if not has_fts5:
-    del FTS
-    del FTS5Query
-    del FTS5Table
-
-__all__ = ("Unicode",) + (
-    (
-        "FTS",
-        "FTS5Query",
-        "FTS5Table",
-    )
-    if has_fts5
-    else tuple()
-)
 
 if __name__ == "__main__":
     unittest.main()

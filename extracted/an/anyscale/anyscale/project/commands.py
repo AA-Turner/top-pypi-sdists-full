@@ -210,6 +210,38 @@ def delete(project_id: str, *, _private_sdk: Optional[PrivateProjectSDK] = None)
     _private_sdk.delete(project_id)  # type: ignore
 
 
+_UPDATE_PROJECT_EXAMPLE = """
+import anyscale
+from anyscale.project.models import Project
+
+project: Project = anyscale.project.update(
+    project_id="my-project-id",
+    description="My project for batch inference.",
+)
+"""
+
+_UPDATE_PROJECT_DOCSTRINGS = {
+    "project_id": "The ID of the project to update.",
+    "description": "The new description of the project. An empty string clears it.",
+}
+
+
+@sdk_command(
+    _PROJECT_SDK_SINGLETON_KEY,
+    PrivateProjectSDK,
+    doc_py_example=_UPDATE_PROJECT_EXAMPLE,
+    arg_docstrings=_UPDATE_PROJECT_DOCSTRINGS,
+)
+def update(
+    project_id: str,
+    *,
+    description: str,
+    _private_sdk: Optional[PrivateProjectSDK] = None,
+) -> Project:
+    """Update a project's description and return the updated project."""
+    return _private_sdk.update(project_id, description=description)  # type: ignore
+
+
 _GET_DEFAULT_PROJECT_EXAMPLE = """
 import anyscale
 from anyscale.project.models import Project

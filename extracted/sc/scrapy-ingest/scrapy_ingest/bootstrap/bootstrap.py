@@ -1,7 +1,5 @@
 """Enable all ingest components from a single entry point (the item pipeline)."""
 
-import inspect
-
 from scrapy.core.engine import ExecutionEngine
 from scrapy.core.scraper import Scraper
 
@@ -9,7 +7,7 @@ from ..collector import ensure_collector
 from ..extensions.logging import LoggingExtension
 from ..extensions.stats import StatsExtension
 from ..extensions.request_logger import RequestLogger
-from ..middleware import ErrorMiddleware, _inject_into_scraper
+from ..middleware import ErrorMiddleware, _find_building, _inject_into_scraper
 from ..utils.updates import update_available
 
 
@@ -27,15 +25,6 @@ def _inject_error_middleware(crawler, engine=None):
     mw.collector = crawler.ingest_collector
     mwman._add_middleware(mw)
     crawler._ingest_error_mw_hooked = True
-
-
-def _find_building(cls):
-    """Find an in-progress constructor instance of *cls* on the call stack."""
-    for frame_info in inspect.stack()[1:]:
-        obj = frame_info.frame.f_locals.get("self")
-        if isinstance(obj, cls):
-            return obj
-    return None
 
 
 def attach_runtime_hooks(crawler):

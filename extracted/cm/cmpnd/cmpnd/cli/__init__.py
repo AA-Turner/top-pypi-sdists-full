@@ -5,14 +5,14 @@ from __future__ import annotations
 import argparse
 import importlib.metadata
 import json
-import os
 import sys
 import typing
+from collections.abc import Sequence
 
 import httpx
 
 from .. import _http, caller_notices
-from . import api_client, deprecation, tree_help
+from . import api_client, credentials, deprecation, tree_help
 from .commands import (
     admin,
     assessments,
@@ -164,8 +164,43 @@ def _finish_tree(parser: argparse.ArgumentParser, path: tuple[str, ...] = ()) ->
                     _finish_tree(child, (*path, name))
 
 
-def build_parser() -> argparse.ArgumentParser:
-    """The whole `cmpnd` argparse tree, with every command group registered."""
+def _endpoint_in(argv: Sequence[str]) -> str:
+    """The endpoint a command line will use, as ``api_client.resolve_endpoint`` picks it.
+
+    The root parser reads ``--endpoint``, but the tree has to exist before it can
+    parse, so this reads the root's flags ahead of it with argparse's own rules
+    (``--endpoint=URL`` and abbreviations included) and falls back to
+    ``CMPND_ENDPOINT`` and the default the same way. Everything from the command
+    name on is left alone, so a command's own flag, such as ``--end``, is never
+    read as an abbreviated ``--endpoint``. A malformed root flag, such as
+    ``--endpoint`` with no value, falls back to the environment here, and the
+    root parser then refuses it with its own usage.
+    """
+    peek = _QuietParser(add_help=False)
+    peek.add_argument("--api-key")
+    peek.add_argument("--endpoint")
+    peek.add_argument("command", nargs=argparse.REMAINDER)
+    try:
+        known, _ = peek.parse_known_args(list(argv))
+    except argparse.ArgumentError:
+        return api_client.resolve_endpoint(None)
+    return api_client.resolve_endpoint(known)
+
+
+class _QuietParser(argparse.ArgumentParser):
+    """A parser that raises on a bad command line instead of printing and exiting."""
+
+    def error(self, message: str) -> typing.NoReturn:
+        raise argparse.ArgumentError(None, message)
+
+
+def build_parser(argv: Sequence[str] | None = None) -> argparse.ArgumentParser:
+    """The whole `cmpnd` argparse tree, with every command group registered.
+
+    ``argv`` is the command line about to be parsed. It only picks the endpoint
+    whose stored key decides whether ``admin`` is listed; without it the endpoint
+    comes from ``CMPND_ENDPOINT`` or the default.
+    """
     parser = tree_help.TreeHelpParser(
         prog="cmpnd",
         description=(
@@ -220,11 +255,13 @@ def build_parser() -> argparse.ArgumentParser:
     # no key and works before `cmpnd login`.
     skill.register(subparsers)
 
-    # Platform-operator org bootstrap, hidden behind CMPND_CLI_ADMIN=1. The env
-    # var only hides the commands from customers. The server enforces them: a key
-    # carrying the route's admin:* scope, owned by a platform admin, which is what
-    # `cmpnd login --admin` mints.
-    if os.environ.get("CMPND_CLI_ADMIN") == "1":
+    # Platform-operator commands, listed only when the stored key for this
+    # endpoint came from `cmpnd login --admin`, which serve approves only for a
+    # platform admin. The mark keeps the group out of customers' --help and grants
+    # nothing: serve still authorizes every admin route, on a key carrying its
+    # admin:* scope and owned by a platform admin. Reading the mark reads the local
+    # credentials file and never the network.
+    if credentials.in_use_is_admin(_endpoint_in(argv or ())):
         admin.register(subparsers)
 
     # Optimizations is productized: the program-scoped failing-examples flow is
@@ -257,7 +294,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> None:
-    parser = build_parser()
+    parser = build_parser(sys.argv[1:])
     args = parse(parser, sys.argv[1:])
 
     if not args.resource:

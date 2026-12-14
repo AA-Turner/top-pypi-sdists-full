@@ -16,6 +16,7 @@ _HOMES = {
     "put_zip": "probe.sdk.delivery.ops.op_handlers.diagnostic_bundle",
     "get_create_route": "probe.sdk.delivery.ops.op_handlers.sub_note_change",
     "TagChange": "probe.sdk.delivery.ops.op_handlers.tag_change",
+    "TAG_CHANGE_FIELD": "probe.sdk.delivery.ops.op_handlers.tag_change",
     "make_page_checkout": "probe.sdk.delivery.ops.op_handlers.page_push",
     "is_page_checkout": "probe.sdk.delivery.ops.op_handlers.page_push",
     "get_tag_route": "probe.sdk.delivery.ops.op_handlers.tag_change",

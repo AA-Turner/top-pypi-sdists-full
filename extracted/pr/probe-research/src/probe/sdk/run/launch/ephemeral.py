@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 import os
 
 ENV = "PROBE_EPHEMERAL"
@@ -21,10 +20,6 @@ PSEUDO_FSTYPES = frozenset({
     "securityfs", "pstore", "bpf", "fusectl", "configfs", "binfmt_misc", "hugetlbfs", "autofs",
     "nsfs", "rpc_pipefs", "efivarfs", "selinuxfs",
 })
-NETWORK_FSTYPES = frozenset({
-    "nfs", "nfs4", "cifs", "smb3", "smbfs", "lustre", "gpfs", "beegfs", "ceph", "cephfs",
-    "glusterfs", "panfs", "wekafs", "afs", "virtiofs", "9p", "davfs", "fuse.glusterfs",
-})
 #: FUSE filesystems that are local, not remote storage.
 LOCAL_FUSE_FSTYPES = frozenset({
     "fuse.lxcfs", "fuse.gvfsd-fuse", "fuse.portal", "fuse.snapfuse", "fuse.xdg-document-portal",
@@ -41,32 +36,18 @@ _MODAL_VOLUMES = "/__modal/volumes"
 _realpath = os.path.realpath  # indirection so tests can map links without patching os
 
 
-def _unescape(field: str) -> str:
-    # mountinfo octal-escapes space, tab, newline and backslash.
-    return (
-        field.replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\")
-    )
+_projected: list = [None, ()]  # [the table it came from, its (point, fstype) pairs]
 
 
-@functools.lru_cache(maxsize=1)
 def _mounts() -> tuple[tuple[str, str], ...]:
-    """((mount point, fstype), ...) from /proc/self/mountinfo, longest first;
-    of two mounts on one point, the later (the one on top) first."""
-    try:
-        with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as fh:
-            lines = fh.read().splitlines()
-    except OSError:
-        return ()
-    found = []
-    for line in lines:
-        before, sep, after = line.partition(" - ")
-        fields = before.split()
-        if not sep or len(fields) < 5 or not after.split():
-            continue
-        found.append((_unescape(fields[4]), after.split()[0]))
-    found.reverse()  # later lines are mounted over earlier ones; sort is stable
-    found.sort(key=lambda m: len(m[0]), reverse=True)
-    return tuple(found)
+    """((mount point, fstype), ...) from the one mount table (`filesystems.get_mounts`), longest first;
+    of two mounts on one point, the one on top first."""
+    from probe.foundation.os_backend import filesystems
+
+    table = filesystems.get_mounts()
+    if _projected[0] is not table:  # a per-file sweep asks once per file
+        _projected[:] = [table, tuple((mount.point, mount.fstype) for mount in table)]
+    return _projected[1]
 
 
 def mount_points() -> frozenset[str]:
@@ -81,7 +62,9 @@ def pseudo_mountpoints() -> frozenset[str]:
 
 def refresh() -> None:
     """Forget the cached mount table (a mount appeared or went)."""
-    _mounts.cache_clear()
+    from probe.foundation.os_backend import filesystems
+
+    filesystems.refresh()
 
 
 def fstype_of(path: str) -> str | None:
@@ -128,6 +111,8 @@ def describe(path: str) -> dict:
             "fstype": fstype,
             "reason": "Modal Volume" if inside else "Modal internal mount",
         }
+    from probe.foundation.os_backend.filesystems import NETWORK_FSTYPES
+
     if fstype in NETWORK_FSTYPES or (
         fstype is not None and fstype.startswith("fuse.") and fstype not in LOCAL_FUSE_FSTYPES
     ):

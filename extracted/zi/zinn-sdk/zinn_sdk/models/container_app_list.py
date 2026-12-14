@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, TypeVar
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+
+if TYPE_CHECKING:
+    from ..models.container_app import ContainerApp
+    from ..models.container_app_list_plans_item import ContainerAppListPlansItem
+
+
+T = TypeVar("T", bound="ContainerAppList")
+
+
+@_attrs_define
+class ContainerAppList:
+    """
+    Attributes:
+        results (list[ContainerApp]):
+        open_ (bool):
+        builds_open (bool): True when this organisation may build images from a git repository (`POST
+            /v1/containers/{app_id}/builds`).
+        plans (list[ContainerAppListPlansItem]):
+    """
+
+    results: list[ContainerApp]
+    open_: bool
+    builds_open: bool
+    plans: list[ContainerAppListPlansItem]
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        results = []
+        for results_item_data in self.results:
+            results_item = results_item_data.to_dict()
+            results.append(results_item)
+
+        open_ = self.open_
+
+        builds_open = self.builds_open
+
+        plans = []
+        for plans_item_data in self.plans:
+            plans_item = plans_item_data.to_dict()
+            plans.append(plans_item)
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update(
+            {
+                "results": results,
+                "open": open_,
+                "builds_open": builds_open,
+                "plans": plans,
+            }
+        )
+
+        return field_dict
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.container_app import ContainerApp  # noqa: PLC0415
+        from ..models.container_app_list_plans_item import ContainerAppListPlansItem  # noqa: PLC0415
+
+        d = dict(src_dict)
+        results = []
+        _results = d.pop("results")
+        for results_item_data in _results:
+            results_item = ContainerApp.from_dict(results_item_data)
+
+            results.append(results_item)
+
+        open_ = d.pop("open")
+
+        builds_open = d.pop("builds_open")
+
+        plans = []
+        _plans = d.pop("plans")
+        for plans_item_data in _plans:
+            plans_item = ContainerAppListPlansItem.from_dict(plans_item_data)
+
+            plans.append(plans_item)
+
+        container_app_list = cls(
+            results=results,
+            open_=open_,
+            builds_open=builds_open,
+            plans=plans,
+        )
+
+        container_app_list.additional_properties = d
+        return container_app_list
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

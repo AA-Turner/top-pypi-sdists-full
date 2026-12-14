@@ -50,6 +50,7 @@ from tabpfn.base import (
     resolved_n_estimators,
     resolved_softmax_temperature,
     transform_columns,
+    validate_additional_model_input,
     validate_and_clean_fit_input,
 )
 from tabpfn.constants import (
@@ -137,6 +138,7 @@ if TYPE_CHECKING:
         ArchitectureConfig,
         PerformanceOptions,
     )
+    from tabpfn.architectures.kv_cache import KVCachePrecision
     from tabpfn.constants import MemorySavingMode
     from tabpfn.inference_config import InferenceConfig
     from tabpfn.preprocessing.clean import ColumnRangeEncoders
@@ -317,7 +319,7 @@ class TabPFNClassifier(ClassifierMixin, BaseEstimator):
         memory_saving_mode: MemorySavingMode = "auto",
         enable_torch_compile: bool = False,
         keep_cache_on_device: bool = True,
-        kv_cache_precision: Literal["auto", "int8", "fp8", "adaptive"] | None = None,
+        kv_cache_precision: KVCachePrecision | None = None,
         kv_cache_on_host: bool | None = None,
         random_state: int | np.random.RandomState | np.random.Generator | None = 0,
         n_jobs: Annotated[int | None, deprecated("Use n_preprocessing_jobs")] = None,
@@ -574,13 +576,15 @@ class TabPFNClassifier(ClassifierMixin, BaseEstimator):
                 architecture default (`"int8"` when it can quantize, e.g. TabPFN-3,
                 else `"auto"`); `"int8"` quantizes the key-value cache to save
                 memory; `"fp8"` stores it as 8-bit floats instead (same size,
-                float rounding semantics; not supported on MPS);
+                float rounding semantics; not supported on MPS); `"int4"` stores
+                it at about 4.5 bits per number, where the architecture supports it
+                (not supported on MPS);
                 `"auto"` keeps the computed dtype; `"adaptive"` stores the cache
                 on the grid an attention backend already rounded the keys and
                 values to (one that declares `kv_grid_dtype` and took the call),
-                and as `"int8"` otherwise. Requesting a
-                quantized precision on an architecture that cannot quantize
-                warns and falls back to `"auto"`.
+                and as `"int8"` otherwise; on an architecture without it, as
+                `None`. Requesting another precision the architecture does not
+                support raises a `ValueError`.
 
             kv_cache_on_host:
                 Only relevant when `fit_mode="fit_with_cache"`. Whether the
@@ -607,6 +611,11 @@ class TabPFNClassifier(ClassifierMixin, BaseEstimator):
                     we recommend using a higher precision as well (at the cost of a
                     much higher inference time). Likewise, for scikit-learn, consider
                     passing `USE_SKLEARN_16_DECIMAL_PRECISION=True` as kwarg.
+
+                    For TabPFN-3 and older models, disabling fingerprint features can
+                    improve reproduciblity between hardware versions
+                    (`inference_config={"FINGERPRINT_FEATURE": False}`).
+                    However, this can harm accuracy and calibration.
 
             n_jobs:
                 Deprecated, use `n_preprocessing_jobs` instead.
@@ -1125,6 +1134,7 @@ class TabPFNClassifier(ClassifierMixin, BaseEstimator):
         y: YType,
         sample_weight: npt.ArrayLike | None = None,
         label_reliability: npt.ArrayLike | None = None,
+        additional_model_input: Any = None,
     ) -> Self:
         """Fit the model.
 
@@ -1142,6 +1152,9 @@ class TabPFNClassifier(ClassifierMixin, BaseEstimator):
                 to 0 (carries no information). Not a class probability or a
                 soft label. Raises unless the model supports
                 `SAMPLE_WEIGHT_MODE="learned"`.
+            additional_model_input: Experimental. Additional input the model can
+                use if its architecture supports it, passed unchanged. Raises
+                if the architecture does not, or with `tuning_config`.
 
         With `tuning_config`, each tuning fold is fit with the weights of its
         rows, and a holdout row counts in the tuned metric in proportion to
@@ -1177,6 +1190,8 @@ class TabPFNClassifier(ClassifierMixin, BaseEstimator):
         row_weights, sample_weight_mode = self._resolve_row_weights(
             sample_weight, label_reliability, y=y
         )
+        if additional_model_input is not None:
+            validate_additional_model_input(self.models_, self.tuning_config)
 
         self.ensemble_preprocessor_ = TabPFNEnsemblePreprocessor(
             configs=ensemble_configs,
@@ -1202,6 +1217,7 @@ class TabPFNClassifier(ClassifierMixin, BaseEstimator):
             task_type=self.estimator_type,
             row_weights=row_weights,
             sample_weight_mode=sample_weight_mode,
+            additional_model_input=additional_model_input,
             source_decisions=source_decisions,
         )
 

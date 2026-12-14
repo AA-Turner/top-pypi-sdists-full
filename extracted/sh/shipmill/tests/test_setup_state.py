@@ -132,7 +132,6 @@ def test_the_stale_install_a_session_loads_adds_a_gate_row(ss: ModuleType) -> No
 
 
 def test_the_installs_are_read_through_watch_state(ss: ModuleType) -> None:
-    assert ss.WATCH_STATE.is_file()
     assert callable(ss.watch_module().shipmill_rows)
 
 
@@ -1371,7 +1370,7 @@ def test_s043_6_the_product_rows_only_read(ss: ModuleType, tmp_path: Path) -> No
     ss.product_rows("me/demo", product_repo(tmp_path), ss.watch_module(), gh)
     assert gh.calls and all(not WRITES & set(cmd) for cmd in gh.calls)
     assert "fix" not in ss.product_rows.__code__.co_varnames  # --fix never reaches the Product row
-    main = SCRIPT.read_text(encoding="utf-8")
+    main = Path(ss.main.__code__.co_filename).read_text(encoding="utf-8")  # src/shipmill/state/setup.py (spec 148)
     assert "*product_rows(args.repo, repo_dir, ws)," in main
 
 

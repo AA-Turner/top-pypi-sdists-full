@@ -22,6 +22,7 @@ The verdict reaches the LambdaTest dashboard through the reporter's
 as "skipped" regardless of exit code.
 """
 import contextlib
+import json
 import logging
 import os
 import sys
@@ -271,6 +272,23 @@ _CLOUD_SESSION_SETTINGS = {
 }
 
 
+def _flag_snapshot_max_depth(platform) -> "int | None":
+    """The kaneai_mobile_snapshot_max_depth depth for the platform, or None.
+
+    The flag arrives in the KANEAI_FEATURE_FLAGS env blob with payload
+    {"ios": int, "android": int}. A missing or invalid key means the platform
+    keeps the depth it already has.
+    """
+    try:
+        flag = json.loads(os.getenv("KANEAI_FEATURE_FLAGS") or "{}")["kaneai_mobile_snapshot_max_depth"]
+        depth = flag["payload"][str(platform or "").lower()]
+    except Exception:  # noqa: BLE001 — an absent or malformed flag is the flag being off
+        return None
+    if isinstance(depth, bool) or not isinstance(depth, (int, float)) or depth < 1:
+        return None
+    return int(depth)
+
+
 def _apply_driver_settings(driver) -> None:
     """Configured appium settings, applied once at session start — V2's setUp.
 
@@ -278,6 +296,8 @@ def _apply_driver_settings(driver) -> None:
     driver.update_settings() with them (plus a fixed iOS respectSystemAlerts,
     which wins over the configured set, mirroring fixed_driver_settings).
     A cloud session starts from _CLOUD_SESSION_SETTINGS for its platform.
+    The kaneai_mobile_snapshot_max_depth flag, when it names the platform,
+    sets snapshotMaxDepth over both.
     Never a hub capability. A settings failure is logged, not fatal — the
     session is live and most settings only tune tree depth / idle waits.
     """
@@ -286,6 +306,9 @@ def _apply_driver_settings(driver) -> None:
         platform = str(_config.get("platform") or "").lower()
         settings.update(_CLOUD_SESSION_SETTINGS.get(platform, {}))
     settings.update(_config.get("driver_settings") or {})
+    flag_depth = _flag_snapshot_max_depth(_config.get("platform"))
+    if flag_depth is not None:
+        settings["snapshotMaxDepth"] = flag_depth
     if _config.get("platform") == "ios":
         settings["respectSystemAlerts"] = True
     if not settings:

@@ -3169,12 +3169,21 @@ def post_via_browser(rid: int, body: ViaBrowserBody):
     if isinstance(out, dict) and (rv := store.get_review(rid)): out['view'] = card.view(store, rv); out['row'] = chatlog.pressed_row(store, rv, out['view'])
     return out
 
+@app.post('/api/reviews/{rid}/check')
+def check_post(rid: int):
+    "His Check on a post not confirmed (cardqueue.check): its agent reads the site - never a second Post. With the card's view as it now stands."
+    from . import card, cardqueue, chatlog
+    how = cardqueue.check(store, rid, ACTOR)
+    out = {'ok': True, 'how': how} if how else {'ok': False, 'why': 'Nothing to check, or no agent could take it - check that an AI is connected in Settings.'}
+    if (rv := store.get_review(rid)): out['view'] = card.view(store, rv); out['row'] = chatlog.pressed_row(store, rv, out['view'])
+    return out
+
 @app.post('/api/tasks/{task_id}/again')
 def try_again(task_id: int):
     """TRY AGAIN IS A PRESS (the owner, 2026-11-22: "yes fix" - it sent "Try again." as his own line): the agent is told he pressed it, on the one
     road a press takes (to_agent), and the button says what became of it. -> {ok, how} - never ok where nothing was started or told."""
     from . import general
-    how = general.to_agent(store, task_id, general.AGAIN_PRESS + ' ' + general.made_line(task_id), ACTOR, start=True)
+    how = general.to_agent(store, task_id, general.AGAIN_PRESS, ACTOR, start=True)
     return {'ok': bool(how), 'how': how} if how else {'ok': False, 'why': 'The agent could not be started - check that an AI is connected in Settings.'}
 
 class ViewAnswerBody(BaseModel):
@@ -6688,6 +6697,16 @@ def agent_ask_stronger(body: AgentAskStrongerBody, request: Request):
     try: return askstronger.ask(store, body.task_id, body.question, body.context)
     except ValueError as e: raise HTTPException(422, str(e))
 
+class AgentReviewBody(AgentAskStrongerBody):
+    files: list[str] = []
+
+@app.post('/api/agent/request-review')
+def agent_request_review(body: AgentReviewBody, request: Request):
+    from . import independent_review
+    _owner_history(request, body.task_id)
+    try: return independent_review.ask(store, body.task_id, body.question, body.context, body.files)
+    except ValueError as e: raise HTTPException(422, str(e))
+
 class AgentNoteBody(BaseModel): task_id: int; to: str; text: str; files: list[str] = []; wake: bool = False
 
 @app.post('/api/agent/note-peers')
@@ -7014,6 +7033,7 @@ async def mcp_rpc(request: Request, task: int = 0, via: str = ''):
              'remind': lambda tid, until: agent_remind(AgentRemindBody(task_id=tid, until=until), request),
              'new_task': lambda tid, a: agent_new_task(AgentNewTaskBody(**{**{k: v for k, v in a.items() if k in AgentNewTaskBody.model_fields}, 'task_id': tid}), request),
              'remember': lambda tid, note, subject='', about='', signature=False: agent_remember(AgentRememberBody(task_id=tid, note=note, subject=subject, about=about, signature=signature), request),
+             'request_review': lambda tid, q, c, fs: agent_request_review(AgentReviewBody(task_id=tid, question=q, context=c, files=fs), request),
              'ask_stronger': lambda tid, q, c: agent_ask_stronger(AgentAskStrongerBody(task_id=tid, question=q, context=c), request),
              'reply': lambda tid, text, to='', files=(), **who: agent_reply(AgentReplyBody(task_id=tid, text=text, to=to, files=list(files), **who), request),
              'draft': lambda tid, text, to, subject, files=(), cc=(), mailbox='', guessed=(), slot='', replaces=False, bcc=(): agent_draft(AgentDraftBody(task_id=tid, text=text, to=to, subject=subject, slot=slot, files=list(files), cc=list(cc), bcc=list(bcc), mailbox=mailbox, guessed=list(guessed), replaces=replaces), request),

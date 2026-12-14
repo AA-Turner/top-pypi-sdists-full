@@ -976,7 +976,7 @@ class Migrations(BaseSDK):
         :param dry_run: Preview the run without changing any customer. Each item's would-be result is recorded in `migrations.item_events.list`.
         :param limit: Process at most this many matched customers, e.g. to try the migration on a sample first.
         :param only: Only process these customer IDs, if they match the filter.
-        :param retry_item_statuses: Process customers again whose earlier live result has one of these statuses. Without it, a customer an earlier live run already processed is left alone.
+        :param retry_item_statuses: Process customers again whose earlier live result has one of these statuses. Without it, a customer an earlier live run already processed is left alone. With `succeeded`, a customer already up to date comes back `skipped` with `no_updates_needed`.
         :param send_webhooks: Send `billing.updated` and `customer.products.updated` webhooks for changed customers. Omit to send them unless the migration matches more than 100,000 customers.
         :param webhook_concurrency: Most webhooks sent in parallel. Above your organization's limit it is lowered to that limit.
         :param retries: Override the default retry configuration for this method
@@ -1084,7 +1084,7 @@ class Migrations(BaseSDK):
         :param dry_run: Preview the run without changing any customer. Each item's would-be result is recorded in `migrations.item_events.list`.
         :param limit: Process at most this many matched customers, e.g. to try the migration on a sample first.
         :param only: Only process these customer IDs, if they match the filter.
-        :param retry_item_statuses: Process customers again whose earlier live result has one of these statuses. Without it, a customer an earlier live run already processed is left alone.
+        :param retry_item_statuses: Process customers again whose earlier live result has one of these statuses. Without it, a customer an earlier live run already processed is left alone. With `succeeded`, a customer already up to date comes back `skipped` with `no_updates_needed`.
         :param send_webhooks: Send `billing.updated` and `customer.products.updated` webhooks for changed customers. Omit to send them unless the migration matches more than 100,000 customers.
         :param webhook_concurrency: Most webhooks sent in parallel. Above your organization's limit it is lowered to that limit.
         :param retries: Override the default retry configuration for this method

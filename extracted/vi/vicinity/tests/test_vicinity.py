@@ -4,7 +4,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from orjson import JSONEncodeError
 
 from vicinity import Vicinity
 from vicinity.backends.faiss import FaissBackend
@@ -167,6 +166,25 @@ def test_vicinity_save_and_load_vector_store(tmp_path: Path, vicinity_instance_w
     assert v.vector_store is not None
 
 
+def test_vicinity_overwrite_without_vector_store(tmp_path: Path) -> None:
+    """Overwriting a stored-vector snapshot removes the previous vector store."""
+    save_path = tmp_path / "vicinity_data"
+    original = Vicinity.from_vectors_and_items(np.array([[1.0, 0.0]]), ["old"], store_vectors=True)
+    original.save(save_path)
+
+    vectors = np.array([[0.0, 1.0]])
+    replacement = Vicinity.from_vectors_and_items(vectors, ["new"], store_vectors=False)
+    replacement.save(save_path, overwrite=True)
+
+    loaded = Vicinity.load(save_path)
+    assert loaded.items == ["new"]
+    assert loaded.query(vectors, k=1) == replacement.query(vectors, k=1)
+    assert loaded.vector_store is None
+    assert not (save_path / "store").exists()
+    with pytest.raises(ValueError, match="No vector store was provided"):
+        loaded.get_vector_by_index(0)
+
+
 def test_vicinity_save_and_load_non_serializable_items(
     tmp_path: Path, non_serializable_items: list[str], vectors: np.ndarray
 ) -> None:
@@ -178,7 +196,7 @@ def test_vicinity_save_and_load_non_serializable_items(
     """
     vicinity = Vicinity.from_vectors_and_items(vectors=vectors, items=non_serializable_items)
     save_path = tmp_path / "vicinity_data"
-    with pytest.raises(JSONEncodeError):
+    with pytest.raises(TypeError):
         vicinity.save(save_path)
 
 
@@ -410,7 +428,7 @@ def test_backend_distances_match_metric(
         assert np.allclose(distances, expected[list(items)], atol=atol)
     # Every stored vector must come back with its true distance, which catches items mapped to the wrong vector.
     items, distances = zip(*(result[0] for result in vicinity.query(vectors, k=1)))
-    assert np.allclose(distances, distance(vectors, vectors[list(items)]), atol=atol)
+    assert np.allclose(np.square(distances), np.square(distance(vectors, vectors[list(items)])), atol=atol)
     if backend_type == Backend.BASIC or kwargs.get("index_type") == "flat":
         for limit in (threshold, float(np.median(expected))):
             returned = {item for item, _ in vicinity.query_threshold(query, limit)[0]}

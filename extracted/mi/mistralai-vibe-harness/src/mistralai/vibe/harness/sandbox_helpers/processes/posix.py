@@ -192,11 +192,16 @@ class PosixProcessHandle(ProcessHandle):
             if not self.group_is_alive():
                 self.process.wait()
                 return
+            # EPERM: on macOS, a group of only exited processes, which the wait below reaps;
+            # otherwise a process this server may not signal, and the stop times out
+            # (TimeoutExpired: its callers record the stop as unresolved).
             try:
                 os.killpg(self.process.pid, signal.SIGTERM)
             except ProcessLookupError:
                 self.process.wait()
                 return
+            except PermissionError:
+                pass
             if self.wait_for_group_exit(grace_seconds):
                 self.process.wait()
                 return
@@ -205,6 +210,8 @@ class PosixProcessHandle(ProcessHandle):
             except ProcessLookupError:
                 self.process.wait()
                 return
+            except PermissionError:
+                pass
             if not self.wait_for_group_exit(grace_seconds):
                 raise subprocess.TimeoutExpired(self.process.args, grace_seconds)
             self.process.wait()

@@ -1,27 +1,27 @@
 Metadata-Version: 2.5
 Name: agent-control-evaluators
-Version: 8.17.1
+Version: 8.17.2
 Summary: Builtin evaluators for agent-control
 Author: Agent Control Team
 License: Apache-2.0
 Requires-Python: >=3.12
-Requires-Dist: agent-control-models>=8.17.1
+Requires-Dist: agent-control-models>=8.17.2
 Requires-Dist: google-re2>=1.1
 Requires-Dist: jsonschema>=4.25.1
 Requires-Dist: pydantic>=2.12.4
 Requires-Dist: referencing>=0.37.0
 Requires-Dist: sqlglot[c]<30.12.0,>=30.11.0
 Provides-Extra: budget
-Requires-Dist: agent-control-evaluator-budget>=8.17.1; extra == 'budget'
+Requires-Dist: agent-control-evaluator-budget>=8.17.2; extra == 'budget'
 Provides-Extra: cisco
-Requires-Dist: agent-control-evaluator-cisco>=8.17.1; extra == 'cisco'
+Requires-Dist: agent-control-evaluator-cisco>=8.17.2; extra == 'cisco'
 Provides-Extra: defenseclaw
-Requires-Dist: agent-control-evaluator-defenseclaw>=8.17.1; extra == 'defenseclaw'
+Requires-Dist: agent-control-evaluator-defenseclaw>=8.17.2; extra == 'defenseclaw'
 Provides-Extra: dev
 Requires-Dist: pytest-asyncio>=0.23.0; extra == 'dev'
 Requires-Dist: pytest>=8.0.0; extra == 'dev'
 Provides-Extra: galileo
-Requires-Dist: agent-control-evaluator-galileo>=8.17.1; extra == 'galileo'
+Requires-Dist: agent-control-evaluator-galileo>=8.17.2; extra == 'galileo'
 Description-Content-Type: text/markdown
 
 # Agent Control Built-in Evaluators

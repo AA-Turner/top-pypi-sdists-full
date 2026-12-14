@@ -7,6 +7,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.signup_link_state_state import SignupLinkStateState
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="SignupLinkState")
 
@@ -21,6 +22,7 @@ class SignupLinkState:
         intent (str):
         plan (str):
         trial (str):
+        product (str | Unset): The `/signup?product=` slug the sign-up came from, or empty.
     """
 
     state: SignupLinkStateState
@@ -28,6 +30,7 @@ class SignupLinkState:
     intent: str
     plan: str
     trial: str
+    product: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -41,6 +44,8 @@ class SignupLinkState:
 
         trial = self.trial
 
+        product = self.product
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -52,6 +57,8 @@ class SignupLinkState:
                 "trial": trial,
             }
         )
+        if product is not UNSET:
+            field_dict["product"] = product
 
         return field_dict
 
@@ -68,12 +75,15 @@ class SignupLinkState:
 
         trial = d.pop("trial")
 
+        product = d.pop("product", UNSET)
+
         signup_link_state = cls(
             state=state,
             email=email,
             intent=intent,
             plan=plan,
             trial=trial,
+            product=product,
         )
 
         signup_link_state.additional_properties = d

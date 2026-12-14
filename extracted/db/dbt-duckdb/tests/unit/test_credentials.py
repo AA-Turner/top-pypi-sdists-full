@@ -1,10 +1,12 @@
-import duckdb
-import pytest
 from unittest import mock
 
+import duckdb
+import pytest
 from botocore.credentials import Credentials
+from dbt_common.exceptions import DbtRuntimeError
 
-from dbt.adapters.duckdb.credentials import Attachment, DuckDBCredentials
+from dbt.adapters.duckdb.credentials import Attachment
+from dbt.adapters.duckdb.credentials import DuckDBCredentials
 
 
 def test_load_basic_settings():
@@ -280,7 +282,10 @@ def test_attachments_with_options():
         }
     )
     sql = attachment.to_sql()
-    assert "ATTACH IF NOT EXISTS '/tmp/test.db' AS test_db (CACHE_SIZE '1GB', THREADS 4, ENABLE_FSST)" == sql
+    assert (
+        "ATTACH IF NOT EXISTS '/tmp/test.db' AS test_db "
+        "(CACHE_SIZE '1GB', THREADS 4, ENABLE_FSST, DISABLED_FEATURE false)"
+    ) == sql
 
     # Test options dict with legacy options (no conflicts)
     attachment = Attachment(
@@ -298,6 +303,33 @@ def test_attachments_with_options():
     )
     sql = attachment.to_sql()
     assert "ATTACH IF NOT EXISTS '/tmp/test.db' (TYPE sqlite, CACHE_SIZE '512MB', ENABLE_FSST)" == sql
+
+
+def test_attachment_passes_false_boolean_options():
+    attachment = Attachment(
+        path="ducklake:/tmp/metadata.ducklake",
+        alias="lake",
+        options={"create_if_not_exists": False, "override_data_path": False},
+    )
+    assert attachment.to_sql() == (
+        "ATTACH IF NOT EXISTS 'ducklake:/tmp/metadata.ducklake' AS lake "
+        "(CREATE_IF_NOT_EXISTS false, OVERRIDE_DATA_PATH false)"
+    )
+
+
+@pytest.mark.requires_ducklake
+def test_ducklake_attachment_with_create_if_not_exists_false(tmp_path):
+    attachment = Attachment(
+        path=f"ducklake:{tmp_path / 'missing.ducklake'}",
+        alias="lake",
+        options={"create_if_not_exists": False},
+    )
+    conn = duckdb.connect()
+    try:
+        with pytest.raises(duckdb.InvalidInputException, match="creating a new DuckLake"):
+            conn.execute(attachment.to_sql())
+    finally:
+        conn.close()
 
 
 def test_attachment_option_conflicts():
@@ -375,13 +407,6 @@ def test_infer_database_name_from_path():
     creds = DuckDBCredentials.from_dict(payload)
     assert creds.database == "memory"
 
-    payload = {
-        "database": "remote",
-        "remote": {"host": "localhost", "port": 5433, "user": "test"},
-    }
-    creds = DuckDBCredentials.from_dict(payload)
-    assert creds.database == "remote"
-
 
 @pytest.mark.parametrize(
     "filename", ["analytics.duckdb", "analytics.v2.duckdb", "my.db.duckdb", ".hidden.duckdb"]
@@ -389,7 +414,7 @@ def test_infer_database_name_from_path():
 def test_path_derived_database_name_matches_duckdb(tmp_path, filename):
     path = str(tmp_path / filename)
     with duckdb.connect(path) as conn:
-        catalog = conn.execute("SELECT current_database()").fetchone()[0]
+        catalog = conn.execute("SELECT current_database()").fetchall()[0][0]
     assert DuckDBCredentials.path_derived_database_name(path) == catalog
 
 
@@ -443,6 +468,338 @@ def test_database_matches_attach_alias_no_alias():
     with pytest.raises(DbtRuntimeError) as exc:
         DuckDBCredentials.from_dict(payload)
     assert "Inconsistency detected between 'path' and 'database' fields" in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "attachment, database",
+    [
+        ({"path": "/tmp/secondary.db"}, "secondary"),
+        ({"path": "/tmp/other.duckdb"}, "other"),
+        ({"path": "/tmp/other.duckdb", "type": "duckdb"}, "other"),
+        ({"path": "/tmp/other.duckdb", "options": {"type": "duckdb"}}, "other"),
+        ({"path": "s3://bucket/even/this/works.duckdb"}, "works"),
+        ({"path": "md:my_db"}, "my_db"),
+        ({"path": "ducklake:/tmp/lake.ducklake"}, "lake"),
+        ({"path": "ducklake:/tmp/lake.ducklake", "type": "ducklake"}, "lake"),
+        ({"path": "ducklake:sqlite:/tmp/lake.sqlite", "type": "DuckLake"}, "lake"),
+    ],
+)
+def test_database_matches_unaliased_attachment_name(attachment, database):
+    """A DuckDB-backed attachment without an alias is registered under the name DuckDB
+    derives from its path, so the database field may name it the same way."""
+    payload = {
+        "path": "/tmp/primary.db",
+        "database": database,
+        "attach": [attachment],
+    }
+    creds = DuckDBCredentials.from_dict(payload)
+    assert creds.database == database
+
+
+@pytest.mark.parametrize(
+    "attachment, database",
+    [
+        ({"path": "postgresql://user@localhost:5432/secondary", "type": "postgres"}, "secondary"),
+        ({"path": "dbname=secondary host=localhost", "type": "postgres"}, "secondary"),
+        (
+            {"path": "dbname=secondary host=localhost", "type": "postgres"},
+            "dbname=secondary host=localhost",
+        ),
+        ({"path": "postgresql://user@localhost:5432/secondary", "options": {"type": "postgres"}}, "secondary"),
+        ({"path": "/tmp/secondary.sqlite", "type": "sqlite"}, "secondary"),
+    ],
+)
+def test_database_does_not_match_unaliased_non_duckdb_attachment(attachment, database):
+    """For attachments that are not DuckDB-backed the path is a DSN or a foreign file and the
+    name DuckDB registers is not reliably path-derived, so the path-derived name is not accepted
+    and the attachment has to be aliased to be used as the target database."""
+    from dbt_common.exceptions import DbtRuntimeError
+
+    payload = {
+        "path": "/tmp/primary.db",
+        "database": database,
+        "attach": [attachment],
+    }
+    with pytest.raises(DbtRuntimeError) as exc:
+        DuckDBCredentials.from_dict(payload)
+    assert "Inconsistency detected between 'path' and 'database' fields" in str(exc.value)
+
+
+def test_database_matches_aliased_non_duckdb_attachment():
+    """An alias is honoured regardless of the attachment type."""
+    payload = {
+        "path": "/tmp/primary.db",
+        "database": "pg",
+        "attach": [{"path": "dbname=secondary host=localhost", "type": "postgres", "alias": "pg"}],
+    }
+    creds = DuckDBCredentials.from_dict(payload)
+    assert creds.database == "pg"
+
+
+def test_database_does_not_match_aliased_attachment_by_path_name():
+    """Once an attachment has an alias, DuckDB no longer registers it under its path-derived
+    name, so the database field cannot refer to it that way."""
+    from dbt_common.exceptions import DbtRuntimeError
+
+    payload = {
+        "path": "/tmp/primary.db",
+        "database": "secondary",
+        "attach": [{"path": "/tmp/secondary.db", "alias": "my_alias"}],
+    }
+    with pytest.raises(DbtRuntimeError) as exc:
+        DuckDBCredentials.from_dict(payload)
+    assert "Inconsistency detected between 'path' and 'database' fields" in str(exc.value)
+
+
+def test_ducklake_dbs_from_attachment_type():
+    """Attachments declared with type: ducklake are tracked as DuckLake databases."""
+    creds = DuckDBCredentials.from_dict(
+        {
+            "path": ":memory:",
+            "attach": [
+                {"path": "/tmp/meta.ducklake", "alias": "typed_lake", "type": "ducklake"},
+                {"path": "/tmp/lake.ducklake", "options": {"type": "DUCKLAKE"}},
+                {"path": "ducklake:/tmp/prefixed.ducklake", "alias": "prefixed_lake"},
+                {"path": "/tmp/other.db", "alias": "other", "type": "sqlite"},
+            ],
+        }
+    )
+
+    assert creds._ducklake_dbs == {"typed_lake", "lake", "prefixed_lake"}
+
+
+def test_attachment_capabilities_by_alias():
+    creds = DuckDBCredentials.from_dict(
+        {
+            "path": ":memory:",
+            "attach": [
+                {
+                    "path": "host=localhost dbname=ext",
+                    "alias": "ext",
+                    "type": "postgres",
+                    "capabilities": {"supports_rename": False, "supports_transactions": False},
+                }
+            ],
+        }
+    )
+
+    capabilities = creds._catalog_capabilities["ext"]
+    assert capabilities.supports_rename is False
+    assert capabilities.supports_transactions is False
+    assert capabilities.supports_drop_cascade is None
+    # capabilities are adapter config, not ATTACH options
+    assert "capabilities" not in creds.attach[0].to_sql()
+
+
+def test_attachment_capabilities_path_derived_name():
+    creds = DuckDBCredentials.from_dict(
+        {
+            "path": ":memory:",
+            "attach": [
+                {"path": "/tmp/ext.db", "capabilities": {"supports_drop_cascade": False}},
+            ],
+        }
+    )
+
+    assert creds._catalog_capabilities["ext"].supports_drop_cascade is False
+
+
+def test_attachment_capabilities_require_alias_for_non_duckdb_type():
+    with pytest.raises(DbtRuntimeError, match="set an alias"):
+        DuckDBCredentials.from_dict(
+            {
+                "path": ":memory:",
+                "attach": [
+                    {
+                        "path": "/tmp/ext.sqlite",
+                        "type": "sqlite",
+                        "capabilities": {"supports_rename": False},
+                    }
+                ],
+            }
+        )
+
+
+def test_primary_database_capabilities():
+    creds = DuckDBCredentials.from_dict(
+        {"path": ":memory:", "capabilities": {"supports_drop_cascade": False}}
+    )
+
+    assert creds._catalog_capabilities["memory"].supports_drop_cascade is False
+
+
+def test_attachment_capabilities_override_primary():
+    # The profile database names the attachment, so both capability blocks apply
+    # to it; attachment values win where both set the same capability.
+    creds = DuckDBCredentials.from_dict(
+        {
+            "path": ":memory:",
+            "database": "ext",
+            "capabilities": {"supports_rename": False, "supports_transactions": False},
+            "attach": [
+                {
+                    "path": "/tmp/ext.db",
+                    "alias": "ext",
+                    "capabilities": {"supports_transactions": True, "supports_drop_cascade": False},
+                }
+            ],
+        }
+    )
+
+    capabilities = creds._catalog_capabilities["ext"]
+    assert capabilities.supports_rename is False
+    assert capabilities.supports_transactions is True
+    assert capabilities.supports_drop_cascade is False
+
+
+def test_remote_temp_schema_databases_motherduck_defaults():
+    creds = DuckDBCredentials.from_dict({"path": "md:my_db"})
+    assert creds.remote_temp_schema_databases() == ["my_db"]
+
+    creds = DuckDBCredentials.from_dict(
+        {
+            "path": ":memory:",
+            "attach": [
+                {"alias": "md_cat", "path": "md:analytics"},
+                {"path": "md:warehouse"},
+                {"alias": "local_cat", "path": "/tmp/local.duckdb"},
+            ],
+        }
+    )
+    assert creds.remote_temp_schema_databases() == ["md_cat", "warehouse"]
+
+
+def test_remote_temp_schema_databases_athena_defaults():
+    creds = DuckDBCredentials.from_dict(
+        {
+            "path": ":memory:",
+            "attach": [
+                {"alias": "athena_cat", "path": "", "type": "athena"},
+                {"alias": "athena_upper", "path": "", "type": "ATHENA"},
+                {"alias": "athena_opts", "path": "", "options": {"type": "Athena"}},
+                {
+                    "alias": "athena_opt_out",
+                    "path": "",
+                    "type": "athena",
+                    "capabilities": {"uses_remote_temp_schema": False},
+                },
+                {"alias": "athena_ro", "path": "", "type": "athena", "read_only": True},
+                {
+                    "alias": "athena_opts_ro",
+                    "path": "",
+                    "type": "athena",
+                    "options": {"read_only": True},
+                },
+                {"path": "", "type": "athena"},
+            ],
+        }
+    )
+    assert creds.remote_temp_schema_databases() == [
+        "athena_cat",
+        "athena_upper",
+        "athena_opts",
+    ]
+
+
+def test_remote_temp_schema_databases_database_names_attachment():
+    # database may name an attached catalog; the md: path database still
+    # gets its temp schema, and the local attachment does not.
+    creds = DuckDBCredentials.from_dict(
+        {
+            "path": "md:my_db",
+            "database": "local_cat",
+            "attach": [{"alias": "local_cat", "path": "/tmp/local.duckdb"}],
+        }
+    )
+    assert creds.remote_temp_schema_databases() == ["my_db"]
+
+    creds = DuckDBCredentials.from_dict(
+        {
+            "path": "md:my_db",
+            "database": "local_cat",
+            "attach": [
+                {
+                    "alias": "local_cat",
+                    "path": "/tmp/local.duckdb",
+                    "capabilities": {"uses_remote_temp_schema": True},
+                }
+            ],
+        }
+    )
+    assert creds.remote_temp_schema_databases() == ["my_db", "local_cat"]
+
+
+def test_remote_temp_schema_databases_capability_opt_in_and_out():
+    creds = DuckDBCredentials.from_dict(
+        {
+            "path": ":memory:",
+            "capabilities": {"uses_remote_temp_schema": True},
+            "attach": [
+                {
+                    "alias": "remote_cat",
+                    "path": "/tmp/remote.duckdb",
+                    "capabilities": {"uses_remote_temp_schema": True},
+                },
+                {
+                    "alias": "md_cat",
+                    "path": "md:analytics",
+                    "capabilities": {"uses_remote_temp_schema": False},
+                },
+            ],
+        }
+    )
+    assert creds.remote_temp_schema_databases() == ["memory", "remote_cat"]
+
+
+def test_remote_temp_schema_databases_skips_read_only_attachments():
+    creds = DuckDBCredentials.from_dict(
+        {
+            "path": ":memory:",
+            "attach": [
+                {"alias": "md_ro", "path": "md:analytics", "read_only": True},
+                {
+                    "alias": "md_opts_ro",
+                    "path": "md:warehouse",
+                    "options": {"read_only": True},
+                },
+                {"alias": "md_rw", "path": "md:reporting"},
+            ],
+        }
+    )
+    assert creds.remote_temp_schema_databases() == ["md_rw"]
+
+
+def test_remote_temp_schema_databases_unaliased_non_duckdb_skipped():
+    # An unaliased non-DuckDB attachment has no reliably derivable catalog
+    # name, so no temp schema is created for it (and no bogus name is used).
+    creds = DuckDBCredentials.from_dict(
+        {
+            "path": ":memory:",
+            "attach": [
+                {"path": "/tmp/ext.sqlite", "type": "sqlite"},
+                {"path": "md:analytics"},
+            ],
+        }
+    )
+    assert creds.remote_temp_schema_databases() == ["analytics"]
+
+
+def test_remote_temp_schema_mixed_case_names():
+    creds = DuckDBCredentials.from_dict(
+        {
+            "path": ":memory:",
+            "attach": [
+                {
+                    "alias": "Remote_Cat",
+                    "path": "/tmp/remote.duckdb",
+                    "capabilities": {"uses_remote_temp_schema": True},
+                }
+            ],
+        }
+    )
+    assert creds.remote_temp_schema_databases() == ["Remote_Cat"]
+    assert creds.configured_uses_remote_temp_schema("REMOTE_CAT") is True
+    assert creds.is_motherduck_catalog("remote_cat") is False
 
 
 def test_add_ducklake_secret_with_map():

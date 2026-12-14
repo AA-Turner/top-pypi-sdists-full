@@ -8,6 +8,7 @@ from duckdb import DuckDBPyConnection
 
 from . import BasePlugin
 from ..credentials import DuckDBCredentials
+from ..utils import escape_sql_string
 from dbt.adapters.events.logging import AdapterLogger
 
 PG_EXT = "postgres"
@@ -31,27 +32,27 @@ class Plugin(BasePlugin):
         )
         self.initialize(plugin_config)
 
-    def initialize(self, config: Dict[str, Any]):
+    def initialize(self, plugin_config: Dict[str, Any]):
         """
         Initialize the plugin with the provided configuration.
         """
-        self.logger.debug("Initializing PostgreSQL plugin with config: %s", config)
+        self.logger.debug("Initializing PostgreSQL plugin with config: %s", plugin_config)
 
-        self._dsn: str = config["dsn"]
+        self._dsn: str = plugin_config["dsn"]
         if not self._dsn:
             self.logger.error(
                 "Initialization failed: 'dsn' is a required argument for the postgres plugin!"
             )
             raise ValueError("'dsn' is a required argument for the postgres plugin!")
 
-        self._pg_schema: Optional[str] = config.get("pg_schema")  # Can be None
-        self._duckdb_alias: str = config.get("duckdb_alias", "postgres_db")
-        self._read_only: bool = config.get("read_only", False)
-        self._secret: Optional[str] = config.get("secret")
-        self._attach_options: Dict[str, Any] = config.get(
+        self._pg_schema: Optional[str] = plugin_config.get("pg_schema")  # Can be None
+        self._duckdb_alias: str = plugin_config.get("duckdb_alias", "postgres_db")
+        self._read_only: bool = plugin_config.get("read_only", False)
+        self._secret: Optional[str] = plugin_config.get("secret")
+        self._attach_options: Dict[str, Any] = plugin_config.get(
             "attach_options", {}
         )  # Additional ATTACH options
-        self._settings: Dict[str, Any] = config.get(
+        self._settings: Dict[str, Any] = plugin_config.get(
             "settings", {}
         )  # Extension settings via SET commands
 
@@ -95,7 +96,7 @@ class Plugin(BasePlugin):
         for setting, value in self._settings.items():
             # Quote string values
             if isinstance(value, str):
-                value = f"'{value}'"
+                value = f"'{escape_sql_string(value)}'"
             elif isinstance(value, bool):
                 value = "true" if value else "false"
             set_stmt = f"SET {setting} = {value};"
@@ -113,17 +114,17 @@ class Plugin(BasePlugin):
         attach_options: List[Tuple[str, Optional[str]]] = [("TYPE", "POSTGRES")]
 
         if self._pg_schema:
-            attach_options.append(("SCHEMA", f"'{self._pg_schema}'"))
+            attach_options.append(("SCHEMA", f"'{escape_sql_string(self._pg_schema)}'"))
 
         if self._secret:
-            attach_options.append(("SECRET", f"'{self._secret}'"))
+            attach_options.append(("SECRET", f"'{escape_sql_string(self._secret)}'"))
 
         # Additional attach options
         for k, v in self._attach_options.items():
             if isinstance(v, bool):
                 v = "true" if v else "false"
             elif isinstance(v, str):
-                v = f"'{v}'"
+                v = f"'{escape_sql_string(v)}'"
             attach_options.append((k.upper(), v))
 
         if self._read_only:
@@ -134,5 +135,6 @@ class Plugin(BasePlugin):
             f"{k} {v}" if v is not None else k for k, v in attach_options
         )
 
-        attach_stmt = f"ATTACH '{self._dsn}' AS {self._duckdb_alias} ({attach_options_str});"
+        dsn = escape_sql_string(self._dsn)
+        attach_stmt = f"ATTACH '{dsn}' AS {self._duckdb_alias} ({attach_options_str});"
         return attach_stmt

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Sequence
 from functools import cached_property
 from typing import TYPE_CHECKING, NamedTuple, final, override
 
@@ -33,6 +34,9 @@ if TYPE_CHECKING:
 
 
 _MAX_DEPTH = 12
+_ROW_LISTS = frozenset({"fetchall", "fetchmany"})
+_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+type _Comprehension = ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
 _PATH = "app/transfer.py"
 _CONTEXT = """from typing import NewType
 
@@ -190,6 +194,7 @@ class _Model(NamedTuple):
 class _AnnotatedSources:
     def __init__(self, context: PythonFileContext, bindings: _NominalBindings) -> None:
         self.context = context
+        self.sliced_list_rows = False
         self._providers: dict[Path, PythonFileContext] = {}
         self._nominals = {context.path: bindings}
 
@@ -237,9 +242,14 @@ class _AnnotatedSources:
             nominal.col_offset,
         )
 
-    def raw_field(self, value: ast.Attribute, carrier: str | ast.ClassDef) -> ast.ClassDef | None:
-        source = self._value(value, _MAX_DEPTH)
-        if source is None or source.returned or (contract := self._contract(source.reference, _MAX_DEPTH)) is None:
+    def raw_field(
+        self, value: ast.Attribute, carrier: str | ast.ClassDef, *, list_at: ast.expr | None = None
+    ) -> ast.ClassDef | None:
+        source = self._value(value, _MAX_DEPTH, at=list_at)
+        if source is None or source.returned:
+            return None
+        contract = self._contract(source.reference, _MAX_DEPTH, list_element=list_at is not None)
+        if contract is None:
             return None
         owner, member, at = contract.reference
         at = at or member
@@ -282,17 +292,19 @@ class _AnnotatedSources:
             self._nominals[owner.path] = _NominalBindings(owner, owner.tree)
         return self._nominals[owner.path]
 
-    def _value(self, expression: ast.expr, remaining: int) -> _Source | None:
+    def _value(self, expression: ast.expr, remaining: int, *, at: ast.expr | None = None) -> _Source | None:
         if remaining <= 0:
             return None
         match expression:
             case ast.Name():
-                return self._name_value(expression, remaining - 1)
+                return self._name_value(expression, at or expression, remaining - 1)
             case ast.Attribute(value=receiver, attr=name):
-                model = self._receiver(receiver, remaining - 1)
+                model = self._receiver(receiver, remaining - 1, at=at)
                 field = self._field(model, name, remaining - 1) if model is not None else None
                 return _Source(field) if field is not None else None
             case ast.Call() | ast.Await():
+                if (row := self._fetched_row(expression, remaining - 1)) is not None:
+                    return row
                 reference = self._call_annotation(expression, remaining - 1)
                 return _Source(reference, returned=True) if reference is not None else None
             case ast.BoolOp(op=ast.Or(), values=[left, right]):
@@ -300,25 +312,183 @@ class _AnnotatedSources:
             case _:
                 return None
 
-    def _name_value(self, expression: ast.Name, remaining: int) -> _Source | None:
+    def _name_value(self, expression: ast.Name, at: ast.expr, remaining: int) -> _Source | None:
         owner = self.context
         provenance = owner.static_resource_provenance
-        scope = provenance.scope(expression)
+        scope = provenance.scope(at)
+        if isinstance(scope, _COMPREHENSIONS):
+            return self._comprehension_row(scope, expression, remaining)
         if not isinstance(scope, ast.FunctionDef | ast.AsyncFunctionDef):
             return None
         if expression.id in provenance.external_bindings:
             return None
-        binding = provenance.runtime_binding(expression.id, expression)
+        binding = provenance.runtime_binding(expression.id, at)
         if isinstance(binding, ast.arg) and binding.annotation is not None:
             parameters = (*scope.args.posonlyargs, *scope.args.args, *scope.args.kwonlyargs)
             return _Source(_Reference(owner, binding.annotation)) if binding in parameters else None
         if not isinstance(binding, ast.Name) or provenance.scope(binding) is not scope:
             return None
+        if (row := self._bound_row(binding, expression, scope, remaining)) is not None:
+            return row
         assigned = provenance.assignment_value(binding, expression)
         parent = owner.parents.get(binding)
         if assigned is None and isinstance(parent, ast.NamedExpr) and parent.lineno < expression.lineno:
             assigned = parent.value
         return self._value(assigned, remaining) if assigned is not None else None
+
+    def _comprehension_row(self, scope: _Comprehension, expression: ast.Name, remaining: int) -> _Source | None:
+        generators = [
+            generator
+            for generator in scope.generators
+            if isinstance(generator.target, ast.Name) and generator.target.id == expression.id
+        ]
+        if len(generators) != 1 or generators[0] is not scope.generators[0]:
+            return None
+        return self._iterated_row(generators[0].iter, scope, remaining)
+
+    def _bound_row(
+        self, binding: ast.Name, expression: ast.Name, scope: ast.FunctionDef | ast.AsyncFunctionDef, remaining: int
+    ) -> _Source | None:
+        parents = self.context.parents
+        match statement := parents.get(binding):
+            case ast.For(target=target, iter=rows) | ast.AsyncFor(target=target, iter=rows) if target is binding:
+                return self._iterated_row(rows, statement, remaining)
+            case (
+                ast.Assign(targets=[target], value=value) | ast.AnnAssign(target=target, value=ast.expr() as value)
+            ) if target is binding and statement.lineno < expression.lineno:
+                node: ast.AST = statement
+                while isinstance(parent := parents.get(node), ast.With | ast.AsyncWith) and node in parent.body:
+                    node = parent
+                return self._fetched_row(value, remaining) if parent is scope else None
+            case _:
+                return None
+
+    def _fetched_row(self, expression: ast.expr, remaining: int) -> _Source | None:
+        if remaining <= 0:
+            return None
+        match expression:
+            case ast.Await(value=ast.Call() as call) | (ast.Call() as call):
+                pass
+            case _:
+                return None
+        match call:
+            case ast.Call(func=ast.Attribute(value=ast.Name() as cursor, attr="fetchone"), args=[], keywords=[]):
+                return self._cursor_row(cursor, cursor)
+            case ast.Call(func=function, args=[argument], keywords=[]) if expression is call and self._unwraps(
+                function
+            ):
+                return self._fetched_row(argument, remaining - 1)
+            case _:
+                return None
+
+    def _iterated_row(self, rows: ast.expr, at: ast.AST, remaining: int) -> _Source | None:
+        match rows:
+            case ast.Subscript(value=ast.Attribute(value=ast.Name() as receiver, attr=name), slice=ast.Slice()) if (
+                self.sliced_list_rows and isinstance(at, ast.For) and at.iter is rows
+            ):
+                return self._sliced_list_row(receiver, name, remaining)
+            case ast.Name() as cursor:
+                return self._cursor_row(cursor, at)
+            case (
+                ast.Await(value=ast.Call(func=ast.Attribute(value=ast.Name() as cursor, attr=method)))
+                | ast.Call(func=ast.Attribute(value=ast.Name() as cursor, attr=method))
+            ) if method in _ROW_LISTS:
+                return self._cursor_row(cursor, at)
+            case ast.Call(func=function, args=[argument], keywords=[]) if remaining > 0 and self._unwraps(function):
+                return self._iterated_row(argument, at, remaining - 1)
+            case _:
+                return None
+
+    def _sliced_list_row(self, receiver: ast.Name, name: str, remaining: int) -> _Source | None:
+        owner = self.context
+        provenance = owner.static_resource_provenance
+        argument = provenance.runtime_binding(receiver.id, receiver)
+        if (
+            receiver.id in provenance.mutated | provenance.external_bindings
+            or not isinstance(argument, ast.arg)
+            or argument.annotation is None
+            or provenance.scope(receiver) is not provenance.scope(argument)
+        ):
+            return None
+        receiver_contract = self._contract(_Reference(owner, argument.annotation), remaining)
+        if receiver_contract is None or receiver_contract.optional:
+            return None
+        model = self._declared_model(receiver_contract.reference)
+        field = self._field(model, name, remaining) if model is not None else None
+        if field is None:
+            return None
+        annotation = field.owner.parents.get(field.expression)
+        if not isinstance(annotation, ast.AnnAssign) or not isinstance(
+            field.owner.parents.get(annotation), ast.ClassDef
+        ):
+            return None
+        element = self._contract(field, remaining, list_element=True)
+        if element is None or element.optional or self._declared_model(element.reference) is None:
+            return None
+        return _Source(element.reference)
+
+    def _cursor_row(self, cursor: ast.Name, at: ast.AST) -> _Source | None:
+        owner = self.context
+        provenance = owner.static_resource_provenance
+        item = (
+            None if cursor.id in provenance.mutated | provenance.external_bindings else self._cursor_item(cursor.id, at)
+        )
+        match item.context_expr if item is not None else None:
+            case ast.Call(func=ast.Attribute(attr="cursor"), keywords=keywords):
+                factories = [keyword.value for keyword in keywords if keyword.arg == "row_factory"]
+            case _:
+                return None
+        match factories:
+            case [ast.Call(func=factory, args=[ast.Name() | ast.Attribute() as model], keywords=[])] if (
+                owner.module_imports.resolved_qualified_name(factory) == "psycopg.rows.class_row"
+            ):
+                return _Source(_Reference(owner, model))
+            case _:
+                return None
+
+    def _cursor_item(self, name: str, at: ast.AST) -> ast.withitem | None:
+        owner = self.context
+        scope = owner.static_resource_provenance.scope(at)
+        if (statement := self._cursor_statement(name, at, scope)) is None:
+            return None
+        items = [item for item in statement.items if _binds(item, name)]
+        bindings = owner.static_resource_provenance.bindings.get(scope, {}).get(name, ())
+        rebound = any(
+            binding is not items[0].optional_vars and _encloses(owner, statement, binding) for binding in bindings
+        )
+        return items[0] if len(items) == 1 and not rebound else None
+
+    def _cursor_statement(self, name: str, at: ast.AST, scope: ast.AST | None) -> ast.With | ast.AsyncWith | None:
+        node = at
+        while (statement := self.context.parents.get(node)) is not None and statement is not scope:
+            if (
+                isinstance(statement, ast.With | ast.AsyncWith)
+                and node in statement.body
+                and any(_binds(item, name) for item in statement.items)
+            ):
+                return statement
+            node = statement
+        return None
+
+    def _unwraps(self, function: ast.expr) -> bool:
+        definition = self._definition(_Reference(self.context, function))
+        if definition is None:
+            return False
+        owner, declaration = definition
+        match declaration:
+            case ast.FunctionDef(
+                args=ast.arguments(
+                    posonlyargs=[], args=[ast.arg(annotation=ast.expr() as parameter)], vararg=None, defaults=[]
+                ),
+                returns=ast.Name(id=name),
+                decorator_list=[],
+                type_params=[ast.TypeVar(name=variable)],
+            ) if name == variable and not declaration.args.kwonlyargs and declaration.args.kwarg is None:
+                members = union_members(parameter, owner.module_imports) or []
+                values = [member for member in members if not _is_none(member)]
+                return len(values) == 1 < len(members) and isinstance(values[0], ast.Name) and values[0].id == name
+            case _:
+                return False
 
     def _record_fallback(self, left: ast.expr, right: ast.expr, remaining: int) -> _Source | None:
         first = self._value(left, remaining)
@@ -331,18 +501,18 @@ class _AnnotatedSources:
             else None
         )
 
-    def _receiver(self, expression: ast.expr, remaining: int) -> _Model | None:
-        if (source := self._value(expression, remaining)) is not None:
+    def _receiver(self, expression: ast.expr, remaining: int, *, at: ast.expr | None = None) -> _Model | None:
+        if (source := self._value(expression, remaining, at=at)) is not None:
             return self._model(source.reference, remaining)
         if isinstance(expression, ast.Name) and remaining > 0:
-            return self._method_receiver(expression)
+            return self._method_receiver(expression, at or expression)
         return None
 
-    def _method_receiver(self, expression: ast.Name) -> _Model | None:
+    def _method_receiver(self, expression: ast.Name, at: ast.expr) -> _Model | None:
         owner = self.context
         provenance = owner.static_resource_provenance
-        binding = provenance.runtime_binding(expression.id, expression)
-        scope = provenance.scope(expression)
+        binding = provenance.runtime_binding(expression.id, at)
+        scope = provenance.scope(at)
         if not isinstance(binding, ast.arg) or not isinstance(scope, ast.FunctionDef | ast.AsyncFunctionDef):
             return None
         positional = (*scope.args.posonlyargs, *scope.args.args)
@@ -356,31 +526,33 @@ class _AnnotatedSources:
             return None
         return _Model(owner, parent)
 
-    def _contract(self, reference: _Reference, remaining: int) -> _Contract | None:
+    def _contract(self, reference: _Reference, remaining: int, *, list_element: bool = False) -> _Contract | None:
         owner, annotation, at = reference
         at = at or annotation
         if remaining <= 0 or (node := owner.annotation_semantics.parse(annotation)) is None:
             return None
         if (members := union_members(node, owner.module_imports)) is not None:
-            return self._union_contract(owner, members, at, remaining - 1)
+            return None if list_element else self._union_contract(owner, members, at, remaining - 1)
         if (
             isinstance(node, ast.Subscript)
             and owner.module_imports.resolves(node.value, sources=TYPING_SOURCES, symbol="Annotated")
             and isinstance(node.slice, ast.Tuple)
             and node.slice.elts
         ):
-            return self._contract(_Reference(owner, node.slice.elts[0], at), remaining - 1)
+            return self._contract(_Reference(owner, node.slice.elts[0], at), remaining - 1, list_element=list_element)
+        if list_element and isinstance(node, ast.Subscript) and (bindings := self._bindings(owner)) is not None:
+            origins = bindings.origins
+            if origins.builtin(node.value, "list", at) or origins.qualified(node.value, at) == "typing.List":
+                return self._contract(_Reference(owner, node.slice, at), remaining - 1)
+            return None
         if not isinstance(node, ast.Name | ast.Attribute):
             return None
-        alias = self._alias(_Reference(owner, node, at))
-        return (
-            self._contract(alias, remaining - 1)
-            if alias is not None
-            else _Contract(_Reference(owner, node, at), optional=False)
-        )
+        if (alias := self._alias(_Reference(owner, node, at))) is not None:
+            return self._contract(alias, remaining - 1, list_element=list_element)
+        return None if list_element else _Contract(_Reference(owner, node, at), optional=False)
 
     def _union_contract(
-        self, owner: PythonFileContext, members: list[ast.expr], at: ast.expr, remaining: int
+        self, owner: PythonFileContext, members: Sequence[ast.expr], at: ast.expr, remaining: int
     ) -> _Contract | None:
         non_none = [member for member in members if not _is_none(member)]
         if len(non_none) != 1 or (contract := self._contract(_Reference(owner, non_none[0], at), remaining)) is None:
@@ -553,6 +725,17 @@ def _initializer_field(model: _Model, name: str) -> ast.expr | None:
         and statement.target.value.id == positional[0].arg
     ]
     return fields[0] if len(fields) == 1 else None
+
+
+def _binds(item: ast.withitem, name: str) -> bool:
+    return isinstance(item.optional_vars, ast.Name) and item.optional_vars.id == name
+
+
+def _encloses(owner: PythonFileContext, ancestor: ast.AST, node: ast.AST) -> bool:
+    current: ast.AST | None = node
+    while current is not None and current is not ancestor:
+        current = owner.parents.get(current)
+    return current is ancestor
 
 
 def _is_none(expression: ast.expr) -> bool:

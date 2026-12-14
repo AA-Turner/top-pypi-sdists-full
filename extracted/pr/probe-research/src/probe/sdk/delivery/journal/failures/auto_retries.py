@@ -219,7 +219,6 @@ def describe_failures(letters: list) -> list[dict]:
     for path, op in letters:
         if not isinstance(op, dict):
             continue
-        upload = op.get("upload") if isinstance(op.get("upload"), dict) else {}
         # The automatic retry and `probe outbox retry` read failed/ only; a refused multipart upload kept no
         # bytes (`settle`). `probe outbox discard` reads both folders.
         is_multipart = path is not None and Path(path).parent.parent.name == "multipart"
@@ -232,9 +231,8 @@ def describe_failures(letters: list) -> list[dict]:
         row = {
             "op_id": op.get("op_id"),
             "run_ref": op.get("run_ref"),
-            "write": (f"upload {upload['name']!r}" if "name" in upload else
-                      f"{op['method']} {op['path']}" if op.get("method") and op.get("path") else op.get("kind")),
-            "error": str(op.get("last_error") or "").strip().split("\n", 1)[0][:_ERROR_CHARS],
+            "write": describe_write(op),
+            "error": describe_error(op.get("last_error")),
             "resent": resent,
         }
         if is_multipart and op.get(WAITS_FOR_RUN_KEY) and op.get(CREATE_DISCARDED_KEY):
@@ -269,6 +267,21 @@ def describe_failures(letters: list) -> list[dict]:
             row["next"] = f"add the file again to send it, then `probe outbox discard {op.get('op_id')}` drops this one"
         rows.append(row)
     return rows
+
+
+def describe_write(op: dict) -> str | None:
+    """What one queued write does, in a few words: ``upload 'name'``, ``POST /v1/...`` or its kind."""
+    upload = op.get("upload") if isinstance(op.get("upload"), dict) else {}
+    if "name" in upload:
+        return f"upload {upload['name']!r}"
+    if op.get("method") and op.get("path"):
+        return f"{op['method']} {op['path']}"
+    return op.get("kind")
+
+
+def describe_error(error: object) -> str:
+    """A write's recorded failure, as `probe outbox status` shows it: its first line, cut at `_ERROR_CHARS`."""
+    return str(error or "").strip().split("\n", 1)[0][:_ERROR_CHARS]
 
 
 def read_multipart_letters(queues: list) -> tuple[list, int]:

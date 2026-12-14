@@ -12,6 +12,7 @@ import string
 import subprocess
 import sys
 import sysconfig
+import tomllib
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,11 +23,6 @@ from typing import TYPE_CHECKING, Any, TypeAlias
 import pytest
 from filelock import BaseFileLock, FileLock
 from packaging.requirements import InvalidRequirement, Requirement
-
-if sys.version_info[:2] >= (3, 11):
-    import tomllib
-else:
-    from setuptools.compat.py310 import tomllib
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -726,7 +722,10 @@ class TempPackageVenv(TempPackage):
 
         The dependencies are read from pyproject.toml.
         """
-        if self.backend not in ("conda", "pip", "uv"):
+        if self.backend == "mingw":
+            # install only the dependencies from sample pyproject
+            if self._install_dependencies:
+                self.install_dependencies()
             return
         pyproject = self.system_path / "pyproject.toml"
         project_data = self._get_project(pyproject)
@@ -824,17 +823,23 @@ class TempPackageVenv(TempPackage):
         # create a new conda environment
         prefix = self.venv_prefix
         cmd = f"conda create -p {prefix} -q -y python={PYTHON_VERSION}"
+        # Add metapackage python-freethreading or python-gil
+        # to avoid interpreter switching by the solver
+        if ABI_THREAD == "t":
+            cmd += " python-freethreading"
+        else:
+            cmd += " python-gil"
         cmd += " --solver rattler"
         self.run(cmd, cwd=self.system_path)
 
     def _venv_pip(self) -> None:
         # create venv
         prefix = self.venv_prefix
+        python = self.python.resolve()
         if self.backend == "uv":
-            python = f"{PYTHON_VERSION}{ABI_THREAD}"
             cmd = f"uv venv --clear --python={python} {prefix}"
         else:
-            cmd = f"{self.python} -m venv --clear --upgrade-deps {prefix}"
+            cmd = f"{python} -m venv --clear --upgrade-deps {prefix}"
         self.run(cmd, cwd=self.system_path)
 
     def cleanup(self) -> None:
@@ -845,17 +850,13 @@ class TempPackageVenv(TempPackage):
         if not self.request.config.option.venv_keep_prefix:
             prefix = self.venv_prefix
             if self.backend == "conda":
-
-                def _conda_cleanup() -> None:
-                    cmd = f"conda remove --all -p {prefix} -q -y --offline"
-                    with (
-                        io.StringIO() as f,
-                        redirect_stdout(f),
-                        redirect_stderr(f),
-                    ):
-                        self.run(cmd, cwd=self.system_path)
-
-                self.request.config.add_cleanup(_conda_cleanup)
+                cmd = f"conda remove --all -p {prefix} -q -y --offline"
+                with (
+                    io.StringIO() as f,
+                    redirect_stdout(f),
+                    redirect_stderr(f),
+                ):
+                    self.run(cmd, cwd=self.system_path)
             elif self.backend == "mingw":
                 # venv is not used in mingw
                 pass

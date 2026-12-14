@@ -642,6 +642,9 @@ from openapi_client.models.fine_tuned_model import FineTunedModel
 from openapi_client.models.finetunedmodel_list_response import FinetunedmodelListResponse
 from openapi_client.models.finetunedmodel_response import FinetunedmodelResponse
 from openapi_client.models.flavor_quota import FlavorQuota
+from openapi_client.models.free_pod_excluded_instance_type import FreePodExcludedInstanceType
+from openapi_client.models.free_pod_matching_instance_type import FreePodMatchingInstanceType
+from openapi_client.models.free_pod_shape_preview import FreePodShapePreview
 from openapi_client.models.gcp_config import GCPConfig
 from openapi_client.models.gcp_file_store_config import GCPFileStoreConfig
 from openapi_client.models.gcp_memorystore_instance_config import GCPMemorystoreInstanceConfig
@@ -699,6 +702,7 @@ from openapi_client.models.group_suggestion import GroupSuggestion
 from openapi_client.models.group_suggestion_binding import GroupSuggestionBinding
 from openapi_client.models.group_suggestion_group import GroupSuggestionGroup
 from openapi_client.models.group_suggestion_kind import GroupSuggestionKind
+from openapi_client.models.grouped_with import GroupedWith
 from openapi_client.models.groupsuggestion_list_response import GroupsuggestionListResponse
 from openapi_client.models.grpc_protocol_config import GrpcProtocolConfig
 from openapi_client.models.http_validation_error import HTTPValidationError
@@ -1376,6 +1380,8 @@ from openapi_client.models.warm_pool import WarmPool
 from openapi_client.models.warm_pool_cloud_resource import WarmPoolCloudResource
 from openapi_client.models.warm_pool_host import WarmPoolHost
 from openapi_client.models.warm_pool_host_state import WarmPoolHostState
+from openapi_client.models.warm_pool_host_workload import WarmPoolHostWorkload
+from openapi_client.models.warm_pool_host_workload_type import WarmPoolHostWorkloadType
 from openapi_client.models.warm_pool_hosts import WarmPoolHosts
 from openapi_client.models.warm_pool_market import WarmPoolMarket
 from openapi_client.models.warm_pool_settings import WarmPoolSettings
@@ -1395,8 +1401,11 @@ from openapi_client.models.workload_gpu_row import WorkloadGpuRow
 from openapi_client.models.workload_gpus_result import WorkloadGpusResult
 from openapi_client.models.workload_info import WorkloadInfo
 from openapi_client.models.workload_machine_info import WorkloadMachineInfo
+from openapi_client.models.workload_manifest import WorkloadManifest
+from openapi_client.models.workload_manifest_source import WorkloadManifestSource
 from openapi_client.models.workload_metrics_dashboard import WorkloadMetricsDashboard
 from openapi_client.models.workload_nodes import WorkloadNodes
+from openapi_client.models.workload_resources import WorkloadResources
 from openapi_client.models.workload_response import WorkloadResponse
 from openapi_client.models.workload_source import WorkloadSource
 from openapi_client.models.workload_state import WorkloadState
@@ -1405,7 +1414,9 @@ from openapi_client.models.workload_status import WorkloadStatus
 from openapi_client.models.workload_type import WorkloadType
 from openapi_client.models.workloadgpunodesresult_response import WorkloadgpunodesresultResponse
 from openapi_client.models.workloadgpusresult_response import WorkloadgpusresultResponse
+from openapi_client.models.workloadmanifest_response import WorkloadmanifestResponse
 from openapi_client.models.workloadmetricsdashboard_response import WorkloadmetricsdashboardResponse
+from openapi_client.models.workloadresources_response import WorkloadresourcesResponse
 from openapi_client.models.workloadresponse_list_response import WorkloadresponseListResponse
 from openapi_client.models.workloadstateinfo_list_response import WorkloadstateinfoListResponse
 from openapi_client.models.workosauthorizeurlresponse_response import WorkosauthorizeurlresponseResponse

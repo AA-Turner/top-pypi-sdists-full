@@ -185,6 +185,8 @@ class Run(
         # land), or None. The exit hook reads it so it never closes a run the
         # script already closed.
         self._closed_status: str | None = None
+        # The status a queued close PATCH carried as the run's verdict; None for a lease release or no verdict.
+        self._sent_verdict: str | None = None
         # 2.2: the process that opened this handle. A write from any OTHER pid
         # is a forked child carrying the run on (a daemonizing script), which
         # the output helper must not report dead when the opener exits.

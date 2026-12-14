@@ -49,7 +49,7 @@ from snowflake_code_unit_registry.types import CodeUnit
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-__version__ = "0.9.31"
+__version__ = "0.9.34"
 __all__ = [
     "CodeUnitRegistry",
     "ScaiLogger",

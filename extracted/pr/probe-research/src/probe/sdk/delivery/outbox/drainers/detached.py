@@ -271,15 +271,45 @@ def request_drain(journal, credential_env: dict | None = None) -> str | None:
     _PROMISED_AT.pop(folder, None)
     try:
         answer = handoff.request(Method.OUTBOX_DRAIN, parameters, timeout=DRAIN_ASK_S)
-    except Exception:  # noqa: BLE001 -- no service (or a broken one): the journal waits on disk
+    except Exception as exc:  # noqa: BLE001 -- no service (or a broken one): the journal waits on disk
+        _NOT_TAKEN_WHY[folder] = handoff.explain_not_served(exc)
         return None
     is_accepted = isinstance(answer, dict) and answer.get("accepted") is True
-    if is_accepted or (isinstance(answer, dict) and answer.get("reason") == BackgroundRefusal.BUSY):
+    reason = answer.get("reason") if isinstance(answer, dict) else None
+    if is_accepted or reason == BackgroundRefusal.BUSY:
         _PROMISED_AT[folder] = time.monotonic()
+        _NOT_TAKEN_WHY.pop(folder, None)
+    else:
+        _NOT_TAKEN_WHY[folder] = _get_refusal_why(reason if isinstance(reason, str) else None)
     if is_accepted:
         note_key_handed(credential_env)
         return answer.get("state")
     return None
+
+
+#: Folder -> why its last drain ask found no taker, for "no sender" (T2b); cleared by a taker.
+_NOT_TAKEN_WHY: dict[str, str] = {}
+
+def _get_refusal_why(reason: object) -> str:
+    """A drain ask's refusal (`BackgroundRefusal`), as a person reads it."""
+    from probe.foundation.service_api.handoff import SANDBOXED_REFUSAL
+    from probe.foundation.service_api.vocabularies import BackgroundRefusal
+
+    return {
+        BackgroundRefusal.SANDBOXED: SANDBOXED_REFUSAL,
+        BackgroundRefusal.FAILING: "the Probe service's drains of this outbox kept exiting as they started "
+                                   "(see the outbox's drainer.log)",
+        BackgroundRefusal.STOPPING: "the Probe service here was stopping",
+        BackgroundRefusal.UNUSABLE: "the Probe service here may not run this outbox folder or interpreter",
+        BackgroundRefusal.UNKNOWN_ENDPOINT: "the Probe service's config names no endpoint for this PROBE_BASE_URL",
+        BackgroundRefusal.IN_PROCESS: "this job is sandboxed: the Probe service sends only what the job's own "
+                                      "process sends through it, while that process runs",
+    }.get(reason, f"the Probe service here did not take it ({reason})")
+
+
+def get_why_not_taken(directory) -> str | None:
+    """Why the last drain ask for ``directory`` found no Probe service to take it, or None (T2b)."""
+    return _NOT_TAKEN_WHY.get(os.path.abspath(str(directory)))
 
 
 #: How long a service's last answer for a folder stands (each ask renews it).

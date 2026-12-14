@@ -280,6 +280,25 @@ class TestHandleDeviceLogin:
         assert credentials.load(ENDPOINT) == "ck_minted"
         assert credentials.active_org(ENDPOINT) == "o_acme"
 
+    def test_an_admin_login_marks_the_stored_key(self, server, config_dir):
+        # serve approves an --admin sign-in only for a platform admin, so the key
+        # it mints carries the admin scopes; the mark records that fact.
+        server.polls = [granted()]
+        login.handle_login(None, login_args(admin=True))
+        assert credentials.load(ENDPOINT) == "ck_minted"
+        assert credentials.in_use_is_admin(ENDPOINT)
+
+    def test_a_plain_login_stores_no_mark(self, server, config_dir):
+        server.polls = [granted()]
+        login.handle_login(None, login_args())
+        assert not credentials.in_use_is_admin(ENDPOINT)
+
+    def test_a_plain_login_after_an_admin_one_clears_the_mark(self, server, config_dir):
+        server.polls = [granted(), granted()]
+        login.handle_login(None, login_args(admin=True))
+        login.handle_login(None, login_args())
+        assert not credentials.in_use_is_admin(ENDPOINT)
+
     def test_json_prints_the_link_first_then_the_result(self, server, config_dir, capsys):
         server.polls = [pending(), granted()]
         login.handle_login(None, login_args(json=True))
@@ -394,12 +413,12 @@ class TestHandleLogin:
         monkeypatch.setattr("sys.stdin.isatty", lambda: False)
         monkeypatch.setattr("sys.stdin.read", lambda: "cmpnd_pasted_key\n")
 
-        fake_client = mock.MagicMock()
+        fake_client = mock.create_autospec(login.api_client.ApiClient, instance=True)
         fake_client.get.return_value = {
             "user": {"email": "u@example.com"},
             "organization": {"name": "Acme"},
         }
-        with mock.patch.object(login.api_client, "ApiClient", return_value=fake_client):
+        with mock.patch.object(login.api_client, "ApiClient", autospec=True, return_value=fake_client):
             login.handle_login(
                 None,
                 Namespace(endpoint="http://localhost:3000", with_token=True, no_browser=False),
@@ -411,6 +430,22 @@ class TestHandleLogin:
         assert "u@example.com" in out
         assert "Acme" in out
 
+    def test_a_pasted_key_clears_the_admin_mark(self, config_dir, monkeypatch):
+        # A pasted key keeps the scopes it was created with, which the CLI does not
+        # know, so it stores no mark even over an org whose key had one.
+        credentials.save(ENDPOINT, "ck_admin", org_id="o_acme", admin=True)
+        monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+        monkeypatch.setattr("sys.stdin.read", lambda: "cmpnd_pasted_key\n")
+        fake_client = mock.create_autospec(login.api_client.ApiClient, instance=True)
+        fake_client.get.return_value = {
+            "user": {"email": "u@example.com"},
+            "organization": {"id": "o_acme", "name": "Acme", "slug": "acme"},
+        }
+        with mock.patch.object(login.api_client, "ApiClient", autospec=True, return_value=fake_client):
+            login.handle_login(None, Namespace(endpoint=ENDPOINT, with_token=True, no_browser=False))
+        assert credentials.load(ENDPOINT) == "cmpnd_pasted_key"
+        assert not credentials.in_use_is_admin(ENDPOINT)
+
     def test_second_org_login_keeps_both_keys(self, config_dir, monkeypatch):
         # Keys are bound to one org at mint, so logging in for a second org
         # stores a second key beside the first instead of overwriting it.
@@ -418,12 +453,12 @@ class TestHandleLogin:
         ep = "http://localhost:3000"
         for key, org_id, slug in (("cmpnd_own", "o_own", "own"), ("cmpnd_acme", "o_acme", "acme")):
             monkeypatch.setattr("sys.stdin.read", lambda key=key: key + "\n")
-            fake_client = mock.MagicMock()
+            fake_client = mock.create_autospec(login.api_client.ApiClient, instance=True)
             fake_client.get.return_value = {
                 "user": {"email": "u@example.com"},
                 "organization": {"id": org_id, "name": slug.title(), "slug": slug},
             }
-            with mock.patch.object(login.api_client, "ApiClient", return_value=fake_client):
+            with mock.patch.object(login.api_client, "ApiClient", autospec=True, return_value=fake_client):
                 login.handle_login(None, Namespace(endpoint=ep, with_token=True, no_browser=False))
 
         assert {k.org_id: k.api_key for k in credentials.stored_keys(ep)} == {
@@ -436,9 +471,9 @@ class TestHandleLogin:
     def test_key_for_another_org_than_requested_is_not_stored(self, config_dir, monkeypatch):
         monkeypatch.setattr("sys.stdin.isatty", lambda: False)
         monkeypatch.setattr("sys.stdin.read", lambda: "cmpnd_own\n")
-        fake_client = mock.MagicMock()
+        fake_client = mock.create_autospec(login.api_client.ApiClient, instance=True)
         fake_client.get.return_value = {"organization": {"id": "o_own", "name": "Own", "slug": "own"}}
-        with mock.patch.object(login.api_client, "ApiClient", return_value=fake_client):
+        with mock.patch.object(login.api_client, "ApiClient", autospec=True, return_value=fake_client):
             with pytest.raises(CliError, match="bound to Own, not 'acme'"):
                 login.handle_login(
                     None,
@@ -461,9 +496,9 @@ class TestHandleLogin:
         monkeypatch.setattr("sys.stdin.isatty", lambda: False)
         monkeypatch.setattr("sys.stdin.read", lambda: "cmpnd_bad\n")
 
-        fake_client = mock.MagicMock()
+        fake_client = mock.create_autospec(login.api_client.ApiClient, instance=True)
         fake_client.get.side_effect = CliError("Invalid API key")
-        with mock.patch.object(login.api_client, "ApiClient", return_value=fake_client):
+        with mock.patch.object(login.api_client, "ApiClient", autospec=True, return_value=fake_client):
             with pytest.raises(CliError, match="Invalid API key"):
                 login.handle_login(
                     None,

@@ -1696,11 +1696,11 @@ async function launchChromium(options = {}) {
  * @param {number} pid - Process ID to check
  * @returns {boolean} - True if process exists
  */
-function isProcessAlive(pid) {
+function isProcessAlive(pid, { uncertainIsAlive = false } = {}) {
   try {
     process.kill(pid, 0); // Signal 0 checks existence without killing
   } catch (e) {
-    return false;
+    return uncertainIsAlive && e.code !== "ESRCH";
   }
   // An exited child keeps its PID until its parent reaps it. It cannot run or
   // write capture files, and sending more signals cannot make it exit again.
@@ -2441,7 +2441,7 @@ async function sendBrowserCommand(browser, method, params = {}) {
 async function closeTargetAndWait(
   browser,
   targetId,
-  { page, timeoutMs = 10000 } = {},
+  { page, timeoutMs = 10000, stopNavigation = false } = {},
 ) {
   const connection = getBrowserConnection(browser);
   let resolveDestroyed;
@@ -2460,8 +2460,15 @@ async function closeTargetAndWait(
     return await withTimeout(
       async () => {
         const { targetInfos } = await connection.send("Target.getTargets");
-        if (!targetInfos.some((target) => target.targetId === targetId))
-          return false;
+        const target = targetInfos.find((target) => target.targetId === targetId);
+        if (!target) return false;
+        if (stopNavigation && target.type === "page") {
+          // A navigation committing in a new renderer can discard Chromium's
+          // pending close. Cancel it on this owned export tab before closing.
+          phase = "stop_navigation";
+          const session = await connection.createSession(target);
+          await session.send("Page.stopLoading");
+        }
         if (page) {
           phase = "page_close";
           await page.close();
@@ -4729,7 +4736,9 @@ async function sweepExportPages({
                 target.type === "page" && target.url === lease.initialUrl
             );
         if (target && target.targetId !== ownerTargetId) {
-          await closeTargetAndWait(browser, target.targetId);
+          await closeTargetAndWait(browser, target.targetId, {
+            stopNavigation: true,
+          });
         }
         await disposeExportContext(browser, lease);
         // A stopped/crashed creator can still have a createTarget command in
@@ -4840,6 +4849,7 @@ async function connectToPage(options = {}) {
   }
 
   const resolvedPuppeteer = puppeteer || resolvePuppeteerModule();
+  const processIsLocal = !getEnv("CHROME_CDP_URL", "") && getEnvBool("CHROME_IS_LOCAL", true);
 
   const deadline = Date.now() + timeoutMs;
   let lastError = new Error(CHROME_SESSION_REQUIRED_ERROR);
@@ -4885,11 +4895,26 @@ async function connectToPage(options = {}) {
       `Timed out connecting to page browser at ${state.cdpUrl}`,
       (lateBrowser) => lateBrowser.disconnect()
     ).catch((error) => {
-      lastError = error instanceof Error ? error : new Error(String(error));
+      lastError = error instanceof Error
+        ? error
+        : new Error(error?.message || String(error), { cause: error });
       return null;
     });
 
     if (!browser) {
+      // The published endpoint can outlive Chrome after SIGKILL. A failed
+      // connection alone is not terminal while a local browser is still
+      // starting or while an externally supplied endpoint can recover.
+      if (
+        processIsLocal &&
+        state.ready &&
+        state.pid &&
+        !isProcessAlive(state.pid, { uncertainIsAlive: true }) &&
+        readSessionTextFile(sessionPaths.cdpFile) === state.cdpUrl &&
+        readSessionTextFile(sessionPaths.chromePidFile) === String(state.pid)
+      ) {
+        throw new Error(`Chrome process exited while connecting to CDP: ${lastError.message}`, { cause: lastError });
+      }
       if (Date.now() >= deadline) break;
       await sleep(100);
       continue;

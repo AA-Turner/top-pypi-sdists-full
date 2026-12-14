@@ -2431,6 +2431,22 @@ def _replay_label(server_item: dict[str, Any], attempt: int) -> str:
 def execute_replay_item(
     client: Bitfab,
     fn: Callable,
+    **options: Any,
+) -> ReplayItem:
+    """Run one assigned work item against an experiment another process minted.
+
+    The child half of ``primitive="process"``. It never starts a replay: the
+    parent already called ``/replay/start`` and owns the run, so this executes
+    exactly the item it was handed and returns it. Delivery is confirmed here,
+    in the process that produced the spans, because the parent's transport
+    never sees them.
+    """
+    return asyncio.run(execute_replay_item_async(client, fn, **options))
+
+
+async def execute_replay_item_async(
+    client: Bitfab,
+    fn: Callable,
     *,
     experiment_id: str | None,
     server_item: dict[str, Any],
@@ -2451,13 +2467,11 @@ def execute_replay_item(
     dry_run: bool = False,
     delivery_timeout: float | None = None,
 ) -> ReplayItem:
-    """Run one assigned work item against an experiment another process minted.
+    """Run one assigned work item inside an event loop that is already running.
 
-    The child half of ``primitive="process"``. It never starts a replay: the
-    parent already called ``/replay/start`` and owns the run, so this executes
-    exactly the item it was handed and returns it. Delivery is confirmed here,
-    in the process that produced the spans, because the parent's transport
-    never sees them.
+    The same as :func:`execute_replay_item`, for a process whose own loop runs
+    the replayed code, such as a LiveKit job dispatched by ``lk agent
+    simulate``.
     """
     fn, trace_function_key, auto_wrapped = _resolve_replay_fn(
         client, fn, trace_function_key
@@ -2469,34 +2483,30 @@ def execute_replay_item(
         db_branch = _with_postgres_sandbox(None, service_settings, listed_sandboxes)
     include_db_branch_lease = _db_branch_enabled(db_branch) and not dry_run
     client.http_client.track_trace_deliveries([replayed_trace_id])
-    item, _had_error = asyncio.run(
-        _process_item_async(
-            client,
-            server_item,
-            fn,
-            experiment_id,
-            mock,
-            adapt_inputs,
-            include_db_branch_lease,
-            _db_branch_settings(db_branch),
-            dict_input_as_positional=auto_wrapped,
-            mock_overrides=[
-                *normalize_mock_overrides(mock_override),
-                *client._mock_overrides,
-            ],
-            replayed_trace_id=replayed_trace_id,
-            dry_run=dry_run,
-            attempt=attempt,
-            sandboxes=_sandboxes_for_replay(listed_sandboxes, service_settings),
-            named_sandboxes=sandboxes_named_by_replay(sandboxes, sandbox_modes),
-        )
+    item, _had_error = await _process_item_async(
+        client,
+        server_item,
+        fn,
+        experiment_id,
+        mock,
+        adapt_inputs,
+        include_db_branch_lease,
+        _db_branch_settings(db_branch),
+        dict_input_as_positional=auto_wrapped,
+        mock_overrides=[
+            *normalize_mock_overrides(mock_override),
+            *client._mock_overrides,
+        ],
+        replayed_trace_id=replayed_trace_id,
+        dry_run=dry_run,
+        attempt=attempt,
+        sandboxes=_sandboxes_for_replay(listed_sandboxes, service_settings),
+        named_sandboxes=sandboxes_named_by_replay(sandboxes, sandbox_modes),
     )
     if not dry_run:
-        # A delivery failure degrades this item rather than failing the run: the
-        # parent still has the server's own map from complete_replay, and one
-        # child that could not confirm must not take the other N-1 with it.
         try:
-            delivered = _wait_for_replay_persistence(
+            delivered = await asyncio.to_thread(
+                _wait_for_replay_persistence,
                 client,
                 experiment_id,
                 [replayed_trace_id],

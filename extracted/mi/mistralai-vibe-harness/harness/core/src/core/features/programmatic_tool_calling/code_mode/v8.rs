@@ -1913,6 +1913,11 @@ mod tests {
     use super::*;
     use crate::core::tools::external::RuntimeBuiltinToolName;
 
+    /// Execution limit for tests whose claim is about memory, not time. Their
+    /// programs allocate up to the memory limit, and the garbage collections
+    /// this takes can pass `DEFAULT_TIMEOUT` on a loaded machine.
+    const MEMORY_TEST_TIMEOUT: Duration = Duration::from_secs(10);
+
     fn build_request<'a>(
         partial_evaluation: &'a PartialEvaluation,
         tools: &'a [TypeScriptTool],
@@ -4939,10 +4944,8 @@ async function main() {
         let program = partial(&format!("async function main() {{ {body} }}"));
 
         // Do
-        let result = run_typescript_with_timeout(
-            build_request(&program, &[], "run"),
-            Duration::from_secs(10),
-        );
+        let result =
+            run_typescript_with_timeout(build_request(&program, &[], "run"), MEMORY_TEST_TIMEOUT);
         let subsequent_result = run(
             &partial("async function main() { return 42; }"),
             &[],
@@ -5031,16 +5034,17 @@ async function main() {
         );
 
         // Do
-        let result = run(&program, &[], "run");
+        let result =
+            run_typescript_with_timeout(build_request(&program, &[], "run"), MEMORY_TEST_TIMEOUT);
 
         // Assert
         assert!(
             matches!(
                 &result,
-                TypeScriptRunResult::CodeResult {
+                Ok(TypeScriptRunResult::CodeResult {
                     result: CodeResult::Success { value },
                     ..
-                } if *value == json!(64)
+                }) if *value == json!(64)
             ),
             "expected the program to succeed, got {result:?}"
         );
@@ -5055,16 +5059,19 @@ async function main() {
 
         for attempt in 1..=20 {
             // Do
-            let result = run(&program, &[], "run");
+            let result = run_typescript_with_timeout(
+                build_request(&program, &[], "run"),
+                MEMORY_TEST_TIMEOUT,
+            );
 
             // Assert
             assert!(
                 matches!(
                     &result,
-                    TypeScriptRunResult::CodeResult {
+                    Ok(TypeScriptRunResult::CodeResult {
                         result: CodeResult::Success { value },
                         ..
-                    } if *value == json!(300)
+                    }) if *value == json!(300)
                 ),
                 "expected attempt {attempt} to succeed, got {result:?}"
             );

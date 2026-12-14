@@ -21,8 +21,8 @@ Where Python and JavaScript read the same thing differently, this module reads i
 - trimming and ``\\s`` are JavaScript's white space (U+FEFF included; U+001C to U+001F and U+0085 not),
   ``\\d`` is ASCII 0 to 9, ``$`` is the end of the text, and a string's length counts UTF-16 code units;
 - a JSON string is read as ``JSON.parse`` reads it (no ``NaN`` or ``Infinity``);
-- a value that is not text where the reference calls a string method (a ``format`` that is a number, an
-  era ``abbrev`` that is not a string when ``parse_date`` reaches it) raises ``TypeError`` as it throws.
+- a value that is not text where the reference calls a string method (a ``format`` that is a number)
+  raises ``TypeError`` as it throws; an era ``abbrev`` that is not a string is ignored, as the reference does.
 
 An options object becomes keyword arguments (an unknown one is Python's own ``TypeError``), JavaScript's
 ``undefined`` for a calendar never chosen is leaving ``active_id`` out, and an unexported helper the
@@ -918,17 +918,25 @@ def _year_shape_of(cfg: object) -> tuple[float, list[_LeapRule]]:
 
 
 def _rule_holds(r: _LeapRule, y: float) -> bool:
-    big_y = y + r.offset
-    on = _floor_mod(big_y, r.n) == 0
+    on = _sum_mod(y, r.offset, r.n) == 0
     for d in r.except_:
-        if _floor_mod(big_y, d) == 0:
+        if _sum_mod(y, r.offset, d) == 0:
             on = not on
     return on
 
 
+def _sum_mod(y: float, offset: float, m: float) -> float:
+    """``floor_mod(y + offset, m)``, each term reduced first: ``y + offset`` in a double rounds once it passes
+    2**53 (an offset of 2**53 - 1 counted year 3's leap day wrong), while each remainder is below ``m`` and their
+    sum is exact. The npm SDK does the same."""
+    return _floor_mod(_floor_mod(y, m) + _floor_mod(offset, m), m)
+
+
 def _multiples_in(a: float, b: float, m: float, offset: float) -> float:
-    """How many k in [a, b) have floor_mod(k + offset, m) == 0."""
-    return _floor_div(b - 1 + offset, m) - _floor_div(a - 1 + offset, m)
+    """How many k in [a, b) have floor_mod(k + offset, m) == 0. Only the offset's remainder counts, and taking
+    it first keeps both sums exact (see ``_sum_mod``)."""
+    o = _floor_mod(offset, m)
+    return _floor_div(b - 1 + o, m) - _floor_div(a - 1 + o, m)
 
 
 def _leap_years_before(y: float, r: _LeapRule) -> float:
@@ -1526,9 +1534,15 @@ def _render(template: object, values: dict[str, Any]) -> str:
     return out.strip(_EDGE_CHARS)
 
 
-def _era_label(era: object) -> Any:
+def _era_abbrev(era: object) -> str | None:
+    """An era's ``abbrev`` when it is a string; any other kind is ignored, so ``{era}`` prints the name."""
     abbrev = _get(era, "abbrev")
-    return _get(era, "name") if _nullish(abbrev) else abbrev
+    return abbrev if isinstance(abbrev, str) else None
+
+
+def _era_label(era: object) -> Any:
+    abbrev = _era_abbrev(era)
+    return _get(era, "name") if abbrev is None else abbrev
 
 
 def format_step(cfg: Mapping[str, Any], step: int) -> str:
@@ -1758,8 +1772,9 @@ def parse_date(cfg: Mapping[str, Any], text: str, *, now: int | None = None) -> 
     candidates: list[tuple[Any, Any]] = []
     for e in _list_or_empty(_prop(cfg, "eras")):
         candidates.append((_get(e, "name"), e))
-        if _truthy(_get(e, "abbrev")):
-            candidates.append((_get(e, "abbrev"), e))
+        abbrev = _era_abbrev(e)
+        if abbrev:
+            candidates.append((abbrev, e))
     for key, e in _js_sorted(candidates, lambda a, b: _length_of(b[0]) - _length_of(a[0])):
         if eat(key):
             era = e

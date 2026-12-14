@@ -30,9 +30,12 @@ from otari.errors import (
     BatchNotCompleteError,
     GatewayTimeoutError,
     InsufficientFundsError,
+    MCPError,
+    MCPOutcomeUnknownError,
     ModelNotFoundError,
     OtariError,
     RateLimitError,
+    RedirectError,
     UnsupportedCapabilityError,
     UpstreamProviderError,
 )
@@ -42,11 +45,18 @@ from otari.types import (
     BatchResult,
     BatchResultError,
     BatchResultItem,
+    CallToolResult,
     ChatCompletion,
     ChatCompletionChunk,
     CreateBatchParams,
     CreateEmbeddingResponse,
+    ExecutionState,
     ListBatchesOptions,
+    McpErrorBody,
+    McpExecuteRequest,
+    McpToolDefinition,
+    McpToolsResponse,
+    McpToolWarning,
     MessageResponse,
     ModelObject,
     ModerationResponse,
@@ -58,7 +68,7 @@ from otari.types import (
 try:
     __version__ = version("otari")
 except PackageNotFoundError:
-    __version__ = "0.4.1"
+    __version__ = "0.74.0"
 
 
 __all__ = [
@@ -70,14 +80,23 @@ __all__ = [
     "BatchResult",
     "BatchResultError",
     "BatchResultItem",
+    "CallToolResult",
     "ChatCompletion",
     "ChatCompletionChunk",
     "ControlPlane",
     "CreateBatchParams",
     "CreateEmbeddingResponse",
+    "ExecutionState",
     "GatewayTimeoutError",
     "InsufficientFundsError",
     "ListBatchesOptions",
+    "MCPError",
+    "MCPOutcomeUnknownError",
+    "McpErrorBody",
+    "McpExecuteRequest",
+    "McpToolDefinition",
+    "McpToolWarning",
+    "McpToolsResponse",
     "MessageResponse",
     "ModelNotFoundError",
     "ModelObject",
@@ -88,6 +107,7 @@ __all__ = [
     "OtariResponse",
     "OtariStream",
     "RateLimitError",
+    "RedirectError",
     "RerankResponse",
     "TranscriptionResult",
     "UnsupportedCapabilityError",

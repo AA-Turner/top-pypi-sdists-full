@@ -604,7 +604,9 @@ def _listen(
     bound, so a port in use never shows a link that doesn't work."""
     import uvicorn
 
-    class Server(uvicorn.Server):
+    from . import _uvicorn
+
+    class Server(_uvicorn.Server):
         async def startup(self, sockets: list[socket.socket] | None = None) -> None:
             await super().startup(sockets)
             if self.started:
@@ -661,19 +663,23 @@ def _serve_reloading(
     The workers bind, so the banner goes out before they start."""
     import uvicorn
 
+    from . import _uvicorn
+
     _print_banner(banner)
     os.environ[_RELOAD_ENV] = json.dumps(
         {"argv": argv, "app": app_target, "token": _served_token(app)}
     )
-    uvicorn.run(
-        "lovia.web.__main__:_reload_app",
-        factory=True,
-        reload=True,
-        reload_dirs=args.reload_dir or None,
-        host=host,
-        port=port,
-        log_level=log_level,
-        root_path=root_path,
+    _uvicorn.run(
+        uvicorn.Config(
+            "lovia.web.__main__:_reload_app",
+            factory=True,
+            reload=True,
+            reload_dirs=args.reload_dir or None,
+            host=host,
+            port=port,
+            log_level=log_level,
+            root_path=root_path,
+        )
     )
 
 
@@ -830,8 +836,6 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> int:
                     )
             runtime = built_app.state.deps.config_runtime
             _warn_if_remote_capable(host, runtime.deployment)
-            if extensions is not None:
-                extensions.lock = runtime.deployment.workspace_lock()
             if not runtime.configured:
                 notes.append("no model yet — connect one on the page")
             if update.enabled():

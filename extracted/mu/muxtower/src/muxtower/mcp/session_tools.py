@@ -3,9 +3,11 @@ or one resuming an agent's earlier conversation, with its role and project in a 
 
 import hashlib
 import json
+import os
 import threading
 import time
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -22,7 +24,10 @@ from muxtower.sessions.endable import where_it_runs
 from muxtower.sessions.launch import agent_may_ask
 from muxtower.sessions.launcher import Launcher
 from muxtower.sessions.models import CreateSession, Session, UpdateSession
-from muxtower.teams.service import ROLE_CHARS, TeamService, fit_role
+from muxtower.sessions.name_rules import SessionName
+from muxtower.sessions.shell_prefix import refuse, runtime_prefixes
+from muxtower.teams.service import NOTE_CHARS, ROLE_CHARS, TeamService, fit_role, joined_role
+from muxtower.teams.tasks import TaskService
 
 SAME_START_SECONDS = 120.0  # the same start asked again within this gets the session already started
 
@@ -38,12 +43,16 @@ def _untitled(schema: dict[str, Any]) -> None:
             field.update(kinds[0])
 
 
+def _folder(path: str) -> str:
+    return os.path.normpath(os.path.expanduser(path)) if path else ""
+
+
 class StartArgs(BaseModel):
     model_config = ConfigDict(json_schema_extra=_untitled)
 
     cwd: str | None = Field(default=None, description="folder on that machine; default: its default folder (my_team)")
     prompt: str | None = Field(default=None, description="its first message")
-    name: str | None = None
+    name: SessionName | None = None
     runtime: str = Field(default=DEFAULT_RUNTIME, description="claude-code, codex, …")
     account_id: str | None = Field(default=None, description="CLI account ID on the selected machine")
     machine: str | None = Field(default=None, description="a machine list_sessions shows (@name); default: yours")
@@ -52,7 +61,11 @@ class StartArgs(BaseModel):
         description="a Claude Code session id, Codex thread id or archived muxtower session id to resume (keeps "
         "its role and project)",
     )
-    role: str | None = Field(default=None, description="free text, up to 200 chars (any more: its note)")
+    role: str | None = Field(
+        default=None,
+        description="a few words, ~40 chars shown (over 200: the rest goes to its note)",
+    )
+    note: str | None = Field(default=None, description="what it does, its scope and rules")
     project: str | None = Field(
         default=None,
         description="default: yours; another: its exact name as list_sessions shows it (any other spelling: a new "
@@ -67,7 +80,7 @@ class StartArgs(BaseModel):
 
 class RenameArgs(BaseModel):
     session_id: str = Field(description="from list_sessions")
-    name: str = Field(min_length=1, max_length=80)
+    name: SessionName = Field(min_length=1, max_length=80)
 
 
 class ArchiveArgs(BaseModel):
@@ -87,8 +100,14 @@ class SessionTools:
         self.archiver = archiver
         self.may_escalate: Callable[[], bool] = lambda: False  # `launch.agents_may_escalate`, set by the app
         self.audit: AuditLog | None = None  # set by the app: every start is recorded, however it ends
-        # An archived muxtower session started again (`RecoveryService.resume`), set by the app.
-        self.resume_archived: Callable[[str], Session] | None = None
+        # An archived muxtower session started again (`RecoveryService.resume`: its id, another folder when its
+        # own is gone), set by the app.
+        self.resume_archived: Callable[[str, str | None], Session] | None = None
+        # The team's tasks (`send_task`): the prompt of an archived session resumed goes as one. Set by the app.
+        self.tasks: TaskService | None = None
+        # Holds the alerts of sessions new since it began until a start has set their pushes (`PushService.
+        # starting`); set by the app.
+        self.starting: Callable[[], AbstractContextManager[None]] = nullcontext
         self.clock: Callable[[], float] = time.monotonic
         # Pushes of a session another session starts (`notify.agent_started`), set by the app; unset: as any.
         self.agent_started: Callable[[], str] = lambda: "all"
@@ -136,9 +155,12 @@ class SessionTools:
         session that start made. Once a session exists the call never fails: what could not be done after
         (its name, role, project) is said in the answer instead."""
         key = self.key_of(args)
+        written = args.prompt  # as given: an archived session resumed gets it as a task, which heads it itself
         if args.prompt:  # an agent's first words to it: headed with who sent them, as send_message heads its own
             label = caller_label(CALLER.get(), self.directory, self.teams)
             args = args.model_copy(update={"prompt": head(args.prompt, label)})
+            if not CALLER.get().is_owner:
+                self._refuse_shell(args)
         with self._lock:
             now = self.clock()
             self._started = {k: v for k, v in self._started.items() if now - v[0] < SAME_START_SECONDS}
@@ -150,7 +172,7 @@ class SessionTools:
                 if (earlier := self._started.get(key)) is not None and (again := self._already(earlier[1])):
                     outcome, session_id = "already started", earlier[1]
                     return again
-                text, session_id = self._start(self._in_callers_project(args), CALLER.get().session_id)
+                text, session_id = self._start(self._in_callers_project(args), CALLER.get().session_id, written)
                 self._started[key] = (self.clock(), session_id)
                 outcome = "started"
                 return text
@@ -179,6 +201,7 @@ class SessionTools:
         """Starts a session for someone not calling a tool (a trigger), the same way, never resuming one and
         never asking for another permission mode than given; its id. Audited as that actor."""
         args = args.model_copy(update={"resume": None})
+        self._refuse_shell(args)  # a trigger's prompt carries its event's data
         outcome, session_id = "error", None
         try:
             _, session_id = self._start(args)
@@ -188,6 +211,17 @@ class SessionTools:
             if self.audit is not None:
                 detail = f"machine={args.machine or self.hub} cwd={args.cwd or '-'} outcome={outcome}"
                 self.audit.record(actor, "start_session", session_id, detail)
+
+    def _refuse_shell(self, args: StartArgs) -> None:
+        """A first prompt from anyone but the owner, none of whose lines would run as a shell command
+        (`sessions/shell_prefix.py`); by the runtime as this machine has it."""
+        if not args.prompt:
+            return
+        try:
+            runtime = self.directory.local.resolve_runtime(args.runtime)
+        except Invalid:
+            return  # not one known here (a node's own): its start says so, or its node runs it
+        refuse(args.prompt, runtime_prefixes(runtime), f"a new {runtime.config.display_label} session")
 
     def _archived(self, session_id: str) -> bool:
         try:
@@ -206,19 +240,11 @@ class SessionTools:
             "2 minutes, so no second session was started."
         )
 
-    def _start(self, args: StartArgs, starter: str | None = None) -> tuple[str, str]:
-        """`starter`: the session asking (None: the owner, a device, a trigger)."""
+    def _start(self, args: StartArgs, starter: str | None = None, written: str | None = None) -> tuple[str, str]:
+        """`starter`: the session asking (None: the owner, a device, a trigger). `written`: its prompt as given,
+        before its head (an archived session resumed gets it as a task)."""
         if args.resume and self.resume_archived and self._archived(args.resume):
-            archived = self.directory.get(args.resume)
-            if args.account_id is not None and args.account_id != archived.account_id:
-                raise Conflict(
-                    "the selected account differs from the archived session's account",
-                    code=ConflictCode.ACCOUNT_MISMATCH,
-                )
-            started = self.resume_archived(args.resume)  # its own machine, folder and options
-            where = started.node or self.hub
-            folder = self._started_folder(started)
-            return f"Started {started.name} ({started.id}) again on {where} in {folder}, as it was.", started.id
+            return self._resume(args, starter, written)
         node = self._node(args.machine)
         if args.permission_mode:  # never above what the owner set up (`sessions/launch.py`)
             local = self.directory.local
@@ -230,21 +256,23 @@ class SessionTools:
             runtime=args.runtime, cwd=args.cwd, name=args.name, resume=args.resume, prompt=args.prompt, node=node,
             permission_mode=args.permission_mode, account_id=args.account_id,
         )  # fmt: skip
-        try:
-            created = self.launcher.create(request)
-        except (Conflict, Unavailable) as exc:
-            if node is None:
-                raise
-            detail = f"could not start it on {node}: {exc}"
-            if isinstance(exc, Conflict):
-                raise Conflict(detail, code=exc.response.code, login=exc.response.login) from exc
-            raise type(exc)(detail) from exc
-        # It runs: from here nothing fails the call (a caller told it failed starts it again: a duplicate).
         notes: list[str] = []
-        try:
-            self._quiet(created.id, starter, args.notify)
-        except Exception as exc:  # noqa: BLE001 - said in the answer, the session stays
-            notes.append(f"its notifications were not set ({exc})")
+        # Its pushes are set once it runs, and it may show a prompt before that: its alert waits for them.
+        with self.starting():
+            try:
+                created = self.launcher.create(request)
+            except (Conflict, Unavailable) as exc:
+                if node is None:
+                    raise
+                detail = f"could not start it on {node}: {exc}"
+                if isinstance(exc, Conflict):
+                    raise Conflict(detail, code=exc.response.code, login=exc.response.login) from exc
+                raise type(exc)(detail) from exc
+            # It runs: from here nothing fails the call (a caller told it failed starts it again: a duplicate).
+            try:
+                self._quiet(created.id, starter, args.notify)
+            except Exception as exc:  # noqa: BLE001 - said in the answer, the session stays
+                notes.append(f"its notifications were not set ({exc})")
         if args.name:  # a name an agent chose for a teammate: kept like a rename (`sessions/naming.py`)
             try:
                 created = self.directory.update(created.id, UpdateSession(name=args.name))
@@ -254,11 +282,90 @@ class SessionTools:
         if self.teams is not None:
             team, team_notes = self._join_team(created, args)
             notes += team_notes
+        if args.prompt and node is None and not self._says_prompt(args.runtime):
+            notes.append("its prompt was passed as `-- <prompt>`; this runtime does not say how it takes a prompt")
         default = "" if args.cwd else " (the machine's default folder)"
         note = "".join(f" NOTE: {n}." for n in notes)
         folder = self._started_folder(created)
         text = f"Started {created.name} ({created.id}) on {node or self.hub} in {folder}{default}.{team}{note}"
         return text, created.id
+
+    def _resume(self, args: StartArgs, starter: str | None, written: str | None) -> tuple[str, str]:
+        """An archived muxtower session started again as it was: on its machine, in its folder, with its agent,
+        account and options (`RecoveryService.resume`). What would start it otherwise is refused before anything
+        starts; its name, role, note, project and notifications are set as for a new one, and its prompt goes as
+        a task from the caller, typed once it is first idle at its prompt (`TaskService.after_start`)."""
+        archived = self.directory.get(args.resume or "")
+        if args.account_id is not None and args.account_id != archived.account_id:
+            raise Conflict(
+                "the selected account differs from the archived session's account",
+                code=ConflictCode.ACCOUNT_MISMATCH,
+            )
+        given = args.model_fields_set
+        if "runtime" in given and not self._same_runtime(args.runtime, archived.runtime):
+            raise Invalid(f"an archived session resumes as it was: runtime can't be changed here ({archived.runtime})")
+        if args.machine is not None and self._node(args.machine) != archived.node:
+            where = archived.node or self.hub
+            raise Invalid(f"an archived session resumes as it was: machine can't be changed here (it ran on {where})")
+        if args.permission_mode is not None and args.permission_mode != archived.permission_mode:
+            raise Invalid("an archived session resumes as it was: permission_mode can't be changed here")
+        cwd = None
+        if args.cwd is not None and _folder(args.cwd) != _folder(archived.cwd or ""):
+            blocked = archived.resume_blocked
+            if blocked is None or blocked.code != "folder":
+                raise Invalid(
+                    "an archived session resumes as it was: cwd can't be changed here (only when its folder is "
+                    f"gone; it is {archived.cwd})"
+                )
+            cwd = args.cwd  # its own folder is gone: another one, as the app offers
+        if written and self.tasks is None:
+            raise Unavailable("an archived session resumes here without a prompt: send_task it once it runs")
+        assert self.resume_archived is not None
+        started = self.resume_archived(archived.id, cwd)  # its own machine, folder and options
+        # It runs: from here nothing fails the call (a caller told it failed starts it again: a duplicate).
+        notes: list[str] = []
+        if written:
+            assert self.tasks is not None
+            try:
+                self.tasks.after_start(archived.id)  # under its own id, wherever it runs
+                self.tasks.send(starter, CALLER.get().actor, archived.id, written, wait=False)
+                notes.append("its prompt was sent as a task from you: it gets it once it is idle at its prompt")
+            except Exception as exc:  # noqa: BLE001 - said in the answer, the session stays
+                notes.append(f"its prompt was not sent ({exc}): send_task it")
+        if args.notify is not None:
+            try:
+                self._quiet(started.id, None, args.notify)  # only what was asked: it keeps its starter, if any
+            except Exception as exc:  # noqa: BLE001 - said in the answer, the session stays
+                notes.append(f"its notifications were not set ({exc})")
+        if args.name:
+            try:
+                started = self.directory.update(started.id, UpdateSession(name=args.name))
+            except Exception as exc:  # noqa: BLE001 - said in the answer, the session stays
+                notes.append(f"its name was not set ({exc}): rename_session")
+        team = ""
+        if self.teams is not None and (args.role or args.note or args.project):
+            team, team_notes = self._join_team(started, args, own_team=True)
+            notes += team_notes
+        where = started.node or self.hub
+        folder = self._started_folder(started)
+        note = "".join(f" NOTE: {n}." for n in notes)
+        return f"Started {started.name} ({started.id}) again on {where} in {folder}, as it was.{team}{note}", started.id
+
+    def _says_prompt(self, runtime: str) -> bool:
+        """Whether this machine's runtime says how its CLI takes a first prompt (`prompt_args`)."""
+        try:
+            return bool(self.directory.local.resolve_runtime(runtime).config.prompt_args)
+        except Exception:  # noqa: BLE001 - not known here (the start would have failed): nothing to say
+            return True
+
+    def _same_runtime(self, asked: str, its: str) -> bool:
+        """Whether a runtime asked for names the archived session's (by name or binary, as a start reads it)."""
+        if asked == its:
+            return True
+        try:
+            return self.directory.local.resolve_runtime(asked).name == self.directory.local.resolve_runtime(its).name
+        except Exception:  # noqa: BLE001 - one this machine does not know: only the same name is the same
+            return False
 
     def _started_folder(self, session: Session) -> str:
         # A fresh launch can return the local service's raw view. A failed read must not fail the start.
@@ -279,25 +386,34 @@ class SessionTools:
             marks.set_notify(session_id, asked)
             marks.set_auto_read(session_id, asked != "all")
 
-    def _join_team(self, created: Session, args: StartArgs) -> tuple[str, list[str]]:
+    def _join_team(self, created: Session, args: StartArgs, own_team: bool = False) -> tuple[str, list[str]]:
         """Its role and project, each on its own: one that cannot be set costs the other nothing. A role too
-        long for one is cut: its first part the role, the rest its note (`fit_role`)."""
+        long for one is cut: its first part the role, the rest its note (`fit_role`). `own_team`: an archived session
+        started again, whose team is its own still (nothing to take over)."""
         teams = self.teams
         assert teams is not None
         notes: list[str] = []
-        if args.resume:
+        if args.resume and not own_team:
             try:
                 teams.resumed(created.id, args.resume)
             except Exception as exc:  # noqa: BLE001 - said in the answer, the session stays
                 notes.append(f"its earlier role and project were not taken over ({exc}): set_role, set_project")
-        if args.role:
-            role, note = fit_role(args.role)
+        if args.role or args.note:
             try:
+                # A note alone keeps the role it has (a resumed session's).
+                kept = args.role or teams.member(created).role or ""
+                role, note = fit_role(kept, args.note)
                 teams.set_role(created.id, role, note)
-                if note:
+                if len(" ".join(kept.split())) > ROLE_CHARS:
+                    after = " after the note given" if args.note else ""
                     notes.append(
-                        f"its role was longer than {ROLE_CHARS} characters: its role is {role!r}, the rest its note"
+                        f"its role was longer than {ROLE_CHARS} characters: its role is {role!r}, the rest its "
+                        f"note{after}"
                     )
+                if len(joined_role(kept, args.note)[1]) > NOTE_CHARS:
+                    notes.append(f"its note was cut to {NOTE_CHARS} characters")
+                if note and not role:
+                    notes.append("a note shows only with a role: give it one (set_role)")
             except Exception as exc:  # noqa: BLE001 - said in the answer, the session stays
                 notes.append(f"its role was not set ({exc}): set_role")
         if args.project:

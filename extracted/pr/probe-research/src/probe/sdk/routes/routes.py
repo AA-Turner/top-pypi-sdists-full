@@ -139,6 +139,31 @@ def is_artifact_write(method: str, path: str | None) -> bool:
     return template == _ARTIFACT_WRITE or template.startswith(_ARTIFACT_WRITE + "/")
 
 
+#: The tails of the routes whose answer hands out storage URLs, `None` for one id: a presigned upload
+#: (`.../artifacts/uploads`, `/batch`, `/many`; `/v1/catalog/datasets/uploads`), a multipart grant (its start, its
+#: status, more parts) and a presigned download (`.../download`, `/v1/artifacts/download/batch`).
+_STORAGE_GRANT_TAILS = (("uploads",), ("uploads", "batch"), ("uploads", "many"), ("multipart",),
+                        ("multipart", None), ("multipart", None, "parts"), ("download",), ("download", "batch"))
+
+
+def is_storage_grant(method: str, path: str | None) -> bool:
+    """Does `method path` (a URL's path: anything before `/v1` is the API's own prefix) hand out storage URLs?
+    The only answers the service's relay learns a storage host from (N1, D-N1-6): any other 2xx could echo
+    a URL a sandboxed caller wrote."""
+    if (method or "").upper() not in ("GET", "POST"):
+        return False
+    bare = (path if isinstance(path, str) else "").split("?", 1)[0].split("#", 1)[0].rstrip("/")
+    segments = bare.split("/")
+    if "v1" not in segments:
+        return False
+    segments = segments[segments.index("v1") + 1:]
+    for tail in _STORAGE_GRANT_TAILS:
+        if len(segments) > len(tail) and all(
+                (want is None and bool(got)) or want == got for want, got in zip(tail, segments[-len(tail):])):
+            return True
+    return False
+
+
 def run_ref_of(path: str) -> str | None:
     """The run a v1 path addresses, as written (a query stays on the segment): the lane and
     barrier key stamped on every op, so it keeps the shape older releases stamped."""

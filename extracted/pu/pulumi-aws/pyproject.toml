@@ -6,7 +6,7 @@
   license = "Apache-2.0"
   readme = "README.md"
   requires-python = ">=3.9"
-  version = "7.56.0"
+  version = "7.58.0"
   [project.urls]
     Homepage = "https://pulumi.io"
     Repository = "https://github.com/pulumi/pulumi-aws"

@@ -3,6 +3,7 @@ from argparse import Namespace
 from unittest import mock
 
 from dbt.flags import set_from_args
+from dbt_common.exceptions import CompilationError
 from dbt.adapters.duckdb import DuckDBAdapter
 from tests.unit.utils import config_from_parts_or_dicts
 
@@ -38,6 +39,49 @@ class TestExternalUtils(unittest.TestCase):
             self._adapter = DuckDBAdapter(self.config, self.mock_mp_context)
         return self._adapter
 
+    def test_external_csv_read_defaults_accepts_copy_aliases(self):
+        for delimiter_key in ("DELIMITER", "DELIM", "SEP"):
+            with self.subTest(delimiter_key=delimiter_key):
+                defaults = self.adapter.external_csv_read_defaults(
+                    {
+                        delimiter_key: 7,
+                        "Date_Format": "'%m/%d/%Y'",
+                        "Timestamp_Format": "'%m/%d/%Y %H:%M:%S'",
+                        "Quote": "'~'",
+                        "Escape": "!",
+                    },
+                    {},
+                )
+                self.assertEqual(
+                    defaults,
+                    {
+                        "delim": "7",
+                        "dateformat": "%m/%d/%Y",
+                        "timestampformat": "%m/%d/%Y %H:%M:%S",
+                        "quote": "~",
+                        "escape": "!",
+                    },
+                )
+
+    def test_external_csv_read_defaults_respects_reader_aliases(self):
+        defaults = self.adapter.external_csv_read_defaults(
+            {
+                "delimiter": "^",
+                "dateformat": "'%m/%d/%Y'",
+                "timestampformat": "'%m/%d/%Y %H:%M:%S'",
+                "quote": "~",
+                "escape": "!",
+            },
+            {
+                "SEP": "|",
+                "DATE_FORMAT": "%d/%m/%Y",
+                "timestamp_format": "%d/%m/%Y %H:%M:%S",
+                "QUOTE": '"',
+                "escape": '"',
+            },
+        )
+        self.assertEqual(defaults, {})
+
     def test_external_write_options(self):
         data = [
             ("/tmp/test.csv", {}, "format csv, header 1"),
@@ -50,6 +94,12 @@ class TestExternalUtils(unittest.TestCase):
             ("e.json.zst", {}, "format json, compression zstd"),
             ("/tmp/F.CSV.GZ", {}, "format csv, compression gzip, header 1"),
             ("g.csv.gz", {"compression": "none"}, "compression none, format csv, header 1"),
+            ("h", {"FORMAT": "csv"}, "format csv, header 1"),
+            ("i.csv", {"Delimiter": "|", "HEADER": "0"}, "delimiter '|', header 0, format csv"),
+            ("j", {"PARTITION_BY": "ds,category"}, "partition_by (ds,category), format parquet"),
+            ("k.csv", {"quote": "'"}, "quote '''', format csv, header 1"),
+            ("l.csv", {"null": "it's null"}, "null 'it''s null', format csv, header 1"),
+            ("m.csv", {"null": "'it''s null'"}, "null 'it''s null', format csv, header 1"),
         ]
 
         for (loc, opts, expected) in data:
@@ -61,6 +111,84 @@ class TestExternalUtils(unittest.TestCase):
             ("bar", {"format": "csv", "delimiter": "|", "header": "0"}, "bar"),
             ("/tmp/a", {"partition_by": "ds", "format": "parquet"}, "/tmp/a/*/*.parquet"),
             ("b", {"partition_by": "ds,category"}, "b/*/*/*.parquet"),
+            ("c", {"PARTITION_BY": "ds", "FORMAT": "csv"}, "c/*/*.csv"),
+            ("d", {"Per_Thread_Output": "true"}, "d/*.parquet"),
+            # DuckDB appends the compression extension to CSV and JSON files
+            ("e", {"partition_by": "ds", "format": "csv", "compression": "gzip"}, "e/*/*.csv.gz"),
+            ("f", {"per_thread_output": "true", "format": "json", "compression": "zstd"}, "f/*.json.zst"),
+            ("g", {"PARTITION_BY": "ds", "FORMAT": "csv", "COMPRESSION": "GZIP"}, "g/*/*.csv.gz"),
+            # a quoted value, as written in options={"compression": "'gzip'"}
+            ("g2", {"partition_by": "ds", "format": "csv", "compression": "'gzip'"}, "g2/*/*.csv.gz"),
+            ("g3", {"per_thread_output": "true", "format": "json", "compression": '"zstd"'}, "g3/*.json.zst"),
+            # but not to Parquet, which compresses internally
+            ("h", {"partition_by": "ds", "format": "parquet", "compression": "gzip"}, "h/*/*.parquet"),
+            ("i", {"partition_by": "ds", "format": "csv", "compression": "none"}, "i/*/*.csv"),
+            ("j", {"partition_by": "ds", "format": "csv", "compression": "auto"}, "j/*/*.csv"),
+            # file_extension replaces the format's extension
+            ("k", {"partition_by": "ds", "format": "csv", "file_extension": "txt"}, "k/*/*.txt"),
+            ("l", {"partition_by": "ds", "format": "csv", "file_extension": ".txt", "compression": "gzip"}, "l/*/*.txt.gz"),
+            ("m", {"partition_by": "ds", "format": "csv", "file_extension": "txt.gz", "compression": "gzip"}, "m/*/*.txt.gz"),
         ]
         for (loc, opts, expected) in data:
-            assert expected == self.adapter.external_read_location(loc, opts)
+            assert expected == self.adapter.external_read_location(loc, opts), (loc, opts)
+
+    def test_external_read_location_per_thread_output_off(self):
+        # with per_thread_output off DuckDB writes one file at the location, as it
+        # does without the option; an option value arrives rendered, as a string
+        for value in ("False", "false", "0", "f", "no", "N", "'false'"):
+            opts = {"per_thread_output": value}
+            assert "n.parquet" == self.adapter.external_read_location("n.parquet", opts), opts
+
+    def test_external_read_location_per_thread_output_off_with_split_files(self):
+        # file_size_bytes and row_groups_per_file split the output into a directory
+        # of files whether or not per_thread_output is on
+        data = [
+            ("a.parquet", {"per_thread_output": "False", "file_size_bytes": "1000"}, "a.parquet/*.parquet"),
+            ("b.parquet", {"per_thread_output": "false", "row_groups_per_file": "1"}, "b.parquet/*.parquet"),
+            ("c.csv", {"Per_Thread_Output": "0", "FILE_SIZE_BYTES": "1000", "format": "csv", "compression": "gzip"}, "c.csv/*.csv.gz"),
+        ]
+        for (loc, opts, expected) in data:
+            assert expected == self.adapter.external_read_location(loc, opts), (loc, opts)
+
+    def test_external_csv_read_names(self):
+        columns = ["id", "Name", "ds"]
+        data = [
+            ({"format": "csv", "header": 1}, None),
+            ({"format": "csv"}, None),
+            ({"format": "csv", "header": "true"}, None),
+            ({"format": "csv", "header": False}, ["id", "Name", "ds"]),
+            ({"format": "csv", "header": "0"}, ["id", "Name", "ds"]),
+            ({"format": "csv", "HEADER": "'false'"}, ["id", "Name", "ds"]),
+            # the partition columns come from the hive paths, not the files
+            ({"format": "csv", "header": 0, "partition_by": "ds"}, ["id", "Name"]),
+            ({"format": "csv", "header": 0, "partition_by": "(DS, name)"}, ["id"]),
+        ]
+        for (opts, expected) in data:
+            assert expected == self.adapter.external_csv_read_names(opts, columns), opts
+
+    def test_external_write_options_normalizes_keys_in_place(self):
+        # the external materialization reads the format and compression back from the dict
+        opts = {"FORMAT": "CSV", "COMPRESSION": "gzip"}
+        self.adapter.external_write_options("out", opts)
+        assert opts == {"format": "CSV", "compression": "gzip"}
+
+    def test_external_write_options_rejects_keys_that_differ_only_by_case(self):
+        # render_write_options adds the legacy top-level format after the options dict
+        opts = {"FORMAT": "parquet", "format": "csv"}
+        with self.assertRaisesRegex(CompilationError, "'FORMAT' and 'format'"):
+            self.adapter.external_write_options("out", opts)
+
+    def test_external_csv_null_string(self):
+        data = [
+            ({"format": "csv"}, None),
+            ({"format": "csv", "null": "NA"}, "NA"),
+            ({"format": "csv", "null": "\\N"}, "\\N"),
+            ({"format": "csv", "NULL": "'NULL'"}, "NULL"),
+            ({"format": "csv", "nullstr": "-"}, "-"),
+            ({"format": "csv", "NullStr": "'it''s null'"}, "it's null"),
+            # an empty null string is DuckDB's default, which the reader already uses
+            ({"format": "csv", "null": ""}, None),
+            ({"format": "csv", "null": "''"}, None),
+        ]
+        for (opts, expected) in data:
+            assert expected == self.adapter.external_csv_null_string(opts), opts

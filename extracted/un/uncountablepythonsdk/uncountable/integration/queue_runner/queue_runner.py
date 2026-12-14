@@ -9,13 +9,14 @@ from uncountable.integration.queue_runner import run_blocking_operation
 from uncountable.integration.queue_runner.command_server import serve
 from uncountable.integration.queue_runner.command_server.types import CommandQueue
 from uncountable.integration.queue_runner.datastore import create_datastore
+from uncountable.integration.queue_runner.job_locks import open_job_locks
 from uncountable.integration.queue_runner.job_scheduler import (
     JobScheduler,
     start_dedicated_scheduler,
     start_scheduler,
 )
 from uncountable.integration.queue_runner.types import (
-    JOB_PROCESS_SHUTDOWN_TIMEOUT_SECS,
+    get_job_process_shutdown_timeout_secs,
 )
 
 
@@ -52,20 +53,23 @@ async def _queue_runner_loop(*, scheduler: JobScheduler) -> None:
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGTERM, shutdown_event.set)
 
-    scheduler_task = asyncio.create_task(
-        scheduler(
-            command_queue=command_queue,
-            datastore=datastore,
-            shutdown_event=shutdown_event,
+    with open_job_locks(engine=engine) as job_locks:
+        scheduler_task = asyncio.create_task(
+            scheduler(
+                command_queue=command_queue,
+                datastore=datastore,
+                shutdown_event=shutdown_event,
+                scheduler_stopped=scheduler_stopped,
+                job_locks=job_locks,
+            )
         )
-    )
 
-    try:
-        await scheduler_task
-    finally:
-        scheduler_stopped.set()
+        try:
+            await scheduler_task
+        finally:
+            scheduler_stopped.set()
     await _wait_for_job_processes_to_exit(
-        timeout_secs=JOB_PROCESS_SHUTDOWN_TIMEOUT_SECS
+        timeout_secs=get_job_process_shutdown_timeout_secs()
     )
     job_processes_exited.set()
     await command_server

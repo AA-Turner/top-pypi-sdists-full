@@ -135,6 +135,7 @@ pub(crate) fn collect_plans_with_workspace(
         sources.push(source);
     }
     plans.extend(collect_package_check_plans(&workspace, &merged_calls)?);
+    plans.extend(collect_unused_dependency_plans(&workspace)?);
     plans.extend(collect_workspace_plans(
         &workspace, paths, &files, &sources,
     )?);
@@ -224,26 +225,25 @@ pub(crate) fn build_workspace_plan_items(
         let column = issue.position.map_or(1, |p| p.column);
         let range = match kind {
             crate::fix_spec::FixPlanKind::DeleteOrphanedModule => 0..src.len(),
-            crate::fix_spec::FixPlanKind::DeleteUnreferencedDef => {
-                let target_line = line.saturating_sub(1);
-                let mut offset = 0usize;
-                let mut found = 0..0;
-                for (idx, part) in src.split_inclusive('\n').enumerate() {
-                    if idx == target_line {
-                        let trimmed = part.trim_end_matches(['\r', '\n']);
-                        found = offset..offset + trimmed.len();
-                        break;
-                    }
-                    offset += part.len();
-                }
-                found
-            }
+            crate::fix_spec::FixPlanKind::DeleteUnreferencedDef => line_byte_range(src, line),
             crate::fix_spec::FixPlanKind::ReplaceNode
                 if issue.id.name() == "private-import-reexport" =>
             {
-                if let Some(plan) = workspace_reexport_plan(issue, &tree, file_hash, line, column) {
-                    out.push(plan);
-                }
+                out.extend(workspace_reexport_plan(
+                    issue, &tree, file_hash, line, column,
+                ));
+                continue;
+            }
+            crate::fix_spec::FixPlanKind::ReplaceNode => {
+                out.extend(workspace_replace_node_plan(
+                    workspace, issue, &tree, file_hash, line, column,
+                ));
+                continue;
+            }
+            crate::fix_spec::FixPlanKind::RenameSymbol => {
+                out.extend(workspace_rename_symbol_plan(
+                    issue, &tree, file_hash, line, column,
+                ));
                 continue;
             }
             crate::fix_spec::FixPlanKind::RefactorBrief => {
@@ -293,6 +293,19 @@ pub(crate) fn build_workspace_plan_items(
     out
 }
 
+fn line_byte_range(src: &str, line: usize) -> Range<usize> {
+    let target_line = line.saturating_sub(1);
+    let mut offset = 0usize;
+    for (idx, part) in src.split_inclusive('\n').enumerate() {
+        if idx == target_line {
+            let trimmed = part.trim_end_matches(['\r', '\n']);
+            return offset..offset + trimmed.len();
+        }
+        offset += part.len();
+    }
+    0..0
+}
+
 /// A `replace-node` import-path plan for a proven `untangle/private-import-reexport` finding.
 fn workspace_reexport_plan(
     issue: crate::report::Issue,
@@ -336,6 +349,110 @@ fn workspace_reexport_plan(
         evidence,
         candidates,
     })
+}
+
+/// A `replace-node` plan for a workspace finding backed by a declared `FixPlanSpec::ReplaceNode`.
+fn workspace_replace_node_plan(
+    workspace: &Workspace,
+    issue: crate::report::Issue,
+    tree: &Root,
+    file_sha256: String,
+    line: usize,
+    column: usize,
+) -> Option<PlanItem> {
+    let node = statement_at_line(tree, line)?;
+    let declared = declared_fix_plan_spec(workspace, &issue.id);
+    let (choices, default_value, example, target) = match declared {
+        Some(FixPlanSpec::ReplaceNode {
+            choices,
+            default_value,
+            example,
+            target,
+        }) => (choices, default_value, example, target),
+        _ => (Vec::new(), None, None, ReplaceTarget::Statement),
+    };
+    let resolved = resolve_replace_target(&node, target).unwrap_or(node);
+    let (holes, mut evidence, candidates) = replace_node_details(
+        &resolved,
+        &choices,
+        default_value.as_deref(),
+        example.as_deref(),
+        target,
+    );
+    if !issue.related.is_empty() {
+        evidence["places"] = json!(format_related_places(&issue.related));
+    }
+    let rule = issue.id.to_string();
+    let range = resolved.range();
+    Some(PlanItem {
+        plan_id: plan_id_for(&rule, &issue.file, &range),
+        kind: crate::fix_spec::FixPlanKind::ReplaceNode.as_str(),
+        rule,
+        file: issue.file,
+        file_sha256,
+        line,
+        column,
+        range,
+        message: issue.message,
+        holes,
+        evidence,
+        candidates,
+    })
+}
+
+/// A `rename-symbol` plan for a workspace finding aimed at a top-level definition.
+fn workspace_rename_symbol_plan(
+    issue: crate::report::Issue,
+    tree: &Root,
+    file_sha256: String,
+    line: usize,
+    column: usize,
+) -> Option<PlanItem> {
+    let node = statement_at_line(tree, line)?;
+    let (holes, mut evidence, candidates) = rename_symbol_details(&node);
+    if !issue.related.is_empty() {
+        evidence["places"] = json!(format_related_places(&issue.related));
+    }
+    let rule = issue.id.to_string();
+    let range = node.range();
+    Some(PlanItem {
+        plan_id: plan_id_for(&rule, &issue.file, &range),
+        kind: crate::fix_spec::FixPlanKind::RenameSymbol.as_str(),
+        rule,
+        file: issue.file,
+        file_sha256,
+        line,
+        column,
+        range,
+        message: issue.message,
+        holes,
+        evidence,
+        candidates,
+    })
+}
+
+fn declared_fix_plan_spec(
+    workspace: &Workspace,
+    id: &crate::rule_id::RuleId,
+) -> Option<FixPlanSpec> {
+    workspace
+        .catalog
+        .packs
+        .iter()
+        .filter(|pack| pack.module == id.package())
+        .flat_map(|pack| workspace.catalog.active_rules(pack))
+        .find(|rule| rule.id == *id)
+        .and_then(|rule| rule.fix_plan.clone())
+}
+
+fn format_related_places(related: &[crate::report::RelatedLocation]) -> Vec<String> {
+    related
+        .iter()
+        .map(|place| match place.position {
+            Some(pos) => format!("{}:{}", place.file.display(), pos.line),
+            None => place.file.display().to_string(),
+        })
+        .collect()
 }
 
 /// A refactor-brief plan for a workspace finding, aimed at the definition on its line.
@@ -485,6 +602,50 @@ fn collect_package_check_plans(
         });
     }
     Ok(out)
+}
+
+/// One `remove-project-dependency` plan per `untangle/unused-dependency` warning: a local text
+/// edit to `pyproject.toml` that never runs uv.
+fn collect_unused_dependency_plans(workspace: &Workspace) -> Result<Vec<PlanItem>> {
+    let issues = workspace.dependency_issues()?;
+    let Some(issue) = issues.first() else {
+        return Ok(Vec::new());
+    };
+    let pyproject_path = workspace.root.join(&issue.file);
+    let toml_src = fs::read_to_string(&pyproject_path)
+        .map_err(|error| anyhow::anyhow!("cannot read {}: {error}", pyproject_path.display()))?;
+    let file_hash = sha256_hex(toml_src.as_bytes());
+    Ok(issues
+        .into_iter()
+        .filter_map(|issue| {
+            let package = issue.symbol.clone()?;
+            let line = issue.position.map_or(1, |position| position.line);
+            let rule_name = issue.id.to_string();
+            Some(PlanItem {
+                plan_id: plan_id_for(&rule_name, &issue.file, &(line..line)),
+                kind: "remove-project-dependency",
+                rule: rule_name,
+                file: issue.file.clone(),
+                file_sha256: file_hash.clone(),
+                line,
+                column: 1,
+                range: 0..0,
+                message: issue.message,
+                holes: vec![HoleSpec {
+                    name: "package".to_owned(),
+                    kind: "string".to_owned(),
+                    choices: Vec::new(),
+                    default: Some(json!(package)),
+                }],
+                evidence: json!({
+                    "manifest": issue.file.display().to_string(),
+                    "package": package,
+                    "next": "run `uv lock` to refresh uv.lock",
+                }),
+                candidates: vec![json!({ "package": package })],
+            })
+        })
+        .collect())
 }
 
 /// Extracts all [`PlanItem`] entries for one scanned source file.
@@ -653,6 +814,7 @@ fn build_plan_details(
             example.as_deref(),
             *target,
         ),
+        FixPlanSpec::RemoveProjectDependency => remove_dependency_details(),
         FixPlanSpec::DeleteOrphanedModule => confirm_delete_details(json!({
             "file": file.path.display().to_string(),
             "top_level_definitions": top_level_definitions(tree),
@@ -664,6 +826,20 @@ fn build_plan_details(
             refactor_brief_details(node, contract, verify.as_deref())
         }
     }
+}
+
+/// A `remove-project-dependency` plan edits `pyproject.toml`, so a Python site only names the hole.
+fn remove_dependency_details() -> (Vec<HoleSpec>, Value, Vec<Value>) {
+    (
+        vec![HoleSpec {
+            name: "package".to_owned(),
+            kind: "string".to_owned(),
+            choices: Vec::new(),
+            default: None,
+        }],
+        json!({}),
+        Vec::new(),
+    )
 }
 
 fn confirm_delete_details(evidence: Value) -> (Vec<HoleSpec>, Value, Vec<Value>) {
@@ -1022,7 +1198,8 @@ fn suggest_module_path(current: &Path, defs: &[String]) -> String {
             if cleaned.is_empty()
                 || matches!(
                     cleaned,
-                    "util"
+                    "base"
+                        | "util"
                         | "utils"
                         | "helper"
                         | "helpers"
@@ -1048,7 +1225,7 @@ fn suggest_module_path(current: &Path, defs: &[String]) -> String {
         .replace('\\', "/")
 }
 
-fn to_snake_case(name: &str) -> String {
+pub(crate) fn to_snake_case(name: &str) -> String {
     let mut out = String::with_capacity(name.len() + 4);
     for (i, ch) in name.chars().enumerate() {
         if ch.is_ascii_uppercase() {
@@ -1199,6 +1376,9 @@ pub(crate) fn resolve_replace_target<'t>(
                             | "while_statement"
                             | "with_statement"
                             | "if_statement"
+                            | "class_definition"
+                            | "function_definition"
+                            | "decorated_definition"
                     )
                 })
         }

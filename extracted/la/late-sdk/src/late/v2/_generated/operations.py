@@ -353,7 +353,7 @@ OPERATIONS: dict[str, OperationSpec] = {
         method="GET", path="/accounts/{accountId}/daily-post-usage"
     ),
     "getProfileLookup": OperationSpec(
-        method="GET", path="/accounts/{accountId}/profile-lookups"
+        method="GET", path="/accounts/{accountId}/profile-lookups", cursor="query"
     ),
     "listSounds": OperationSpec(method="GET", path="/accounts/{accountId}/sounds"),
     "getSound": OperationSpec(
@@ -883,6 +883,9 @@ OPERATIONS: dict[str, OperationSpec] = {
     ),
     "listAccountInstagramPosts": OperationSpec(
         method="GET", path="/accounts/{accountId}/instagram-posts", cursor="query"
+    ),
+    "getAdAccountPartnershipContent": OperationSpec(
+        method="GET", path="/ad-accounts/{adAccountId}/partnership-ads/content"
     ),
     "createPartnershipAdCode": OperationSpec(
         method="POST",
@@ -1463,7 +1466,10 @@ OPERATIONS: dict[str, OperationSpec] = {
     ),
     "listAdChanges": OperationSpec(method="GET", path="/ads/changes", cursor="query"),
     "createAdChangeConfirmations": OperationSpec(
-        method="POST", path="/ads/changes/confirmations", job=True
+        method="POST",
+        path="/ads/changes/confirmations",
+        idempotency_required=True,
+        job=True,
     ),
     "getAdChange": OperationSpec(method="GET", path="/ads/changes/{changeId}"),
     "updateAdChange": OperationSpec(method="PATCH", path="/ads/changes/{changeId}"),
@@ -1562,6 +1568,9 @@ OPERATIONS: dict[str, OperationSpec] = {
     "getAdSetTargeting": OperationSpec(
         method="GET", path="/ad-sets/{adSetId}/targeting"
     ),
+    "getAdSetAdResults": OperationSpec(
+        method="GET", path="/ad-sets/{adSetId}/ad-results"
+    ),
     "validateAdSetUpdate": OperationSpec(
         method="POST", path="/ad-sets/{adSetId}/validations"
     ),
@@ -1600,6 +1609,11 @@ OPERATIONS: dict[str, OperationSpec] = {
     ),
     "queryGoogleAnalytics": OperationSpec(
         method="POST", path="/metrics/platform-queries/google-analytics", cursor="body"
+    ),
+    "querySearchConsole": OperationSpec(
+        method="POST",
+        path="/metrics/platform-queries/google-search-console",
+        cursor="body",
     ),
     "getGoogleAnalyticsMetadata": OperationSpec(
         method="GET", path="/metrics/platform-queries/google-analytics/metadata"
@@ -3393,9 +3407,6 @@ OPERATIONS: dict[str, OperationSpec] = {
     "updateWorkspaceInboxSync": OperationSpec(
         method="PATCH", path="/workspaces/{workspaceId}/inbox-sync"
     ),
-    "createWorkspaceApiKey": OperationSpec(
-        method="POST", path="/workspaces/{workspaceId}/api-keys"
-    ),
     "listPosts": OperationSpec(method="GET", path="/posts", cursor="query"),
     "createPost": OperationSpec(
         method="POST", path="/posts", idempotency_required=True
@@ -3413,6 +3424,7 @@ OPERATIONS: dict[str, OperationSpec] = {
     "updatePostCommentSettings": OperationSpec(
         method="PATCH", path="/posts/{postId}/comment-settings"
     ),
+    "getPostPoll": OperationSpec(method="GET", path="/posts/{postId}/poll"),
     "createPostReview": OperationSpec(method="POST", path="/posts/{postId}/reviews"),
     "createPostRetry": OperationSpec(method="POST", path="/posts/{postId}/retries"),
     "createPostPlatformDeletion": OperationSpec(

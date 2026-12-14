@@ -247,11 +247,11 @@ struct Module : tq_host::Variant {
         c10::optional<torch::Tensor> lse_out_opt,                                         \
         c10::optional<torch::Tensor> attn_sink_opt,                                       \
         c10::optional<torch::Tensor> q_prescale_opt, int reduce_groups,                   \
-        c10::optional<torch::Tensor> plan_opt
+        c10::optional<torch::Tensor> plan_opt, float q_scale
 #define TQ_BYPASS_ARGS                                                                    \
     q, kv_cache, page_indices, page_indptr, last_page_len, num_kv_heads, page_size, k_off, \
         v_off, num_splits, out_opt, sliding_window, lse_out_opt, attn_sink_opt,           \
-        q_prescale_opt, reduce_groups, plan_opt
+        q_prescale_opt, reduce_groups, plan_opt, q_scale
 
 // The module, checked to have the entry a call asks for.
 #define TQ_MTP_CODEC_PARAMS                                                               \
@@ -282,10 +282,11 @@ struct Module : tq_host::Variant {
         c10::optional<torch::Tensor> out_opt, int sliding_window,                         \
         c10::optional<torch::Tensor> lse_out_opt,                                         \
         c10::optional<torch::Tensor> attn_sink_opt,                                       \
-        c10::optional<torch::Tensor> q_prescale_opt
+        c10::optional<torch::Tensor> q_prescale_opt, float q_scale
 #define TQ_MTP_BYPASS_ARGS                                                                \
     q, kv_cache, page_indices, page_indptr, last_page_len, num_kv_heads, page_size, k_off, \
-        v_off, num_splits, out_opt, sliding_window, lse_out_opt, attn_sink_opt, q_prescale_opt
+        v_off, num_splits, out_opt, sliding_window, lse_out_opt, attn_sink_opt,           \
+        q_prescale_opt, q_scale
 
 #define TQ_MLA_PARAMS                                                                    \
     torch::Tensor q, torch::Tensor kv_cache, torch::Tensor k_centroids,                  \

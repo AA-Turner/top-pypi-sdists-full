@@ -1,9 +1,9 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: notion2md
-Version: 2.9.0
+Version: 2.9.1
 Summary: Notion Markdown Exporter with Python Cli
-Home-page: https://github.com/echo724/notion2md.git
 License: MIT
+License-File: LICENSE
 Author: echo724
 Author-email: eunchan1001@gmail.com
 Requires-Python: >=3.7,<4
@@ -16,8 +16,12 @@ Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Requires-Dist: cleo (>=1.0.0a4)
 Requires-Dist: notion-client (>=1.0.0)
+Project-URL: Homepage, https://github.com/echo724/notion2md.git
 Description-Content-Type: text/markdown
 
 ![Notion2Md logo - an arrow pointing from "N" to "MD"](Notion2md.jpg)

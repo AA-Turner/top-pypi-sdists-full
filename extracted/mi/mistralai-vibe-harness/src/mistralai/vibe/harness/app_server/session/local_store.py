@@ -8,11 +8,13 @@ import os
 import shutil
 import sys
 import time
-from collections.abc import Collection
+import zlib
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, ValidationError
 
 from ...runtime.agents.control_plane import (
     SESSION_IN_USE,
@@ -25,14 +27,16 @@ from ...runtime.hosts.local.journal import (
     check_saved_versions,
     replace_file_atomically,
 )
+from ...runtime.hosts.local.residency import DEFAULT_LOCAL_SESSION_RESIDENCY_POLICY
 from ...runtime.logging import get_logger
 from ...runtime.model import saved_state_json, validate_saved_state
 from ...runtime.session.definition import SessionDefinition
 from ...runtime.session.fork import ForkReceipt
 from ...runtime.task_ownership import wait_for_owned_task
-from .cold_history import ColdHistory, load_resident_snapshot
+from .cold_history import SETTLE_NS, ColdHistory, load_resident_snapshot
 from .models.base import SessionModel
 from .models.configuration import AgentConfig
+from .models.events import ClientEvent
 from .models.history import MessageHistoryEntry
 from .models.state import Session, SessionState
 from .procedures.session import MessageSendResponse, SessionStartParams
@@ -154,6 +158,34 @@ class SavedChildLineage(SessionModel):
     initial_command_id: str
 
 
+class SavedEventsEnd(SessionModel):
+    """Where the events saved beside a read model end, through event number ``through``: the
+    first ``previous_size`` bytes of event file ``file - 1`` and the first ``size`` bytes of
+    event file ``file`` hold them. The bytes after them are a failed save's, never read.
+    ``previous_checksum`` and ``checksum`` are the CRC-32 of those bytes: a later save may write
+    over them before its own read model replaces this one, and a reopen then replays none."""
+
+    through: int
+    file: int
+    size: int
+    previous_size: int
+    checksum: int
+    previous_checksum: int
+
+
+@dataclass(frozen=True, slots=True)
+class _SavedEventLines:
+    """The lines of the events a lock found saved for Session ``session_id``, oldest first, as
+    the files hold them: ``take_saved_events`` parses them."""
+
+    session_id: str
+    lines: list[bytes]
+
+
+def _parse_events(lines: list[bytes]) -> list[ClientEvent]:
+    return [ClientEvent.model_validate_json(line) for line in lines]
+
+
 class LocalSessionSnapshot(SessionModel):
     """What a new process needs to serve and reopen a Session that another process saved."""
 
@@ -175,6 +207,13 @@ class LocalSessionSnapshot(SessionModel):
     # The answers to retried requests, so a retry after a restart is answered again instead of
     # run twice. Older saves have none.
     receipts: LocalSessionReceipts = Field(default_factory=LocalSessionReceipts)
+    # The newest events, so a reopen replays them to a reader whose cursor names an earlier
+    # process's event. Older saves have none. A save by a build that does not write the event
+    # files keeps it as an unknown field, behind ``event_count`` once it saves new events: the
+    # files then miss events, and are not read.
+    saved_events: SavedEventsEnd | None = Field(
+        default=None, exclude_if=lambda saved_events: saved_events is None
+    )
 
 
 class LocalSessionSummary(SessionModel):
@@ -301,11 +340,21 @@ def _unlock_and_close(descriptor: int) -> None:
 
 
 class LocalSessionFiles:
-    """Save the read model and hold the one-writer lock of one Session.
+    """Save the read model and the newest events, and hold the one-writer lock of one Session.
 
     The read model is ``<stem>.record.json`` beside the journal, accompanied by a derived
-    ``<stem>.summary.json`` listing sidecar. The lock is a ``FileSessionLock`` unless the
-    application supplies its own.
+    ``<stem>.summary.json`` listing sidecar. The events are lines of their wire JSON, appended
+    to ``<stem>.events.<n>.jsonl``: a save starts a new file once the last one would pass
+    ``max_retained_events`` lines, and a save keeps the last two, so they hold at least the
+    events a live Session retains, and the files the last save that returned names: at most
+    three, until the next save. The read model names the bytes of the two files that hold the
+    saved events (``saved_events``), so the lines of a save it never committed are not read.
+    The lock is a ``FileSessionLock`` unless the application supplies its own.
+
+    The events are saved here, and not by the application's ``SessionEventLog``: that log is
+    optional, keeps every event without a bound, and a batch commits even when its append
+    fails. A reopen needs bounded events that a failed save refuses, and that match the read
+    model's event count.
     """
 
     def __init__(
@@ -314,9 +363,11 @@ class LocalSessionFiles:
         *,
         session_lock: LocalSessionLock | None = None,
         resident_history_bytes: int | None = None,
+        max_retained_events: int = DEFAULT_LOCAL_SESSION_RESIDENCY_POLICY.max_retained_events,
     ) -> None:
         self._session_lock = session_lock or FileSessionLock(journal_path)
         self._resident_history_bytes = resident_history_bytes
+        self._max_retained_events = max_retained_events
         # The history entries the lock's read left in the read model's file, until the record
         # takes them (``take_cold``); see ``cold_history``.
         self._cold: ColdHistory | None = None
@@ -327,6 +378,22 @@ class LocalSessionFiles:
         self._has_children: bool | None = None
         self._last_summary_key: tuple[str, Session, bool | None] | None = None
         self._old_crash_marker_removed = False
+        # The lines of the events the lock's read found saved, not yet parsed, until the record
+        # takes them (``take_saved_events``); ``None`` when the lock found no read model.
+        self._saved_event_lines: _SavedEventLines | None = None
+        # Where the saved events end, and how many lines the last event file holds, as the
+        # last save this record took names them. ``None`` until the lock's read finds them
+        # whole: the first save then writes the events anew.
+        self._events_end: SavedEventsEnd | None = None
+        self._lines_in_last_event_file = 0
+        # The index after every event file the lock found, the last one its read model names
+        # and every one a save named since, removed or not: a save that writes the events anew
+        # writes there, so no read model already saved names the bytes it writes.
+        self._first_free_event_file = 0
+        # The event files on disk, by index: the ones the lock found, and the ones its saves
+        # wrote and removed since. Only the lock holder writes them, so the saves never list the
+        # folder again.
+        self._event_files: set[int] = set()
 
     def set_has_children(self, has_children: bool) -> None:
         self._has_children = has_children
@@ -336,10 +403,72 @@ class LocalSessionFiles:
         cold, self._cold = self._cold, None
         return cold
 
+    def start_over(self) -> None:
+        """Let a new Session start on these files in place of the one the lock found saved, as
+        a child's retried start does over its earlier attempt: the new Session numbers its events
+        from the first again, so its first save writes its events anew, as when no read model is
+        saved."""
+        self._saved_event_lines = None
+        self._cold = None
+        self._events_end = None
+        self._lines_in_last_event_file = 0
+
+    async def take_saved_events(self) -> list[ClientEvent]:
+        """The events ``lock`` found saved, oldest first, for its record to replay; none when it
+        found no read model. They are the newest ``max_retained_events`` and the one
+        before them when the files hold it, which the record trims as it trims its own. They
+        are none when the files do not hold all the events through the read model's
+        ``event_count``, as for a Session saved before events were saved, or when one of their
+        lines cannot be read.
+
+        Parsed here, in a worker thread, and not by ``lock``: a lock that only saves, such as
+        an update of a closed Session's catalog entry, never replays them.
+        """
+        saved, self._saved_event_lines = self._saved_event_lines, None
+        if saved is None or not saved.lines:
+            return []
+        try:
+            events = await asyncio.to_thread(_parse_events, saved.lines)
+        except ValidationError as error:
+            # Bytes that match their checksum were saved so: a build that cannot read one of
+            # them replays none, as for missing or changed bytes, and its next save writes the
+            # events anew rather than after them. The log names the errors' types, not their
+            # input: a saved event holds a prompt or a tool output.
+            logger.warning(
+                "local_session_saved_event_unreadable",
+                session_id=saved.session_id,
+                error_count=error.error_count(),
+                error_types=sorted(
+                    {detail["type"] for detail in error.errors(include_input=False)}
+                ),
+            )
+            self._events_end = None
+            self._lines_in_last_event_file = 0
+            return []
+        return events
+
     async def save(
-        self, snapshot: LocalSessionSnapshot, *, cold: ColdHistory | None = None
+        self,
+        snapshot: LocalSessionSnapshot,
+        *,
+        cold: ColdHistory | None = None,
+        events: Sequence[ClientEvent] = (),
     ) -> None:
-        """Save ``snapshot``, whose history follows ``cold``'s entries when given."""
+        """Save ``events`` then ``snapshot``, whose history follows ``cold``'s entries when given.
+
+        ``events`` are the durable events numbered since the last save, through
+        ``snapshot.event_count``. A save that fails, or whose caller is cancelled, leaves the
+        saved events as the next save finds them: it writes its events after the ones the last
+        save that returned wrote, over the lines of the one that did not return. A save whose
+        caller was cancelled once its read model was written leaves that read model naming its
+        lines until the next one replaces it: when the next save writes other lines there, their
+        checksum no longer matches, and a reopen in between replays none.
+        """
+        lines = b"".join(
+            type(event).__pydantic_serializer__.to_json(event) + b"\n" for event in events
+        )
+        events_write = self._next_events_write(snapshot.event_count, lines, len(events))
+        snapshot = snapshot.model_copy(update={"saved_events": events_write.end})
         summary_key = (
             snapshot.session_id,
             snapshot.state.session,
@@ -357,6 +486,7 @@ class LocalSessionFiles:
                 snapshot_json,
                 summary_key if write_summary else None,
                 cold,
+                events_write,
             )
         )
         summary_written, cancellation = await wait_for_owned_task(
@@ -364,14 +494,51 @@ class LocalSessionFiles:
         )
         if cancellation is not None:
             raise cancellation
+        self._commit_events(events_write)
         if write_summary and summary_written:
             self._last_summary_key = summary_key
+
+    def _next_events_write(self, through: int, lines: bytes, count: int) -> "_EventsWrite":
+        """Where ``count`` events, ``lines``, go after the saved ones: the last event file, or a
+        new one once the last would pass ``max_retained_events`` lines; in a file no saved read
+        model names when there are no saved events to go after."""
+        saved = self._events_end
+        if saved is None:
+            end = SavedEventsEnd(
+                through=through,
+                file=self._first_free_event_file,
+                size=len(lines),
+                previous_size=0,
+                checksum=zlib.crc32(lines),
+                previous_checksum=0,
+            )
+            return _EventsWrite(saved=None, end=end, lines=lines, count=count)
+        end = saved
+        if count and self._lines_in_last_event_file + count > self._max_retained_events:
+            new_end = SavedEventsEnd(
+                through=through,
+                file=end.file + 1,
+                size=len(lines),
+                previous_size=end.size,
+                checksum=zlib.crc32(lines),
+                previous_checksum=end.checksum,
+            )
+        else:
+            new_end = end.model_copy(
+                update={
+                    "through": through,
+                    "size": end.size + len(lines),
+                    "checksum": zlib.crc32(lines, end.checksum),
+                }
+            )
+        return _EventsWrite(saved=saved, end=new_end, lines=lines, count=count)
 
     def _save_sync(
         self,
         snapshot_json: bytes,
         summary_key: tuple[str, Session, bool | None] | None,
-        cold: ColdHistory | None = None,
+        cold: ColdHistory | None,
+        events_write: "_EventsWrite",
     ) -> bool:
         if not self._old_crash_marker_removed:
             self._old_crash_marker_removed = True
@@ -379,10 +546,12 @@ class LocalSessionFiles:
             # would read the marker as a crash and cancel a Turn this build left running. Not at
             # the open, so an open refused before it saves keeps the folder as it was.
             _remove_old_crash_marker(self._journal_path)
+        self._write_events(events_write)
         if cold is not None:
             cold.save_with(self._snapshot_path, snapshot_json)
         else:
             replace_file_atomically(self._snapshot_path, snapshot_json)
+        self._remove_event_files_outside(events_write.kept_files)
         if summary_key is None:
             return False
         session_id, session, has_children = summary_key
@@ -409,6 +578,96 @@ class LocalSessionFiles:
             )
             return False
         return True
+
+    def _write_events(self, events_write: "_EventsWrite") -> None:
+        """Write the events after the saved ones, over the lines of any save that failed."""
+        end = events_write.end
+        # Before the read model names the file: a save its caller cancelled leaves that read
+        # model saved, so the next save that writes the events anew must not write there.
+        self._first_free_event_file = max(self._first_free_event_file, end.file + 1)
+        if not events_write.count:
+            return
+        path = _event_file_path(self._journal_path, end.file)
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
+        self._event_files.add(end.file)
+        try:
+            os.ftruncate(descriptor, end.size - len(events_write.lines))
+            os.lseek(descriptor, 0, os.SEEK_END)
+            written = 0
+            while written < len(events_write.lines):
+                written += os.write(descriptor, events_write.lines[written:])
+            # No fsync: the read model names these bytes with their CRC-32, so bytes a power loss
+            # drops make the reopen replay no event, never wrong ones.
+        finally:
+            os.close(descriptor)
+
+    def _commit_events(self, events_write: "_EventsWrite") -> None:
+        """Take the events of a save that returned as saved: the next one writes after them."""
+        self._events_end = events_write.end
+        if events_write.starts_a_file:
+            self._lines_in_last_event_file = events_write.count
+        else:
+            self._lines_in_last_event_file += events_write.count
+
+    def _remove_event_files_outside(self, kept: range) -> None:
+        for index in sorted(self._event_files):
+            if index not in kept:
+                self._remove_event_file(index)
+
+    def _remove_event_file(self, index: int) -> None:
+        """Remove an event file no read model names; one left behind holds no event that is
+        read, so a failure only logs."""
+        path = _event_file_path(self._journal_path, index)
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as error:
+            logger.warning("local_session_event_file_not_removed", path=str(path), error=str(error))
+            return
+        self._event_files.discard(index)
+
+    def _read_saved_events(self, snapshot: LocalSessionSnapshot | None) -> None:
+        """Read the lines of the events saved for ``snapshot`` when the event files hold all of
+        them, as they were saved."""
+        self._saved_event_lines = None
+        self._events_end = None
+        self._lines_in_last_event_file = 0
+        named = (
+            []
+            if snapshot is None or snapshot.saved_events is None
+            else [snapshot.saved_events.file]
+        )
+        self._first_free_event_file = max([*self._event_files, *named], default=-1) + 1
+        if snapshot is None:
+            return
+        self._saved_event_lines = _SavedEventLines(session_id=snapshot.session_id, lines=[])
+        end = snapshot.saved_events
+        if end is None or end.through != snapshot.event_count:
+            return
+        previous = _read_event_bytes(self._journal_path, end.file - 1, end.previous_size)
+        last = _read_event_bytes(self._journal_path, end.file, end.size)
+        if previous is None or last is None:
+            logger.warning(
+                "local_session_saved_events_missing",
+                session_id=snapshot.session_id,
+                path=str(_event_file_path(self._journal_path, end.file)),
+            )
+            return
+        if zlib.crc32(previous) != end.previous_checksum or zlib.crc32(last) != end.checksum:
+            logger.warning(
+                "local_session_saved_events_changed",
+                session_id=snapshot.session_id,
+                path=str(_event_file_path(self._journal_path, end.file)),
+            )
+            return
+        lines_in_last = last.splitlines()
+        lines = previous.splitlines() + lines_in_last
+        # Only the newest are replayed, and the one before them names where they start: the
+        # older lines are not kept.
+        self._saved_event_lines = _SavedEventLines(
+            session_id=snapshot.session_id, lines=lines[-self._max_retained_events - 1 :]
+        )
+        self._events_end = end
+        self._lines_in_last_event_file = len(lines_in_last)
 
     async def lock(self, session_id: str) -> LocalSessionSnapshot | None:
         """Take the writer lock, or refuse a Session another process holds.
@@ -455,7 +714,10 @@ class LocalSessionFiles:
         refuse_saved_by_newer_build(self._journal_path, session_id)
         self._last_summary_key = None
         self._old_crash_marker_removed = False
-        self._remove_unfinished_saves()
+        # The folder's one listing while the lock is held.
+        names = _folder_names(self._journal_path.parent)
+        self._remove_unfinished_saves(names)
+        self._event_files = _event_file_indexes(self._journal_path, names)
         if not self._journal_path.exists():
             # Left by a delete cut off after it removed the journal: it names the subagents of
             # a Session that is gone. Raised, not ignored: a Session opened beside it would
@@ -464,6 +726,7 @@ class LocalSessionFiles:
         snapshot, self._cold = _load_resident(
             self._snapshot_path, session_id, self._resident_history_bytes
         )
+        self._read_saved_events(snapshot)
         return snapshot
 
     def hold(self, session_id: str) -> None:
@@ -480,8 +743,8 @@ class LocalSessionFiles:
 
     async def discard_unsaved_start(self) -> None:
         """Remove what an earlier start of this Session left when it saved no read model: the
-        journal, a delete's plan, the uploaded files and an earlier version's crash marker. The
-        lock stays.
+        journal, a delete's plan, the uploaded files, the event files and an earlier version's
+        crash marker. The lock stays.
 
         Only for a start that knows the earlier one was its own, such as a fork whose key
         reserved its ID, or a child whose ID its parent's spawn derived. The caller holds the
@@ -506,6 +769,8 @@ class LocalSessionFiles:
         elif uploads.is_dir():
             shutil.rmtree(uploads)
         self._summary_path.unlink(missing_ok=True)
+        _remove_event_files(self._journal_path, _folder_names(self._journal_path.parent))
+        self._event_files.clear()
         _delete_plan_path(self._journal_path).unlink(missing_ok=True)
         _remove_old_crash_marker(self._journal_path)
         self._journal_path.unlink(missing_ok=True)
@@ -517,30 +782,39 @@ class LocalSessionFiles:
         self._session_lock.release()
 
     def discard_unsaved(self, session_id: str) -> None:
-        """Let go of a Session that was never saved, and remove what holding it left: the lock
-        file of the default lock, an earlier version's crash marker, any orphan summary
-        sidecar, and the folder once it is empty and named after ``session_id``.
+        """Let go of a Session whose read model was never saved, and remove what holding it
+        left: its event files, which only a read model names; and, when no journal exists
+        either, the lock file of the default lock, an earlier version's crash marker, any orphan
+        summary sidecar, and the folder once it is empty and named after ``session_id``.
 
-        A Session whose journal or read model exists is only let go.
+        A Session whose read model exists is only let go. A journal stays: this method cannot
+        tell one its own start wrote from another Session's, as when a start is refused over an
+        existing journal. A repeated fork or child start that knows the ID was its own removes
+        it (``discard_unsaved_start``).
         """
-        if not self._locked or self._journal_path.exists() or self._snapshot_path.exists():
+        if not self._locked or self._snapshot_path.exists():
             self.unlock()
             return
         # Removed while the lock is held, so no other process opens the Session in between; one
         # that waited on the removed lock file finds it gone and locks the path again.
-        _remove_old_crash_marker(self._journal_path)
-        left = [self._summary_path]
-        if isinstance(self._session_lock, FileSessionLock):
-            left.append(self._session_lock.path)
-        try:
-            for path in left:
+        left = list(
+            _event_file_paths(self._journal_path, _folder_names(self._journal_path.parent)).values()
+        )
+        journal_saved = self._journal_path.exists()
+        if not journal_saved:
+            _remove_old_crash_marker(self._journal_path)
+            left.append(self._summary_path)
+            if isinstance(self._session_lock, FileSessionLock):
+                left.append(self._session_lock.path)
+        for path in left:
+            # A file that cannot be removed holds no Session, as no read model is saved.
+            with contextlib.suppress(OSError):
                 path.unlink(missing_ok=True)
-        except OSError:
-            # A file that cannot be removed holds no Session, as no journal is saved.
-            pass
         self._locked = False
         self._session_lock.release()
         folder = self._journal_path.parent
+        if journal_saved:
+            return
         if folder.name != session_id:
             # A folder that Sessions share stays, also when it is empty.
             return
@@ -548,21 +822,15 @@ class LocalSessionFiles:
             # Fails while another opener's files share the folder.
             folder.rmdir()
 
-    def _remove_unfinished_saves(self) -> None:
-        """Remove temporary files that a killed process left from this Session's saves.
+    def _remove_unfinished_saves(self, names: Collection[str]) -> None:
+        """Remove temporary files that a killed process left from this Session's saves, among
+        the folder's ``names``.
 
-        Only the lock holder saves, so none belongs to a save in progress. Other Sessions'
-        files in the same folder are left alone.
+        Only the lock holder saves, so none belongs to a save in progress.
         """
-        for saved in (
-            self._journal_path,
-            self._snapshot_path,
-            self._summary_path,
-            _delete_plan_path(self._journal_path),
-        ):
-            for path in saved.parent.glob(f".{saved.name}.*"):
-                with contextlib.suppress(OSError):
-                    path.unlink()
+        for unfinished in _unfinished_saves(self._journal_path, names):
+            with contextlib.suppress(OSError):
+                unfinished.unlink()
 
 
 async def load_saved_snapshot(journal_path: Path, session_id: str) -> LocalSessionSnapshot | None:
@@ -582,6 +850,95 @@ def _locks_the_path(descriptor: int, path: Path) -> bool:
 
 def _snapshot_path(journal_path: Path) -> Path:
     return journal_path.with_name(f"{journal_path.stem}.record.json")
+
+
+def _event_file_path(journal_path: Path, index: int) -> Path:
+    return journal_path.with_name(f"{journal_path.stem}.events.{index}.jsonl")
+
+
+def _folder_names(folder: Path) -> list[str]:
+    """The names in ``folder``; none when it does not exist."""
+    try:
+        return os.listdir(folder)
+    except FileNotFoundError:
+        return []
+
+
+def _event_file_indexes(journal_path: Path, names: Collection[str]) -> set[int]:
+    """The indexes of the event files of ``journal_path`` among its folder's ``names``."""
+    prefix = f"{journal_path.stem}.events."
+    indexes: set[int] = set()
+    for name in names:
+        if not (name.startswith(prefix) and name.endswith(".jsonl")):
+            continue
+        index = name[len(prefix) : -len(".jsonl")]
+        if index.isascii() and index.isdigit() and str(int(index)) == index:
+            indexes.add(int(index))
+    return indexes
+
+
+def _unfinished_saves(journal_path: Path, names: Collection[str]) -> list[Path]:
+    """The temporary files of unfinished saves of ``journal_path``'s Session among its folder's
+    ``names``; other Sessions' files in the same folder are not among them."""
+    prefixes = tuple(
+        f".{saved.name}."
+        for saved in (
+            journal_path,
+            _snapshot_path(journal_path),
+            _summary_path(journal_path),
+            _delete_plan_path(journal_path),
+        )
+    )
+    return [journal_path.with_name(name) for name in names if name.startswith(prefixes)]
+
+
+def _event_file_paths(journal_path: Path, names: Collection[str]) -> dict[int, Path]:
+    """The event files of ``journal_path`` among its folder's ``names``, by their index."""
+    return {
+        index: _event_file_path(journal_path, index)
+        for index in _event_file_indexes(journal_path, names)
+    }
+
+
+def _read_event_bytes(journal_path: Path, index: int, size: int) -> bytes | None:
+    """The first ``size`` bytes of event file ``index``, or ``None`` when it holds fewer."""
+    if not size:
+        return b""
+    try:
+        with _event_file_path(journal_path, index).open("rb") as handle:
+            data = handle.read(size)
+    except FileNotFoundError:
+        return None
+    return data if len(data) == size else None
+
+
+def _remove_event_files(journal_path: Path, names: Collection[str]) -> None:
+    for path in _event_file_paths(journal_path, names).values():
+        path.unlink(missing_ok=True)
+
+
+@dataclass(frozen=True, slots=True)
+class _EventsWrite:
+    """The lines of ``count`` events, and where the saved events end before (``saved``) and
+    once they are written (``end``)."""
+
+    saved: SavedEventsEnd | None
+    end: SavedEventsEnd
+    lines: bytes
+    count: int
+
+    @property
+    def starts_a_file(self) -> bool:
+        return self.saved is None or self.end.file != self.saved.file
+
+    @property
+    def kept_files(self) -> range:
+        """The event files this write's read model names, and the ones ``saved`` names: a save
+        whose caller was cancelled leaves ``saved`` as the last save that returned, and the next
+        save's read model names its files again."""
+        if self.saved is None:
+            return range(self.end.file, self.end.file + 1)
+        return range(self.saved.file - 1, self.end.file + 1)
 
 
 def _summary_path(journal_path: Path) -> Path:
@@ -639,9 +996,9 @@ def _remove_old_crash_marker(journal_path: Path) -> None:
 def remove_saved_files(journal_path: Path, session_id: str) -> None:
     """Remove every file saved for one Session beside ``journal_path``, then its own folder.
 
-    That is the listing summary sidecar, the read model, an earlier version's crash marker, the
-    uploaded files a host keeps in ``<stem>.files``, the temporary files of unfinished saves,
-    the journal, a delete's plan and the lock file.
+    That is the event files, the listing summary sidecar, the read model, an earlier version's
+    crash marker, the uploaded files a host keeps in ``<stem>.files``, the temporary files of
+    unfinished saves, the journal, a delete's plan and the lock file.
     The journal goes last but for the lock file, so a removal cut off by an error before it
     leaves the Session saved, and another removal finishes it. Once the journal is gone, the
     Session is: a lock file or folder left behind is logged, not raised. The folder goes only
@@ -662,11 +1019,14 @@ def remove_saved_files(journal_path: Path, session_id: str) -> None:
         uploads.unlink()
     elif uploads.is_dir():
         shutil.rmtree(uploads)
+    names = _folder_names(folder)
+    # Before the read model: a removal cut off between the two leaves a Session that reads as
+    # saved before events were, whose reopen replays no event.
+    _remove_event_files(journal_path, names)
     snapshot_path = _snapshot_path(journal_path)
     summary_path = _summary_path(journal_path)
-    for saved in (journal_path, snapshot_path, summary_path, _delete_plan_path(journal_path)):
-        for unfinished in saved.parent.glob(f".{saved.name}.*"):
-            unfinished.unlink(missing_ok=True)
+    for unfinished in _unfinished_saves(journal_path, names):
+        unfinished.unlink(missing_ok=True)
     summary_path.unlink(missing_ok=True)
     snapshot_path.unlink(missing_ok=True)
     _remove_old_crash_marker(journal_path)
@@ -687,9 +1047,6 @@ def remove_saved_files(journal_path: Path, session_id: str) -> None:
 
 type SnapshotVersion = tuple[int, int, int, int]
 
-# How long after a change a read model file's version may still be shared by a newer save.
-_SNAPSHOT_SETTLE_NS = 2_000_000_000
-
 
 def saved_snapshot_stat(journal_path: Path) -> os.stat_result | None:
     """Stat the read model beside ``journal_path``, or ``None`` when absent/inaccessible."""
@@ -705,7 +1062,7 @@ def snapshot_version_from_stat(stat: os.stat_result) -> SnapshotVersion | None:
     A save replaces the file, so its inode, times or size change. A file changed in the last
     two seconds has no version: on a coarse-clock filesystem, a newer save may look the same.
     """
-    if time.time_ns() - stat.st_mtime_ns < _SNAPSHOT_SETTLE_NS:
+    if time.time_ns() - stat.st_mtime_ns < SETTLE_NS:
         return None
     return (stat.st_ino, stat.st_ctime_ns, stat.st_mtime_ns, stat.st_size)
 
@@ -823,6 +1180,7 @@ __all__ = [
     "LocalSessionReceipts",
     "LocalSessionSnapshot",
     "LocalSessionSummary",
+    "SavedEventsEnd",
     "load_fresh_summary",
     "load_saved_resident_snapshot",
     "load_saved_snapshot",

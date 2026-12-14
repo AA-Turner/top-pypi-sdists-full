@@ -40,6 +40,7 @@ class RunMigrationGlobals(BaseModel):
 RetryItemStatus = Literal[
     "failed",
     "skipped",
+    "succeeded",
 ]
 
 
@@ -53,7 +54,7 @@ class RunMigrationParamsTypedDict(TypedDict):
     only: NotRequired[List[str]]
     r"""Only process these customer IDs, if they match the filter."""
     retry_item_statuses: NotRequired[List[RetryItemStatus]]
-    r"""Process customers again whose earlier live result has one of these statuses. Without it, a customer an earlier live run already processed is left alone."""
+    r"""Process customers again whose earlier live result has one of these statuses. Without it, a customer an earlier live run already processed is left alone. With `succeeded`, a customer already up to date comes back `skipped` with `no_updates_needed`."""
     send_webhooks: NotRequired[bool]
     r"""Send `billing.updated` and `customer.products.updated` webhooks for changed customers. Omit to send them unless the migration matches more than 100,000 customers."""
     webhook_concurrency: NotRequired[int]
@@ -74,7 +75,7 @@ class RunMigrationParams(BaseModel):
     r"""Only process these customer IDs, if they match the filter."""
 
     retry_item_statuses: Optional[List[RetryItemStatus]] = None
-    r"""Process customers again whose earlier live result has one of these statuses. Without it, a customer an earlier live run already processed is left alone."""
+    r"""Process customers again whose earlier live result has one of these statuses. Without it, a customer an earlier live run already processed is left alone. With `succeeded`, a customer already up to date comes back `skipped` with `no_updates_needed`."""
 
     send_webhooks: Optional[bool] = None
     r"""Send `billing.updated` and `customer.products.updated` webhooks for changed customers. Omit to send them unless the migration matches more than 100,000 customers."""

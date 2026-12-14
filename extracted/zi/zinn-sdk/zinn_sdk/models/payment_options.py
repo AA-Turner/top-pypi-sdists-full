@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from ..models.order_top_up_offer_type_0 import OrderTopUpOfferType0
     from ..models.payment_options_charge_currencies import PaymentOptionsChargeCurrencies
     from ..models.payment_options_crypto_usd_type_0 import PaymentOptionsCryptoUsdType0
+    from ..models.payment_options_pay_refusal_type_0 import PaymentOptionsPayRefusalType0
 
 
 T = TypeVar("T", bound="PaymentOptions")
@@ -43,6 +44,11 @@ class PaymentOptions:
                 Otherwise either the EXACT USD quote a crypto payment would charge (`available: true`), which the customer
                 confirms by sending `total_minor` as `payOrder.expected_usd_total_minor`, or `available: false` with why this
                 order cannot be switched to USD (crypto stays offered; the screen shows `message`).
+            pay_refusal (None | PaymentOptionsPayRefusalType0 | Unset): `getOrderPaymentOptions` only. Why `payOrder` would
+                refuse this order BEFORE any gateway is chosen, so the pay screen says so up front instead of collecting a card
+                first: today `refusal.commerce.orderDomainAlreadyHosted` (the order would host a domain the organization already
+                hosts on a live plan; `payOrder` answers `409` with the same key). `null` when nothing known refuses it. The key
+                and params render in the reader's language; `message` is the English sentence.
     """
 
     gateways: list[str]
@@ -50,11 +56,13 @@ class PaymentOptions:
     usd_rate: None | str | Unset = UNSET
     top_up_and_pay: None | OrderTopUpOfferType0 | Unset = UNSET
     crypto_usd: None | PaymentOptionsCryptoUsdType0 | Unset = UNSET
+    pay_refusal: None | PaymentOptionsPayRefusalType0 | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.order_top_up_offer_type_0 import OrderTopUpOfferType0  # noqa: PLC0415
         from ..models.payment_options_crypto_usd_type_0 import PaymentOptionsCryptoUsdType0  # noqa: PLC0415
+        from ..models.payment_options_pay_refusal_type_0 import PaymentOptionsPayRefusalType0  # noqa: PLC0415
 
         gateways = self.gateways
 
@@ -84,6 +92,14 @@ class PaymentOptions:
         else:
             crypto_usd = self.crypto_usd
 
+        pay_refusal: dict[str, Any] | None | Unset
+        if isinstance(self.pay_refusal, Unset):
+            pay_refusal = UNSET
+        elif isinstance(self.pay_refusal, PaymentOptionsPayRefusalType0):
+            pay_refusal = self.pay_refusal.to_dict()
+        else:
+            pay_refusal = self.pay_refusal
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -99,6 +115,8 @@ class PaymentOptions:
             field_dict["top_up_and_pay"] = top_up_and_pay
         if crypto_usd is not UNSET:
             field_dict["crypto_usd"] = crypto_usd
+        if pay_refusal is not UNSET:
+            field_dict["pay_refusal"] = pay_refusal
 
         return field_dict
 
@@ -107,6 +125,7 @@ class PaymentOptions:
         from ..models.order_top_up_offer_type_0 import OrderTopUpOfferType0  # noqa: PLC0415
         from ..models.payment_options_charge_currencies import PaymentOptionsChargeCurrencies  # noqa: PLC0415
         from ..models.payment_options_crypto_usd_type_0 import PaymentOptionsCryptoUsdType0  # noqa: PLC0415
+        from ..models.payment_options_pay_refusal_type_0 import PaymentOptionsPayRefusalType0  # noqa: PLC0415
 
         d = dict(src_dict)
         gateways = cast(list[str], d.pop("gateways"))
@@ -161,12 +180,30 @@ class PaymentOptions:
 
         crypto_usd = _parse_crypto_usd(d.pop("crypto_usd", UNSET))
 
+        def _parse_pay_refusal(data: object) -> None | PaymentOptionsPayRefusalType0 | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                pay_refusal_type_0 = PaymentOptionsPayRefusalType0.from_dict(data)
+
+                return pay_refusal_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | PaymentOptionsPayRefusalType0 | Unset, data)
+
+        pay_refusal = _parse_pay_refusal(d.pop("pay_refusal", UNSET))
+
         payment_options = cls(
             gateways=gateways,
             charge_currencies=charge_currencies,
             usd_rate=usd_rate,
             top_up_and_pay=top_up_and_pay,
             crypto_usd=crypto_usd,
+            pay_refusal=pay_refusal,
         )
 
         payment_options.additional_properties = d

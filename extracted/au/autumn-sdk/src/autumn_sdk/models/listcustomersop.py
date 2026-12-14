@@ -1296,6 +1296,8 @@ class ListCustomersCreditSchema3TypedDict(TypedDict):
     metered_feature_id: Literal[""]
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
     dimensions: NotRequired[Dict[str, CreditDimensionUnionTypedDict]]
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
     multipliers: NotRequired[Dict[str, ListCustomersMultipliers3TypedDict]]
@@ -1314,6 +1316,9 @@ class ListCustomersCreditSchema3(BaseModel):
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
 
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
     dimensions: Optional[Dict[str, CreditDimensionUnion]] = None
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
 
@@ -1322,7 +1327,9 @@ class ListCustomersCreditSchema3(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_units", "dimensions", "multipliers"])
+        optional_fields = set(
+            ["billing_units", "starts_at", "dimensions", "multipliers"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -1380,6 +1387,8 @@ class ListCustomersCreditSchema2TypedDict(TypedDict):
     r"""Credits consumed per billing-unit group."""
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
     dimensions: NotRequired[Dict[str, CreditDimensionUnionTypedDict]]
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
     multipliers: NotRequired[Dict[str, ListCustomersMultipliers2TypedDict]]
@@ -1396,6 +1405,9 @@ class ListCustomersCreditSchema2(BaseModel):
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
 
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
     dimensions: Optional[Dict[str, CreditDimensionUnion]] = None
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
 
@@ -1404,7 +1416,9 @@ class ListCustomersCreditSchema2(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_units", "dimensions", "multipliers"])
+        optional_fields = set(
+            ["billing_units", "starts_at", "dimensions", "multipliers"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -1491,6 +1505,8 @@ class ListCustomersCreditSchema1TypedDict(TypedDict):
     tiers: List[ListCustomersTierTypedDict]
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
     dimensions: NotRequired[Dict[str, CreditDimensionUnionTypedDict]]
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
     multipliers: NotRequired[Dict[str, ListCustomersMultipliers1TypedDict]]
@@ -1507,6 +1523,9 @@ class ListCustomersCreditSchema1(BaseModel):
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
 
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
     dimensions: Optional[Dict[str, CreditDimensionUnion]] = None
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
 
@@ -1520,7 +1539,9 @@ class ListCustomersCreditSchema1(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_units", "dimensions", "multipliers"])
+        optional_fields = set(
+            ["billing_units", "starts_at", "dimensions", "multipliers"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -2054,8 +2075,6 @@ class ListCustomersListTypedDict(TypedDict):
     r"""Whether to send email receipts to the customer."""
     currency: Nullable[str]
     r"""The currency this customer is billed in (e.g. usd, eur). Null if not set, in which case the organization's default currency is used."""
-    billing_account_id: str
-    r"""ID of the billing account (Stripe account) this customer is billed through. The organization's default billing account unless one was set."""
     billing_controls: ListCustomersBillingControlsTypedDict
     r"""Billing controls for the customer (auto top-ups, etc.)"""
     subscriptions: List[ListCustomersSubscriptionTypedDict]
@@ -2068,6 +2087,8 @@ class ListCustomersListTypedDict(TypedDict):
     r"""Feature balances keyed by feature ID, showing usage limits and remaining amounts."""
     flags: Dict[str, ListCustomersFlagsTypedDict]
     r"""Boolean feature flags keyed by feature ID, showing enabled access for on/off features."""
+    legal_entity_id: NotRequired[str]
+    r"""ID of the legal entity this customer is billed through, or an empty string if legal entities aren't configured."""
     config: NotRequired[ListCustomersConfigTypedDict]
     r"""Configuration for the customer."""
     processors: NotRequired[ListCustomersProcessorsTypedDict]
@@ -2105,9 +2126,6 @@ class ListCustomersList(BaseModel):
     currency: Nullable[str]
     r"""The currency this customer is billed in (e.g. usd, eur). Null if not set, in which case the organization's default currency is used."""
 
-    billing_account_id: str
-    r"""ID of the billing account (Stripe account) this customer is billed through. The organization's default billing account unless one was set."""
-
     billing_controls: ListCustomersBillingControls
     r"""Billing controls for the customer (auto top-ups, etc.)"""
 
@@ -2126,6 +2144,9 @@ class ListCustomersList(BaseModel):
     flags: Dict[str, ListCustomersFlags]
     r"""Boolean feature flags keyed by feature ID, showing enabled access for on/off features."""
 
+    legal_entity_id: Optional[str] = None
+    r"""ID of the legal entity this customer is billed through, or an empty string if legal entities aren't configured."""
+
     config: Optional[ListCustomersConfig] = None
     r"""Configuration for the customer."""
 
@@ -2134,7 +2155,7 @@ class ListCustomersList(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["config", "processors"])
+        optional_fields = set(["legal_entity_id", "config", "processors"])
         nullable_fields = set(
             ["id", "name", "email", "fingerprint", "stripe_id", "currency"]
         )

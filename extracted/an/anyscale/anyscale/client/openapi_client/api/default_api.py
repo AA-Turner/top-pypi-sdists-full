@@ -6635,6 +6635,127 @@ class DefaultApi(object):
             _request_timeout=local_var_params.get('_request_timeout'),
             collection_formats=collection_formats)
 
+    def cordon_cloud_resource_api_v2_clouds_cloud_id_cordon_resource_put(self, cloud_id, cloud_resource_name, **kwargs):  # noqa: E501
+        """Cordon Cloud Resource  # noqa: E501
+
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.cordon_cloud_resource_api_v2_clouds_cloud_id_cordon_resource_put(cloud_id, cloud_resource_name, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str cloud_id: (required)
+        :param str cloud_resource_name: (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: None
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.cordon_cloud_resource_api_v2_clouds_cloud_id_cordon_resource_put_with_http_info(cloud_id, cloud_resource_name, **kwargs)  # noqa: E501
+
+    def cordon_cloud_resource_api_v2_clouds_cloud_id_cordon_resource_put_with_http_info(self, cloud_id, cloud_resource_name, **kwargs):  # noqa: E501
+        """Cordon Cloud Resource  # noqa: E501
+
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.cordon_cloud_resource_api_v2_clouds_cloud_id_cordon_resource_put_with_http_info(cloud_id, cloud_resource_name, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str cloud_id: (required)
+        :param str cloud_resource_name: (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: None
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'cloud_id',
+            'cloud_resource_name'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method cordon_cloud_resource_api_v2_clouds_cloud_id_cordon_resource_put" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'cloud_id' is set
+        if self.api_client.client_side_validation and ('cloud_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['cloud_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `cloud_id` when calling `cordon_cloud_resource_api_v2_clouds_cloud_id_cordon_resource_put`")  # noqa: E501
+        # verify the required parameter 'cloud_resource_name' is set
+        if self.api_client.client_side_validation and ('cloud_resource_name' not in local_var_params or  # noqa: E501
+                                                        local_var_params['cloud_resource_name'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `cloud_resource_name` when calling `cordon_cloud_resource_api_v2_clouds_cloud_id_cordon_resource_put`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'cloud_id' in local_var_params:
+            path_params['cloud_id'] = local_var_params['cloud_id']  # noqa: E501
+
+        query_params = []
+        if 'cloud_resource_name' in local_var_params and local_var_params['cloud_resource_name'] is not None:  # noqa: E501
+            query_params.append(('cloud_resource_name', local_var_params['cloud_resource_name']))  # noqa: E501
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/clouds/{cloud_id}/cordon_resource', 'PUT',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type=None,  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
     def count_decorated_clusters_api_v2_decorated_sessions_count_get(self, **kwargs):  # noqa: E501
         """Count Decorated Clusters  # noqa: E501
 
@@ -43383,6 +43504,125 @@ class DefaultApi(object):
             _request_timeout=local_var_params.get('_request_timeout'),
             collection_formats=collection_formats)
 
+    def get_workload_manifest_api_v2_kuberay_workloads_production_job_id_manifest_get(self, production_job_id, **kwargs):  # noqa: E501
+        """Get Workload Manifest  # noqa: E501
+
+        Get a KubeRay workload's CR manifest as YAML, for display. Accepts a job id or the id of a service version's job. `SUBMITTED` returns the CR as last recorded at submission: for a platform service, after its per-version transform and before the control plane's render; for a cluster-submitted one, as admitted. Returned as stored, except that when jobs UI secret masking is enabled, env var values that look like secrets are masked (in container `env` and in the `env_vars` of serveConfigV2 or runtimeEnvYAML) and the last-applied-configuration annotations are omitted. 404 when the workload has no stored manifest.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.get_workload_manifest_api_v2_kuberay_workloads_production_job_id_manifest_get(production_job_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str production_job_id: (required)
+        :param WorkloadManifestSource source:
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: WorkloadmanifestResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.get_workload_manifest_api_v2_kuberay_workloads_production_job_id_manifest_get_with_http_info(production_job_id, **kwargs)  # noqa: E501
+
+    def get_workload_manifest_api_v2_kuberay_workloads_production_job_id_manifest_get_with_http_info(self, production_job_id, **kwargs):  # noqa: E501
+        """Get Workload Manifest  # noqa: E501
+
+        Get a KubeRay workload's CR manifest as YAML, for display. Accepts a job id or the id of a service version's job. `SUBMITTED` returns the CR as last recorded at submission: for a platform service, after its per-version transform and before the control plane's render; for a cluster-submitted one, as admitted. Returned as stored, except that when jobs UI secret masking is enabled, env var values that look like secrets are masked (in container `env` and in the `env_vars` of serveConfigV2 or runtimeEnvYAML) and the last-applied-configuration annotations are omitted. 404 when the workload has no stored manifest.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.get_workload_manifest_api_v2_kuberay_workloads_production_job_id_manifest_get_with_http_info(production_job_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str production_job_id: (required)
+        :param WorkloadManifestSource source:
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(WorkloadmanifestResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'production_job_id',
+            'source'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method get_workload_manifest_api_v2_kuberay_workloads_production_job_id_manifest_get" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'production_job_id' is set
+        if self.api_client.client_side_validation and ('production_job_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['production_job_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `production_job_id` when calling `get_workload_manifest_api_v2_kuberay_workloads_production_job_id_manifest_get`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'production_job_id' in local_var_params:
+            path_params['production_job_id'] = local_var_params['production_job_id']  # noqa: E501
+
+        query_params = []
+        if 'source' in local_var_params and local_var_params['source'] is not None:  # noqa: E501
+            query_params.append(('source', local_var_params['source']))  # noqa: E501
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/kuberay/workloads/{production_job_id}/manifest', 'GET',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='WorkloadmanifestResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
     def get_workload_metrics_dashboard_api_v2_kuberay_workloads_production_job_id_metrics_dashboard_get(self, production_job_id, **kwargs):  # noqa: E501
         """Get Workload Metrics Dashboard  # noqa: E501
 
@@ -43490,6 +43730,120 @@ class DefaultApi(object):
             post_params=form_params,
             files=local_var_files,
             response_type='WorkloadmetricsdashboardResponse',  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
+    def get_workload_resources_api_v2_kuberay_workloads_production_job_id_resources_get(self, production_job_id, **kwargs):  # noqa: E501
+        """Get Workload Resources  # noqa: E501
+
+        Live Ray pod count and CPU, GPU and memory totals for a KubeRay workload's CR, read from the cloud's Ray node metrics. A service version is addressed by its own job id.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.get_workload_resources_api_v2_kuberay_workloads_production_job_id_resources_get(production_job_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str production_job_id: (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: WorkloadresourcesResponse
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.get_workload_resources_api_v2_kuberay_workloads_production_job_id_resources_get_with_http_info(production_job_id, **kwargs)  # noqa: E501
+
+    def get_workload_resources_api_v2_kuberay_workloads_production_job_id_resources_get_with_http_info(self, production_job_id, **kwargs):  # noqa: E501
+        """Get Workload Resources  # noqa: E501
+
+        Live Ray pod count and CPU, GPU and memory totals for a KubeRay workload's CR, read from the cloud's Ray node metrics. A service version is addressed by its own job id.  # noqa: E501
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.get_workload_resources_api_v2_kuberay_workloads_production_job_id_resources_get_with_http_info(production_job_id, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str production_job_id: (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: tuple(WorkloadresourcesResponse, status_code(int), headers(HTTPHeaderDict))
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'production_job_id'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method get_workload_resources_api_v2_kuberay_workloads_production_job_id_resources_get" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'production_job_id' is set
+        if self.api_client.client_side_validation and ('production_job_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['production_job_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `production_job_id` when calling `get_workload_resources_api_v2_kuberay_workloads_production_job_id_resources_get`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'production_job_id' in local_var_params:
+            path_params['production_job_id'] = local_var_params['production_job_id']  # noqa: E501
+
+        query_params = []
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/kuberay/workloads/{production_job_id}/resources', 'GET',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type='WorkloadresourcesResponse',  # noqa: E501
             auth_settings=auth_settings,
             async_req=local_var_params.get('async_req'),
             _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
@@ -48908,7 +49262,7 @@ class DefaultApi(object):
     def list_effective_principals_api_v2_role_bindings_effective_resource_type_resource_id_principals_get(self, resource_type, resource_id, **kwargs):  # noqa: E501
         """List Effective Principals  # noqa: E501
 
-        Who reaches a resource, with every binding that gets them there and where each comes from. The caller must manage IAM on the resource. Pages over principals, so a page never splits a principal's bindings. The principal sub types apply to each principal reached, so a group's members are kept or left out as the users they are.  # noqa: E501
+        Who reaches a resource, with the bindings that get them there and where each comes from. The caller must manage IAM on the resource. Pages over principals, so a page never splits a principal's bindings. The principal sub types apply to each principal reached, so a group's members are kept or left out as the users they are. role_binding_count says how many bindings reach each principal; with role_binding_limit each lists only its first that many, oldest first.  # noqa: E501
         This method makes a synchronous HTTP request by default. To make an
         asynchronous HTTP request, please pass async_req=True
         >>> thread = api.list_effective_principals_api_v2_role_bindings_effective_resource_type_resource_id_principals_get(resource_type, resource_id, async_req=True)
@@ -48922,6 +49276,7 @@ class DefaultApi(object):
         :param list[RoleBindingPrincipalSubType] principal_sub_type: Only principals of these kinds. A group's members are kept or left out as the users they are.
         :param str paging_token:
         :param int count:
+        :param int role_binding_limit: List at most this many role bindings for each principal or role, oldest first. role_binding_count still counts all of them. Without it every binding is listed.
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -48939,7 +49294,7 @@ class DefaultApi(object):
     def list_effective_principals_api_v2_role_bindings_effective_resource_type_resource_id_principals_get_with_http_info(self, resource_type, resource_id, **kwargs):  # noqa: E501
         """List Effective Principals  # noqa: E501
 
-        Who reaches a resource, with every binding that gets them there and where each comes from. The caller must manage IAM on the resource. Pages over principals, so a page never splits a principal's bindings. The principal sub types apply to each principal reached, so a group's members are kept or left out as the users they are.  # noqa: E501
+        Who reaches a resource, with the bindings that get them there and where each comes from. The caller must manage IAM on the resource. Pages over principals, so a page never splits a principal's bindings. The principal sub types apply to each principal reached, so a group's members are kept or left out as the users they are. role_binding_count says how many bindings reach each principal; with role_binding_limit each lists only its first that many, oldest first.  # noqa: E501
         This method makes a synchronous HTTP request by default. To make an
         asynchronous HTTP request, please pass async_req=True
         >>> thread = api.list_effective_principals_api_v2_role_bindings_effective_resource_type_resource_id_principals_get_with_http_info(resource_type, resource_id, async_req=True)
@@ -48953,6 +49308,7 @@ class DefaultApi(object):
         :param list[RoleBindingPrincipalSubType] principal_sub_type: Only principals of these kinds. A group's members are kept or left out as the users they are.
         :param str paging_token:
         :param int count:
+        :param int role_binding_limit: List at most this many role bindings for each principal or role, oldest first. role_binding_count still counts all of them. Without it every binding is listed.
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -48976,7 +49332,8 @@ class DefaultApi(object):
             'include_inherited',
             'principal_sub_type',
             'paging_token',
-            'count'
+            'count',
+            'role_binding_limit'
         ]
         all_params.extend(
             [
@@ -49008,6 +49365,10 @@ class DefaultApi(object):
             raise ApiValueError("Invalid value for parameter `count` when calling `list_effective_principals_api_v2_role_bindings_effective_resource_type_resource_id_principals_get`, must be a value less than or equal to `50`")  # noqa: E501
         if self.api_client.client_side_validation and 'count' in local_var_params and local_var_params['count'] < 0:  # noqa: E501
             raise ApiValueError("Invalid value for parameter `count` when calling `list_effective_principals_api_v2_role_bindings_effective_resource_type_resource_id_principals_get`, must be a value greater than or equal to `0`")  # noqa: E501
+        if self.api_client.client_side_validation and 'role_binding_limit' in local_var_params and local_var_params['role_binding_limit'] > 500:  # noqa: E501
+            raise ApiValueError("Invalid value for parameter `role_binding_limit` when calling `list_effective_principals_api_v2_role_bindings_effective_resource_type_resource_id_principals_get`, must be a value less than or equal to `500`")  # noqa: E501
+        if self.api_client.client_side_validation and 'role_binding_limit' in local_var_params and local_var_params['role_binding_limit'] < 1:  # noqa: E501
+            raise ApiValueError("Invalid value for parameter `role_binding_limit` when calling `list_effective_principals_api_v2_role_bindings_effective_resource_type_resource_id_principals_get`, must be a value greater than or equal to `1`")  # noqa: E501
         collection_formats = {}
 
         path_params = {}
@@ -49028,6 +49389,8 @@ class DefaultApi(object):
             query_params.append(('paging_token', local_var_params['paging_token']))  # noqa: E501
         if 'count' in local_var_params and local_var_params['count'] is not None:  # noqa: E501
             query_params.append(('count', local_var_params['count']))  # noqa: E501
+        if 'role_binding_limit' in local_var_params and local_var_params['role_binding_limit'] is not None:  # noqa: E501
+            query_params.append(('role_binding_limit', local_var_params['role_binding_limit']))  # noqa: E501
 
         header_params = {}
 
@@ -49061,7 +49424,7 @@ class DefaultApi(object):
     def list_effective_roles_api_v2_role_bindings_effective_resource_type_resource_id_roles_get(self, resource_type, resource_id, **kwargs):  # noqa: E501
         """List Effective Roles  # noqa: E501
 
-        Which roles reach a resource, each with every principal it reaches there and how. The caller must manage IAM on the resource. Pages over roles, so a page never splits a role's holders.  # noqa: E501
+        Which roles reach a resource, each with the principals it reaches there and how. The caller must manage IAM on the resource. Pages over roles, so a page never splits a role's holders. role_binding_count says how many each role has; with role_binding_limit each lists only its first that many, oldest binding first.  # noqa: E501
         This method makes a synchronous HTTP request by default. To make an
         asynchronous HTTP request, please pass async_req=True
         >>> thread = api.list_effective_roles_api_v2_role_bindings_effective_resource_type_resource_id_roles_get(resource_type, resource_id, async_req=True)
@@ -49073,6 +49436,7 @@ class DefaultApi(object):
         :param bool include_inherited: Count bindings held on the resource's ancestors, and reach each member of a group that holds one. Off, the read is the resource's own bindings.
         :param str paging_token:
         :param int count:
+        :param int role_binding_limit: List at most this many role bindings for each principal or role, oldest first. role_binding_count still counts all of them. Without it every binding is listed.
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -49090,7 +49454,7 @@ class DefaultApi(object):
     def list_effective_roles_api_v2_role_bindings_effective_resource_type_resource_id_roles_get_with_http_info(self, resource_type, resource_id, **kwargs):  # noqa: E501
         """List Effective Roles  # noqa: E501
 
-        Which roles reach a resource, each with every principal it reaches there and how. The caller must manage IAM on the resource. Pages over roles, so a page never splits a role's holders.  # noqa: E501
+        Which roles reach a resource, each with the principals it reaches there and how. The caller must manage IAM on the resource. Pages over roles, so a page never splits a role's holders. role_binding_count says how many each role has; with role_binding_limit each lists only its first that many, oldest binding first.  # noqa: E501
         This method makes a synchronous HTTP request by default. To make an
         asynchronous HTTP request, please pass async_req=True
         >>> thread = api.list_effective_roles_api_v2_role_bindings_effective_resource_type_resource_id_roles_get_with_http_info(resource_type, resource_id, async_req=True)
@@ -49102,6 +49466,7 @@ class DefaultApi(object):
         :param bool include_inherited: Count bindings held on the resource's ancestors, and reach each member of a group that holds one. Off, the read is the resource's own bindings.
         :param str paging_token:
         :param int count:
+        :param int role_binding_limit: List at most this many role bindings for each principal or role, oldest first. role_binding_count still counts all of them. Without it every binding is listed.
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -49123,7 +49488,8 @@ class DefaultApi(object):
             'resource_id',
             'include_inherited',
             'paging_token',
-            'count'
+            'count',
+            'role_binding_limit'
         ]
         all_params.extend(
             [
@@ -49155,6 +49521,10 @@ class DefaultApi(object):
             raise ApiValueError("Invalid value for parameter `count` when calling `list_effective_roles_api_v2_role_bindings_effective_resource_type_resource_id_roles_get`, must be a value less than or equal to `50`")  # noqa: E501
         if self.api_client.client_side_validation and 'count' in local_var_params and local_var_params['count'] < 0:  # noqa: E501
             raise ApiValueError("Invalid value for parameter `count` when calling `list_effective_roles_api_v2_role_bindings_effective_resource_type_resource_id_roles_get`, must be a value greater than or equal to `0`")  # noqa: E501
+        if self.api_client.client_side_validation and 'role_binding_limit' in local_var_params and local_var_params['role_binding_limit'] > 500:  # noqa: E501
+            raise ApiValueError("Invalid value for parameter `role_binding_limit` when calling `list_effective_roles_api_v2_role_bindings_effective_resource_type_resource_id_roles_get`, must be a value less than or equal to `500`")  # noqa: E501
+        if self.api_client.client_side_validation and 'role_binding_limit' in local_var_params and local_var_params['role_binding_limit'] < 1:  # noqa: E501
+            raise ApiValueError("Invalid value for parameter `role_binding_limit` when calling `list_effective_roles_api_v2_role_bindings_effective_resource_type_resource_id_roles_get`, must be a value greater than or equal to `1`")  # noqa: E501
         collection_formats = {}
 
         path_params = {}
@@ -49170,6 +49540,8 @@ class DefaultApi(object):
             query_params.append(('paging_token', local_var_params['paging_token']))  # noqa: E501
         if 'count' in local_var_params and local_var_params['count'] is not None:  # noqa: E501
             query_params.append(('count', local_var_params['count']))  # noqa: E501
+        if 'role_binding_limit' in local_var_params and local_var_params['role_binding_limit'] is not None:  # noqa: E501
+            query_params.append(('role_binding_limit', local_var_params['role_binding_limit']))  # noqa: E501
 
         header_params = {}
 
@@ -52400,7 +52772,7 @@ class DefaultApi(object):
     def list_principals_api_v2_role_bindings_principals_get(self, **kwargs):  # noqa: E501
         """List Principals  # noqa: E501
 
-        Who holds roles anywhere in the organization, with what they hold. The caller must manage IAM on the organization. Pages over principals, so a page never splits a principal's bindings.  # noqa: E501
+        Who holds roles anywhere in the organization, with what they hold. The caller must manage IAM on the organization. Pages over principals, so a page never splits a principal's bindings. role_binding_count says how many bindings each principal holds; with role_binding_limit each lists only its first that many, oldest first, and the rest are read from the principal's own bindings.  # noqa: E501
         This method makes a synchronous HTTP request by default. To make an
         asynchronous HTTP request, please pass async_req=True
         >>> thread = api.list_principals_api_v2_role_bindings_principals_get(async_req=True)
@@ -52412,6 +52784,7 @@ class DefaultApi(object):
         :param RoleBindingPrincipalSubType principal_sub_type: Only principals of this sub type, which needs principal_type: user or service_account for a user, user_group for a group.
         :param str paging_token:
         :param int count:
+        :param int role_binding_limit: List at most this many role bindings for each principal or role, oldest first. role_binding_count still counts all of them. Without it every binding is listed.
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -52429,7 +52802,7 @@ class DefaultApi(object):
     def list_principals_api_v2_role_bindings_principals_get_with_http_info(self, **kwargs):  # noqa: E501
         """List Principals  # noqa: E501
 
-        Who holds roles anywhere in the organization, with what they hold. The caller must manage IAM on the organization. Pages over principals, so a page never splits a principal's bindings.  # noqa: E501
+        Who holds roles anywhere in the organization, with what they hold. The caller must manage IAM on the organization. Pages over principals, so a page never splits a principal's bindings. role_binding_count says how many bindings each principal holds; with role_binding_limit each lists only its first that many, oldest first, and the rest are read from the principal's own bindings.  # noqa: E501
         This method makes a synchronous HTTP request by default. To make an
         asynchronous HTTP request, please pass async_req=True
         >>> thread = api.list_principals_api_v2_role_bindings_principals_get_with_http_info(async_req=True)
@@ -52441,6 +52814,7 @@ class DefaultApi(object):
         :param RoleBindingPrincipalSubType principal_sub_type: Only principals of this sub type, which needs principal_type: user or service_account for a user, user_group for a group.
         :param str paging_token:
         :param int count:
+        :param int role_binding_limit: List at most this many role bindings for each principal or role, oldest first. role_binding_count still counts all of them. Without it every binding is listed.
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -52462,7 +52836,8 @@ class DefaultApi(object):
             'principal_type',
             'principal_sub_type',
             'paging_token',
-            'count'
+            'count',
+            'role_binding_limit'
         ]
         all_params.extend(
             [
@@ -52486,6 +52861,10 @@ class DefaultApi(object):
             raise ApiValueError("Invalid value for parameter `count` when calling `list_principals_api_v2_role_bindings_principals_get`, must be a value less than or equal to `50`")  # noqa: E501
         if self.api_client.client_side_validation and 'count' in local_var_params and local_var_params['count'] < 0:  # noqa: E501
             raise ApiValueError("Invalid value for parameter `count` when calling `list_principals_api_v2_role_bindings_principals_get`, must be a value greater than or equal to `0`")  # noqa: E501
+        if self.api_client.client_side_validation and 'role_binding_limit' in local_var_params and local_var_params['role_binding_limit'] > 500:  # noqa: E501
+            raise ApiValueError("Invalid value for parameter `role_binding_limit` when calling `list_principals_api_v2_role_bindings_principals_get`, must be a value less than or equal to `500`")  # noqa: E501
+        if self.api_client.client_side_validation and 'role_binding_limit' in local_var_params and local_var_params['role_binding_limit'] < 1:  # noqa: E501
+            raise ApiValueError("Invalid value for parameter `role_binding_limit` when calling `list_principals_api_v2_role_bindings_principals_get`, must be a value greater than or equal to `1`")  # noqa: E501
         collection_formats = {}
 
         path_params = {}
@@ -52501,6 +52880,8 @@ class DefaultApi(object):
             query_params.append(('paging_token', local_var_params['paging_token']))  # noqa: E501
         if 'count' in local_var_params and local_var_params['count'] is not None:  # noqa: E501
             query_params.append(('count', local_var_params['count']))  # noqa: E501
+        if 'role_binding_limit' in local_var_params and local_var_params['role_binding_limit'] is not None:  # noqa: E501
+            query_params.append(('role_binding_limit', local_var_params['role_binding_limit']))  # noqa: E501
 
         header_params = {}
 
@@ -53414,7 +53795,7 @@ class DefaultApi(object):
     def list_resource_principals_api_v2_role_bindings_resource_type_resource_id_principals_get(self, resource_type, resource_id, **kwargs):  # noqa: E501
         """List Resource Principals  # noqa: E501
 
-        Who holds roles on one resource, with what they hold. The caller must manage IAM on that resource. Bindings held above it are not listed; a principal reaches this resource through them all the same.  # noqa: E501
+        Who holds roles on one resource, with what they hold. The caller must manage IAM on that resource. Bindings held above it are not listed; a principal reaches this resource through them all the same. role_binding_count says how many bindings each principal holds; with role_binding_limit each lists only its first that many, oldest first.  # noqa: E501
         This method makes a synchronous HTTP request by default. To make an
         asynchronous HTTP request, please pass async_req=True
         >>> thread = api.list_resource_principals_api_v2_role_bindings_resource_type_resource_id_principals_get(resource_type, resource_id, async_req=True)
@@ -53428,6 +53809,7 @@ class DefaultApi(object):
         :param RoleBindingPrincipalSubType principal_sub_type: Only principals of this sub type, which needs principal_type: user or service_account for a user, user_group for a group.
         :param str paging_token:
         :param int count:
+        :param int role_binding_limit: List at most this many role bindings for each principal or role, oldest first. role_binding_count still counts all of them. Without it every binding is listed.
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -53445,7 +53827,7 @@ class DefaultApi(object):
     def list_resource_principals_api_v2_role_bindings_resource_type_resource_id_principals_get_with_http_info(self, resource_type, resource_id, **kwargs):  # noqa: E501
         """List Resource Principals  # noqa: E501
 
-        Who holds roles on one resource, with what they hold. The caller must manage IAM on that resource. Bindings held above it are not listed; a principal reaches this resource through them all the same.  # noqa: E501
+        Who holds roles on one resource, with what they hold. The caller must manage IAM on that resource. Bindings held above it are not listed; a principal reaches this resource through them all the same. role_binding_count says how many bindings each principal holds; with role_binding_limit each lists only its first that many, oldest first.  # noqa: E501
         This method makes a synchronous HTTP request by default. To make an
         asynchronous HTTP request, please pass async_req=True
         >>> thread = api.list_resource_principals_api_v2_role_bindings_resource_type_resource_id_principals_get_with_http_info(resource_type, resource_id, async_req=True)
@@ -53459,6 +53841,7 @@ class DefaultApi(object):
         :param RoleBindingPrincipalSubType principal_sub_type: Only principals of this sub type, which needs principal_type: user or service_account for a user, user_group for a group.
         :param str paging_token:
         :param int count:
+        :param int role_binding_limit: List at most this many role bindings for each principal or role, oldest first. role_binding_count still counts all of them. Without it every binding is listed.
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -53482,7 +53865,8 @@ class DefaultApi(object):
             'principal_type',
             'principal_sub_type',
             'paging_token',
-            'count'
+            'count',
+            'role_binding_limit'
         ]
         all_params.extend(
             [
@@ -53514,6 +53898,10 @@ class DefaultApi(object):
             raise ApiValueError("Invalid value for parameter `count` when calling `list_resource_principals_api_v2_role_bindings_resource_type_resource_id_principals_get`, must be a value less than or equal to `50`")  # noqa: E501
         if self.api_client.client_side_validation and 'count' in local_var_params and local_var_params['count'] < 0:  # noqa: E501
             raise ApiValueError("Invalid value for parameter `count` when calling `list_resource_principals_api_v2_role_bindings_resource_type_resource_id_principals_get`, must be a value greater than or equal to `0`")  # noqa: E501
+        if self.api_client.client_side_validation and 'role_binding_limit' in local_var_params and local_var_params['role_binding_limit'] > 500:  # noqa: E501
+            raise ApiValueError("Invalid value for parameter `role_binding_limit` when calling `list_resource_principals_api_v2_role_bindings_resource_type_resource_id_principals_get`, must be a value less than or equal to `500`")  # noqa: E501
+        if self.api_client.client_side_validation and 'role_binding_limit' in local_var_params and local_var_params['role_binding_limit'] < 1:  # noqa: E501
+            raise ApiValueError("Invalid value for parameter `role_binding_limit` when calling `list_resource_principals_api_v2_role_bindings_resource_type_resource_id_principals_get`, must be a value greater than or equal to `1`")  # noqa: E501
         collection_formats = {}
 
         path_params = {}
@@ -53533,6 +53921,8 @@ class DefaultApi(object):
             query_params.append(('paging_token', local_var_params['paging_token']))  # noqa: E501
         if 'count' in local_var_params and local_var_params['count'] is not None:  # noqa: E501
             query_params.append(('count', local_var_params['count']))  # noqa: E501
+        if 'role_binding_limit' in local_var_params and local_var_params['role_binding_limit'] is not None:  # noqa: E501
+            query_params.append(('role_binding_limit', local_var_params['role_binding_limit']))  # noqa: E501
 
         header_params = {}
 
@@ -53566,7 +53956,7 @@ class DefaultApi(object):
     def list_resource_roles_api_v2_role_bindings_resource_type_resource_id_roles_get(self, resource_type, resource_id, **kwargs):  # noqa: E501
         """List Resource Roles  # noqa: E501
 
-        Which roles are in use on one resource, and who holds them. The caller must manage IAM on that resource. Bindings held above it are not listed.  # noqa: E501
+        Which roles are in use on one resource, and who holds them. The caller must manage IAM on that resource. Bindings held above it are not listed. role_binding_count says how many bindings each role has; with role_binding_limit each lists only its first that many, oldest first.  # noqa: E501
         This method makes a synchronous HTTP request by default. To make an
         asynchronous HTTP request, please pass async_req=True
         >>> thread = api.list_resource_roles_api_v2_role_bindings_resource_type_resource_id_roles_get(resource_type, resource_id, async_req=True)
@@ -53579,6 +53969,7 @@ class DefaultApi(object):
         :param RoleBindingPrincipalSubType principal_sub_type: Only principals of this sub type, which needs principal_type: user or service_account for a user, user_group for a group.
         :param str paging_token:
         :param int count:
+        :param int role_binding_limit: List at most this many role bindings for each principal or role, oldest first. role_binding_count still counts all of them. Without it every binding is listed.
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -53596,7 +53987,7 @@ class DefaultApi(object):
     def list_resource_roles_api_v2_role_bindings_resource_type_resource_id_roles_get_with_http_info(self, resource_type, resource_id, **kwargs):  # noqa: E501
         """List Resource Roles  # noqa: E501
 
-        Which roles are in use on one resource, and who holds them. The caller must manage IAM on that resource. Bindings held above it are not listed.  # noqa: E501
+        Which roles are in use on one resource, and who holds them. The caller must manage IAM on that resource. Bindings held above it are not listed. role_binding_count says how many bindings each role has; with role_binding_limit each lists only its first that many, oldest first.  # noqa: E501
         This method makes a synchronous HTTP request by default. To make an
         asynchronous HTTP request, please pass async_req=True
         >>> thread = api.list_resource_roles_api_v2_role_bindings_resource_type_resource_id_roles_get_with_http_info(resource_type, resource_id, async_req=True)
@@ -53609,6 +54000,7 @@ class DefaultApi(object):
         :param RoleBindingPrincipalSubType principal_sub_type: Only principals of this sub type, which needs principal_type: user or service_account for a user, user_group for a group.
         :param str paging_token:
         :param int count:
+        :param int role_binding_limit: List at most this many role bindings for each principal or role, oldest first. role_binding_count still counts all of them. Without it every binding is listed.
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -53631,7 +54023,8 @@ class DefaultApi(object):
             'principal_type',
             'principal_sub_type',
             'paging_token',
-            'count'
+            'count',
+            'role_binding_limit'
         ]
         all_params.extend(
             [
@@ -53663,6 +54056,10 @@ class DefaultApi(object):
             raise ApiValueError("Invalid value for parameter `count` when calling `list_resource_roles_api_v2_role_bindings_resource_type_resource_id_roles_get`, must be a value less than or equal to `50`")  # noqa: E501
         if self.api_client.client_side_validation and 'count' in local_var_params and local_var_params['count'] < 0:  # noqa: E501
             raise ApiValueError("Invalid value for parameter `count` when calling `list_resource_roles_api_v2_role_bindings_resource_type_resource_id_roles_get`, must be a value greater than or equal to `0`")  # noqa: E501
+        if self.api_client.client_side_validation and 'role_binding_limit' in local_var_params and local_var_params['role_binding_limit'] > 500:  # noqa: E501
+            raise ApiValueError("Invalid value for parameter `role_binding_limit` when calling `list_resource_roles_api_v2_role_bindings_resource_type_resource_id_roles_get`, must be a value less than or equal to `500`")  # noqa: E501
+        if self.api_client.client_side_validation and 'role_binding_limit' in local_var_params and local_var_params['role_binding_limit'] < 1:  # noqa: E501
+            raise ApiValueError("Invalid value for parameter `role_binding_limit` when calling `list_resource_roles_api_v2_role_bindings_resource_type_resource_id_roles_get`, must be a value greater than or equal to `1`")  # noqa: E501
         collection_formats = {}
 
         path_params = {}
@@ -53680,6 +54077,8 @@ class DefaultApi(object):
             query_params.append(('paging_token', local_var_params['paging_token']))  # noqa: E501
         if 'count' in local_var_params and local_var_params['count'] is not None:  # noqa: E501
             query_params.append(('count', local_var_params['count']))  # noqa: E501
+        if 'role_binding_limit' in local_var_params and local_var_params['role_binding_limit'] is not None:  # noqa: E501
+            query_params.append(('role_binding_limit', local_var_params['role_binding_limit']))  # noqa: E501
 
         header_params = {}
 
@@ -69537,6 +69936,127 @@ class DefaultApi(object):
             _request_timeout=local_var_params.get('_request_timeout'),
             collection_formats=collection_formats)
 
+    def uncordon_cloud_resource_api_v2_clouds_cloud_id_uncordon_resource_put(self, cloud_id, cloud_resource_name, **kwargs):  # noqa: E501
+        """Uncordon Cloud Resource  # noqa: E501
+
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.uncordon_cloud_resource_api_v2_clouds_cloud_id_uncordon_resource_put(cloud_id, cloud_resource_name, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str cloud_id: (required)
+        :param str cloud_resource_name: (required)
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: None
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+        kwargs['_return_http_data_only'] = True
+        return self.uncordon_cloud_resource_api_v2_clouds_cloud_id_uncordon_resource_put_with_http_info(cloud_id, cloud_resource_name, **kwargs)  # noqa: E501
+
+    def uncordon_cloud_resource_api_v2_clouds_cloud_id_uncordon_resource_put_with_http_info(self, cloud_id, cloud_resource_name, **kwargs):  # noqa: E501
+        """Uncordon Cloud Resource  # noqa: E501
+
+        This method makes a synchronous HTTP request by default. To make an
+        asynchronous HTTP request, please pass async_req=True
+        >>> thread = api.uncordon_cloud_resource_api_v2_clouds_cloud_id_uncordon_resource_put_with_http_info(cloud_id, cloud_resource_name, async_req=True)
+        >>> result = thread.get()
+
+        :param async_req bool: execute request asynchronously
+        :param str cloud_id: (required)
+        :param str cloud_resource_name: (required)
+        :param _return_http_data_only: response data without head status code
+                                       and headers
+        :param _preload_content: if False, the urllib3.HTTPResponse object will
+                                 be returned without reading/decoding response
+                                 data. Default is True.
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :return: None
+                 If the method is called asynchronously,
+                 returns the request thread.
+        """
+
+        local_var_params = locals()
+
+        all_params = [
+            'cloud_id',
+            'cloud_resource_name'
+        ]
+        all_params.extend(
+            [
+                'async_req',
+                '_return_http_data_only',
+                '_preload_content',
+                '_request_timeout'
+            ]
+        )
+
+        for key, val in six.iteritems(local_var_params['kwargs']):
+            if key not in all_params:
+                raise ApiTypeError(
+                    "Got an unexpected keyword argument '%s'"
+                    " to method uncordon_cloud_resource_api_v2_clouds_cloud_id_uncordon_resource_put" % key
+                )
+            local_var_params[key] = val
+        del local_var_params['kwargs']
+        # verify the required parameter 'cloud_id' is set
+        if self.api_client.client_side_validation and ('cloud_id' not in local_var_params or  # noqa: E501
+                                                        local_var_params['cloud_id'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `cloud_id` when calling `uncordon_cloud_resource_api_v2_clouds_cloud_id_uncordon_resource_put`")  # noqa: E501
+        # verify the required parameter 'cloud_resource_name' is set
+        if self.api_client.client_side_validation and ('cloud_resource_name' not in local_var_params or  # noqa: E501
+                                                        local_var_params['cloud_resource_name'] is None):  # noqa: E501
+            raise ApiValueError("Missing the required parameter `cloud_resource_name` when calling `uncordon_cloud_resource_api_v2_clouds_cloud_id_uncordon_resource_put`")  # noqa: E501
+
+        collection_formats = {}
+
+        path_params = {}
+        if 'cloud_id' in local_var_params:
+            path_params['cloud_id'] = local_var_params['cloud_id']  # noqa: E501
+
+        query_params = []
+        if 'cloud_resource_name' in local_var_params and local_var_params['cloud_resource_name'] is not None:  # noqa: E501
+            query_params.append(('cloud_resource_name', local_var_params['cloud_resource_name']))  # noqa: E501
+
+        header_params = {}
+
+        form_params = []
+        local_var_files = {}
+
+        body_params = None
+        # HTTP header `Accept`
+        header_params['Accept'] = self.api_client.select_header_accept(
+            ['application/json'])  # noqa: E501
+
+        # Authentication setting
+        auth_settings = []  # noqa: E501
+
+        return self.api_client.call_api(
+            '/api/v2/clouds/{cloud_id}/uncordon_resource', 'PUT',
+            path_params,
+            query_params,
+            header_params,
+            body=body_params,
+            post_params=form_params,
+            files=local_var_files,
+            response_type=None,  # noqa: E501
+            auth_settings=auth_settings,
+            async_req=local_var_params.get('async_req'),
+            _return_http_data_only=local_var_params.get('_return_http_data_only'),  # noqa: E501
+            _preload_content=local_var_params.get('_preload_content', True),
+            _request_timeout=local_var_params.get('_request_timeout'),
+            collection_formats=collection_formats)
+
     def unfreeze_role_api_v2_roles_role_id_unfreeze_post(self, role_id, **kwargs):  # noqa: E501
         """Unfreeze Role  # noqa: E501
 
@@ -74388,17 +74908,18 @@ class DefaultApi(object):
             _request_timeout=local_var_params.get('_request_timeout'),
             collection_formats=collection_formats)
 
-    def validate_api_v2_authentication_validate_post(self, raw_token, **kwargs):  # noqa: E501
+    def validate_api_v2_authentication_validate_post(self, **kwargs):  # noqa: E501
         """Validate  # noqa: E501
 
         For a cluster access token 1. Check if the token is valid (not expired, not revoked) 2. Check if the user has permissions to access the cluster 3. Audit log the request  # noqa: E501
         This method makes a synchronous HTTP request by default. To make an
         asynchronous HTTP request, please pass async_req=True
-        >>> thread = api.validate_api_v2_authentication_validate_post(raw_token, async_req=True)
+        >>> thread = api.validate_api_v2_authentication_validate_post(async_req=True)
         >>> result = thread.get()
 
         :param async_req bool: execute request asynchronously
-        :param str raw_token: (required)
+        :param str raw_token: Deprecated: send the token in the X-Anyscale-Cluster-Token header instead.
+        :param str x_anyscale_cluster_token:
         :param _preload_content: if False, the urllib3.HTTPResponse object will
                                  be returned without reading/decoding response
                                  data. Default is True.
@@ -74411,19 +74932,20 @@ class DefaultApi(object):
                  returns the request thread.
         """
         kwargs['_return_http_data_only'] = True
-        return self.validate_api_v2_authentication_validate_post_with_http_info(raw_token, **kwargs)  # noqa: E501
+        return self.validate_api_v2_authentication_validate_post_with_http_info(**kwargs)  # noqa: E501
 
-    def validate_api_v2_authentication_validate_post_with_http_info(self, raw_token, **kwargs):  # noqa: E501
+    def validate_api_v2_authentication_validate_post_with_http_info(self, **kwargs):  # noqa: E501
         """Validate  # noqa: E501
 
         For a cluster access token 1. Check if the token is valid (not expired, not revoked) 2. Check if the user has permissions to access the cluster 3. Audit log the request  # noqa: E501
         This method makes a synchronous HTTP request by default. To make an
         asynchronous HTTP request, please pass async_req=True
-        >>> thread = api.validate_api_v2_authentication_validate_post_with_http_info(raw_token, async_req=True)
+        >>> thread = api.validate_api_v2_authentication_validate_post_with_http_info(async_req=True)
         >>> result = thread.get()
 
         :param async_req bool: execute request asynchronously
-        :param str raw_token: (required)
+        :param str raw_token: Deprecated: send the token in the X-Anyscale-Cluster-Token header instead.
+        :param str x_anyscale_cluster_token:
         :param _return_http_data_only: response data without head status code
                                        and headers
         :param _preload_content: if False, the urllib3.HTTPResponse object will
@@ -74441,7 +74963,8 @@ class DefaultApi(object):
         local_var_params = locals()
 
         all_params = [
-            'raw_token'
+            'raw_token',
+            'x_anyscale_cluster_token'
         ]
         all_params.extend(
             [
@@ -74460,10 +74983,6 @@ class DefaultApi(object):
                 )
             local_var_params[key] = val
         del local_var_params['kwargs']
-        # verify the required parameter 'raw_token' is set
-        if self.api_client.client_side_validation and ('raw_token' not in local_var_params or  # noqa: E501
-                                                        local_var_params['raw_token'] is None):  # noqa: E501
-            raise ApiValueError("Missing the required parameter `raw_token` when calling `validate_api_v2_authentication_validate_post`")  # noqa: E501
 
         collection_formats = {}
 
@@ -74474,6 +74993,8 @@ class DefaultApi(object):
             query_params.append(('raw_token', local_var_params['raw_token']))  # noqa: E501
 
         header_params = {}
+        if 'x_anyscale_cluster_token' in local_var_params:
+            header_params['X-Anyscale-Cluster-Token'] = local_var_params['x_anyscale_cluster_token']  # noqa: E501
 
         form_params = []
         local_var_files = {}

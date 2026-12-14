@@ -1,1 +1,0 @@
-export{t as useLoad3dViewer}from"./useLoad3dViewer-m-8yY0Nx.js";

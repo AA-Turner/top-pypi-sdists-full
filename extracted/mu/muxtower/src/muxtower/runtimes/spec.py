@@ -1,6 +1,7 @@
-"""Runtime definitions loaded from TOML: shipped defaults in runtimes/defaults/, overridden file-by-file
-by $XDG_CONFIG_HOME/muxtower/runtimes/<name>.toml. A user file with the same name replaces the shipped
-one entirely; a new file adds a runtime."""
+"""Runtime definitions loaded from TOML: shipped defaults in runtimes/defaults/, and the owner's files in
+$XDG_CONFIG_HOME/muxtower/runtimes/. An owner's file naming a shipped runtime overlays it: only what it says
+changes (`runtimes/overlay.py`), unless it says `replace = true` (then it replaces it, as before); a file with a
+new name adds a runtime."""
 
 import json
 import logging
@@ -12,13 +13,21 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib import resources
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
 from muxtower.agents.logins.registry import LOGIN_ADAPTERS
 from muxtower.agents.plugins import PROCESS_PLUGINS
 from muxtower.matching import TIMED_OUT, Unfinished
+from muxtower.runtimes.concierge_config import (
+    OWN_HOST_TOOLS,
+    ConciergeConfig,
+    checked_concierge,
+    within_own_host_tools,
+)
+from muxtower.runtimes.icons import Icon, read_icon, read_marks
+from muxtower.runtimes.kinds import ATOMIC, MERGE_ORDERED_KEYED, MERGE_SET, MERGE_TABLE
 from muxtower.runtimes.models import APPROVABLE_STATES, DIALOG, PANEL, AgentState, Option, Queue
 from muxtower.runtimes.patterns import DOTALL, MULTILINE, ScreenPattern
 from muxtower.sessions.transcript_formats import TRANSCRIPT_FORMATS
@@ -89,7 +98,24 @@ class RuleConfig(BaseModel):
     menu_notes: StrictBool = False
     # What it is about, for a rule that knows better than `[context] detail`: tried in their place, on the
     # same text (the dialog from its top line). A dialog the rules do not know by name says its title.
-    detail: list[str] | None = None
+    detail: Annotated[list[str] | None, ATOMIC] = None
+    # The keys that say no to this dialog, in place of the runtime's `[deny] send`: for one whose Escape goes
+    # somewhere else (Codex's folder trust: back to a screen of its own), never to a refusal.
+    deny: Annotated[list[Step] | None, ATOMIC] = None
+    # The owner's text waits while it shows, even where the runtime sends text into its dialogs
+    # (`hold_dialog_input = false`): one whose Enter would answer it (Codex's folder trust: Enter trusts).
+    hold_input: StrictBool = False
+    # The agent's workspace-trust dialog, which muxtower may answer for a folder of the team's own repository
+    # (`teamtrust/`): a `needs_trust` dialog whose `detail` is the folder it asks about, never one that asks to
+    # trust an MCP server, bypass mode or hooks. Needs the runtime's `[trust]`.
+    team_trust: StrictBool = False
+    # With `team_trust`: the pattern of the choice that trusts the folder, which team trust picks itself (muxtower
+    # recommends no trust choice: [approve.prefer] lists none for needs_trust).
+    trust_option: str | None = None
+    # With `team_trust`: what the dialog says when trusting the folder trusts its whole repository (every worktree,
+    # every subfolder). Then, or when it cannot be told (no pattern), team trust compares all of that; only a dialog
+    # that surely asks about the folder alone gets the narrower comparison (`teamtrust/compare.py`).
+    scope_repository: str | None = None
 
     @model_validator(mode="after")
     def dialog_flags(self) -> "RuleConfig":
@@ -99,6 +125,14 @@ class RuleConfig(BaseModel):
             raise ValueError("a panel asks nothing: give it a state that is no prompt, and no dialog flags")
         if self.deliver_after and (self.takes_text or self.login):
             raise ValueError("text and login dialogs cannot deliver held input")
+        if (self.deny is not None or self.hold_input) and self.state not in APPROVABLE_STATES:
+            raise ValueError("deny and hold_input are for a dialog: give it a dialog state")
+        if self.team_trust and (self.state != AgentState.NEEDS_TRUST or not self.detail or not self.trust_option):
+            raise ValueError(
+                "team_trust is for a needs_trust dialog with a detail pattern (the folder it names) and a trust_option"
+            )
+        if (self.trust_option or self.scope_repository) and not self.team_trust:
+            raise ValueError("trust_option and scope_repository are for a team_trust rule")
         return self
 
     @field_validator("pattern")
@@ -119,11 +153,11 @@ class MenuConfig(BaseModel):
     cursor: str = "❯"
     # Other glyphs a dialog of its marks the highlighted choice with, tried when none shows `cursor` (Codex's
     # first-start sign-in uses ">").
-    other_cursors: list[str] = Field(default_factory=list)
+    other_cursors: Annotated[list[str], ATOMIC] = Field(default_factory=list)
     search_last_lines: int = 40
     # Lines inside a list that are never a choice, whatever their column (searched in the stripped line): a
     # scroll hint ("↓ 20 more", "▼ 3 more below"), a search field ("⌕ Search settings…"). They end the block.
-    not_choices: list[str] = Field(
+    not_choices: Annotated[list[str], MERGE_SET] = Field(
         default_factory=lambda: [
             r"^[↑↓▲▼⬆⬇][ \t]*\d+[ \t]+more\b",
             r"^\d+[ \t]+more[ \t]+(?:above|below)\b",
@@ -140,23 +174,23 @@ class MenuConfig(BaseModel):
 class ApproveConfig(BaseModel):
     # Per state: label patterns tried in order; the first matching option is chosen. An empty list means
     # "never pick for me": approving that state needs an explicit option.
-    prefer: dict[AgentState, list[str]] = Field(default_factory=dict)
+    prefer: Annotated[dict[AgentState, list[str]], MERGE_TABLE] = Field(default_factory=dict)
     # Fallback for every state when no preferred label is on screen.
-    default: list[str] = Field(default_factory=lambda: [r"^Yes\b"])
+    default: Annotated[list[str], ATOMIC] = Field(default_factory=lambda: [r"^Yes\b"])
     up_key: str = "Up"
     down_key: str = "Down"
     confirm_key: str = "Enter"
 
 
 class DenyConfig(BaseModel):
-    send: list[Step] = Field(default_factory=lambda: [Step(key="Escape")])
+    send: Annotated[list[Step], ATOMIC] = Field(default_factory=lambda: [Step(key="Escape")])
 
 
 class PanelConfig(BaseModel):
     """The agent's own panel the owner opened (a rule's `kind = "panel"`): the keys that close it. Unset: the
     runtime's `[deny] send`."""
 
-    close: list[Step] | None = None
+    close: Annotated[list[Step] | None, ATOMIC] = None
 
 
 class SuggestionConfig(BaseModel):
@@ -167,7 +201,7 @@ class SuggestionConfig(BaseModel):
 
     prompt_line: str
     style: str
-    accept: list[Step] = Field(default_factory=lambda: [Step(key="Right"), Step(key="Enter")])
+    accept: Annotated[list[Step], ATOMIC] = Field(default_factory=lambda: [Step(key="Right"), Step(key="Enter")])
 
 
 class SendQueuedConfig(BaseModel):
@@ -178,7 +212,7 @@ class SendQueuedConfig(BaseModel):
 
     shown: str
     box_empty: str
-    keys: list[Step]
+    keys: Annotated[list[Step], ATOMIC]
     last_lines: int = Field(default=30, ge=1)
 
     @field_validator("shown", "box_empty")
@@ -211,7 +245,7 @@ class SubmitConfig(BaseModel):
     # typed text. A message is typed only into an empty box: one holding text (a draft, an unsent message)
     # refuses it (409), as what is typed would join it. Without it, any text there counts as typed.
     placeholder: str | None = None
-    hook_events: list[str] = Field(default_factory=list)
+    hook_events: Annotated[list[str], MERGE_SET] = Field(default_factory=list)
     retry_key: str = "Enter"
     retry_after: float = Field(default=1.5, ge=0.2, le=10)
     give_up_after: float = Field(default=2.0, ge=0.2, le=10)
@@ -220,6 +254,47 @@ class SubmitConfig(BaseModel):
     @classmethod
     def anchored_patterns(cls, pattern: str | None) -> str | None:
         return _anchored(pattern) if pattern else pattern
+
+
+class TrustConfig(BaseModel):
+    """What a folder makes its agent run once it is trusted, compared with a team folder's before muxtower
+    trusts it for the owner (`teamtrust/compare.py`). Paths are relative to a folder, looked up at every level from
+    the folder up to its work tree's root, and at any depth of every worktree the trust covers."""
+
+    # Files muxtower reads as settings: each absent in both, or byte-identical; and none may define a command.
+    settings: Annotated[list[str], MERGE_SET] = Field(default_factory=list)
+    # Directories (skills, hooks…): each absent, or a byte-identical subset of the team folder's.
+    directories: Annotated[list[str], MERGE_SET] = Field(default_factory=list)
+    # In a settings file (a JSON object), a key that runs commands once trusted (hooks, a helper, plugins), at
+    # its top level: present and not empty or false, the owner answers. One ending in `*` is a suffix match
+    # from the start (`*Helper`: any key ending in Helper).
+    command_keys: Annotated[list[str], MERGE_SET] = Field(default_factory=list)
+    # In a settings file, an object of servers (`mcpServers`): any one with a `command` or `args` runs one.
+    server_keys: Annotated[list[str], MERGE_SET] = Field(default_factory=list)
+    # In a settings file, the list of what the agent may run without asking (dotted: `permissions.allow`), and the
+    # tools whose rules there decline (`Bash`: the entry `Bash`, or `Bash(…)`): settings that pre-approve them.
+    allow_key: str = ""
+    allow_rules: Annotated[list[str], MERGE_SET] = Field(default_factory=list)
+    # Folder names never looked into when every [trust] item of a repository is searched for at any depth
+    # (dependencies and build output, which the repository's own files do not hold): `node_modules`.
+    prune: Annotated[list[str], MERGE_SET] = Field(default_factory=list)
+
+    @field_validator("settings", "directories")
+    @classmethod
+    def relative(cls, paths: list[str]) -> list[str]:
+        for path in paths:
+            parts = path.strip("/").split("/")
+            if path.startswith("/") or not path.strip("/") or ".." in parts or "." in parts:
+                raise ValueError(f"{path!r}: a path relative to a folder, inside it")
+        return [p.strip("/") for p in paths]
+
+    @field_validator("prune")
+    @classmethod
+    def names(cls, names: list[str]) -> list[str]:
+        for name in names:
+            if not name or "/" in name or name in (".", "..", ".git"):
+                raise ValueError(f"{name!r}: a folder's name")
+        return names
 
 
 class ContextConfig(BaseModel):
@@ -239,7 +314,7 @@ class ContextConfig(BaseModel):
     tool_lines: int = Field(default=8, ge=1)
     # Tried in order on the dialog from its top line, the first match's group 1 is the detail: its lines
     # stripped, blank ones dropped, cut to `detail_chars`.
-    detail: list[str] = Field(default_factory=list)
+    detail: Annotated[list[str], ATOMIC] = Field(default_factory=list)
     detail_chars: int = Field(default=500, ge=20, le=4000)
     last_lines: int = Field(default=40, ge=1)
 
@@ -260,7 +335,7 @@ class ServerConfig(BaseModel):
     environment variable, through the launch file: never argv)."""
 
     protocol: str  # a key of LINKED_PROTOCOLS
-    args: list[str] = Field(default_factory=list)
+    args: Annotated[list[str], ATOMIC] = Field(default_factory=list)
     password_env: str = Field(min_length=1, pattern=r"^[A-Z_][A-Z0-9_]*$")
     username: str = Field(min_length=1)
 
@@ -282,21 +357,27 @@ class PermissionMode(BaseModel):
 
     id: str
     label: str
-    args: list[str]
+    args: Annotated[list[str], ATOMIC]
     dangerous: bool = False  # nothing asked, or nothing sandboxed: warned about, never an agent's to pick
     usual: bool = False  # what the agent does when its own settings say nothing (its place in the order)
 
 
 @dataclass(frozen=True)
 class Shipped:
-    """Marks a RuntimeConfig field that an override file leaving it out takes from the shipped file of the
-    same name. Owners override a runtime by copying its shipped file, so a copy made before a field was
-    added lacks it; these say what the agent and its CLI are and do (accounts, options, how it takes
-    input), which a copy is not meant to change by leaving them out. What reads the screen (rules, prompt,
-    menu, approve, …) is the copy's own: never mixed with the shipped one."""
+    """Marks a RuntimeConfig field that a `replace = true` file leaving it out takes from the shipped file of the
+    same name. An overlay (every other owner's file naming a shipped runtime) needs none of it: whatever it leaves
+    out is the shipped file's (`runtimes/overlay.py`). It stays so a replacing file behaves as every owner's file
+    did before overlays, and the migration guard (`runtimes/migration.py`) computes that result with it. These say
+    what the agent and its CLI are and do (accounts, options, how it takes input); what reads the screen (rules,
+    prompt, menu, approve, …) is a replacing file's own."""
 
 
 SHIPPED = Shipped()
+# What a session's command line and environment take from its runtime besides `binary`, its hooks' harness and its
+# accounts: for the concierge always the shipped file's (`Runtime.for_concierge`).
+CONCIERGE_LAUNCH = (
+    "name_args", "name_options", "prompt_args", "resume", "option_values", "mcp_env", "mcp_env_merge", "server",
+)  # fmt: skip
 LABEL_CHARS = 40  # a runtime's label: longer, it is dropped (its name shows), logged
 
 
@@ -304,21 +385,27 @@ class RuntimeConfig(BaseModel):
     name: str
     # Its name as people read it ("Claude Code"): what the app and the agents' tools show. None: `name`.
     label: Annotated[str | None, SHIPPED] = Field(default=None, max_length=LABEL_CHARS)
+    # Its mark: a single-colour SVG file beside this TOML ("claude.svg"), checked at load (`runtimes/icons.py`;
+    # one that cannot be used is no mark, logged). An override leaving it out keeps the shipped file's mark.
+    # A mark in the owner's marks folder (`read_marks`) wins over it.
+    # None: the app's generic mark. Shipped: its file is read beside the shipped TOML, not the copy (`_load_dir`).
+    icon: Annotated[str | None, SHIPPED] = None
     binary: str
     hooks: str | None = None  # name of a hook integration, e.g. "claude-code"
     # An agent can connect to the team without reporting hook events. Its inline configuration
     # refers to the session token by environment variable, so it never contains credentials.
-    mcp_env: Annotated[dict[str, str], SHIPPED] = Field(default_factory=dict)
+    mcp_env: Annotated[dict[str, str], SHIPPED, MERGE_TABLE] = Field(default_factory=dict)
     # Variables of `mcp_env` holding JSON that the session may already inherit (the owner's own), each with
     # the dotted path of the object whose entries muxtower's replace one by one ("mcp": its "muxtower"
     # server replaces theirs; their other servers and keys stay). Not named here: muxtower's value replaces.
-    mcp_env_merge: Annotated[dict[str, str], SHIPPED] = Field(default_factory=dict)
+    mcp_env_merge: Annotated[dict[str, str], SHIPPED, MERGE_TABLE] = Field(default_factory=dict)
     # The arguments that hand the agent its first prompt ("{prompt}" in them, as in `name_args`): one each, never
-    # split again, so `["--prompt={prompt}"]` and `["-p", "{prompt}"]` both work. Empty: it goes last, after `--`.
-    prompt_args: Annotated[list[str], SHIPPED] = Field(default_factory=list)
+    # split again, so `["--prompt={prompt}"]` and `["-p", "{prompt}"]` both work. Empty: it goes last, after `--`,
+    # which the runtime does not say it reads (logged at load, and said where a first prompt is given).
+    prompt_args: Annotated[list[str], SHIPPED, ATOMIC] = Field(default_factory=list)
     account_home_env: Annotated[str | None, SHIPPED] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     account_default_folder: Annotated[str | None, SHIPPED] = None
-    auth_overrides: Annotated[list[str], SHIPPED] = Field(default_factory=list)
+    auth_overrides: Annotated[list[str], SHIPPED, MERGE_SET] = Field(default_factory=list)
     login_command: Annotated[str | None, SHIPPED] = None
     login_check: Annotated[str | None, SHIPPED] = None
     # The subscription its logins are signed into, whose usage is read (`subscriptions/`: "claude", "codex");
@@ -340,7 +427,9 @@ class RuntimeConfig(BaseModel):
     transcript: Annotated[str | None, SHIPPED] = None
     # How its sessions' token usage and context pressure are read (`tokens/spec.py`): a reader of its logs, the
     # model windows and API prices (an estimate), where it keeps its auto-compact window. None: none shown.
-    usage: Annotated[UsageConfig | None, SHIPPED] = None
+    usage: Annotated[UsageConfig | None, SHIPPED, MERGE_TABLE] = None
+    # Whether, and how, it can host the concierge (`runtimes/concierge_config.py`). None: it cannot.
+    concierge: Annotated[ConciergeConfig | None, SHIPPED, MERGE_TABLE] = None
 
     @property
     def display_label(self) -> str:
@@ -354,6 +443,7 @@ class RuntimeConfig(BaseModel):
         "processes",
         "transcript",
         "rename_command",
+        "clear_command",
         "login_command",
         "login_check",
         "account_home_env",
@@ -363,7 +453,7 @@ class RuntimeConfig(BaseModel):
     )
     @classmethod
     def empty_is_off(cls, value: object) -> object:
-        """TOML has no null: "" turns off an inherited text field (`Shipped`) in an override copy."""
+        """TOML has no null: "" turns off a shipped text field in an owner's runtime file."""
         return None if value == "" else value
 
     @model_validator(mode="after")
@@ -393,15 +483,15 @@ class RuntimeConfig(BaseModel):
         return self
 
     default_state: AgentState = AgentState.UNKNOWN
-    auto_approve_states: list[AgentState] = Field(default_factory=list)
+    auto_approve_states: Annotated[list[AgentState], MERGE_SET] = Field(default_factory=list)
     # Seconds between typed text and the Enter that sends it. A TUI that takes quickly typed characters
     # for a paste (Codex) turns an Enter right behind them into a new line instead of sending.
     enter_delay: Annotated[float, SHIPPED] = Field(default=0.0, ge=0, le=2)
     # Closing its pane: the hangup only (None, or `escalate = false`), or then SIGTERM and SIGKILL (`StopConfig`).
-    stop: Annotated[StopConfig | None, SHIPPED] = None
+    stop: Annotated[StopConfig | None, SHIPPED, MERGE_TABLE] = None
     # How to tell that a typed message was sent, and send it again with one more Enter when it was not
     # (`SubmitConfig`). None: nothing is checked (as before 0.1.273).
-    submit: Annotated[SubmitConfig | None, SHIPPED] = None
+    submit: Annotated[SubmitConfig | None, SHIPPED, MERGE_TABLE] = None
     # A hook that says "working" is believed until the screen has shown no sign of work, and its input box
     # (`prompt`, where it names one), for this many seconds (0: always). For an agent whose hooks do not report
     # every way a turn ends (Codex has no failure event; Claude Code's Stop does not come after an interrupt).
@@ -420,6 +510,13 @@ class RuntimeConfig(BaseModel):
     # Its own command that retitles the conversation (Claude Code: `/rename <name>`): typed in, idle, when
     # the owner renames a session in muxtower (`sessions/titles.py`). None: it has no such command.
     rename_command: Annotated[str | None, SHIPPED] = None
+    # Its own command that starts an empty conversation in the same process (Claude Code's /clear): what Fresh
+    # start types (`sessions/fresh_start.py`). None: it has none, and Fresh start is not offered.
+    clear_command: Annotated[str | None, SHIPPED] = None
+    # The `source` its SessionStart hook gives for a conversation the clear command started (Claude Code: "clear"):
+    # with a conversation id other than the one before, that is the clear taking effect. Never "compact" or "resume",
+    # which go on a conversation. Empty: none is known, and Fresh start is not offered.
+    cleared_sources: Annotated[list[str], SHIPPED, MERGE_SET] = Field(default_factory=list)
     # Only for a runtime with `[server]`: while its pane is linked, its slash commands are its terminal's, not its
     # server's. A slash command (`/compact`, one word after the slash, never a path: `slash/service.parse`) is
     # typed into its terminal, not sent over the link (OpenCode's /compact, /new, /sessions are its TUI's), held
@@ -428,6 +525,19 @@ class RuntimeConfig(BaseModel):
     slash_via_terminal: Annotated[StrictBool, SHIPPED] = False
     # Its prompt runs a line that starts with `!` as a shell command (Claude Code): the app offers to put code in so.
     bang_commands: Annotated[StrictBool, SHIPPED] = False
+    # What its prompt runs as a shell command when input starts with it ("!" in Claude Code, Codex and OpenCode,
+    # as each one's docs say), outside its tools: no tool list, hook or permission rule sees it. muxtower refuses
+    # text from anyone but the owner that would start a line with one (`sessions/shell_prefix.py`). Merged as a
+    # set: an owner's file adds prefixes, never takes the shipped ones away.
+    shell_prefixes: Annotated[list[str], SHIPPED, MERGE_SET] = Field(default_factory=list)
+
+    @field_validator("shell_prefixes")
+    @classmethod
+    def _shell_prefixes(cls, value: list[str]) -> list[str]:
+        if any(not p or len(p) > 8 or p != p.strip() or not p.isprintable() for p in value):
+            raise ValueError("shell_prefixes are 1 to 8 printable characters, no surrounding whitespace")
+        return value
+
     # ← at its empty prompt moves the conversation to the background (Claude Code 2.1.322+): the app asks first.
     left_backgrounds: Annotated[StrictBool, SHIPPED] = False
     # A pane of it also linked to a thread (`Session.remote_id`) is a thread of the agent's own shared server
@@ -442,20 +552,22 @@ class RuntimeConfig(BaseModel):
     continues_remote_control: Annotated[StrictBool, SHIPPED] = False
     # What stops its turn in its pane (POST /interrupt), sent as `[deny] send` is. Empty: it cannot be
     # interrupted from muxtower (`Capabilities.interrupt` false); no default in code.
-    interrupt: Annotated[list[Step], SHIPPED] = Field(default_factory=list)
+    interrupt: Annotated[list[Step], SHIPPED, ATOMIC] = Field(default_factory=list)
     # Its agent serves an API muxtower links to, one link per pane (`ServerConfig`). An unknown protocol is
     # dropped at load, logged: the runtime then runs unlinked (its screen rules), as without one.
-    server: Annotated[ServerConfig | None, SHIPPED] = None
-    rules: list[RuleConfig] = Field(default_factory=list)
+    server: Annotated[ServerConfig | None, SHIPPED, MERGE_TABLE] = None
+    rules: Annotated[list[RuleConfig], MERGE_ORDERED_KEYED("name")] = Field(default_factory=list)
+    # What runs once a folder is trusted, for a rule with `team_trust` (`TrustConfig`). The copy's own, as rules are.
+    trust: Annotated[TrustConfig | None, MERGE_TABLE] = None
     # Starting it again after its machine restarted (`sessions/interrupted.py`): what resumes a conversation
     # (followed by its id), and which options take a value, to tell them from a first prompt (never resent).
-    resume: Annotated[list[str], SHIPPED] = Field(default_factory=list)
-    option_values: Annotated[list[str], SHIPPED] = Field(default_factory=list)
+    resume: Annotated[list[str], SHIPPED, ATOMIC] = Field(default_factory=list)
+    option_values: Annotated[list[str], SHIPPED, ATOMIC] = Field(default_factory=list)
     # The name muxtower gives a session, handed to the agent as it starts ("{name}" in them), so its own
     # title (Claude Code's prompt box, claude.ai's Remote Control list) says the same; not when the
     # arguments already give one (`name_options`).
-    name_args: Annotated[list[str], SHIPPED] = Field(default_factory=list)
-    name_options: Annotated[list[str], SHIPPED] = Field(default_factory=list)
+    name_args: Annotated[list[str], SHIPPED, ATOMIC] = Field(default_factory=list)
+    name_options: Annotated[list[str], SHIPPED, ATOMIC] = Field(default_factory=list)
     # The agent's input box, as it shows at the bottom (a match starts at its first line). A dialog either
     # takes its place, or (`panel_rule`) sits right above it, framed by rule lines. While the box shows,
     # rules for a dialog see only that framed panel, or nothing: the words a dialog uses, quoted in a reply
@@ -464,15 +576,15 @@ class RuntimeConfig(BaseModel):
     prompt_last_lines: int = Field(default=12, ge=1)
     panel_rule: str | None = None  # a line that frames the box and a panel above it, e.g. '^─{8,}\s*$'
     panel_lines: int = Field(default=25, ge=1)  # the tallest such panel
-    menu: MenuConfig = Field(default_factory=MenuConfig)
-    context: ContextConfig = Field(default_factory=ContextConfig)
-    suggestion: SuggestionConfig | None = None
-    send_queued: SendQueuedConfig | None = None
-    approve: ApproveConfig = Field(default_factory=ApproveConfig)
-    deny: DenyConfig = Field(default_factory=DenyConfig)
-    panel: PanelConfig = Field(default_factory=PanelConfig)
+    menu: Annotated[MenuConfig, MERGE_TABLE] = Field(default_factory=MenuConfig)
+    context: Annotated[ContextConfig, MERGE_TABLE] = Field(default_factory=ContextConfig)
+    suggestion: Annotated[SuggestionConfig | None, MERGE_TABLE] = None
+    send_queued: Annotated[SendQueuedConfig | None, MERGE_TABLE] = None
+    approve: Annotated[ApproveConfig, MERGE_TABLE] = Field(default_factory=ApproveConfig)
+    deny: Annotated[DenyConfig, MERGE_TABLE] = Field(default_factory=DenyConfig)
+    panel: Annotated[PanelConfig, MERGE_TABLE] = Field(default_factory=PanelConfig)
     # The permission modes it can be started in, least to most permissive (`sessions/launch.py`).
-    permission_modes: list[PermissionMode] = Field(default_factory=list)
+    permission_modes: Annotated[list[PermissionMode], MERGE_ORDERED_KEYED("id")] = Field(default_factory=list)
 
 
 @dataclass
@@ -566,9 +678,18 @@ CHOSEN = "✔"  # marks the choice in effect (Claude Code's theme), next to the 
 class Runtime:
     """A runtime with its screen rules compiled."""
 
-    def __init__(self, config: RuntimeConfig, source: str) -> None:
+    def __init__(
+        self, config: RuntimeConfig, source: str, icon: Icon | None = None, origins: dict[str, str] | None = None
+    ) -> None:
         self.config = config
         self.source = source
+        self.icon = icon  # `config.icon`, read and checked
+        # Where each rule comes from: "shipped", "user" or "shipped+user" (an overlay's, `runtimes/overlay.py`).
+        whose = "user" if source.startswith("user:") else "shipped"
+        self.origins = origins if origins is not None else {r.name: whose for r in config.rules}
+        # The shipped runtime an owner's file changes (an overlay, or `replace = true`): its launch is the
+        # concierge's (`for_concierge`). None: a shipped runtime, or a new one of the owner's.
+        self.shipped: RuntimeConfig | None = None
 
         def one(field: str, pattern: str, flags: int = 0) -> ScreenPattern:
             return ScreenPattern(f"{config.name}: {field}", pattern, flags)
@@ -583,6 +704,14 @@ class Runtime:
         self.senders = {r.name: one(f"rule {r.name} sender", r.sender, MULTILINE) for r in config.rules if r.sender}
         self.details = {r.name: each(f"rule {r.name} detail", r.detail) for r in config.rules if r.detail is not None}
         self.deliver_after = frozenset(r.name for r, _ in self.rules if r.deliver_after)
+        self.trust_options = {
+            r.name: one(f"rule {r.name} trust_option", r.trust_option) for r in config.rules if r.trust_option
+        }
+        self.repository_scopes = {
+            r.name: one(f"rule {r.name} scope_repository", r.scope_repository, DOTALL)
+            for r in config.rules
+            if r.scope_repository
+        }
         self.prompt = maybe("prompt", config.prompt, MULTILINE)
         self.has_dialogs = self.prompt is not None or any(r.state in APPROVABLE_STATES for r, _ in self.rules)
         self.panel_rule = maybe("panel_rule", config.panel_rule)
@@ -608,6 +737,25 @@ class Runtime:
     @property
     def name(self) -> str:
         return self.config.name
+
+    @property
+    def from_shipped(self) -> bool:
+        """A shipped runtime, as shipped or under an owner's file (an overlay, `replace = true`); not one of the
+        owner's own. Only such a runtime hosts the concierge unless the owner names another (`concierge/launch.py`)."""
+        return self.source.startswith("builtin:") or self.shipped is not None
+
+    def for_concierge(self) -> "Runtime":
+        """This runtime as the concierge is started with it: what else goes on its command line or into its
+        environment (`CONCIERGE_LAUNCH`) is the shipped file's, never an owner's file's, so nothing there undoes
+        its confinement (its `[concierge]` args come before a first prompt and a resume, which would win)."""
+        if self.shipped is None:
+            return self
+        pinned = self.config.model_copy(update={k: getattr(self.shipped, k) for k in CONCIERGE_LAUNCH})
+        if pinned == self.config:
+            return self
+        runtime = Runtime(pinned, self.source, self.icon, self.origins)
+        runtime.shipped = self.shipped
+        return runtime
 
     def box_at(self, lines: list[str]) -> int | None | Unfinished:
         """The line the input box starts on, while it shows at the bottom; TIMED_OUT when that is not known."""
@@ -886,14 +1034,38 @@ class Runtime:
                 return True
         return False
 
+    def holds_input(self, rule: str | None) -> bool:
+        """Whether text sent while the dialog `rule` matched shows waits for it to close."""
+        return self.config.hold_dialog_input or any(r.hold_input for r in self.config.rules if r.name == rule)
+
+    def has_own_deny(self, rule: str | None) -> bool:
+        return any(r.deny is not None for r in self.config.rules if r.name == rule)
+
+    def deny_keys(self, rule: str | None) -> list[Step]:
+        """The keys that say no to the dialog `rule` matched: its own (`deny`), else the runtime's."""
+        own = next((r.deny for r in self.config.rules if r.name == rule), None)
+        return own if own is not None else self.config.deny.send
+
     @property
     def panel_close(self) -> list[Step]:
         """The keys that close the agent's own panel (`[panel] close`, else its deny keys)."""
         return self.config.panel.close if self.config.panel.close is not None else self.config.deny.send
 
+    def trusts_repository(self, rule: str, text: str) -> bool:
+        """Whether answering this trust dialog (`rule`, on `text`) trusts the folder's whole repository: what its
+        `scope_repository` says, and when that cannot be told (no pattern, the search ran out of time), it does."""
+        scope = self.repository_scopes.get(rule)
+        if scope is None:
+            return True
+        found = scope.search(text)
+        return found is TIMED_OUT or found is not None
+
     def choose_option(self, state: AgentState, options: list[Option]) -> str | None:
         """A state listed under [approve.prefer] uses only its own patterns (an empty list means a
-        person always decides); other states fall back to [approve].default."""
+        person always decides); other states fall back to [approve].default, but a trust prompt never: unless
+        a runtime lists choices for it, trusting is never recommended or picked (the owner's own decision)."""
+        if state not in self.prefer and state == AgentState.NEEDS_TRUST:
+            return None
         patterns = self.prefer[state] if state in self.prefer else self.default
         for pattern in patterns:
             for option in options:
@@ -914,70 +1086,200 @@ def inherited_fields() -> list[str]:
     return [name for name, info in RuntimeConfig.model_fields.items() if SHIPPED in info.metadata]
 
 
-def _load_dir(
-    directory: Path | resources.abc.Traversable, source: str, shipped: dict[str, Runtime] | None = None
-) -> dict[str, Runtime]:
-    found: dict[str, Runtime] = {}
+def _warn_replaced(shipped: RuntimeConfig, data: dict[str, object], file: str) -> None:
+    """One warning, as the owner's `file` replaces a shipped runtime: it no longer gets the shipped file's
+    updates, and what it leaves out that is not inherited (`Shipped`) is gone: those fields, and the shipped
+    rules it does not name."""
+    inherited = set(inherited_fields())
+    left_out = [
+        name
+        for name, info in RuntimeConfig.model_fields.items()
+        if name not in inherited and name not in data
+        and getattr(shipped, name) != info.get_default(call_default_factory=True)
+    ]  # fmt: skip
+    if "rules" in data and isinstance(rules := data["rules"], list):
+        named = {rule.name for rule in rules if isinstance(rule, RuleConfig)}
+        missing = [rule.name for rule in shipped.rules if rule.name not in named]
+    else:
+        missing = []
+    parts = [f"{file} replaces the shipped runtime {shipped.name}: it no longer gets the shipped file's updates"]
+    if left_out:
+        parts.append(f"left out, so off or default: {', '.join(left_out)}")
+    if missing:
+        parts.append(f"shipped rules it lacks: {', '.join(missing)}")
+    logger.warning("; ".join(parts))
+
+
+def checked_rule(rule: object) -> RuleConfig:
+    """A rule of a runtime file as the runtime keeps it, its patterns compiled; ValueError when it cannot be."""
+    parsed = RuleConfig.model_validate(rule)
+    ScreenPattern(parsed.name, parsed.pattern, DOTALL)
+    if parsed.sender:
+        ScreenPattern(parsed.name, parsed.sender, MULTILINE)
+    for pattern in parsed.detail or []:
+        ScreenPattern(parsed.name, pattern)
+    return parsed
+
+
+def check_submit(table: object) -> None:
+    """ValueError unless `[submit]` can be used, its patterns compiled."""
+    said = SubmitConfig.model_validate(table)
+    ScreenPattern("submit.box", said.box, MULTILINE)
+    for field_name, extra in (("image", said.image), ("placeholder", said.placeholder)):
+        if extra:
+            ScreenPattern(f"submit.{field_name}", extra)
+
+
+def without_needs_trust(data: dict[str, Any], file: str) -> None:
+    """S1: a trust dialog is never auto-approved, whatever a runtime file says (overlay or replace)."""
+    states = data.get("auto_approve_states")
+    if isinstance(states, list) and AgentState.NEEDS_TRUST in states:
+        logger.error(
+            "ignoring needs_trust in auto_approve_states in runtime file %s: a trust dialog is never auto-approved",
+            file,
+        )
+        data["auto_approve_states"] = [s for s in states if s != AgentState.NEEDS_TRUST]
+
+
+def replaced_runtime(
+    data: dict[str, Any],
+    directory: Path | resources.abc.Traversable,
+    file: str,
+    source: str,
+    default: "Runtime | None",
+    *,
+    today: bool = False,
+) -> "Runtime":
+    """A runtime file read whole: a new runtime, a shipped one, or an owner's file that replaces a shipped runtime
+    (`replace = true`: only `Shipped` fields come from `default` when it leaves them out). `today`: as releases
+    before overlays read it (the migration guard's other side): no S1, no warning. ValueError when the file cannot
+    be used at all."""
+    rules = data.get("rules")
+    if isinstance(rules, list):
+        kept = []
+        for i, rule in enumerate(rules, 1):
+            try:
+                kept.append(checked_rule(rule))
+            except ValueError:
+                logger.error("ignoring invalid rule %d in runtime file %s", i, file)
+        data["rules"] = kept
+    if isinstance(submit := data.get("submit"), dict):
+        try:
+            check_submit(submit)
+        except ValueError:
+            logger.error("ignoring [submit] in runtime file %s: typed messages are not checked", file)
+            data["submit"] = None  # off, not the shipped one: the owner's file meant something else
+    if isinstance(stop := data.get("stop"), dict):
+        try:
+            StopConfig.model_validate(stop)
+        except ValueError:
+            logger.error("ignoring [stop] in runtime file %s: no escalation when its pane closes", file)
+            data["stop"] = None  # off, not the shipped one: the owner's file meant something else
+    if "usage" in data:  # a bad entry goes alone, logged; a bad table turns usage off for this runtime
+        data["usage"] = checked_usage(data["usage"], file)
+    if "server" in data:
+        try:
+            ServerConfig.model_validate(data["server"])
+        except ValueError:
+            logger.error("ignoring [server] in runtime file %s: its panes run unlinked", file)
+            data["server"] = None  # unlinked, not the shipped one: the owner's file meant something else
+    if "label" in data and not (isinstance(data["label"], str) and len(data["label"]) <= LABEL_CHARS):
+        logger.error("ignoring label in runtime file %s: up to %d characters of text", file, LABEL_CHARS)
+        data["label"] = None  # its name, not the shipped label: the owner's file meant something else
+    if not today:
+        without_needs_trust(data, file)
+    # Its own mark, read beside it (a bad one is no mark, not the shipped one); else the shipped file's.
+    icon = read_icon(directory, data["icon"], file) if "icon" in data else None
+    if "icon" in data and icon is None:
+        data["icon"] = None
+    elif "icon" not in data and default is not None:
+        icon = default.icon
+    if default is not None:
+        if not today:
+            _warn_replaced(default.config, data, file)
+        if "concierge" in data:
+            from muxtower.runtimes.overlay_checks import pinned_concierge  # noqa: PLC0415 - overlay imports this module
+
+            data["concierge"] = pinned_concierge(data["concierge"], data.get("hooks"), default.config, file)
+        for name in inherited_fields():
+            data.setdefault(name, getattr(default.config, name))
+    config = _checked_launch(RuntimeConfig.model_validate(data), file)
+    if (
+        default is None
+        and source == "user"
+        and config.concierge
+        and not within_own_host_tools(config.concierge.allowed_tools)
+    ):
+        logger.error(
+            "ignoring [concierge] in runtime file %s: a runtime of your own may let it use only %s",
+            file, ", ".join(sorted(OWN_HOST_TOOLS)),
+        )  # fmt: skip
+        config = config.model_copy(update={"concierge": None})
+    runtime = Runtime(config, f"{source}:{file}", icon)
+    if default is not None:
+        runtime.shipped = default.config
+    return runtime
+
+
+def _read_dir(directory: Path | resources.abc.Traversable) -> list[tuple[str, dict[str, Any]]]:
+    """Each TOML file of `directory`, in file-name order, parsed; one that does not parse is left out, logged."""
+    files: list[tuple[str, dict[str, Any]]] = []
     if not directory.is_dir():
-        return found
+        return files
     for entry in sorted(directory.iterdir(), key=lambda e: e.name):
         if not entry.name.endswith(".toml"):
             continue
         try:
-            data = tomllib.loads(entry.read_text())
-            rules = data.get("rules")
-            if isinstance(rules, list):
-                kept = []
-                for i, rule in enumerate(rules, 1):
-                    try:
-                        parsed = RuleConfig.model_validate(rule)
-                        ScreenPattern(parsed.name, parsed.pattern, DOTALL)
-                        if parsed.sender:
-                            ScreenPattern(parsed.name, parsed.sender, MULTILINE)
-                        for pattern in parsed.detail or []:
-                            ScreenPattern(parsed.name, pattern)
-                    except ValueError:
-                        logger.error("ignoring invalid rule %d in runtime file %s", i, entry.name)
-                        continue
-                    kept.append(parsed)
-                data["rules"] = kept
-            if isinstance(submit := data.get("submit"), dict):
-                try:
-                    said = SubmitConfig.model_validate(submit)
-                    ScreenPattern("submit.box", said.box, MULTILINE)
-                    for field, extra in (("image", said.image), ("placeholder", said.placeholder)):
-                        if extra:
-                            ScreenPattern(f"submit.{field}", extra)
-                except ValueError:
-                    logger.error("ignoring [submit] in runtime file %s: typed messages are not checked", entry.name)
-                    data["submit"] = None  # off, not the shipped one: the owner's file meant something else
-            if isinstance(stop := data.get("stop"), dict):
-                try:
-                    StopConfig.model_validate(stop)
-                except ValueError:
-                    logger.error("ignoring [stop] in runtime file %s: no escalation when its pane closes", entry.name)
-                    data["stop"] = None  # off, not the shipped one: the owner's file meant something else
-            if "usage" in data:  # a bad entry goes alone, logged; a bad table turns usage off for this runtime
-                data["usage"] = checked_usage(data["usage"], entry.name)
-            if "server" in data:
-                try:
-                    ServerConfig.model_validate(data["server"])
-                except ValueError:
-                    logger.error("ignoring [server] in runtime file %s: its panes run unlinked", entry.name)
-                    data["server"] = None  # unlinked, not the shipped one: the owner's file meant something else
-            if "label" in data and not (isinstance(data["label"], str) and len(data["label"]) <= LABEL_CHARS):
-                logger.error("ignoring label in runtime file %s: up to %d characters of text", entry.name, LABEL_CHARS)
-                data["label"] = None  # its name, not the shipped label: the owner's file meant something else
+            files.append((entry.name, tomllib.loads(entry.read_text())))
+        except ValueError as exc:
+            logger.error("ignoring runtime file %s: %s", entry.name, exc)
+    return files
+
+
+def _one_per_name(files: list[tuple[str, dict[str, Any]]]) -> list[tuple[str, dict[str, Any]]]:
+    """The last file in name order for each runtime name, as before; each other one refused, logged (D9)."""
+    last = {data["name"]: file for file, data in files if isinstance(data.get("name"), str)}
+    kept = []
+    for file, data in files:
+        named = data.get("name")
+        if isinstance(named, str) and last[named] != file:
+            logger.error("ignoring runtime file %s: %s also names %s", file, last[named], named)
+            continue
+        kept.append((file, data))
+    return kept
+
+
+def _load_dir(
+    directory: Path | resources.abc.Traversable,
+    source: str,
+    shipped: dict[str, Runtime] | None = None,
+    shipped_data: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Runtime]:
+    """The runtimes of `directory`. With `shipped` (the owner's folder), a file naming a shipped runtime overlays it
+    (`runtimes/overlay.py`), unless it says `replace = true`."""
+    from muxtower.runtimes.overlay import overlay_runtime  # noqa: PLC0415 - overlay imports this module
+
+    found: dict[str, Runtime] = {}
+    files = _read_dir(directory)
+    for file, data in _one_per_name(files) if shipped is not None else files:
+        try:
             named = data.get("name")
             default = shipped.get(named) if shipped and isinstance(named, str) else None
-            if default is not None:
-                for name in inherited_fields():
-                    data.setdefault(name, getattr(default.config, name))
-            config = _checked_launch(RuntimeConfig.model_validate(data), entry.name)
-            found[config.name] = Runtime(config, f"{source}:{entry.name}")
+            if shipped is not None and default is None and "replace" in data:
+                logger.error("ignoring replace in runtime file %s: it names no shipped runtime", file)
+            if default is None:
+                data.pop("replace", None)
+                runtime = replaced_runtime(data, directory, file, source, None)
+            elif data.get("replace") is True:
+                data.pop("replace")
+                runtime = replaced_runtime(data, directory, file, source, default)
+            else:
+                assert isinstance(named, str) and shipped_data is not None
+                runtime = overlay_runtime(default, shipped_data[named], data, directory, file)
+            found[runtime.name] = runtime
         except ValueError as exc:
             # A broken user file must not take the daemon down; log and keep the shipped default.
-            logger.error("ignoring runtime file %s: %s", entry.name, exc)
+            logger.error("ignoring runtime file %s: %s", file, exc)
     return found
 
 
@@ -1008,6 +1310,11 @@ def _checked_launch(config: RuntimeConfig, file: str) -> RuntimeConfig:
     if prompt_args and not any("{prompt}" in arg for arg in prompt_args):
         logger.error("ignoring prompt_args in runtime file %s: none of them holds {prompt}", file)
         prompt_args = []
+    if not prompt_args:  # a first prompt still goes, after `--`, which its CLI may not read: said where it is given
+        logger.warning(
+            "runtime file %s says no prompt_args: a first prompt is passed as `-- <prompt>`, which %s may not read",
+            file, config.binary,
+        )  # fmt: skip
     trigger_mode = config.trigger_start_mode
     if trigger_mode is not None and trigger_mode not in (m.id for m in config.permission_modes):
         logger.error("ignoring trigger_start_mode in runtime file %s: not one of its permission_modes", file)
@@ -1042,9 +1349,13 @@ def _checked_launch(config: RuntimeConfig, file: str) -> RuntimeConfig:
     if continues and not config.resume:  # the conversation's id would be typed in as a first prompt
         logger.error("ignoring continues_remote_control in runtime file %s: it has no resume arguments", file)
         continues = False
-    if (mcp_env, merge, prompt_args, trigger_mode, summarizer, plugin, transcript, continues, server) == (
+    from muxtower.hooks.harnesses import harness  # noqa: PLC0415 - the harnesses import this module
+
+    harnessed = harness(config.hooks)
+    concierge = checked_concierge(config.concierge, file, harnessed.guards if harnessed else frozenset())
+    if (mcp_env, merge, prompt_args, trigger_mode, summarizer, plugin, transcript, continues, server, concierge) == (
         config.mcp_env, config.mcp_env_merge, config.prompt_args, config.trigger_start_mode, config.summarizer,
-        config.processes, config.transcript, config.continues_remote_control, config.server,
+        config.processes, config.transcript, config.continues_remote_control, config.server, config.concierge,
     ):  # fmt: skip
         return config
     return config.model_copy(
@@ -1058,14 +1369,22 @@ def _checked_launch(config: RuntimeConfig, file: str) -> RuntimeConfig:
             "transcript": transcript,
             "continues_remote_control": continues,
             "server": server,
+            "concierge": concierge,
         }
     )
 
 
-def load_runtimes(user_dir: Path | None) -> dict[str, Runtime]:
-    runtimes = _load_dir(resources.files("muxtower.runtimes") / "defaults", "builtin")
+def load_runtimes(user_dir: Path | None, marks_dir: Path | None = None) -> dict[str, Runtime]:
+    """The shipped runtimes, then the owner's files in `user_dir` over them; then each mark in `marks_dir`
+    (`<runtime>.svg`, `read_marks`) over the mark its runtime file gave."""
+    defaults = resources.files("muxtower.runtimes") / "defaults"
+    runtimes = _load_dir(defaults, "builtin")
     if user_dir is not None:
-        runtimes.update(_load_dir(user_dir, "user", runtimes))
+        shipped_data = {data["name"]: data for _, data in _read_dir(defaults) if isinstance(data.get("name"), str)}
+        runtimes.update(_load_dir(user_dir, "user", runtimes, shipped_data))
+    if marks_dir is not None:
+        for name, icon in read_marks(marks_dir, set(runtimes)).items():
+            runtimes[name].icon = icon
     return runtimes
 
 

@@ -1,6 +1,6 @@
-__version__ = "2.15.3"
+__version__ = "2.15.5"
 
-from .types.response import SearchResponse
+from .types.response import SearchResponse, HighlightsConfig
 from .types.contents import (
     ContentsResponse,
     ContentsResult,
@@ -93,6 +93,19 @@ from .types.workflows import (
     WorkflowActivationStatus,
     WorkflowActivationEventStatus,
     WorkflowActivationTestResult,
+    WorkflowSuggestion,
+    WorkflowConflict,
+    WorkflowConflictStatus,
+    WorkflowConflictDecision,
+    WorkflowConflictConfidence,
+    WorkflowConflictSource,
+    WorkflowConflictSide,
+    WorkflowConflictSecondCheck,
+    WorkflowConflictEdit,
+    WorkflowConflictUnapplied,
+    WorkflowConflictSummary,
+    WorkflowConflictsPage,
+    WorkflowCheckpointConflicts,
     WorkflowForkReview,
     WorkflowForkPlan,
     WorkflowRunShare,
@@ -144,6 +157,7 @@ from .webhooks import (
 
 __all__ = [
     "SearchResponse",
+    "HighlightsConfig",
     "ContentsResponse",
     "ContentsResult",
     "ContentsResultSuccess",
@@ -231,6 +245,19 @@ __all__ = [
     "WorkflowActivationStatus",
     "WorkflowActivationEventStatus",
     "WorkflowActivationTestResult",
+    "WorkflowSuggestion",
+    "WorkflowConflict",
+    "WorkflowConflictStatus",
+    "WorkflowConflictDecision",
+    "WorkflowConflictConfidence",
+    "WorkflowConflictSource",
+    "WorkflowConflictSide",
+    "WorkflowConflictSecondCheck",
+    "WorkflowConflictEdit",
+    "WorkflowConflictUnapplied",
+    "WorkflowConflictSummary",
+    "WorkflowConflictsPage",
+    "WorkflowCheckpointConflicts",
     "WorkflowForkReview",
     "WorkflowForkPlan",
     "WorkflowRunShare",

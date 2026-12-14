@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -26,6 +27,11 @@ LEASE_SECONDS = 1800
 
 #: "1" asserts no run is live, whatever the state: for tests, and a user clearing a stuck lease.
 OVERRIDE_ENV = "PROBE_ASSUME_NO_RUNS"
+
+#: On shared storage a holder touches its entry this often, since another host may not see its flock (F13).
+TOUCH_SECONDS = 15 * 60
+#: Another host's entry untouched this long is a dead run's leftover, where its flock cannot be seen from here.
+FOREIGN_STALE_SECONDS = 2 * 3600
 
 #: Above this many entries, report live without scanning: a big sweep is tens, so more means
 #: cleanup failed, and the every-command path must not pay for it.
@@ -65,6 +71,10 @@ class RunLock:
         self.run_id = run_id
         self.path = runs_dir() / f"{_to_safe_name(run_id)}{FLOCK_SUFFIX}"
         self._handle = None
+        self._is_host_local = False
+        self._stop_touching = None
+        self._swap = threading.Lock()
+        self._pid = os.getpid()
 
     def acquire(self) -> bool:
         """Take the lock. False when it cannot be taken, never fatal: a failed run is worse
@@ -74,27 +84,102 @@ class RunLock:
             return False
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            handle = open(self.path, "a+")  # noqa: SIM115 -- held on purpose
         except OSError:
             return False
+        mount = _get_mount(self.path.parent)
+        self._is_host_local = mount is not None and mount.has_host_local_locks()
+        if self._is_host_local:  # every host takes the same run's lock: one entry each, or one's release drops all
+            self.path = runs_dir() / f"{_to_safe_name(self.run_id)}@{_to_safe_name(_get_host())}{FLOCK_SUFFIX}"
+        handle = self._open_entry(module)
+        if handle is None:
+            return False
+        self._handle = handle
+        self._pid = os.getpid()
+        try:
+            if _get_network_fstype(self.path.parent):
+                self._start_touching()
+        except Exception:  # noqa: BLE001 -- no thread to spare: the lock still holds on this host
+            pass
+        return True
+
+    def _open_entry(self, module):
+        """Open, flock and fill the entry: its handle, or None when the lock cannot be taken."""
+        try:
+            handle = open(self.path, "a+")  # noqa: SIM115 -- held on purpose
+        except OSError:
+            return None
         try:
             module.flock(handle.fileno(), module.LOCK_EX | module.LOCK_NB)
         except (OSError, ValueError):
             handle.close()
-            return False
+            return None
         try:
             handle.seek(0)
             handle.truncate()
-            handle.write(json.dumps({"pid": os.getpid(), "run": self.run_id, "at": int(time.time())}))
+            record = {"pid": os.getpid(), "run": self.run_id, "at": int(time.time()), "host": _get_host(),
+                      "host_local": self._is_host_local}
+            handle.write(json.dumps(record))
             handle.flush()
         except OSError:
-            pass  # the LOCK is the signal; its contents are only for humans
-        self._handle = handle
-        return True
+            pass  # the LOCK is the signal; host and host_local tell another host whether it can judge it
+        return handle
+
+    def _start_touching(self) -> None:
+        """Keep the entry's mtime fresh while held: where another host cannot see the flock, that is
+        how it tells a live run from a dead one's leftover (`FOREIGN_STALE_SECONDS`). The thread ends
+        with the lock (released, or dropped: it holds only a weak reference)."""
+        import weakref
+
+        stop, held = threading.Event(), weakref.ref(self)
+
+        def touch() -> None:
+            while not stop.wait(TOUCH_SECONDS):
+                lock = held()
+                if lock is None or lock._handle is None:
+                    return
+                lock._touch()
+                del lock
+
+        self._stop_touching = stop
+        threading.Thread(target=touch, name="probe-run-lock-touch", daemon=True).start()
+
+    def _touch(self) -> None:
+        try:
+            os.utime(self.path)
+        except FileNotFoundError:
+            # Swept by a host that could not see the flock (an older release): put it back.
+            module = _fcntl()
+            handle = self._open_entry(module) if module is not None else None
+            if handle is None:
+                return
+            with self._swap:
+                if self._handle is None:  # released meanwhile: leave no entry of ours behind
+                    try:
+                        here, mine = os.stat(self.path), os.fstat(handle.fileno())
+                        if (here.st_dev, here.st_ino) == (mine.st_dev, mine.st_ino):  # not a restarted run's
+                            self.path.unlink()
+                    except OSError:
+                        pass
+                    handle.close()
+                    return
+                handle, self._handle = self._handle, handle
+            handle.close()
+        except OSError:
+            pass
 
     def release(self) -> None:
         """Drop the lock and remove the entry. Idempotent, never raises."""
-        handle, self._handle = self._handle, None
+        if os.getpid() != self._pid:  # a forked child: the touch thread and its locks are the parent's
+            handle, self._handle = self._handle, None
+            self._drop_entry(handle)
+            return
+        if self._stop_touching is not None:
+            self._stop_touching.set()
+        with self._swap:  # one step against a put-back (`_touch`), so neither removes the other's file
+            handle, self._handle = self._handle, None
+            self._drop_entry(handle)
+
+    def _drop_entry(self, handle) -> None:
         if handle is None:
             return
         try:
@@ -282,6 +367,10 @@ def _flock_is_held(path: Path) -> bool:
             module.flock(handle.fileno(), module.LOCK_UN)
         except (OSError, ValueError):
             pass
+        if _is_another_hosts(path) and _is_fresh(path):
+            # Its host's flock does not reach here (F13): a free lock says nothing, so it stays and
+            # counts as live while its holder keeps touching it.
+            return True
         # A dead process's leftover: drop it. Windows cannot delete an open file, so close first;
         # the delete then fails if another process opened it meanwhile (the safe side).
         if os.name == "nt":
@@ -293,6 +382,66 @@ def _flock_is_held(path: Path) -> bool:
         return False
     finally:
         handle.close()
+
+
+def _get_host() -> str:
+    import socket
+
+    return socket.gethostname() or "localhost"
+
+
+def _get_mount(folder: Path):
+    from ..os_backend.filesystems import get_mount
+
+    return get_mount(folder)
+
+
+def _get_network_fstype(folder: Path) -> str | None:
+    from ..os_backend.filesystems import get_network_fstype
+
+    return get_network_fstype(folder)
+
+
+def _is_another_hosts(path: Path) -> bool:
+    """Is `path` an entry whose flock this host cannot see: written by another host (or by an older
+    release, naming none) where its writer's or this host's flocks stop at their own host?"""
+    try:
+        record = json.loads(path.read_text())
+    except (OSError, ValueError):
+        record = None
+    if not isinstance(record, dict):
+        record = {}
+    if record.get("host") == _get_host():
+        return False
+    if record.get("host_local") is True or "@" in path.name:  # the name says so before the record is written
+        return True
+    mount = _get_mount(path.parent)
+    return mount is not None and mount.has_host_local_locks()
+
+
+def _is_fresh(path: Path) -> bool:
+    try:
+        return time.time() - path.stat().st_mtime < FOREIGN_STALE_SECONDS
+    except OSError:
+        return True  # unknown -> fail closed
+
+
+def _drop_stale_foreign_entries(entries: list[Path], now: float) -> list[Path]:
+    """Past the scan cap, sweep other hosts' per-host entries (`<run>@<host>.flock`) untouched for
+    FOREIGN_STALE_SECONDS, by a stat each: a cluster's crashed jobs must not wedge the gate for good."""
+    own = f"@{_to_safe_name(_get_host())}{FLOCK_SUFFIX}"
+    kept = []
+    for entry in entries:
+        name = entry.name
+        if "@" in name and name.endswith(FLOCK_SUFFIX) and not name.endswith(own):
+            try:
+                if now - entry.stat().st_mtime >= FOREIGN_STALE_SECONDS:
+                    entry.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                pass
+        kept.append(entry)
+    return kept
 
 
 # The question the apply gate asks.
@@ -318,6 +467,8 @@ def any_live(directory: Path | None = None) -> bool:
         entries = sorted(directory.iterdir())
     except OSError:
         return True
+    if len(entries) > MAX_SCAN_ENTRIES:
+        entries = _drop_stale_foreign_entries(entries, now)
     if len(entries) > MAX_SCAN_ENTRIES:
         # Every-command path: past any plausible run count, cleanup is broken and a scan would
         # slow every command; refuse, and unknown reads as live.

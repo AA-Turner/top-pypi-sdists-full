@@ -346,13 +346,17 @@ def run_device_sign_in(
         return poll_for_key(client, endpoint, sign_in, sleep=sleep, clock=clock)
 
 
-def _store(endpoint: str, signed_in: SignedIn) -> None:
+def _store(endpoint: str, signed_in: SignedIn, *, admin: bool) -> None:
+    # serve approves an --admin sign-in only for a platform admin, so a key that
+    # arrives from one carries the admin scopes. The mark records that fact for
+    # the CLI to list `cmpnd admin`; a plain sign-in stores none.
     credentials.save(
         endpoint,
         signed_in.api_key,
         org_id=signed_in.org_id or None,
         org_name=signed_in.org_name or None,
         org_slug=signed_in.org_slug or None,
+        admin=admin,
     )
 
 
@@ -423,7 +427,7 @@ def _login_through_the_link(endpoint: str, args: Any, *, admin: bool, as_json: b
         no_browser=getattr(args, "no_browser", False),
         as_json=as_json,
     )
-    _store(endpoint, signed_in)
+    _store(endpoint, signed_in, admin=admin)
     return _LoggedIn(
         who=signed_in.user_email or "(unknown user)",
         where=signed_in.org_name or "(unknown org)",

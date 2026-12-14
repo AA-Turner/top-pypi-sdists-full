@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "agent-handler-sdk"
-version = "0.1.13"
+version = "0.1.14"
 description = "Agent Handler SDK for defining and invoking LLM tools"
 authors = ["David Dalmaso <david.dalmaso@merge.dev>", "Gil Feig <gil@merge.dev>"]
 packages = [

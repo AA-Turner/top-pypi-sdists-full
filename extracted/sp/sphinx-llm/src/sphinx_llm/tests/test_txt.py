@@ -6,12 +6,14 @@ Tests for the sphinx_llm.txt module.
 
 from __future__ import annotations
 
+import os
 import posixpath
 import re
 import shutil
 import subprocess
-import tempfile
-from collections.abc import Generator, Iterable
+import sys
+import time
+from collections.abc import Iterable
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
@@ -22,8 +24,94 @@ import pytest
 from sphinx.application import Sphinx
 from sphinx.errors import ExtensionError
 
+import sphinx_llm.config_tools
+import sphinx_llm.txt
 from sphinx_llm.markdown_builder import LINK_TARGETS_FILENAME
+from sphinx_llm.tests.helpers import HTML_META_PAGE as _HTML_META_PAGE
+from sphinx_llm.tests.helpers import (
+    get_html_meta_description as _get_html_meta_description,
+)
 from sphinx_llm.txt import MarkdownGenerator, get_llms_txt_index_path
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+def test_extensions_override_loads_markdown_builder(tmp_path: Path, parallel: bool):
+    """Extensions enabled on the command line also load in the subprocess."""
+    source_dir = tmp_path / "source"
+    output_dir = tmp_path / "output"
+    source_dir.mkdir()
+    (source_dir / "conf.py").write_text('project = "Override test"\n')
+    (source_dir / "index.rst").write_text(
+        "Override test\n=============\n\nMarkdown subprocess content.\n"
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "sphinx",
+            "-b",
+            "html",
+            "-W",
+            "-E",
+            "-D",
+            "extensions=sphinx.ext.graphviz,sphinx_llm.txt",
+            "-D",
+            f"llms_txt_build_parallel={int(parallel)}",
+            str(source_dir),
+            str(output_dir),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Markdown subprocess content." in (output_dir / "index.html.md").read_text()
+    assert (output_dir / "llms.txt").is_file()
+
+
+def test_anonymous_description_keeps_content_and_targets(tmp_path: Path):
+    """Breathe's empty signatures must not crash or discard entity content."""
+    source_dir = tmp_path / "source"
+    output_dir = tmp_path / "output"
+    source_dir.mkdir()
+    (source_dir / "conf.py").write_text(
+        'extensions = ["sphinx_llm.txt"]\n'
+        "markdown_anchor_signatures = True\n"
+        "from docutils import nodes\n"
+        "from sphinx import addnodes\n"
+        "def add_description(app, doctree):\n"
+        "    named = addnodes.desc()\n"
+        "    named_signature = addnodes.desc_signature()\n"
+        "    named_signature += addnodes.desc_name(text='NamedEntity')\n"
+        "    named += named_signature\n"
+        "    named_content = addnodes.desc_content()\n"
+        "    named_content += nodes.paragraph(text='Named entity content.')\n"
+        "    named += named_content\n"
+        "    doctree += named\n"
+        "    description = addnodes.desc()\n"
+        "    signature = addnodes.desc_signature(ids=['anonymous-signature'])\n"
+        "    signature += nodes.target(refid='anonymous-target')\n"
+        "    signature += addnodes.desc_name()\n"
+        "    description += signature\n"
+        "    content = addnodes.desc_content()\n"
+        "    content += nodes.paragraph(text='Anonymous entity content.')\n"
+        "    description += content\n"
+        "    doctree += description\n"
+        "def setup(app):\n"
+        "    app.connect('doctree-read', add_description)\n"
+    )
+    (source_dir / "index.rst").write_text("Entities\n========\n")
+    result = subprocess.run(
+        [sys.executable, "-m", "sphinx", "-W", str(source_dir), str(output_dir)],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    markdown = (output_dir / "index.html.md").read_text()
+    assert "Anonymous entity content." in markdown
+    assert "NamedEntity" in markdown
+    assert "Named entity content." in markdown
+    assert '<a id="anonymous-signature"></a>' in markdown
+    assert '<a id="anonymous-target"></a>' in markdown
 
 
 class _ToctreeLinkParser(HTMLParser):
@@ -108,36 +196,28 @@ def _sitemap_entries(path: Path) -> dict[str, str]:
     return dict(_sitemap_section_entries(path, headings[0]))
 
 
-def _build_sphinx(
-    builder: str, confoverrides: dict | None = None
-) -> Generator[tuple[Sphinx, Path, Path], None, None]:
-    """Build Sphinx documentation into a temporary directory.
+def test_markdown_output_omits_project_version_by_default(
+    build_versioned_markdown, tmp_path: Path
+):
+    """Generated Markdown omits project metadata unless explicitly enabled."""
+    markdown = build_versioned_markdown(tmp_path)
+    assert "1.2.3" not in markdown
 
-    Yields:
-        Tuple of (Sphinx app, temporary build directory path, source directory path)
-    """
-    docs_source_dir = Path(__file__).parent.parent.parent.parent / "docs" / "source"
-    overrides = {"llms_txt_build_parallel": True}
-    if confoverrides:
-        overrides.update(confoverrides)
 
-    with tempfile.TemporaryDirectory() as temp_dir:
-        temp_path = Path(temp_dir)
-        build_dir = temp_path / "build"
-        doctree_dir = temp_path / "doctrees"
+def test_markdown_output_preserves_project_version_when_enabled(
+    build_versioned_markdown, tmp_path: Path
+):
+    """Projects can opt in to configured Sphinx version metadata."""
+    markdown = build_versioned_markdown(tmp_path, {"llms_txt_markdown_docinfo": True})
+    assert "1.2.3" in markdown
 
-        app = Sphinx(
-            srcdir=str(docs_source_dir),
-            confdir=str(docs_source_dir),
-            outdir=str(build_dir),
-            doctreedir=str(doctree_dir),
-            buildername=builder,
-            warningiserror=False,
-            freshenv=True,
-            confoverrides=overrides,
-        )
-        app.build()
-        yield app, build_dir, docs_source_dir
+
+def test_markdown_output_can_disable_project_version(
+    build_versioned_markdown, tmp_path: Path
+):
+    """Projects can opt out of project/version metadata in Markdown."""
+    markdown = build_versioned_markdown(tmp_path, {"llms_txt_markdown_docinfo": False})
+    assert "1.2.3" not in markdown
 
 
 def assert_file_exists_with_content(path: Path) -> None:
@@ -153,121 +233,65 @@ def get_non_index_rst_files(source_dir: Path) -> list[Path]:
     return rst_files
 
 
-@pytest.fixture(
-    params=[
-        ("html", True),
-        ("dirhtml", True),
-        ("html", False),
-        ("dirhtml", False),
-    ]
-)
-def sphinx_build(request) -> Generator[tuple[Sphinx, Path, Path], None, None]:
-    """Build Sphinx docs with different builder and parallel combinations."""
-    builder, parallel = request.param
-    yield from _build_sphinx(builder, {"llms_txt_build_parallel": parallel})
-
-
-@pytest.fixture(
-    params=[
-        (builder, parallel, full_setting)
-        for builder in ("html", "dirhtml")
-        for parallel in (True, False)
-        for full_setting in (None, False, True)
-    ]
-)
-def sphinx_build_llms_full_matrix(
-    request,
-) -> Generator[tuple[Sphinx, Path, Path, bool | None], None, None]:
-    """Build every supported llms-full setting and build-mode combination."""
-    builder, parallel, full_setting = request.param
-    overrides = {"llms_txt_build_parallel": parallel}
-    if full_setting is not None:
-        overrides["llms_txt_full_build"] = full_setting
-    for app, build_dir, source_dir in _build_sphinx(builder, overrides):
-        yield app, build_dir, source_dir, full_setting
-
-
-@pytest.fixture
-def sphinx_build_with_suffix_mode_config(
-    request,
-) -> Generator[tuple[Sphinx, Path, Path], None, None]:
-    """Build Sphinx docs with specific llms_txt_suffix_mode configuration."""
-    builder, suffix_mode = request.param
-    yield from _build_sphinx(builder, {"llms_txt_suffix_mode": suffix_mode})
-
-
-@pytest.fixture
-def llms_txt_override_build(
-    builder: str,
-    parallel: bool,
-    override_source: str,
-    suffix_mode: str | None,
-) -> Generator[tuple[Sphinx, Path, Path], None, None]:
-    """Build docs with a custom llms.txt source and explicit build settings."""
-    overrides = {
-        "llms_txt_build_parallel": parallel,
-        "llms_txt_full_build": True,
-        "llms_txt_override_source": override_source,
-    }
-    if suffix_mode is not None:
-        overrides["llms_txt_suffix_mode"] = suffix_mode
-    yield from _build_sphinx(builder, overrides)
-
-
-@pytest.fixture(params=[None, False], ids=["default", "disabled"])
-def llms_txt_override_build_without_full(
-    request,
-) -> Generator[tuple[Sphinx, Path, Path], None, None]:
-    """Build overridden llms.txt with default or disabled full output."""
-    overrides = {
-        "llms_txt_build_parallel": False,
-        "llms_txt_override_source": "index.rst",
-    }
-    if request.param is not None:
-        overrides["llms_txt_full_build"] = request.param
-    yield from _build_sphinx(
-        "html",
-        overrides,
-    )
-
-
-def test_markdown_generator_init(sphinx_build):
-    """Test MarkdownGenerator initialization."""
-    app, _, _ = sphinx_build
-    generator = MarkdownGenerator(app)
-    assert generator.app == app
-    assert generator.md_build_logfile is None
-
-
-def test_markdown_generator_setup(sphinx_build):
+def test_markdown_generator_setup(markdown_app):
     """Test that setup connects to the correct events."""
-    app, _, _ = sphinx_build
+    app = markdown_app
     generator = MarkdownGenerator(app)
 
-    connect_calls = []
-    original_connect = app.connect
-
-    def record_connect(event, callback):
-        connect_calls.append((event, callback))
-        return original_connect(event, callback)
-
-    app.connect = record_connect
     generator.setup()
 
-    events = [call[0] for call in connect_calls]
-    assert "builder-inited" in events
+    assert app.connect.call_args_list == [
+        call(
+            "config-inited",
+            generator._snapshot_env_config,
+            priority=sphinx_llm.txt.CONFIG_SNAPSHOT_PRIORITY,
+        ),
+        call("builder-inited", generator.build_llms_txt),
+    ]
 
 
-def test_combine_builds_with_exception(sphinx_build):
-    """Test that combine_builds returns early on exception."""
-    app, _, _ = sphinx_build
+def test_markdown_generator_setup_skips_snapshot_in_markdown_subbuild(markdown_app):
+    """The Markdown sub-build does not snapshot env config for another sub-build."""
+    app = markdown_app
+    app.tags = SimpleNamespace(has=lambda tag: tag == "sphinx_llm_markdown")
     generator = MarkdownGenerator(app)
+
+    generator.setup()
+
+    assert app.connect.call_args_list == [
+        call("builder-inited", generator.build_llms_txt),
+    ]
+
+
+def test_combine_builds_with_exception(markdown_app):
+    """Test that combine_builds returns early on exception."""
+    app = markdown_app
+    app.warningiserror = False
+    generator = MarkdownGenerator(app)
+    outdir = Path(app.outdir)
+    generator.outdir = outdir
+    generator.suffix_mode = sphinx_llm.txt.normalize_suffix_mode("auto")
+    generator.markdown_docinfo = False
+    generator.md_build_dir = outdir / "_markdown_build"
+    generator.md_build_dir.mkdir()
+    (generator.md_build_dir / "index.md").write_text("# Index\n", encoding="utf-8")
+    (generator.md_build_dir / LINK_TARGETS_FILENAME).write_text("{}", encoding="utf-8")
+    logfile = outdir / "markdown_build.log"
+    logfile.write_text("", encoding="utf-8")
+    generator.md_build_logfile = SimpleNamespace(name=str(logfile))
+    generator.md_build_process = MagicMock(returncode=0)
+    generator.md_build_process.poll.return_value = 0
+
     generator.combine_builds(app, Exception("fail"))
 
+    assert not list(outdir.rglob("*.md"))
+    assert not (outdir / "llms.txt").exists()
+    assert not (outdir / "llms-full.txt").exists()
 
-def test_combine_builds_terminates_orphan_subprocess_on_exception(sphinx_build):
+
+def test_combine_builds_terminates_orphan_subprocess_on_exception(markdown_app):
     """Test that a failed primary build terminates a running markdown sub-build."""
-    app, _, _ = sphinx_build
+    app = markdown_app
     generator = MarkdownGenerator(app)
     process = MagicMock()
     process.poll.return_value = None
@@ -283,9 +307,9 @@ def test_combine_builds_terminates_orphan_subprocess_on_exception(sphinx_build):
     assert not generator.md_build_dir.exists()
 
 
-def test_combine_builds_kills_unresponsive_subprocess_on_exception(sphinx_build):
+def test_combine_builds_kills_unresponsive_subprocess_on_exception(markdown_app):
     """Test that an unresponsive markdown sub-build is killed and reaped."""
-    app, _, _ = sphinx_build
+    app = markdown_app
     generator = MarkdownGenerator(app)
     process = MagicMock()
     process.poll.return_value = None
@@ -299,9 +323,9 @@ def test_combine_builds_kills_unresponsive_subprocess_on_exception(sphinx_build)
     assert process.wait.call_args_list == [call(timeout=10), call()]
 
 
-def test_build_markdown_files_skips_failed_primary_build(sphinx_build):
+def test_build_markdown_files_skips_failed_primary_build(markdown_app):
     """Test that a failed primary build does not start a sequential sub-build."""
-    app, _, _ = sphinx_build
+    app = markdown_app
     generator = MarkdownGenerator(app)
 
     with patch("sphinx_llm.txt.subprocess.Popen") as popen:
@@ -313,10 +337,14 @@ def test_build_markdown_files_skips_failed_primary_build(sphinx_build):
 def test_boolean_config_overrides_use_sphinx_cli_values(tmp_path):
     """Boolean overrides must use Sphinx's ``1`` and ``0`` CLI syntax."""
     app = SimpleNamespace(
-        config=SimpleNamespace(overrides={"probe_true": True, "probe_false": False}),
+        config=SimpleNamespace(
+            overrides={"probe_true": True, "probe_false": False},
+            extensions=["sphinx_llm.txt"],
+        ),
         confdir=tmp_path / "conf",
         srcdir=tmp_path / "source",
         doctreedir=tmp_path / "doctrees",
+        builder=SimpleNamespace(name="html", format="html"),
         tags=(),
     )
     generator = MarkdownGenerator(app)
@@ -331,12 +359,332 @@ def test_boolean_config_overrides_use_sphinx_cli_values(tmp_path):
             generator.build_markdown_files()
 
     command = popen.call_args.args[0]
-    assert command[-4:] == ["-D", "probe_true=1", "-D", "probe_false=0"]
+    defines = [value for flag, value in zip(command, command[1:]) if flag == "-D"]
+    assert "probe_true=1" in defines
+    assert "probe_false=0" in defines
+    assert "probe_true=True" not in command
+    assert "probe_false=False" not in command
 
 
-def test_rst_files_have_corresponding_output_files(sphinx_build):
+def test_build_markdown_files_logs_subprocess_launch_failure(tmp_path):
+    """A failed ``sphinx-build`` launch is logged instead of propagating."""
+    app = SimpleNamespace(
+        config=SimpleNamespace(overrides={}, extensions=["sphinx_llm.txt"]),
+        confdir=tmp_path / "conf",
+        srcdir=tmp_path / "source",
+        doctreedir=tmp_path / "doctrees",
+        builder=SimpleNamespace(name="html", format="html"),
+        tags=(),
+    )
+    generator = MarkdownGenerator(app)
+    generator.md_build_dir = tmp_path / "markdown"
+    generator.parallel = True
+
+    with (tmp_path / "markdown.log").open("w") as logfile:
+        with (
+            patch("sphinx_llm.txt.tempfile.NamedTemporaryFile", return_value=logfile),
+            patch("sphinx_llm.txt.subprocess.Popen", side_effect=OSError("boom")),
+            patch("sphinx_llm.txt.logger") as logger,
+        ):
+            generator.build_markdown_files()
+            assert logfile.closed
+
+    logger.error.assert_called_once_with("Failed to run sphinx-build subprocess: boom")
+    # combine_builds relies on this to skip combining a build that never ran.
+    assert generator.md_build_process is None
+
+
+@pytest.mark.parametrize("builder", ["html", "dirhtml"])
+@pytest.mark.parametrize("parallel", [True, False])
+def test_disabled_doctree_reuse_isolates_builder_specific_content(
+    tmp_path, builder, parallel, make_sphinx_project, make_sphinx_app
+):
+    """Markdown reads its own sources without changing the primary cache."""
+    source_dir = make_sphinx_project(
+        config=(
+            "from docutils import nodes\n"
+            'extensions = ["sphinx_llm.txt"]\n'
+            'root_doc = "index"\n'
+            "def add_builder_content(app, doctree):\n"
+            '    marker = "MARKDOWN_ONLY" if app.tags.has("sphinx_llm_markdown") else "HTML_ONLY"\n'
+            "    doctree += nodes.paragraph(text=marker)\n"
+            "def setup(app):\n"
+            '    app.connect("doctree-read", add_builder_content)\n'
+        ),
+        documents={"index.rst": "Index\n=====\n"},
+    )
+    output_dir = tmp_path / "output"
+    doctree_dir = tmp_path / "doctrees"
+    app = make_sphinx_app(
+        srcdir=str(source_dir),
+        confdir=str(source_dir),
+        outdir=str(output_dir),
+        doctreedir=str(doctree_dir),
+        buildername=builder,
+        confoverrides={
+            "llms_txt_build_parallel": parallel,
+            "llms_txt_reuse_doctrees": False,
+        },
+        freshenv=True,
+    )
+    cached_files = {}
+
+    def snapshot_cache(app, exception):
+        assert exception is None
+        cached_files.update(
+            (path.name, path.read_bytes())
+            for path in doctree_dir.iterdir()
+            if path.is_file()
+        )
+
+    app.connect("build-finished", snapshot_cache, priority=99)
+    app.build()
+
+    html = (output_dir / "index.html").read_text(encoding="utf-8")
+    markdown = (output_dir / "index.html.md").read_text(encoding="utf-8")
+    assert "HTML_ONLY" in html
+    assert "MARKDOWN_ONLY" not in html
+    assert "MARKDOWN_ONLY" in markdown
+    assert "HTML_ONLY" not in markdown
+    assert "HTML_ONLY" in app.env.get_doctree("index").astext()
+    assert "MARKDOWN_ONLY" not in app.env.get_doctree("index").astext()
+    assert cached_files
+    assert cached_files == {
+        path.name: path.read_bytes() for path in doctree_dir.iterdir() if path.is_file()
+    }
+    assert not (output_dir / "_markdown_build").exists()
+
+
+@pytest.mark.parametrize("builder", ["html", "dirhtml"])
+@pytest.mark.parametrize("value", ["hide", 70])
+def test_sequential_markdown_build_reuses_doctrees_after_html_only_config_change(
+    tmp_path, builder, value, make_sphinx_project, make_sphinx_app
+):
+    """Config an HTML theme changes after conf.py must not force a full re-read.
+
+    Themes such as nvidia-sphinx-theme set env-rebuild options at
+    ``builder-inited`` and are only loaded by HTML builders. Without carrying
+    those values over, Sphinx discards the shared cache and the Markdown
+    sub-build reads (and executes notebooks in) every document again.
+    """
+    reads = tmp_path / "reads.log"
+    source_dir = make_sphinx_project(
+        config=(
+            'extensions = ["sphinx_llm.txt"]\n'
+            'root_doc = "index"\n'
+            "def set_html_only_value(app):\n"
+            '    if app.builder.format == "html":\n'
+            f"        app.config.probe_html_only = {value!r}\n"
+            "def record_read(app, docname, source):\n"
+            '    build = "markdown" if app.tags.has("sphinx_llm_markdown") else "html"\n'
+            f"    with open({str(reads)!r}, 'a') as f:\n"
+            "        f.write(f'{build} {docname}\\n')\n"
+            "def setup(app):\n"
+            '    app.add_config_value("probe_html_only", None, "env")\n'
+            '    app.connect("builder-inited", set_html_only_value)\n'
+            '    app.connect("source-read", record_read)\n'
+        ),
+        documents={"index.rst": "Index\n=====\n", "page.rst": "Page\n====\n"},
+    )
+    # Sphinx compares ceiling-microsecond source mtimes against floor-microsecond
+    # read timestamps; backdate the freshly created sources so a fast build
+    # cannot mistake them for modified files in the sub-build.
+    past = time.time() - 2
+    for source_file in source_dir.rglob("*"):
+        if source_file.is_file():
+            os.utime(source_file, (past, past))
+    output_dir = tmp_path / "output"
+    app = make_sphinx_app(
+        srcdir=str(source_dir),
+        outdir=str(output_dir),
+        doctreedir=str(tmp_path / "doctrees"),
+        buildername=builder,
+        confoverrides={"llms_txt_build_parallel": False},
+        freshenv=True,
+    )
+    app.build()
+
+    assert app.statuscode == 0
+    assert (output_dir / "index.html.md").exists()
+    assert sorted(reads.read_text(encoding="utf-8").splitlines()) == [
+        "html index",
+        "html page",
+    ]
+
+
+@pytest.mark.parametrize("parallel", [True, False])
+@pytest.mark.parametrize("reuse", [None, True, False])
+def test_markdown_doctree_cache_selection(
+    tmp_path, monkeypatch, make_subbuild_generator, parallel, reuse
+):
+    """Only sequential builds with reuse enabled share the primary cache."""
+    monkeypatch.setenv(sphinx_llm.txt.PRIMARY_CONFIG_ENV, "/stale/primary.json")
+    generator = make_subbuild_generator(
+        parallel=parallel, reuse=reuse, md_build_dir=tmp_path / "markdown"
+    )
+    with (tmp_path / "markdown.log").open("w") as logfile:
+        with (
+            patch("sphinx_llm.txt.tempfile.NamedTemporaryFile", return_value=logfile),
+            patch("sphinx_llm.txt.subprocess.Popen") as popen,
+            patch("sphinx_llm.txt.logger.warning") as warning,
+        ):
+            generator.build_markdown_files()
+    warning.assert_not_called()
+    command = popen.call_args.args[0]
+    env = popen.call_args.kwargs["env"]
+    assert sphinx_llm.txt.PRIMARY_CONFIG_ENV not in env
+    if not parallel and reuse is not False:
+        assert command[command.index("-d") + 1] == str(generator.app.doctreedir)
+    else:
+        # Without -d, Sphinx puts doctrees under the Markdown output directory.
+        assert "-d" not in command
+
+
+def test_primary_config_env_passed_only_when_reusing_doctrees(
+    tmp_path, monkeypatch, make_subbuild_generator
+):
+    """Changed env config is passed via env only for sequential doctree-reusing builds."""
+    monkeypatch.setenv(
+        sphinx_llm.config_tools.PRIMARY_CONFIG_ENV, "/stale/primary.json"
+    )
+
+    def run_build(*, parallel: bool, reuse: bool):
+        values = {"probe": "before"}
+        generator = make_subbuild_generator(
+            parallel=parallel,
+            reuse=reuse,
+            env_values=values,
+            md_build_dir=tmp_path / f"md_{parallel}_{reuse}",
+        )
+        generator._snapshot_env_config(generator.app, generator.app.config)
+        values["probe"] = "after"
+
+        with (tmp_path / f"log_{parallel}_{reuse}.log").open("w") as logfile:
+            with (
+                patch(
+                    "sphinx_llm.txt.tempfile.NamedTemporaryFile", return_value=logfile
+                ),
+                patch("sphinx_llm.txt.subprocess.Popen") as popen,
+            ):
+                generator.build_markdown_files()
+        return popen.call_args.kwargs["env"]
+
+    reuse_env = run_build(parallel=False, reuse=True)
+    assert sphinx_llm.config_tools.PRIMARY_CONFIG_ENV in reuse_env
+    config_path = Path(reuse_env[sphinx_llm.config_tools.PRIMARY_CONFIG_ENV])
+    assert config_path.is_file()
+    assert sphinx_llm.config_tools.load_primary_config(
+        config_path.read_text(encoding="utf-8")
+    ) == {
+        "probe": sphinx_llm.config_tools.PrimaryConfigChange(
+            value="after", baseline="before"
+        )
+    }
+
+    no_reuse_env = run_build(parallel=False, reuse=False)
+    assert sphinx_llm.config_tools.PRIMARY_CONFIG_ENV not in no_reuse_env
+
+    parallel_env = run_build(parallel=True, reuse=True)
+    assert sphinx_llm.config_tools.PRIMARY_CONFIG_ENV not in parallel_env
+
+
+def test_build_markdown_files_cleans_up_staging_dir_when_spawn_fails(
+    tmp_path, make_subbuild_generator
+):
+    """A failed subprocess launch removes the temporary directory and config file."""
+    values = {"probe": "before"}
+    generator = make_subbuild_generator(parallel=False, reuse=True, env_values=values)
+    generator._snapshot_env_config(generator.app, generator.app.config)
+    values["probe"] = "after"
+
+    with (tmp_path / "spawn_fail.log").open("w") as logfile:
+        with (
+            patch("sphinx_llm.txt.tempfile.NamedTemporaryFile", return_value=logfile),
+            patch(
+                "sphinx_llm.txt.subprocess.Popen",
+                side_effect=OSError("spawn failed"),
+            ),
+        ):
+            generator.build_markdown_files()
+
+    assert generator.md_build_process is None
+    assert not generator.md_build_dir.exists()
+
+
+def test_build_markdown_files_still_launches_on_primary_config_write_error_with_werror(
+    tmp_path, make_subbuild_generator
+):
+    """A primary-config write failure warns without aborting launch under fail-fast -W."""
+    generator = make_subbuild_generator(parallel=False, reuse=True)
+    generator.app.warningiserror = True
+
+    with (tmp_path / "werror.log").open("w") as logfile:
+        with (
+            patch("sphinx_llm.txt.tempfile.NamedTemporaryFile", return_value=logfile),
+            patch.object(
+                generator,
+                "_write_primary_config",
+                side_effect=OSError("disk full"),
+            ),
+            patch("sphinx_llm.txt.subprocess.Popen") as popen,
+            patch("sphinx_llm.txt.logger.warning") as warning,
+        ):
+            generator.build_markdown_files()
+
+    warning.assert_called_once()
+    popen.assert_called_once()
+    assert (
+        sphinx_llm.config_tools.PRIMARY_CONFIG_ENV not in popen.call_args.kwargs["env"]
+    )
+    if hasattr(sphinx_llm.txt.logging, "skip_warningiserror"):
+        assert generator.app.statuscode == 1
+
+
+def test_sequential_markdown_build_preserves_markdown_specific_prolog(
+    tmp_path, make_sphinx_project, make_sphinx_app
+):
+    """A Markdown-specific conf.py value is preserved even if HTML also mutates it."""
+    source_dir = make_sphinx_project(
+        config=(
+            'extensions = ["sphinx_llm.txt"]\n'
+            'root_doc = "index"\n'
+            'if tags.has("sphinx_llm_markdown"):\n'
+            '    rst_prolog = ".. |audience| replace:: AGENT_VALUE"\n'
+            "else:\n"
+            '    rst_prolog = ".. |audience| replace:: HUMAN_VALUE"\n'
+            "def append_html_prolog(app):\n"
+            '    if app.builder.format == "html":\n'
+            '        app.config.rst_prolog += "\\n"\n'
+            "def setup(app):\n"
+            '    app.connect("builder-inited", append_html_prolog)\n'
+        ),
+        documents={"index.rst": "Index\n=====\n\nAudience: |audience|\n"},
+    )
+    past = time.time() - 2
+    for source_file in source_dir.rglob("*"):
+        if source_file.is_file():
+            os.utime(source_file, (past, past))
+    output_dir = tmp_path / "output"
+    app = make_sphinx_app(
+        srcdir=str(source_dir),
+        outdir=str(output_dir),
+        doctreedir=str(tmp_path / "doctrees"),
+        buildername="html",
+        confoverrides={"llms_txt_build_parallel": False},
+        freshenv=True,
+    )
+    app.build()
+
+    assert app.statuscode == 0
+    assert "HUMAN_VALUE" in (output_dir / "index.html").read_text(encoding="utf-8")
+    markdown = (output_dir / "index.html.md").read_text(encoding="utf-8")
+    assert "AGENT_VALUE" in markdown
+    assert "HUMAN_VALUE" not in markdown
+
+
+def test_rst_files_have_corresponding_output_files(readonly_sphinx_build):
     """Test that all RST files have corresponding HTML and HTML.MD files in output."""
-    app, build_dir, source_dir = sphinx_build
+    app, build_dir, source_dir = readonly_sphinx_build
 
     rst_files = list(source_dir.rglob("*.rst"))
     assert len(rst_files) > 0, "No RST files found in source directory"
@@ -356,9 +704,78 @@ def test_rst_files_have_corresponding_output_files(sphinx_build):
         assert_file_exists_with_content(build_dir / html_md_name)
 
 
-def test_llms_txt_sitemap_links_exist(sphinx_build):
+@pytest.mark.parametrize(
+    ("marker", "html_only"),
+    [
+        ("This paragraph appears only in the Markdown page.", False),
+        ("This paragraph is excluded from the HTML page.", False),
+        ("Use the navigation menu to browse this documentation.", True),
+        ("Fetch the Markdown page for machine-readable project context.", False),
+    ],
+    ids=["markdown", "not-html", "human", "agent"],
+)
+def test_example_conditional_content_selects_its_output(
+    readonly_sphinx_build, marker, html_only
+):
+    """Rendered fixture guidance selects HTML or LLM Markdown, never both."""
+    app, build_dir, _ = readonly_sphinx_build
+    html_path = (
+        build_dir / "test.html"
+        if app.builder.name == "html"
+        else build_dir / "test" / "index.html"
+    )
+    markdown_path = html_path.with_suffix(".html.md")
+
+    assert (marker in html_path.read_text(encoding="utf-8")) == html_only
+    assert (marker in markdown_path.read_text(encoding="utf-8")) != html_only
+
+
+def test_example_unsupported_directive_is_preserved_by_default(
+    sphinx_build_preserving_unknown_nodes,
+):
+    """The example's unsupported centered directive is preserved by default."""
+    app, build_dir, _ = sphinx_build_preserving_unknown_nodes
+    markdown = (build_dir / "test.html.md").read_text(encoding="utf-8")
+
+    assert app.config.llms_txt_preserve_unknown_nodes is True
+    assert (
+        "```rst\n"
+        ".. centered:: Content from this directive is preserved in the generated "
+        "Markdown.\n```" in markdown
+    )
+
+
+def test_llms_txt_details_preserve_section_spacing(readonly_sphinx_build):
+    """Details sit between the description and copyright with single blank lines."""
+    app, build_dir, _ = readonly_sphinx_build
+    expected = (
+        f"> {app.config.llms_txt_description}\n\n"
+        f"{app.config.llms_txt_details.strip()}\n\n"
+        f"{app.config.copyright}\n\n"
+        "## Pages"
+    )
+
+    for index in ("llms.txt", "nested/llms.txt"):
+        assert expected in (build_dir / index).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("details", ["", " \t\n \n"], ids=["empty", "whitespace"])
+def test_llms_txt_empty_details_are_omitted(build_example_docs, details: str):
+    """Empty details leave one blank line between the description and copyright."""
+    app, build_dir, _ = build_example_docs(
+        "html", {"llms_txt_build_parallel": False, "llms_txt_details": details}
+    )
+    expected = (
+        f"> {app.config.llms_txt_description}\n\n{app.config.copyright}\n\n## Pages"
+    )
+
+    for index in ("llms.txt", "nested/llms.txt"):
+        assert expected in (build_dir / index).read_text(encoding="utf-8")
+
+
+def test_llms_txt_sitemap_links_exist(readonly_sphinx_build):
     """Test that all markdown pages listed in the llms.txt sitemap actually exist."""
-    _, build_dir, _ = sphinx_build
+    _, build_dir, _ = readonly_sphinx_build
 
     llms_txt_path = build_dir / "llms.txt"
     assert llms_txt_path.exists(), f"llms.txt not found: {llms_txt_path}"
@@ -375,9 +792,9 @@ def test_llms_txt_sitemap_links_exist(sphinx_build):
             assert_file_exists_with_content(build_dir / url)
 
 
-def test_llms_txt_sitemap_follows_toctree_order(sphinx_build):
+def test_llms_txt_sitemap_follows_toctree_order(readonly_sphinx_build):
     """Test that pages in llms.txt follow the order in the HTML index."""
-    _, build_dir, _ = sphinx_build
+    _, build_dir, _ = readonly_sphinx_build
 
     parser = _ToctreeLinkParser()
     parser.feed((build_dir / "index.html").read_text(encoding="utf-8"))
@@ -408,9 +825,9 @@ def test_llms_txt_sitemap_follows_toctree_order(sphinx_build):
     assert llms_page_urls[: len(expected_markdown_urls)] == expected_markdown_urls
 
 
-def test_llms_txt_does_not_use_anchor_tag_as_description(sphinx_build):
+def test_llms_txt_does_not_use_anchor_tag_as_description(readonly_sphinx_build):
     """Test that anchor-only HTML tags are not used as page descriptions in llms.txt."""
-    _, build_dir, _ = sphinx_build
+    _, build_dir, _ = readonly_sphinx_build
 
     llms_txt_path = build_dir / "llms.txt"
     content = llms_txt_path.read_text(encoding="utf-8")
@@ -422,31 +839,6 @@ def test_llms_txt_does_not_use_anchor_tag_as_description(sphinx_build):
             flags=re.MULTILINE | re.IGNORECASE,
         )
         is None
-    )
-
-
-@pytest.fixture(
-    params=[
-        ("html", "https://example.com/docs/", "append"),
-        ("html", "https://example.com/docs/", "replace"),
-        ("dirhtml", "https://example.com/docs/", "auto"),
-        ("dirhtml", "https://example.com/docs/", "replace"),
-        # A trailing slash on the base is optional.
-        ("dirhtml", "https://example.com/docs", "url-suffix"),
-    ]
-)
-def sphinx_build_with_http_base(
-    request,
-) -> Generator[tuple[Sphinx, Path, Path], None, None]:
-    """Build Sphinx docs with markdown_http_base set."""
-    builder, http_base, suffix_mode = request.param
-    yield from _build_sphinx(
-        builder,
-        {
-            "markdown_http_base": http_base,
-            "llms_txt_suffix_mode": suffix_mode,
-            "llms_txt_full_build": True,
-        },
     )
 
 
@@ -578,15 +970,14 @@ def test_dirhtml_suffix_mode_configuration(sphinx_build_with_suffix_mode_config)
     ],
 )
 def test_suffix_mode_path_planner_transforms_docname(
+    make_markdown_generator,
     tmp_path: Path,
     builder: str,
     suffix_mode: str,
     docname: str,
     expected_paths: tuple[str, ...],
 ):
-    generator = MarkdownGenerator(
-        SimpleNamespace(builder=SimpleNamespace(name=builder))
-    )
+    generator = make_markdown_generator(builder=builder)
     generator.outdir = tmp_path / "output"
     generator.md_build_dir = tmp_path / "markdown"
     generator.suffix_mode = suffix_mode
@@ -619,14 +1010,13 @@ def test_suffix_mode_path_planner_transforms_docname(
     ],
 )
 def test_suffix_mode_path_planner_selects_canonical_layout(
+    make_markdown_generator,
     tmp_path: Path,
     builder: str,
     suffix_mode: str,
     canonical_layout: str,
 ):
-    generator = MarkdownGenerator(
-        SimpleNamespace(builder=SimpleNamespace(name=builder))
-    )
+    generator = make_markdown_generator(builder=builder)
     generator.outdir = tmp_path / "output"
     generator.md_build_dir = tmp_path / "markdown"
     generator.suffix_mode = suffix_mode
@@ -649,15 +1039,14 @@ def test_suffix_mode_path_planner_selects_canonical_layout(
     ],
 )
 def test_suffix_mode_path_planner_preserves_dotted_docnames(
+    make_markdown_generator,
     tmp_path: Path,
     builder: str,
     suffix_mode: str,
     docname: str,
     expected_target: str,
 ):
-    generator = MarkdownGenerator(
-        SimpleNamespace(builder=SimpleNamespace(name=builder))
-    )
+    generator = make_markdown_generator(builder=builder)
     generator.outdir = tmp_path / "output"
     generator.md_build_dir = tmp_path / "markdown"
     generator.suffix_mode = suffix_mode
@@ -786,6 +1175,7 @@ def test_suffix_mode_path_planner_preserves_dotted_docnames(
     ],
 )
 def test_suffix_mode_build_publishes_exact_artifacts_and_one_entry_per_page(
+    make_sphinx_app,
     tmp_path: Path,
     builder: str,
     suffix_mode: str,
@@ -815,7 +1205,7 @@ def test_suffix_mode_build_publishes_exact_artifacts_and_one_entry_per_page(
         "Page\n====\n\nSee :doc:`Guide <index>`.\n", encoding="utf-8"
     )
     output_dir = tmp_path / "output"
-    app = Sphinx(
+    app = make_sphinx_app(
         srcdir=str(source_dir),
         confdir=str(source_dir),
         outdir=str(output_dir),
@@ -848,7 +1238,7 @@ def test_suffix_mode_build_publishes_exact_artifacts_and_one_entry_per_page(
         assert f"# {relative_path}\n" not in llms_full
 
 
-def test_suffix_modes_preserve_unowned_output_files(tmp_path: Path):
+def test_suffix_modes_preserve_unowned_output_files(make_sphinx_app, tmp_path: Path):
     """Candidate paths not owned by sphinx-llm are never removed."""
     source_dir = tmp_path / "source"
     guide_dir = source_dir / "guide"
@@ -871,7 +1261,7 @@ def test_suffix_modes_preserve_unowned_output_files(tmp_path: Path):
     sentinel = "User-supplied suffix-like asset\n"
     (extra_dir / "index.md").write_text(sentinel, encoding="utf-8")
     output_dir = tmp_path / "output"
-    app = Sphinx(
+    app = make_sphinx_app(
         srcdir=str(source_dir),
         confdir=str(source_dir),
         outdir=str(output_dir),
@@ -887,7 +1277,9 @@ def test_suffix_modes_preserve_unowned_output_files(tmp_path: Path):
     assert (output_dir / "guide/page/index.md").read_text(encoding="utf-8") == sentinel
 
 
-def test_selected_markdown_output_paths_are_extension_owned(tmp_path: Path):
+def test_selected_markdown_output_paths_are_extension_owned(
+    make_sphinx_app, tmp_path: Path
+):
     """Generated Markdown replaces an extra asset at a selected output path."""
     source_dir = tmp_path / "source"
     extra_dir = source_dir / "extra" / "guide"
@@ -912,7 +1304,7 @@ def test_selected_markdown_output_paths_are_extension_owned(tmp_path: Path):
     (extra_dir / "page.md").write_text(sentinel, encoding="utf-8")
     output_dir = tmp_path / "output"
 
-    app = Sphinx(
+    app = make_sphinx_app(
         srcdir=str(source_dir),
         confdir=str(source_dir),
         outdir=str(output_dir),
@@ -940,14 +1332,11 @@ def test_selected_markdown_output_paths_are_extension_owned(tmp_path: Path):
     ],
 )
 def test_dirhtml_rejects_colliding_published_markdown_targets(
-    tmp_path: Path, suffix_mode: str
+    make_markdown_generator, tmp_path: Path, suffix_mode: str
 ):
     """Published layouts cannot silently overwrite another document."""
-    generator = MarkdownGenerator(
-        SimpleNamespace(
-            builder=SimpleNamespace(name="dirhtml"),
-            config=SimpleNamespace(llms_txt_exclude=[]),
-        )
+    generator = make_markdown_generator(
+        builder="dirhtml", config=SimpleNamespace(llms_txt_exclude=[])
     )
     generator.outdir = tmp_path / "output"
     generator.md_build_dir = tmp_path / "markdown"
@@ -1006,6 +1395,7 @@ def test_dirhtml_rejects_colliding_published_markdown_targets(
     ],
 )
 def test_dirhtml_links_match_published_locations(
+    make_sphinx_app,
     tmp_path: Path,
     suffix_mode: str,
     page_links: dict[str, str],
@@ -1050,7 +1440,7 @@ def test_dirhtml_links_match_published_locations(
         encoding="utf-8",
     )
 
-    app = Sphinx(
+    app = make_sphinx_app(
         srcdir=str(source_dir),
         confdir=str(source_dir),
         outdir=str(output_dir),
@@ -1082,7 +1472,7 @@ def test_dirhtml_links_match_published_locations(
 
 @pytest.mark.parametrize("suffix_mode", ["append", "auto"])
 def test_dirhtml_no_slash_artifact_links_to_root_canonical_target(
-    tmp_path: Path, suffix_mode: str
+    make_sphinx_app, tmp_path: Path, suffix_mode: str
 ):
     source_dir = tmp_path / "source"
     guide_dir = source_dir / "guide"
@@ -1103,7 +1493,7 @@ def test_dirhtml_no_slash_artifact_links_to_root_canonical_target(
     )
 
     output_dir = tmp_path / "output"
-    app = Sphinx(
+    app = make_sphinx_app(
         srcdir=str(source_dir),
         confdir=str(source_dir),
         outdir=str(output_dir),
@@ -1247,7 +1637,7 @@ def test_llms_txt_override_source_respects_full_build(
     assert not (output_dir / "llms-full.txt").exists()
 
 
-def test_missing_llms_txt_override_source_raises_error(tmp_path: Path):
+def test_missing_llms_txt_override_source_raises_error(make_sphinx_app, tmp_path: Path):
     """A configured source must identify a rendered Sphinx document."""
     source_dir = tmp_path / "source"
     source_dir.mkdir()
@@ -1260,7 +1650,7 @@ def test_missing_llms_txt_override_source_raises_error(tmp_path: Path):
     )
     (source_dir / "index.rst").write_text("Index\n=====\n", encoding="utf-8")
 
-    app = Sphinx(
+    app = make_sphinx_app(
         srcdir=str(source_dir),
         confdir=str(source_dir),
         outdir=str(tmp_path / "output"),
@@ -1321,55 +1711,51 @@ def test_replace_suffix_mode(sphinx_build_with_suffix_mode_config):
 
 
 @pytest.mark.parametrize("suffix_mode", ["invalid-mode", "legacy-url"])
-def test_invalid_suffix_mode_raises_error(suffix_mode: str):
+def test_invalid_suffix_mode_raises_error(build_example_docs, suffix_mode: str):
     """Test that invalid llms_txt_suffix_mode values raise an error."""
     with pytest.raises(ExtensionError, match="Invalid llms_txt_suffix_mode"):
-        list(_build_sphinx("dirhtml", {"llms_txt_suffix_mode": suffix_mode}))
+        list(build_example_docs("dirhtml", {"llms_txt_suffix_mode": suffix_mode}))
 
 
 @pytest.mark.parametrize("exclude_patterns", [None, "apples", ["**", None], [1]])
-def test_invalid_exclude_raises_error(exclude_patterns):
+def test_invalid_exclude_raises_error(make_markdown_generator, exclude_patterns):
     """Test that llms_txt_exclude must be an iterable of document patterns."""
-    generator = MarkdownGenerator(
-        SimpleNamespace(config=SimpleNamespace(llms_txt_exclude=exclude_patterns))
+    generator = make_markdown_generator(
+        config=SimpleNamespace(llms_txt_exclude=exclude_patterns)
     )
     with pytest.raises(ExtensionError, match="llms_txt_exclude must be an iterable"):
         generator._is_excluded("apples")
 
 
 @pytest.mark.parametrize("builder", ["html", "dirhtml"])
-def test_llms_txt_disabled(builder):
+def test_llms_txt_disabled(docs_source_dir, tmp_path, make_sphinx_app, builder):
     """Test that setting llms_txt_enabled=False prevents the extension from running.
 
     Spies on MarkdownGenerator.combine_builds. If the early return
     in build_llms_txt happens, combine_builds is never connected
     to build-finished, and its call count stays at zero.
     """
-    docs_source_dir = Path(__file__).parent.parent.parent.parent / "docs" / "source"
 
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp_path = Path(tmp)
-
-        with patch.object(MarkdownGenerator, "combine_builds") as mock_combine:
-            app = Sphinx(
-                srcdir=str(docs_source_dir),
-                confdir=str(docs_source_dir),
-                outdir=str(tmp_path / "build"),
-                doctreedir=str(tmp_path / "doctrees"),
-                buildername=builder,
-                warningiserror=False,
-                freshenv=True,
-                confoverrides={
-                    "llms_txt_build_parallel": False,
-                    "llms_txt_enabled": False,
-                },
-            )
-            app.build()
-
-        assert mock_combine.call_count == 0, (
-            f"combine_builds was called {mock_combine.call_count} time(s) "
-            "despite llms_txt_enabled=False — extension ran when it should not have"
+    with patch.object(MarkdownGenerator, "combine_builds") as mock_combine:
+        app = make_sphinx_app(
+            srcdir=str(docs_source_dir),
+            confdir=str(docs_source_dir),
+            outdir=str(tmp_path / "build"),
+            doctreedir=str(tmp_path / "doctrees"),
+            buildername=builder,
+            warningiserror=False,
+            freshenv=True,
+            confoverrides={
+                "llms_txt_build_parallel": False,
+                "llms_txt_enabled": False,
+            },
         )
+        app.build()
+
+    assert mock_combine.call_count == 0, (
+        f"combine_builds was called {mock_combine.call_count} time(s) "
+        "despite llms_txt_enabled=False — extension ran when it should not have"
+    )
 
 
 @pytest.mark.parametrize(
@@ -1450,6 +1836,7 @@ def test_llms_txt_disabled(builder):
     ],
 )
 def test_html_pages_have_discovery_metadata(
+    build_example_docs,
     builder: str,
     suffix_mode: str,
     parallel: bool,
@@ -1457,14 +1844,14 @@ def test_html_pages_have_discovery_metadata(
     nested_markdown: str,
 ):
     """Every HTML page discovers its canonical Markdown and covering llms.txt."""
-    build = _build_sphinx(
+    build = build_example_docs(
         builder,
         {
             "llms_txt_suffix_mode": suffix_mode,
             "llms_txt_build_parallel": parallel,
         },
     )
-    _, build_dir, _ = next(build)
+    _, build_dir, _ = build
     pages = {
         build_dir / "index.html": (root_markdown, "llms.txt"),
         (
@@ -1517,6 +1904,7 @@ def test_html_pages_have_discovery_metadata(
     ],
 )
 def test_nested_indexes_use_existing_docs_fixture_and_canonical_targets(
+    build_example_docs,
     builder: str,
     suffix_mode: str,
     parallel: bool,
@@ -1524,7 +1912,7 @@ def test_nested_indexes_use_existing_docs_fixture_and_canonical_targets(
     example_target: str,
 ) -> None:
     """Nested scopes reuse canonical Markdown targets from the shared fixture."""
-    build = _build_sphinx(
+    build = build_example_docs(
         builder,
         {
             "llms_txt_build_parallel": parallel,
@@ -1532,7 +1920,7 @@ def test_nested_indexes_use_existing_docs_fixture_and_canonical_targets(
             "llms_txt_suffix_mode": suffix_mode,
         },
     )
-    app, build_dir, _ = next(build)
+    app, build_dir, _ = build
 
     nested_entries = _sitemap_entries(build_dir / "nested" / "llms.txt")
     deeper_entries = _sitemap_entries(build_dir / "nested" / "deeper" / "llms.txt")
@@ -1572,6 +1960,8 @@ def test_nested_indexes_use_existing_docs_fixture_and_canonical_targets(
             {
                 "apples/llms.txt",
                 "meta_example/llms.txt",
+                "myst/llms.txt",
+                "myst-links/llms.txt",
                 "nested/deeper/example/llms.txt",
                 "nested/example/llms.txt",
                 "test/llms.txt",
@@ -1587,10 +1977,12 @@ def test_nested_indexes_use_existing_docs_fixture_and_canonical_targets(
 
 
 @pytest.mark.parametrize("builder", ["html", "dirhtml"])
-def test_nested_indexes_identify_subsection_and_link_top_level(builder: str) -> None:
+def test_nested_indexes_identify_subsection_and_link_top_level(
+    build_example_docs, builder: str
+) -> None:
     """Every scoped index identifies its scope and links back to the root index."""
-    build = _build_sphinx(builder, {"llms_txt_build_parallel": False})
-    _, build_dir, _ = next(build)
+    build = build_example_docs(builder, {"llms_txt_build_parallel": False})
+    _, build_dir, _ = build
 
     root_content = (build_dir / "llms.txt").read_text(encoding="utf-8")
     assert "## Pages\n\n" in root_content
@@ -1619,6 +2011,7 @@ def test_nested_indexes_identify_subsection_and_link_top_level(builder: str) -> 
 
 
 def test_nested_sitemap_generation_sorts_pages_once(
+    build_example_docs,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Root and nested indexes share one global toctree ordering pass."""
@@ -1631,8 +2024,7 @@ def test_nested_sitemap_generation_sorts_pages_once(
         return original(generator, files)
 
     monkeypatch.setattr(MarkdownGenerator, "_sorted_sitemap_files", counted_sort)
-    build = _build_sphinx("dirhtml", {"llms_txt_build_parallel": False})
-    next(build)
+    build_example_docs("dirhtml", {"llms_txt_build_parallel": False})
 
     assert sort_calls == 1
 
@@ -1645,17 +2037,17 @@ def test_nested_sitemap_generation_sorts_pages_once(
     ],
 )
 def test_nested_index_entries_honor_markdown_http_base(
-    builder: str, expected_target: str
+    build_example_docs, builder: str, expected_target: str
 ) -> None:
     """Absolute Markdown targets are identical at every sitemap depth."""
-    build = _build_sphinx(
+    build = build_example_docs(
         builder,
         {
             "llms_txt_build_parallel": False,
             "markdown_http_base": "https://example.test/docs/",
         },
     )
-    _, build_dir, _ = next(build)
+    _, build_dir, _ = build
 
     nested_entries = _sitemap_entries(build_dir / "nested" / "llms.txt")
     assert nested_entries["Example"] == (f"https://example.test/docs/{expected_target}")
@@ -1677,17 +2069,17 @@ def test_nested_index_entries_honor_markdown_http_base(
     ],
 )
 def test_nested_indexes_can_be_disabled(
-    builder: str, parallel: bool, root_href: str
+    build_example_docs, builder: str, parallel: bool, root_href: str
 ) -> None:
     """The nested switch retains root outputs and selects root discovery."""
-    build = _build_sphinx(
+    build = build_example_docs(
         builder,
         {
             "llms_txt_build_parallel": parallel,
             "llms_txt_nested_enabled": False,
         },
     )
-    app, build_dir, _ = next(build)
+    app, build_dir, _ = build
     html_path = (
         build_dir / "nested" / "example.html"
         if builder == "html"
@@ -1704,53 +2096,95 @@ def test_nested_indexes_can_be_disabled(
     assert get_llms_txt_index_path(app, "nested/example") == PurePosixPath("llms.txt")
 
 
+@pytest.mark.parametrize("nested_enabled", [True, False])
 @pytest.mark.parametrize("builder", ["html", "dirhtml"])
-def test_disabled_nested_discovery_ignores_stale_indexes(builder: str) -> None:
+def test_nested_indexes_computed_once_per_build(
+    docs_source_dir,
+    tmp_path,
+    make_sphinx_app,
+    builder: str,
+    nested_enabled: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Discovery metadata computes the indexes once per build, not per page."""
+    calls = 0
+    nested_index_paths = sphinx_llm.txt._nested_index_paths
+
+    def counted_nested_index_paths(app, docnames):
+        nonlocal calls
+        calls += 1
+        return nested_index_paths(app, docnames)
+
+    monkeypatch.setattr(
+        sphinx_llm.txt, "_nested_index_paths", counted_nested_index_paths
+    )
+    temp_path = tmp_path
+    app = make_sphinx_app(
+        srcdir=str(docs_source_dir),
+        confdir=str(docs_source_dir),
+        outdir=str(temp_path / "build"),
+        doctreedir=str(temp_path / "doctrees"),
+        buildername=builder,
+        warningiserror=False,
+        freshenv=True,
+        confoverrides={
+            "llms_txt_build_parallel": False,
+            "llms_txt_nested_enabled": nested_enabled,
+        },
+    )
+    app.build()
+    assert len(app.env.found_docs) > 1
+    # without nested indexes, every page links the root llms.txt
+    assert calls == (1 if nested_enabled else 0)
+
+    # another build of the same app recomputes them once
+    app.build(force_all=True)
+    assert calls == (2 if nested_enabled else 0)
+
+
+@pytest.mark.parametrize("builder", ["html", "dirhtml"])
+def test_disabled_nested_discovery_ignores_stale_indexes(
+    docs_source_dir, tmp_path, make_sphinx_app, builder: str
+) -> None:
     """A reused output tree never makes stale nested files authoritative."""
-    docs_source_dir = Path(__file__).parents[3] / "docs" / "source"
-    with tempfile.TemporaryDirectory() as temp_dir:
-        temp_path = Path(temp_dir)
-        build_dir = temp_path / "build"
-        doctree_dir = temp_path / "doctrees"
+    temp_path = tmp_path
+    build_dir = temp_path / "build"
+    doctree_dir = temp_path / "doctrees"
 
-        def build(nested_enabled: bool, *, freshenv: bool) -> Sphinx:
-            app = Sphinx(
-                srcdir=str(docs_source_dir),
-                confdir=str(docs_source_dir),
-                outdir=str(build_dir),
-                doctreedir=str(doctree_dir),
-                buildername=builder,
-                warningiserror=False,
-                freshenv=freshenv,
-                confoverrides={
-                    "llms_txt_build_parallel": False,
-                    "llms_txt_nested_enabled": nested_enabled,
-                },
-            )
-            app.build()
-            return app
-
-        build(True, freshenv=True)
-        stale_index = build_dir / "nested" / "llms.txt"
-        assert stale_index.is_file()
-        app = build(False, freshenv=False)
-
-        assert stale_index.is_file()
-        assert get_llms_txt_index_path(app, "nested/example") == PurePosixPath(
-            "llms.txt"
+    def build(nested_enabled: bool, *, freshenv: bool) -> Sphinx:
+        app = make_sphinx_app(
+            srcdir=str(docs_source_dir),
+            confdir=str(docs_source_dir),
+            outdir=str(build_dir),
+            doctreedir=str(doctree_dir),
+            buildername=builder,
+            warningiserror=False,
+            freshenv=freshenv,
+            confoverrides={
+                "llms_txt_build_parallel": False,
+                "llms_txt_nested_enabled": nested_enabled,
+            },
         )
-        html_path = (
-            build_dir / "nested" / "example.html"
-            if builder == "html"
-            else build_dir / "nested" / "example" / "index.html"
-        )
-        expected_href = "../llms.txt" if builder == "html" else "../../llms.txt"
-        describedby = [
-            link
-            for link in _discovery_links(html_path)
-            if link.get("rel") == "describedby"
-        ]
-        assert describedby == [{"rel": "describedby", "href": expected_href}]
+        app.build()
+        return app
+
+    build(True, freshenv=True)
+    stale_index = build_dir / "nested" / "llms.txt"
+    assert stale_index.is_file()
+    app = build(False, freshenv=False)
+
+    assert stale_index.is_file()
+    assert get_llms_txt_index_path(app, "nested/example") == PurePosixPath("llms.txt")
+    html_path = (
+        build_dir / "nested" / "example.html"
+        if builder == "html"
+        else build_dir / "nested" / "example" / "index.html"
+    )
+    expected_href = "../llms.txt" if builder == "html" else "../../llms.txt"
+    describedby = [
+        link for link in _discovery_links(html_path) if link.get("rel") == "describedby"
+    ]
+    assert describedby == [{"rel": "describedby", "href": expected_href}]
 
 
 @pytest.mark.parametrize(
@@ -1763,6 +2197,7 @@ def test_disabled_nested_discovery_ignores_stale_indexes(builder: str) -> None:
     ],
 )
 def test_nested_and_full_build_controls_are_independent(
+    build_example_docs,
     builder: str,
     nested_enabled: bool,
     full_setting: bool | None,
@@ -1775,8 +2210,8 @@ def test_nested_and_full_build_controls_are_independent(
     }
     if full_setting is not None:
         overrides["llms_txt_full_build"] = full_setting
-    build = _build_sphinx(builder, overrides)
-    _, build_dir, _ = next(build)
+    build = build_example_docs(builder, overrides)
+    _, build_dir, _ = build
 
     full_build = full_setting is True
     assert (build_dir / "llms.txt").is_file()
@@ -1823,10 +2258,10 @@ def test_nested_and_full_build_controls_are_independent(
     ],
 )
 def test_custom_root_override_is_independent_of_nested_and_full_controls(
-    builder: str, nested_enabled: bool, full_build: bool
+    build_example_docs, builder: str, nested_enabled: bool, full_build: bool
 ) -> None:
     """An authored root remains exact while nested and full outputs stay separate."""
-    build = _build_sphinx(
+    build = build_example_docs(
         builder,
         {
             "llms_txt_build_parallel": False,
@@ -1835,7 +2270,7 @@ def test_custom_root_override_is_independent_of_nested_and_full_controls(
             "llms_txt_override_source": "index",
         },
     )
-    _, build_dir, _ = next(build)
+    _, build_dir, _ = build
 
     root_content = (build_dir / "llms.txt").read_text(encoding="utf-8")
     assert "Welcome to sphinx-llm" in root_content
@@ -1869,12 +2304,13 @@ def test_custom_root_override_is_independent_of_nested_and_full_controls(
 
 @pytest.mark.parametrize("builder", ["html", "dirhtml"])
 def test_custom_root_override_nested_link_honors_markdown_http_base(
+    build_example_docs,
     builder: str,
 ) -> None:
     """A nested index links to an unmodified custom root with an absolute base."""
     root_contents = []
     for full_build in (False, True):
-        build = _build_sphinx(
+        build = build_example_docs(
             builder,
             {
                 "llms_txt_build_parallel": False,
@@ -1884,7 +2320,7 @@ def test_custom_root_override_nested_link_honors_markdown_http_base(
                 "markdown_http_base": "https://example.test/docs/",
             },
         )
-        _, build_dir, _ = next(build)
+        _, build_dir, _ = build
 
         root_contents.append((build_dir / "llms.txt").read_text(encoding="utf-8"))
         for nested_index in build_dir.rglob("llms.txt"):
@@ -1903,10 +2339,12 @@ def test_custom_root_override_nested_link_honors_markdown_http_base(
 
 
 @pytest.mark.parametrize("builder", ["html", "dirhtml"])
-def test_disabled_builds_do_not_have_discovery_metadata(builder: str):
+def test_disabled_builds_do_not_have_discovery_metadata(
+    build_example_docs, builder: str
+):
     """Disabling llms.txt leaves HTML metadata unchanged."""
-    build = _build_sphinx(builder, {"llms_txt_enabled": False})
-    _, build_dir, _ = next(build)
+    build = build_example_docs(builder, {"llms_txt_enabled": False})
+    _, build_dir, _ = build
     links = _discovery_links(build_dir / "index.html")
 
     assert not [
@@ -1914,7 +2352,9 @@ def test_disabled_builds_do_not_have_discovery_metadata(builder: str):
     ]
 
 
-def test_discovery_metadata_covers_source_pages_not_auxiliary_pages(tmp_path: Path):
+def test_discovery_metadata_covers_source_pages_not_auxiliary_pages(
+    make_sphinx_app, tmp_path: Path
+):
     """Discovery is complete for source docs without dangling auxiliary links."""
     source_dir = tmp_path / "source"
     guide_dir = source_dir / "guide"
@@ -1943,7 +2383,7 @@ def test_discovery_metadata_covers_source_pages_not_auxiliary_pages(tmp_path: Pa
         ":orphan:\n\nOrphan\n======\n", encoding="utf-8"
     )
     output_dir = tmp_path / "output"
-    app = Sphinx(
+    app = make_sphinx_app(
         srcdir=str(source_dir),
         confdir=str(source_dir),
         outdir=str(output_dir),
@@ -2020,25 +2460,16 @@ def test_unsupported_and_internal_builders_do_not_register_discovery(builder: st
     app.config.llms_txt_suffix_mode = "auto"
     generator = MarkdownGenerator(app)
 
-    generator.build_llms_txt(app)
+    with patch.object(generator, "build_markdown_files") as build_markdown_files:
+        generator.build_llms_txt(app)
 
-    assert call("html-page-context", generator.add_discovery_metadata) not in (
-        app.connect.call_args_list
-    )
-
-
-def test_llms_full_txt_not_created_by_default(sphinx_build):
-    """Test that llms-full.txt is not created or referenced by default."""
-    _, build_dir, _ = sphinx_build
-
-    llms_full_txt_path = build_dir / "llms-full.txt"
-    assert not llms_full_txt_path.exists()
-    assert "llms-full.txt" not in (build_dir / "llms.txt").read_text(encoding="utf-8")
+    app.connect.assert_not_called()
+    build_markdown_files.assert_not_called()
 
 
 def test_llms_full_setting_matrix(sphinx_build_llms_full_matrix):
     """Cover default, disabled, and enabled full output in every build mode."""
-    app, build_dir, _, full_setting = sphinx_build_llms_full_matrix
+    app, build_dir, source_dir, full_setting = sphinx_build_llms_full_matrix
     llms_txt = (build_dir / "llms.txt").read_text(encoding="utf-8")
     llms_full = build_dir / "llms-full.txt"
 
@@ -2047,6 +2478,15 @@ def test_llms_full_setting_matrix(sphinx_build_llms_full_matrix):
         assert "llms-full.txt" not in llms_txt
         assert_file_exists_with_content(build_dir / "llms.txt")
         assert_file_exists_with_content(build_dir / "index.html.md")
+        rst_files = list(source_dir.rglob("*.rst"))
+        assert len(rst_files) > 0, "No RST files found in source directory"
+        for rst_file in rst_files:
+            rel_path = rst_file.relative_to(source_dir)
+            if app.builder.name == "html" or rel_path.stem == "index":
+                md_path = build_dir / rel_path.with_suffix(".html.md")
+            else:
+                md_path = build_dir / rel_path.with_suffix("") / "index.html.md"
+            assert md_path.exists(), f"Markdown file not found: {md_path}"
         return
 
     assert_file_exists_with_content(llms_full)
@@ -2062,102 +2502,18 @@ def test_llms_full_setting_matrix(sphinx_build_llms_full_matrix):
         assert (build_dir / expected_url).is_file()
 
 
-@pytest.fixture
-def sphinx_build_no_llms_full(
-    request,
-) -> Generator[tuple[Sphinx, Path, Path], None, None]:
-    """Build Sphinx docs with llms_txt_full_build set to False."""
-    builder = request.param
-    yield from _build_sphinx(builder, {"llms_txt_full_build": False})
-
-
-@pytest.mark.parametrize(
-    "sphinx_build_no_llms_full",
-    ["html", "dirhtml"],
-    indirect=True,
-)
-def test_llms_full_txt_not_created_when_disabled(sphinx_build_no_llms_full):
-    """Test that llms-full.txt is NOT created when llms_txt_full_build is False."""
-    _, build_dir, _ = sphinx_build_no_llms_full
-
-    llms_full_txt_path = build_dir / "llms-full.txt"
-    assert not llms_full_txt_path.exists(), (
-        "llms-full.txt should not be created when llms_txt_full_build is False"
-    )
-
-
-@pytest.mark.parametrize(
-    "sphinx_build_no_llms_full",
-    ["html", "dirhtml"],
-    indirect=True,
-)
-def test_llms_txt_sitemap_still_created_when_full_disabled(sphinx_build_no_llms_full):
-    """Test that llms.txt sitemap is still created when llms-full.txt is disabled."""
-    _, build_dir, _ = sphinx_build_no_llms_full
-
-    llms_txt_path = build_dir / "llms.txt"
-    assert llms_txt_path.exists(), (
-        "llms.txt should still be created when llms_txt_full_build is False"
-    )
-    assert llms_txt_path.stat().st_size > 0, "llms.txt should not be empty"
-
-
-@pytest.mark.parametrize(
-    "sphinx_build_no_llms_full",
-    ["html", "dirhtml"],
-    indirect=True,
-)
-def test_markdown_files_still_created_when_full_disabled(sphinx_build_no_llms_full):
-    """Test that per-page markdown files are still created when llms-full.txt is disabled."""
-    app, build_dir, source_dir = sphinx_build_no_llms_full
-
-    rst_files = list(source_dir.rglob("*.rst"))
-    assert len(rst_files) > 0, "No RST files found in source directory"
-
-    for rst_file in rst_files:
-        rel_path = rst_file.relative_to(source_dir)
-
-        if app.builder.name == "html":
-            md_path = build_dir / rel_path.with_suffix(".html.md")
-        elif rel_path.stem == "index":
-            if rel_path.parent == Path("."):
-                md_path = build_dir / "index.html.md"
-            else:
-                md_path = build_dir / rel_path.parent / "index.html.md"
-        else:
-            md_path = build_dir / rel_path.with_suffix("") / "index.html.md"
-
-        assert md_path.exists(), (
-            f"Markdown file should still be created when llms-full.txt is disabled: {md_path}"
-        )
-
-
-@pytest.mark.parametrize(
-    "sphinx_build_no_llms_full",
-    ["html", "dirhtml"],
-    indirect=True,
-)
-def test_llms_txt_does_not_link_to_llms_full_when_disabled(sphinx_build_no_llms_full):
-    """Test that llms.txt has no llms-full reference when explicitly disabled."""
-    _, build_dir, _ = sphinx_build_no_llms_full
-
-    content = (build_dir / "llms.txt").read_text(encoding="utf-8")
-    assert "llms-full.txt" not in content
-
-
 @pytest.mark.parametrize("nested_enabled", [False, True])
 def test_llms_txt_does_not_reference_stale_full_artifact(
-    tmp_path: Path, nested_enabled: bool
+    docs_source_dir, make_sphinx_app, tmp_path: Path, nested_enabled: bool
 ):
     """Only a full artifact generated by the current build may be listed."""
-    docs_source_dir = Path(__file__).parent.parent.parent.parent / "docs" / "source"
     build_dir = tmp_path / "build"
     build_dir.mkdir()
     stale_full = build_dir / "llms-full.txt"
     stale_full.write_text("stale output\n", encoding="utf-8")
 
     with patch.object(MarkdownGenerator, "build_llms_full_txt", return_value=None):
-        app = Sphinx(
+        app = make_sphinx_app(
             srcdir=str(docs_source_dir),
             confdir=str(docs_source_dir),
             outdir=str(build_dir),
@@ -2181,33 +2537,53 @@ def test_llms_txt_does_not_reference_stale_full_artifact(
         assert "llms-full.txt" not in nested_index.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize(
+    ("summary", "expected"),
+    [("One-line package summary.", "One-line package summary."), (None, "HTML title")],
+    ids=["summary", "no-summary"],
+)
+def test_project_description_uses_package_summary(
+    make_markdown_generator,
+    monkeypatch,
+    tmp_path: Path,
+    summary: str | None,
+    expected: str,
+):
+    """The pyproject.toml description is used, never the package README."""
+    site_packages = tmp_path / "site-packages"
+    dist_info = site_packages / "example_docs_package-1.0.dist-info"
+    dist_info.mkdir(parents=True)
+    summary_header = f"Summary: {summary}\n" if summary else ""
+    (dist_info / "METADATA").write_text(
+        "Metadata-Version: 2.4\n"
+        "Name: example-docs-package\n"
+        "Version: 1.0\n"
+        f"{summary_header}"
+        "\n"
+        "# Example docs package\n\n"
+        "The long description is the package README.\n",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(site_packages))
+    generator = make_markdown_generator(
+        config=SimpleNamespace(
+            project="example-docs-package",
+            llms_txt_description="",
+            html_title="HTML title",
+        )
+    )
+
+    assert generator.get_project_description() == expected
+
+
 # ---------------------------------------------------------------------------
 # html_meta description tests
 # ---------------------------------------------------------------------------
 
-_HTML_META_PAGE = "meta_example"
 
-
-def _get_html_meta_description(app: Sphinx, docname: str) -> str:
-    """Extract the html_meta description from a page's pickled doctree.
-
-    This is the ground truth for what the extension should write into llms.txt.
-    Reading it from the doctree (rather than hardcoding it) keeps the tests
-    valid when the source document is edited.
-    """
-    doctree = app.env.get_doctree(docname)
-    for node in doctree.traverse(docutils.nodes.meta):
-        if node.get("name") == "description" and node.get("content"):
-            return node["content"]
-    raise AssertionError(
-        f"No html_meta description found in doctree for '{docname}'. "
-        f"Does the source file define '.. meta:: :description:'?"
-    )
-
-
-def test_html_meta_description_used_in_llms_txt(sphinx_build):
+def test_html_meta_description_used_in_llms_txt(readonly_sphinx_build):
     """Test that a page's html_meta description is used in llms.txt when defined."""
-    app, build_dir, _ = sphinx_build
+    app, build_dir, _ = readonly_sphinx_build
 
     expected = _get_html_meta_description(app, _HTML_META_PAGE)
     content = (build_dir / "llms.txt").read_text(encoding="utf-8")
@@ -2223,40 +2599,45 @@ def test_html_meta_description_used_in_llms_txt(sphinx_build):
         )
 
 
-def test_content_fallback_used_when_no_html_meta(sphinx_build):
+def test_html_meta_description_without_nodes_meta(sphinx_build, monkeypatch, tmp_path):
+    app, _, _ = sphinx_build
+    expected = _get_html_meta_description(app, _HTML_META_PAGE)
+    doctree = app.env.get_doctree(_HTML_META_PAGE)
+    monkeypatch.setattr(app.env, "get_doctree", lambda docname: doctree)
+    monkeypatch.delattr(docutils.nodes, "meta", raising=False)
+    md_file = tmp_path / "page.md"
+    md_file.write_text("Content fallback.", encoding="utf-8")
+    generator = MarkdownGenerator(app)
+    generator._docname_by_output_file[md_file] = _HTML_META_PAGE
+
+    assert generator.get_page_description(md_file) == expected
+
+
+def test_content_fallback_used_when_no_html_meta(readonly_sphinx_build):
     """Test that pages without html_meta use content-based descriptions in llms.txt."""
-    app, build_dir, _ = sphinx_build
+    app, build_dir, _ = readonly_sphinx_build
 
     llms_txt_path = build_dir / "llms.txt"
     content = llms_txt_path.read_text(encoding="utf-8")
 
-    # The 'apples' page has no html_meta; its llms.txt description should match
-    # the content-based extraction.  We derive the local markdown file path from
-    # the URL already recorded in llms.txt.  The URL may be relative or absolute
-    # (when markdown_http_base is configured), so we normalise accordingly.
-    apples_lines = [line for line in content.splitlines() if "apples" in line.lower()]
+    # The 'apples' page has no html_meta, so its description is the first
+    # paragraph of its introduction truncated to 100 characters.
+    apples_lines = [
+        line
+        for line in content.splitlines()
+        if line.startswith("- [Feeding Apples to a Friendly Pig](")
+    ]
     assert apples_lines, "No llms.txt entry found for 'apples' page"
+    assert len(apples_lines) == 1, apples_lines
 
-    for line in apples_lines:
-        url_match = re.search(r"\]\(([^)]+)\)", line)
-        desc_match = re.search(r"\):\s*(.+)$", line)
-        assert url_match and desc_match and desc_match.group(1).strip(), (
-            f"Could not parse llms.txt entry for 'apples': {line!r}"
-        )
-        url = url_match.group(1)
-        if url.startswith(("http://", "https://")):
-            http_base = (getattr(app.config, "markdown_http_base", "") or "").rstrip(
-                "/"
-            )
-            rel_path = url[len(http_base) :].lstrip("/")
-        else:
-            rel_path = url
-        apples_md = build_dir / rel_path
-        expected = MarkdownGenerator.extract_description_from_markdown(apples_md)
-        assert desc_match.group(1).strip() == expected, (
-            f"Expected content-based description {expected!r}, "
-            f"got {desc_match.group(1).strip()!r}"
-        )
+    apples_url = (
+        "apples/index.html.md" if app.builder.name == "dirhtml" else "apples.html.md"
+    )
+    assert apples_lines[0] == (
+        f"- [Feeding Apples to a Friendly Pig]({apples_url}): "
+        "Feeding apples to a friendly pig can be a wonderful experience for both "
+        "you and the pig. Pigs are in..."
+    )
 
 
 @pytest.mark.parametrize(
@@ -2291,28 +2672,125 @@ def test_content_fallback_plain_truncation_is_unchanged(tmp_path: Path) -> None:
     )
 
 
-def test_get_docname_from_md_file(sphinx_build):
+def test_content_fallback_skips_fenced_code_blocks(tmp_path: Path) -> None:
+    """A code or diagram block cannot become the page's fallback description."""
+    markdown = tmp_path / "page.html.md"
+    markdown.write_text(
+        "```mermaid\n---\nlayout: elk\n---\nA --> B\n```\n\n"
+        "This page explains the diagram layout configuration.",
+        encoding="utf-8",
+    )
+
+    assert MarkdownGenerator.extract_description_from_markdown(markdown) == (
+        "This page explains the diagram layout configuration."
+    )
+
+
+def test_content_fallback_skips_multiline_non_rendered_html(tmp_path: Path) -> None:
+    """Hidden HTML state is retained while scanning description lines."""
+    markdown = tmp_path / "page.html.md"
+    markdown.write_text(
+        "<script>\n"
+        'const description = "This script text must not be selected.";\n'
+        "</script>\n"
+        "<style>\n"
+        ".description { content: 'This style text must not be selected.'; }\n"
+        "</style>\n\n"
+        "This page contains the visible description.",
+        encoding="utf-8",
+    )
+
+    assert MarkdownGenerator.extract_description_from_markdown(markdown) == (
+        "This page contains the visible description."
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("**Estimated Cost:** Variable.", "Estimated Cost: Variable."),
+        (
+            "Use `SentenceTransformers` to create embeddings.",
+            "Use SentenceTransformers to create embeddings.",
+        ),
+        (
+            "**Q: Where can I get support?**<br /> Contact support.",
+            "Q: Where can I get support? Contact support.",
+        ),
+    ],
+)
+def test_content_fallback_converts_inline_markdown_to_plain_text(
+    tmp_path: Path, source: str, expected: str
+) -> None:
+    """Fallback descriptions do not expose Markdown or HTML markup."""
+    markdown = tmp_path / "page.html.md"
+    markdown.write_text(source, encoding="utf-8")
+
+    assert MarkdownGenerator.extract_description_from_markdown(markdown) == expected
+
+
+FILENAME_FALLBACK_CASES = [
+    ("index.md", "Home", "Main documentation page"),
+    ("index.html.md", "Home", "Main documentation page"),
+    ("test.md", "Test", "Testing and example page"),
+    ("test.html.md", "Test", "Testing and example page"),
+    ("getting_started.md", "Getting Started", "Page content"),
+    ("getting_started.html.md", "Getting Started", "Page content"),
+]
+
+
+@pytest.mark.parametrize("filename,title,description", FILENAME_FALLBACK_CASES)
+def test_filename_fallbacks_without_heading_or_prose(
+    tmp_path: Path, make_markdown_generator, filename, title, description
+) -> None:
+    """Pages without a heading or usable prose fall back to their file name."""
+    markdown = tmp_path / filename
+    markdown.write_text("<!-- comment -->\n\nshort\n", encoding="utf-8")
+
+    generator = make_markdown_generator()
+    assert generator.extract_title_from_markdown(markdown) == title
+    assert MarkdownGenerator.extract_description_from_markdown(markdown) == description
+
+
+@pytest.mark.parametrize("unreadable", ["missing", "directory"])
+@pytest.mark.parametrize("filename,title,description", FILENAME_FALLBACK_CASES)
+def test_filename_fallbacks_for_unreadable_files(
+    tmp_path: Path, make_markdown_generator, unreadable, filename, title, description
+) -> None:
+    """Unreadable markdown paths fall back to their file name."""
+    markdown = tmp_path / filename
+    if unreadable == "directory":
+        markdown.mkdir()
+
+    generator = make_markdown_generator()
+    assert generator.extract_title_from_markdown(markdown) == title
+    assert MarkdownGenerator.extract_description_from_markdown(markdown) == description
+
+
+def test_get_docname_from_md_file(tmp_path, markdown_app):
     """Test that _get_docname_from_md_file returns correct Sphinx docnames."""
-    app, _, _ = sphinx_build
+    app = markdown_app
     generator = MarkdownGenerator(app)
     # Simulate a md_build_dir so the helper can be exercised directly
 
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp_path = Path(tmp)
-        generator.md_build_dir = tmp_path
+    generator.md_build_dir = tmp_path
 
-        cases = {
-            tmp_path / "index.md": "index",
-            tmp_path / "apples.md": "apples",
-            tmp_path / "nested" / "example.md": "nested/example",
-        }
-        for md_file, expected_docname in cases.items():
-            md_file.parent.mkdir(parents=True, exist_ok=True)
-            md_file.touch()
-            assert generator._get_docname_from_md_file(md_file) == expected_docname
+    cases = {
+        tmp_path / "index.md": "index",
+        tmp_path / "apples.md": "apples",
+        tmp_path / "nested" / "example.md": "nested/example",
+    }
+    for md_file, expected_docname in cases.items():
+        md_file.parent.mkdir(parents=True, exist_ok=True)
+        md_file.touch()
+        assert generator._get_docname_from_md_file(md_file) == expected_docname
 
 
-def test_html_meta_description_used_in_incremental_build():
+def test_html_meta_description_used_in_incremental_build(
+    docs_source_dir,
+    tmp_path,
+    make_sphinx_app,
+):
     """Test that html_meta descriptions are used even when doctrees are cached.
 
     This covers the case where Sphinx does NOT fire doctree-read for unchanged
@@ -2320,88 +2798,67 @@ def test_html_meta_description_used_in_incremental_build():
     descriptions only during doctree-read would silently fall back to the
     content-based description in this scenario.
     """
-    docs_source_dir = Path(__file__).parent.parent.parent.parent / "docs" / "source"
 
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp_path = Path(tmp)
-        # Both builds share the same outdir, doctreedir, and confoverrides so
-        # Sphinx's incremental environment cache is active for the second build.
-        # (A different outdir, or any changed config value registered with
-        # rebuild="env", triggers a full re-read and defeats the purpose of
-        # this test.  llms_txt_build_parallel=True matches the extension default
-        # to avoid the "config changed" detection.)
-        build_dir = tmp_path / "build"
-        doctree_dir = tmp_path / "doctrees"
-        overrides = {"llms_txt_build_parallel": True}
+    # Both builds share the same outdir, doctreedir, and confoverrides so
+    # Sphinx's incremental environment cache is active for the second build.
+    # (A different outdir, or any changed config value registered with
+    # rebuild="env", triggers a full re-read and defeats the purpose of
+    # this test.  llms_txt_build_parallel=True matches the extension default
+    # to avoid the "config changed" detection.)
+    build_dir = tmp_path / "build"
+    doctree_dir = tmp_path / "doctrees"
+    overrides = {"llms_txt_build_parallel": True}
 
-        # ── First build (fresh) ── populates the doctree pickle cache
-        app1 = Sphinx(
-            srcdir=str(docs_source_dir),
-            confdir=str(docs_source_dir),
-            outdir=str(build_dir),
-            doctreedir=str(doctree_dir),
-            buildername="html",
-            warningiserror=False,
-            freshenv=True,
-            confoverrides=overrides,
-        )
-        app1.build()
-
-        # ── Second build (incremental) ── source unchanged; doctrees served from cache
-        doctree_read_pages: list[str] = []
-        app2 = Sphinx(
-            srcdir=str(docs_source_dir),
-            confdir=str(docs_source_dir),
-            outdir=str(build_dir),
-            doctreedir=str(doctree_dir),
-            buildername="html",
-            warningiserror=False,
-            freshenv=False,
-            confoverrides=overrides,
-        )
-        app2.connect(
-            "doctree-read",
-            lambda a, dt: doctree_read_pages.append(a.env.docname),
-        )
-        app2.build()
-
-        # Confirm we are actually exercising the incremental-build path
-        assert _HTML_META_PAGE not in doctree_read_pages, (
-            f"Expected '{_HTML_META_PAGE}' to be served from doctree cache, "
-            f"but doctree-read fired for it. Incremental build test is not valid."
-        )
-
-        # html_meta description must still appear in llms.txt.
-        # Derive the expected description from the pickled doctree (same source
-        # of truth as the extension) rather than hardcoding the string.
-        expected = _get_html_meta_description(app2, _HTML_META_PAGE)
-        llms_txt = (build_dir / "llms.txt").read_text(encoding="utf-8")
-        meta_lines = [line for line in llms_txt.splitlines() if _HTML_META_PAGE in line]
-        assert meta_lines, f"No llms.txt entry found for page '{_HTML_META_PAGE}'"
-        for line in meta_lines:
-            assert expected in line, (
-                f"html_meta description missing from llms.txt in incremental build.\n"
-                f"Entry:    {line!r}\n"
-                f"Expected: {expected!r}"
-            )
-
-
-@pytest.fixture(
-    params=[("html", True), ("html", False), ("dirhtml", True), ("dirhtml", False)]
-)
-def sphinx_build_with_exclude(
-    request,
-) -> Generator[tuple[Sphinx, Path, Path], None, None]:
-    """Build Sphinx docs with llms_txt_exclude set."""
-    builder, parallel = request.param
-    yield from _build_sphinx(
-        builder,
-        {
-            "llms_txt_build_parallel": parallel,
-            "llms_txt_exclude": ["apples", "nested/**"],
-            "llms_txt_full_build": True,
-        },
+    # ── First build (fresh) ── populates the doctree pickle cache
+    app1 = make_sphinx_app(
+        srcdir=str(docs_source_dir),
+        confdir=str(docs_source_dir),
+        outdir=str(build_dir),
+        doctreedir=str(doctree_dir),
+        buildername="html",
+        warningiserror=False,
+        freshenv=True,
+        confoverrides=overrides,
     )
+    app1.build()
+
+    # ── Second build (incremental) ── source unchanged; doctrees served from cache
+    doctree_read_pages: list[str] = []
+    app2 = make_sphinx_app(
+        srcdir=str(docs_source_dir),
+        confdir=str(docs_source_dir),
+        outdir=str(build_dir),
+        doctreedir=str(doctree_dir),
+        buildername="html",
+        warningiserror=False,
+        freshenv=False,
+        confoverrides=overrides,
+    )
+    app2.connect(
+        "doctree-read",
+        lambda a, dt: doctree_read_pages.append(a.env.docname),
+    )
+    app2.build()
+
+    # Confirm we are actually exercising the incremental-build path
+    assert _HTML_META_PAGE not in doctree_read_pages, (
+        f"Expected '{_HTML_META_PAGE}' to be served from doctree cache, "
+        f"but doctree-read fired for it. Incremental build test is not valid."
+    )
+
+    # html_meta description must still appear in llms.txt.
+    # Derive the expected description from the pickled doctree (same source
+    # of truth as the extension) rather than hardcoding the string.
+    expected = _get_html_meta_description(app2, _HTML_META_PAGE)
+    llms_txt = (build_dir / "llms.txt").read_text(encoding="utf-8")
+    meta_lines = [line for line in llms_txt.splitlines() if _HTML_META_PAGE in line]
+    assert meta_lines, f"No llms.txt entry found for page '{_HTML_META_PAGE}'"
+    for line in meta_lines:
+        assert expected in line, (
+            f"html_meta description missing from llms.txt in incremental build.\n"
+            f"Entry:    {line!r}\n"
+            f"Expected: {expected!r}"
+        )
 
 
 # Body text unique to the excluded pages: unlike their titles (which other
@@ -2411,22 +2868,28 @@ _APPLES_BODY_TEXT = "wonderful experience for both you and the pig"
 _NESTED_BODY_TEXT = "This is an example."
 
 
-def test_excluded_documents_not_in_llms_txt(sphinx_build_with_exclude):
+def test_excluded_documents_not_in_llms_txt(readonly_sphinx_build_with_exclude):
     """Documents matching llms_txt_exclude must not be listed in llms.txt."""
-    _, build_dir, _ = sphinx_build_with_exclude
+    app, build_dir, _ = readonly_sphinx_build_with_exclude
     llms_txt = build_dir / "llms.txt"
     assert_file_exists_with_content(llms_txt)
-    content = llms_txt.read_text()
+    entries = _sitemap_entries(llms_txt)
 
-    assert _APPLES_BODY_TEXT not in content
-    assert _NESTED_BODY_TEXT not in content
+    if app.builder.name == "dirhtml":
+        excluded = {"apples/index.html.md", "nested/example/index.html.md"}
+        included = "test/index.html.md"
+    else:
+        excluded = {"apples.html.md", "nested/example.html.md"}
+        included = "test.html.md"
+
+    assert not excluded & set(entries.values())
     # Non-excluded documents are still listed
-    assert "test" in content
+    assert entries["Testing page"] == included
 
 
-def test_excluded_documents_not_in_llms_full_txt(sphinx_build_with_exclude):
+def test_excluded_documents_not_in_llms_full_txt(readonly_sphinx_build_with_exclude):
     """Documents matching llms_txt_exclude must not be part of llms-full.txt."""
-    _, build_dir, _ = sphinx_build_with_exclude
+    _, build_dir, _ = readonly_sphinx_build_with_exclude
     llms_full = build_dir / "llms-full.txt"
     assert_file_exists_with_content(llms_full)
     content = llms_full.read_text()
@@ -2435,10 +2898,12 @@ def test_excluded_documents_not_in_llms_full_txt(sphinx_build_with_exclude):
     assert _NESTED_BODY_TEXT not in content
 
 
-def test_excluded_documents_still_have_markdown_files(sphinx_build_with_exclude):
+def test_excluded_documents_still_have_markdown_files(
+    readonly_sphinx_build_with_exclude,
+):
     """Documents matching llms_txt_exclude still get their individual
     markdown files."""
-    app, build_dir, _ = sphinx_build_with_exclude
+    app, build_dir, _ = readonly_sphinx_build_with_exclude
 
     if app.builder.name == "dirhtml":
         apples_md = build_dir / "apples" / "index.html.md"
@@ -2451,124 +2916,168 @@ def test_excluded_documents_still_have_markdown_files(sphinx_build_with_exclude)
     assert_file_exists_with_content(nested_md)
 
 
-def test_excluded_override_source_raises_error():
+def test_excluded_override_source_raises_error(
+    build_example_docs,
+):
     """An override source must not bypass llms_txt_exclude."""
     with pytest.raises(ExtensionError, match="matches llms_txt_exclude"):
-        list(
-            _build_sphinx(
-                "html",
-                {
-                    "llms_txt_build_parallel": False,
-                    "llms_txt_exclude": ["apples"],
-                    "llms_txt_override_source": "apples",
-                },
-            )
-        )
-
-
-def test_confdir_outside_srcdir():
-    """The markdown sub-build must honor a configuration directory that does
-    not live in the source directory (sphinx-build -c option)."""
-    docs_source_dir = Path(__file__).parent.parent.parent.parent / "docs" / "source"
-
-    with tempfile.TemporaryDirectory() as temp_dir:
-        temp_path = Path(temp_dir)
-        srcdir = temp_path / "source"
-        confdir = temp_path / "config"
-        build_dir = temp_path / "build"
-        doctree_dir = temp_path / "doctrees"
-
-        shutil.copytree(docs_source_dir, srcdir)
-        confdir.mkdir()
-        (srcdir / "conf.py").rename(confdir / "conf.py")
-
-        app = Sphinx(
-            srcdir=str(srcdir),
-            confdir=str(confdir),
-            outdir=str(build_dir),
-            doctreedir=str(doctree_dir),
-            buildername="html",
-            warningiserror=False,
-            freshenv=True,
-            confoverrides={
-                "llms_txt_build_parallel": True,
-                "llms_txt_full_build": True,
+        build_example_docs(
+            "html",
+            {
+                "llms_txt_build_parallel": False,
+                "llms_txt_exclude": ["apples"],
+                "llms_txt_override_source": "apples",
             },
         )
-        app.build()
-
-        assert_file_exists_with_content(build_dir / "llms.txt")
-        assert_file_exists_with_content(build_dir / "llms-full.txt")
-        assert_file_exists_with_content(build_dir / "index.html.md")
 
 
-def test_tags_forwarded_to_markdown_build():
+def test_confdir_outside_srcdir(
+    docs_source_dir,
+    tmp_path,
+    make_sphinx_app,
+):
+    """The markdown sub-build must honor a configuration directory that does
+    not live in the source directory (sphinx-build -c option)."""
+
+    temp_path = tmp_path
+    srcdir = temp_path / "source"
+    confdir = temp_path / "config"
+    build_dir = temp_path / "build"
+    doctree_dir = temp_path / "doctrees"
+
+    shutil.copytree(docs_source_dir, srcdir)
+    confdir.mkdir()
+    (srcdir / "conf.py").rename(confdir / "conf.py")
+
+    app = make_sphinx_app(
+        srcdir=str(srcdir),
+        confdir=str(confdir),
+        outdir=str(build_dir),
+        doctreedir=str(doctree_dir),
+        buildername="html",
+        warningiserror=False,
+        freshenv=True,
+        confoverrides={
+            "llms_txt_build_parallel": True,
+            "llms_txt_full_build": True,
+        },
+    )
+    app.build()
+
+    assert_file_exists_with_content(build_dir / "llms.txt")
+    assert_file_exists_with_content(build_dir / "llms-full.txt")
+    assert_file_exists_with_content(build_dir / "index.html.md")
+
+
+def test_tags_forwarded_to_markdown_build(
+    tmp_path,
+    make_sphinx_app,
+):
     """Tags of the primary build (sphinx-build -t option) must be forwarded
     to the markdown sub-build so that conditional content (".. only::")
     renders the same in both outputs."""
-    with tempfile.TemporaryDirectory() as temp_dir:
-        temp_path = Path(temp_dir)
-        srcdir = temp_path / "source"
-        build_dir = temp_path / "build"
-        doctree_dir = temp_path / "doctrees"
+    temp_path = tmp_path
+    srcdir = temp_path / "source"
+    build_dir = temp_path / "build"
+    doctree_dir = temp_path / "doctrees"
 
-        srcdir.mkdir()
-        (srcdir / "conf.py").write_text('extensions = ["sphinx_llm.txt"]\n')
-        (srcdir / "index.rst").write_text(
-            "Test\n"
-            "====\n"
-            "\n"
-            "Always visible.\n"
-            "\n"
-            ".. only:: custom_tag\n"
-            "\n"
-            "   Tagged content marker.\n"
-        )
+    srcdir.mkdir()
+    (srcdir / "conf.py").write_text('extensions = ["sphinx_llm.txt"]\n')
+    (srcdir / "index.rst").write_text(
+        "Test\n"
+        "====\n"
+        "\n"
+        "Always visible.\n"
+        "\n"
+        ".. only:: custom_tag\n"
+        "\n"
+        "   Tagged content marker.\n"
+    )
 
-        app = Sphinx(
-            srcdir=str(srcdir),
-            confdir=str(srcdir),
-            outdir=str(build_dir),
-            doctreedir=str(doctree_dir),
-            buildername="html",
-            warningiserror=False,
-            freshenv=True,
-            tags=["custom_tag"],
-            confoverrides={"llms_txt_build_parallel": True},
-        )
-        app.build()
+    app = make_sphinx_app(
+        srcdir=str(srcdir),
+        confdir=str(srcdir),
+        outdir=str(build_dir),
+        doctreedir=str(doctree_dir),
+        buildername="html",
+        warningiserror=False,
+        freshenv=True,
+        tags=["custom_tag"],
+        confoverrides={"llms_txt_build_parallel": True},
+    )
+    app.build()
 
-        index_md = build_dir / "index.html.md"
-        assert_file_exists_with_content(index_md)
-        content = index_md.read_text()
-        assert "Always visible." in content
-        assert "Tagged content marker." in content, (
-            "Content behind a tag of the primary build is missing from the "
-            "markdown output; tags were not forwarded to the sub-build"
-        )
+    index_md = build_dir / "index.html.md"
+    assert_file_exists_with_content(index_md)
+    content = index_md.read_text()
+    assert "Always visible." in content
+    assert "Tagged content marker." in content, (
+        "Content behind a tag of the primary build is missing from the "
+        "markdown output; tags were not forwarded to the sub-build"
+    )
 
 
-def test_config_overrides_forwarded_to_markdown_build():
+def test_config_overrides_forwarded_to_markdown_build(
+    tmp_path,
+    make_sphinx_app,
+):
     """Configuration overrides must be forwarded to the markdown sub-build."""
-    with tempfile.TemporaryDirectory() as temp_dir:
-        temp_path = Path(temp_dir)
-        srcdir = temp_path / "source"
-        build_dir = temp_path / "build"
+    temp_path = tmp_path
+    srcdir = temp_path / "source"
+    build_dir = temp_path / "build"
 
-        srcdir.mkdir()
-        (srcdir / "conf.py").write_text('extensions = ["sphinx_llm.txt"]\n')
-        (srcdir / "index.rst").write_text("Test\n====\n\n|today|\n")
+    srcdir.mkdir()
+    (srcdir / "conf.py").write_text('extensions = ["sphinx_llm.txt"]\n')
+    (srcdir / "index.rst").write_text("Test\n====\n\n|today|\n")
 
-        app = Sphinx(
-            srcdir=str(srcdir),
-            confdir=str(srcdir),
-            outdir=str(build_dir),
-            doctreedir=str(temp_path / "doctrees"),
-            buildername="html",
-            warningiserror=False,
-            freshenv=True,
-            confoverrides={"today": "FORWARDED_OVERRIDE"},
-        )
-        app.build()
+    app = make_sphinx_app(
+        srcdir=str(srcdir),
+        confdir=str(srcdir),
+        outdir=str(build_dir),
+        doctreedir=str(temp_path / "doctrees"),
+        buildername="html",
+        warningiserror=False,
+        freshenv=True,
+        confoverrides={"today": "FORWARDED_OVERRIDE"},
+    )
+    app.build()
 
-        assert "FORWARDED_OVERRIDE" in (build_dir / "index.html.md").read_text()
+    assert "FORWARDED_OVERRIDE" in (build_dir / "index.html.md").read_text()
+
+
+@pytest.mark.parametrize(
+    ("http_base", "expected_target"),
+    [
+        ("https://override.example.test/docs", "https://override.example.test/docs/"),
+        ("", ""),
+    ],
+    ids=["absolute", "relative"],
+)
+def test_markdown_http_base_override_takes_precedence_over_conf_py(
+    tmp_path, make_sphinx_project, build_sphinx_app, http_base, expected_target
+):
+    """A ``-D markdown_http_base`` override replaces the value from conf.py."""
+    source_dir = make_sphinx_project(
+        config=(
+            'extensions = ["sphinx_llm.txt"]\n'
+            'markdown_http_base = "https://conf.example.test/docs"\n'
+        ),
+        documents={
+            "index.rst": "Index\n=====\n\nSee :doc:`other`.\n\n.. toctree::\n\n   other\n",
+            "other.rst": "Other\n=====\n\nOther page.\n",
+        },
+    )
+    _, build_dir, _ = build_sphinx_app(
+        source_dir,
+        root=tmp_path,
+        confoverrides={
+            "llms_txt_build_parallel": False,
+            "markdown_http_base": http_base,
+        },
+    )
+
+    llms_txt = (build_dir / "llms.txt").read_text(encoding="utf-8")
+    markdown = (build_dir / "index.html.md").read_text(encoding="utf-8")
+    assert f"- [Other]({expected_target}other.html.md)" in llms_txt
+    assert f"[Other]({expected_target}other.html.md)" in markdown
+    assert "conf.example.test" not in llms_txt + markdown

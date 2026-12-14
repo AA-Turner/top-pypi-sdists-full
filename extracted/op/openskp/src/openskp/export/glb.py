@@ -37,12 +37,22 @@ from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
-# glTF's meter convention is what scene.build_scene()'s GlbPrimitive
-# positions are already expressed in (matching every other language's
-# BuildScene()/buildScene()) - this module's own public contract has always
-# been millimetres, though, so the conversion below undoes that scaling
-# rather than changing what callers of export() actually receive.
+# scene.build_scene()'s GlbPrimitive positions are in metres, glTF's own unit
+# and what every other language's exporter writes. This module's API has
+# always written millimetres, so units="mm" stays the default until a later
+# release changes it; units="m" writes the scene as it is (openskp#817).
 _M_TO_MM = 1000.0
+_UNIT_SCALE = {"mm": _M_TO_MM, "m": 1.0}
+
+
+def _unit_scale(units: str) -> float:
+    """Scale from scene metres to *units*, or raise for an unknown unit."""
+    try:
+        return _UNIT_SCALE[units]
+    except (KeyError, TypeError):
+        raise NotImplementedError(
+            f"units={units!r} is not implemented; use 'm' (glTF's own unit) or 'mm'."
+        ) from None
 
 
 def _srgb_to_linear(c: float) -> float:
@@ -736,9 +746,24 @@ class _GltfMaterialCache:
                 raw_factor[3],
             ]
         elif is_colorized and not colorize_baked:
-            base_color_factor = list(raw_factor)
+            # The unbaked image is multiplied by the material colour, and glTF's
+            # baseColorFactor is linear like the untextured branch above.
+            base_color_factor = [
+                _srgb_to_linear(raw_factor[0]),
+                _srgb_to_linear(raw_factor[1]),
+                _srgb_to_linear(raw_factor[2]),
+                raw_factor[3],
+            ]
         else:
             base_color_factor = [1.0, 1.0, 1.0, raw_factor[3]]
+
+        # The scene sets BLEND for see-through materials and MASK for textured
+        # ones (scene.py explains why). MASK only means something with the
+        # image in the file: without it the material is a flat colour, so it
+        # stays glTF's default, OPAQUE.
+        alpha_mode = mat.get("alphaMode")
+        if alpha_mode == "MASK" and base_color_texture is None:
+            alpha_mode = None
 
         mat_name = mat.get("name")
         pbr_material = trimesh.visual.material.PBRMaterial(
@@ -747,6 +772,7 @@ class _GltfMaterialCache:
             metallicFactor=pbr["metallicFactor"],
             roughnessFactor=pbr["roughnessFactor"],
             doubleSided=mat.get("doubleSided", False),
+            alphaMode=alpha_mode,
         )
         # PBRMaterial's baseColorFactor setter calls trimesh.visual.color.to_rgba()
         # with dtype=uint8, which quantizes linear floats onto a 1/255 grid (for
@@ -770,15 +796,16 @@ def _primitive_to_trimesh(
     scene_textures: List[Any],
     embed_textures: bool,
     material_cache: Optional[_GltfMaterialCache] = None,
+    scale: float = _M_TO_MM,
 ):
     import trimesh
 
     n_verts = len(prim.positions) // 3
     vertices = [
         (
-            prim.positions[i * 3] * _M_TO_MM,
-            prim.positions[i * 3 + 1] * _M_TO_MM,
-            prim.positions[i * 3 + 2] * _M_TO_MM,
+            prim.positions[i * 3] * scale,
+            prim.positions[i * 3 + 1] * scale,
+            prim.positions[i * 3 + 2] * scale,
         )
         for i in range(n_verts)
     ]
@@ -858,7 +885,12 @@ def export(
         output_path: Filesystem path for the output ``.glb`` file.
         coordinate_system: Target coordinate system. Currently only
             ``"y-up"`` (glTF standard) is supported.
-        units: Target unit system. Currently only ``"mm"`` is supported.
+        units: ``"m"`` writes metres, glTF's own unit, which every glTF
+            reader expects. ``"mm"`` (the default for now) writes
+            millimetres, so a glTF reader shows the model 1000 times too
+            large. The default changes to ``"m"`` in a later release; pass
+            ``units="mm"`` explicitly to keep millimetres. ``openskp
+            convert`` already writes metres.
         textures: Embed the scene's texture images in the GLB, so each
             textured material's ``baseColorTexture`` points at real image
             data instead of just a resolved color. Off by default:
@@ -879,13 +911,10 @@ def export(
 
     Raises:
         RuntimeError: If *skp_file* has not been parsed yet.
-        NotImplementedError: If *coordinate_system* or *units* request
-            anything other than the only values currently implemented
-            (``"y-up"`` / ``"mm"``). The underlying conversion (glTF
-            y-up, millimetres) is hardcoded in the scene builder, so a
-            caller requesting e.g. ``units="inches"`` would otherwise
-            silently get millimetre output with no indication anything
-            was ignored.
+        NotImplementedError: If *coordinate_system* is not ``"y-up"`` or
+            *units* is not ``"m"`` or ``"mm"``, so a caller asking for
+            e.g. ``units="inches"`` is told instead of silently getting
+            another unit.
     """
     import trimesh
 
@@ -901,10 +930,7 @@ def export(
             f"coordinate_system={coordinate_system!r} is not implemented; "
             "only 'y-up' (glTF standard) is currently supported."
         )
-    if units != "mm":
-        raise NotImplementedError(
-            f"units={units!r} is not implemented; only 'mm' is currently supported."
-        )
+    scale = _unit_scale(units)
 
     parsed = skp_file._parsed
     # Embedding textures decodes them with Pillow, which reads a TIFF, TGA or GIF
@@ -927,9 +953,19 @@ def export(
     )
     for prim in scene_obj.glb_primitives:
         mesh = _primitive_to_trimesh(
-            prim, scene_obj.gltf_materials, scene_obj.textures, textures, material_cache
+            prim, scene_obj.gltf_materials, scene_obj.textures, textures, material_cache,
+            scale=scale,
         )
-        trimesh_scene.add_geometry(mesh, geom_name=prim.geom_name)
+        # A mesh far from the world origin is stored relative to a per-mesh
+        # origin, so the node carries the offset. glTF node translations are
+        # float64, so the placement keeps its precision where the float32
+        # vertex data could not (openskp#834).
+        transform = None
+        if any(prim.origin):
+            transform = trimesh.transformations.translation_matrix(
+                [component * scale for component in prim.origin]
+            )
+        trimesh_scene.add_geometry(mesh, geom_name=prim.geom_name, transform=transform)
 
     output_dir = os.path.dirname(os.path.abspath(output_path))
     os.makedirs(output_dir, exist_ok=True)
@@ -960,6 +996,10 @@ def export(
                 "definition_name": m.definition_name,
                 "layer": m.layer,
                 "position_mm": list(m.position_mm),
+                # Metres, Y-up: the offset this mesh's stored positions are
+                # relative to. The GLB carries it on the node's translation;
+                # a consumer reading the sidecar adds it back itself.
+                "origin": list(m.origin),
                 "properties": dict(m.properties),
                 "attribute_dictionaries": {k: dict(v) for k, v in m.attribute_dictionaries.items()},
                 "path": m.path,

@@ -1,16 +1,17 @@
 """Tests for the ShellCommandEvaluator."""
 
+import contextlib
+import io
 import os
 import platform
 import signal
-import stat
+import socket
 import subprocess
 import sys
 import textwrap
 import time
 import uuid
-from pathlib import Path
-from unittest.mock import patch
+from pathlib import Path, PosixPath, WindowsPath
 
 import charset_normalizer
 import click
@@ -22,8 +23,10 @@ from sybil.example import Example
 from sybil.parsers.markdown import (
     CodeBlockParser as SybilMarkdownCodeBlockParser,
 )
+from sybil.parsers.rest import DocTestParser
 from sybil.parsers.rest.codeblock import CodeBlockParser
 
+from sybil_extras.evaluators._example_source import example_source
 from sybil_extras.evaluators.shell_evaluator import ShellCommandEvaluator
 from sybil_extras.evaluators.shell_evaluator.result_transformer import (
     ResultTransformer,
@@ -45,6 +48,7 @@ from sybil_extras.languages import (
 from sybil_extras.parsers.markdown_it.codeblock import (
     CodeBlockParser as MarkdownItCodeBlockParser,
 )
+from tests._typing import FixtureParameter, failed_command, is_object_list
 
 
 @beartype
@@ -68,10 +72,10 @@ def make_temp_file_path(*, example: Example) -> Path:
 )
 def fixture_use_pty_option(
     *,
-    request: pytest.FixtureRequest,
+    request: FixtureParameter[bool],
 ) -> bool:
     """Test with and without the pseudo-terminal."""
-    return bool(request.param)
+    return request.param
 
 
 @pytest.fixture(name="rst_file")
@@ -98,7 +102,41 @@ def fixture_rst_file(*, tmp_path: Path) -> Path:
     return test_document
 
 
-def test_error(*, rst_file: Path, use_pty_option: bool) -> None:
+def test_shell_evaluator_cannot_pad_doctest_payload(*, tmp_path: Path) -> None:
+    """Shell padding requires line offsets from the parser."""
+    source_file = tmp_path / "example.rst"
+    source = textwrap.dedent(
+        text="""\
+        >>> 2 + 2
+        4
+        """,
+    )
+    _ = source_file.write_text(data=source, encoding="utf-8")
+    document = Sybil(parsers=[DocTestParser()]).parse(path=source_file)
+    document.push_evaluator(
+        evaluator=ShellCommandEvaluator(
+            args=[sys.executable],
+            temp_file_path_maker=make_temp_file_path,
+            pad_file=True,
+            write_to_file=False,
+            use_pty=False,
+        ),
+    )
+    (example,) = document.examples()
+
+    with pytest.raises(
+        expected_exception=TypeError,
+        match="Padding shell input requires a parsed line offset",
+    ):
+        example.evaluate()
+
+    assert tuple(tmp_path.iterdir()) == (source_file,)
+
+
+@pytest.mark.parametrize(argnames="timeout", argvalues=(None, 5.0))
+def test_error(
+    *, rst_file: Path, use_pty_option: bool, timeout: float | None
+) -> None:
     """
     A ``subprocess.CalledProcessError`` is raised if the command
     fails.
@@ -110,6 +148,7 @@ def test_error(*, rst_file: Path, use_pty_option: bool) -> None:
         pad_file=False,
         write_to_file=False,
         use_pty=use_pty_option,
+        timeout=timeout,
     )
     parser = CodeBlockParser(language="python", evaluator=evaluator)
     sybil = Sybil(parsers=[parser])
@@ -124,7 +163,32 @@ def test_error(*, rst_file: Path, use_pty_option: bool) -> None:
 
     assert exc.value.returncode == 1
     # The last element is the path to the temporary file.
-    assert exc.value.cmd[:-1] == args
+    command = failed_command(error=exc.value)
+    assert is_object_list(command)
+    assert command[:-1] == args
+
+
+@pytest.mark.skipif(
+    condition=sys.platform == "win32", reason="No pseudo-terminals on Windows."
+)
+def test_pty_output_error(*, rst_file: Path) -> None:
+    """Report a failed write to captured stdout."""
+    evaluator = ShellCommandEvaluator(
+        args=[sys.executable, "-c", "import sys; print(1, file=sys.stdout)"],
+        temp_file_path_maker=make_temp_file_path,
+        pad_file=False,
+        write_to_file=False,
+        use_pty=True,
+    )
+    parser = CodeBlockParser(language="python", evaluator=evaluator)
+    (example,) = Sybil(parsers=[parser]).parse(path=rst_file).examples()
+    with (
+        rst_file.open() as read_only,
+        contextlib.redirect_stdout(new_target=read_only),
+        pytest.raises(expected_exception=io.UnsupportedOperation),
+    ):
+        example.evaluate()
+    assert list(rst_file.parent.iterdir()) == [rst_file]
 
 
 def test_output_shown(
@@ -160,6 +224,32 @@ def test_output_shown(
 
     assert outerr.out == expected_output
     assert outerr.err == expected_stderr
+
+
+@pytest.mark.parametrize(argnames="timeout", argvalues=(None, 5.0))
+def test_pipe_output_error(
+    *,
+    rst_file: Path,
+    timeout: float | None,
+) -> None:
+    """Report a failed write to captured stderr."""
+    evaluator = ShellCommandEvaluator(
+        args=[sys.executable, "-c", "import sys; print(1, file=sys.stderr)"],
+        temp_file_path_maker=make_temp_file_path,
+        pad_file=False,
+        write_to_file=False,
+        use_pty=False,
+        timeout=timeout,
+    )
+    parser = CodeBlockParser(language="python", evaluator=evaluator)
+    (example,) = Sybil(parsers=[parser]).parse(path=rst_file).examples()
+    with (
+        rst_file.open() as read_only,
+        contextlib.redirect_stderr(new_target=read_only),
+        pytest.raises(expected_exception=io.UnsupportedOperation),
+    ):
+        example.evaluate()
+    assert list(rst_file.parent.iterdir()) == [rst_file]
 
 
 def test_command_reading_stdin_receives_eof(
@@ -721,26 +811,26 @@ def test_pad_and_write(*, rst_file: Path, use_pty_option: bool) -> None:
     assert rst_file_content == original_content
 
 
+@pytest.mark.parametrize(argnames="timeout", argvalues=(None, 5.0))
 def test_non_utf8_output(
     *,
     rst_file: Path,
     capsysbinary: pytest.CaptureFixture[bytes],
-    tmp_path: Path,
     use_pty_option: bool,
+    timeout: float | None,
 ) -> None:
-    """Non-UTF-8 output is handled."""
-    sh_function = b"""
-    echo "\xc0\x80"
-    """
-    script = tmp_path / "my_script.sh"
-    _ = script.write_bytes(data=sh_function)
-    script.chmod(mode=stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR)
+    """Non-UTF-8 bytes reach the expected streams without a newline."""
     evaluator = ShellCommandEvaluator(
-        args=["sh", str(object=script)],
+        args=[
+            sys.executable,
+            "-c",
+            r"import os; os.write(1, b'\xff'); os.write(2, b'\xfe')",
+        ],
         temp_file_path_maker=make_temp_file_path,
         pad_file=False,
         write_to_file=False,
         use_pty=use_pty_option,
+        timeout=timeout,
     )
     parser = CodeBlockParser(language="python", evaluator=evaluator)
     sybil = Sybil(parsers=[parser])
@@ -748,14 +838,12 @@ def test_non_utf8_output(
     document = sybil.parse(path=rst_file)
     (example,) = document.examples()
     example.evaluate()
-    output = capsysbinary.readouterr().out
-    expected_output = b"\xc0\x80\n"
-    if use_pty_option:
-        expected_output = expected_output.replace(b"\n", b"\r\n")
-    assert output == expected_output
+    output = capsysbinary.readouterr()
+    assert output.out == (b"\xff\xfe" if use_pty_option else b"\xff")
+    assert output.err == (b"" if use_pty_option else b"\xfe")
 
 
-def test_deleted_temp_file_does_not_erase_code(tmp_path: Path) -> None:
+def test_deleted_temp_file_does_not_erase_code(*, tmp_path: Path) -> None:
     """A deleted formatter result raises and leaves the source
     unchanged.
     """
@@ -786,13 +874,55 @@ def test_deleted_temp_file_does_not_erase_code(tmp_path: Path) -> None:
     assert source_file.read_text(encoding="utf-8") == original_content
 
 
+def _interrupted_write(
+    self: Path,
+    data: str,
+    encoding: str | None = None,  # noqa: NOD001 - Path.write_text signature
+    errors: str | None = None,  # noqa: NOD001 - Path.write_text signature
+    newline: str | None = None,  # noqa: NOD001 - Path.write_text signature
+) -> int:
+    """Interrupt after the temporary file has been created."""
+    del newline
+    _ = self.write_bytes(
+        data=data.encode(
+            encoding="utf-8" if encoding is None else encoding,
+            errors="strict" if errors is None else errors,
+        )
+    )
+    raise KeyboardInterrupt
+
+
+class InterruptingPosixPath(PosixPath):
+    """A POSIX path whose writes are interrupted after creating the
+    file.
+    """
+
+    write_text = _interrupted_write
+
+
+class InterruptingWindowsPath(WindowsPath):
+    """A Windows path whose writes are interrupted after creating the file."""
+
+    write_text = _interrupted_write
+
+
 def test_interrupted_temp_file_write(*, rst_file: Path) -> None:
     """An interrupted write removes the partially created temporary
     file.
     """
+
+    def temporary_path(*, example: Example) -> Path:
+        """Return a path that interrupts the temporary file write."""
+        path = make_temp_file_path(example=example)
+        path_classes: dict[type[Path], type[Path]] = {
+            WindowsPath: InterruptingWindowsPath,
+            PosixPath: InterruptingPosixPath,
+        }
+        return path_classes[type(path)](path)
+
     evaluator = ShellCommandEvaluator(
         args=[sys.executable],
-        temp_file_path_maker=make_temp_file_path,
+        temp_file_path_maker=temporary_path,
         pad_file=False,
         write_to_file=False,
         use_pty=False,
@@ -801,34 +931,18 @@ def test_interrupted_temp_file_write(*, rst_file: Path) -> None:
     document = Sybil(parsers=[parser]).parse(path=rst_file)
     (example,) = document.examples()
 
-    def write_then_interrupt(
-        path: Path,
-        *,
-        data: str,
-        encoding: str | None,
-        newline: str | None,
-    ) -> int:
-        """Interrupt after the temporary file has been created."""
-        del newline
-        encoding_to_use = "utf-8" if encoding is None else encoding
-        _ = path.write_bytes(data=data.encode(encoding=encoding_to_use))
-        raise KeyboardInterrupt
-
-    with (
-        patch.object(
-            target=Path, attribute="write_text", new=write_then_interrupt
-        ),
-        pytest.raises(expected_exception=KeyboardInterrupt),
-    ):
+    with pytest.raises(expected_exception=KeyboardInterrupt):
         example.evaluate()
 
     assert list(rst_file.parent.iterdir()) == [rst_file]
 
 
+@pytest.mark.parametrize(argnames="timeout", argvalues=(None, 10.0))
 def test_no_file_left_behind_on_interruption(
     *,
     rst_file: Path,
     tmp_path: Path,
+    timeout: float | None,
 ) -> None:
     """No file is left behind if the process is interrupted."""
     sleep_python_script_content = textwrap.dedent(
@@ -871,6 +985,7 @@ def test_no_file_left_behind_on_interruption(
             pad_file=False,
             write_to_file=True,
             use_pty=False,
+            timeout={timeout!r},
         )
 
         parser = CodeBlockParser(language="python", evaluator=evaluator)
@@ -992,6 +1107,30 @@ def test_newline_given(
     assert includes_lf
 
 
+@pytest.mark.skipif(
+    condition=sys.platform == "win32", reason="No pseudo-terminals on Windows."
+)
+def test_failed_launch_closes_terminal(*, rst_file: Path) -> None:
+    """A missing executable leaves both terminal descriptors available."""
+    evaluator = ShellCommandEvaluator(
+        args=[str(object=rst_file.with_name(name="missing"))],
+        temp_file_path_maker=make_temp_file_path,
+        pad_file=False,
+        write_to_file=False,
+        use_pty=True,
+    )
+    parser = CodeBlockParser(language="python", evaluator=evaluator)
+    (example,) = Sybil(parsers=[parser]).parse(path=rst_file).examples()
+    with rst_file.open() as first, rst_file.open() as second:
+        available = {first.fileno(), second.fileno()}
+
+    with pytest.raises(expected_exception=FileNotFoundError):
+        example.evaluate()
+
+    with rst_file.open() as first, rst_file.open() as second:
+        assert {first.fileno(), second.fileno()} == available
+
+
 def test_bad_command_error(*, rst_file: Path, use_pty_option: bool) -> None:
     """
     A ``subprocess.CalledProcessError`` is raised if the command is
@@ -1019,7 +1158,9 @@ def test_bad_command_error(*, rst_file: Path, use_pty_option: bool) -> None:
     expected_returncode = 2
     assert exc.value.returncode == expected_returncode
     # The last element is the path to the temporary file.
-    assert exc.value.cmd[:-1] == args
+    command = failed_command(error=exc.value)
+    assert is_object_list(command)
+    assert command[:-1] == args
 
 
 def test_click_runner(*, rst_file: Path, use_pty_option: bool) -> None:
@@ -1120,7 +1261,7 @@ def test_custom_on_modify_no_modification(
     modification.
     """
 
-    def on_modify(example: Example, modified_example_content: str) -> None:
+    def on_modify(*, example: Example, modified_example_content: str) -> None:
         """Raise an error if this function is called."""
         del example
         del modified_example_content
@@ -1164,7 +1305,7 @@ def test_custom_on_modify_with_modification(
     modification.
     """
 
-    def on_modify(example: Example, modified_example_content: str) -> None:
+    def on_modify(*, example: Example, modified_example_content: str) -> None:
         """Check that the given content is as expected."""
         assert modified_example_content == "foobar"
         assert example.path == str(object=rst_file)
@@ -1188,7 +1329,7 @@ def test_custom_on_modify_with_modification(
     example.evaluate()
 
 
-def test_custom_on_modify_receives_unpadded_content(tmp_path: Path) -> None:
+def test_custom_on_modify_receives_unpadded_content(*, tmp_path: Path) -> None:
     """The modification callback does not receive line-number padding."""
     source_file = tmp_path / "example.md"
     _ = source_file.write_text(
@@ -1210,7 +1351,7 @@ def test_custom_on_modify_receives_unpadded_content(tmp_path: Path) -> None:
     )
     modified_contents: list[str] = []
 
-    def on_modify(example: Example, modified_example_content: str) -> None:
+    def on_modify(*, example: Example, modified_example_content: str) -> None:
         """Capture the modified example content."""
         del example
         modified_contents.append(modified_example_content)
@@ -1235,13 +1376,16 @@ def test_custom_on_modify_receives_unpadded_content(tmp_path: Path) -> None:
     assert modified_contents == ["x = 1\n"]
     reparsed_document = Sybil(parsers=[parser]).parse(path=source_file)
     (reparsed_example,) = reparsed_document.examples()
-    assert str(object=reparsed_example.parsed) == modified_contents[0]
+    assert example_source(example=reparsed_example) == modified_contents[0]
 
 
 @pytest.mark.parametrize(
     argnames="parser_cls",
     argvalues=(MarkdownItCodeBlockParser, SybilMarkdownCodeBlockParser),
-    ids=lambda parser_cls: f"{parser_cls.__module__}.{parser_cls.__name__}",
+    ids=(
+        f"{MarkdownItCodeBlockParser.__module__}.{MarkdownItCodeBlockParser.__name__}",
+        f"{SybilMarkdownCodeBlockParser.__module__}.{SybilMarkdownCodeBlockParser.__name__}",
+    ),
 )
 def test_markdown_code_block_line_number(
     *,
@@ -1325,7 +1469,7 @@ def test_custom_source_preparer(
 
         def __call__(self, *, example: Example) -> str:
             """Return source in uppercase."""
-            return str(object=example.parsed).upper()
+            return example_source(example=example).upper()
 
     assert isinstance(UpperSourcePreparer(), SourcePreparer)
 
@@ -1439,16 +1583,113 @@ def test_windows_rejects_pseudo_terminal(*, rst_file: Path) -> None:
         pad_file=False,
         write_to_file=False,
         use_pty=True,
+        system_name=lambda: "Windows",
     )
     parser = CodeBlockParser(language="python", evaluator=evaluator)
     document = Sybil(parsers=[parser]).parse(path=rst_file)
     (example,) = document.examples()
 
-    with (
-        patch(target="platform.system", return_value="Windows"),
-        pytest.raises(
-            expected_exception=ValueError,
-            match=r"^Pseudo-terminal not supported on Windows\.$",
-        ),
+    with pytest.raises(
+        expected_exception=ValueError,
+        match=r"^Pseudo-terminal not supported on Windows\.$",
     ):
         example.evaluate()
+
+
+@pytest.mark.parametrize(
+    argnames="scenario",
+    argvalues=("sleeping", "child", "orphaned", "closed_streams"),
+)
+def test_timeout_cleans_up(
+    *,
+    rst_file: Path,
+    use_pty_option: bool,
+    scenario: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A deadline covers both the process and inherited output streams."""
+    timeout = 2
+    original = rst_file.read_bytes()
+    script = rst_file.with_suffix(suffix=".py")
+    _ = script.write_text(
+        data=textwrap.dedent(
+            text="""\
+            import os
+            import socket
+            import subprocess
+            import sys
+            import time
+            from pathlib import Path
+
+            scenario, port, temp_file = sys.argv[1:]
+            Path(temp_file).write_text("changed", encoding="utf-8")
+            if scenario in ("child", "orphaned"):
+                subprocess.Popen([
+                    sys.executable, __file__, "worker", port, temp_file,
+                ])
+                if scenario == "orphaned":
+                    sys.exit(0)
+            else:
+                # Keep the connection open until this process is stopped.
+                connection = socket.create_connection(("127.0.0.1", int(port)))
+                print("started", flush=True)
+                if scenario == "closed_streams":
+                    os.close(1)
+                    os.close(2)
+            time.sleep(15)
+            """,
+        ),
+        encoding="utf-8",
+    )
+    with socket.create_server(address=("127.0.0.1", 0)) as listener:
+        listener.settimeout(timeout)
+        port: object = listener.getsockname()[1]
+        args = [sys.executable, str(object=script), scenario, str(object=port)]
+        evaluator = ShellCommandEvaluator(
+            args=args,
+            temp_file_path_maker=make_temp_file_path,
+            pad_file=False,
+            write_to_file=True,
+            use_pty=use_pty_option,
+            timeout=timeout,
+        )
+        parser = CodeBlockParser(language="python", evaluator=evaluator)
+        document = Sybil(parsers=[parser]).parse(path=rst_file)
+        (example,) = document.examples()
+
+        with pytest.raises(
+            expected_exception=subprocess.TimeoutExpired
+        ) as error:
+            example.evaluate()
+
+        # EOF proves the sleeping process stopped, even with closed streams.
+        with listener.accept()[0] as connection:
+            connection.settimeout(timeout)
+            # Windows can report a reset when the worker is killed.
+            with contextlib.suppress(ConnectionResetError):
+                assert connection.recv(1) == b""
+
+    command = failed_command(error=error.value)
+    assert is_object_list(command)
+    assert command[:-1] == args
+    assert error.value.timeout == timeout
+    assert capsys.readouterr().out.strip() == "started"
+    assert set(rst_file.parent.iterdir()) == {rst_file, script}
+    assert rst_file.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    argnames="timeout",
+    argvalues=(-1.0, float("inf"), float("nan")),
+)
+def test_invalid_timeout(*, timeout: float) -> None:
+    """Reject negative and non-finite deadlines."""
+    with pytest.raises(expected_exception=ValueError, match="Timeout must"):
+        _ = ShellCommandEvaluator(
+            args=[sys.executable],
+            temp_file_path_maker=make_temp_file_path,
+            pad_file=False,
+            write_to_file=False,
+            use_pty=False,
+            timeout=timeout,
+        )

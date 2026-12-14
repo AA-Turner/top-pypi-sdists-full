@@ -1,4 +1,4 @@
-from collections.abc import Hashable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
 from decimal import Decimal
 from enum import StrEnum
 from typing import IO, TYPE_CHECKING, Any, Protocol, override
@@ -283,8 +283,11 @@ def _envelope_events(
     *,
     dumper: _StorageFormatLibyamlSafeDumper,
     node: yaml.Node,
+    key_path: tuple[str, ...],
     remaining_key_path: Sequence[str],
     items: Iterable[object],
+    deferred_values: Mapping[tuple[str, ...], Callable[[], object]],
+    resolved_deferred_paths: set[tuple[str, ...]],
 ) -> Iterator[yaml.Event]:
     if len(remaining_key_path) == 0:
         if not (isinstance(node, yaml.SequenceNode) and len(node.value) == 0):
@@ -303,12 +306,24 @@ def _envelope_events(
     yield _mapping_start_event(dumper=dumper, node=node)
     for key_node, value_node in node.value:
         yield from _node_events(dumper=dumper, node=key_node)
+        value_key_path = (*key_path, key_node.value)
         if key_node is matching_keys[0]:
             yield from _envelope_events(
                 dumper=dumper,
                 node=value_node,
+                key_path=value_key_path,
                 remaining_key_path=remaining_key_path[1:],
                 items=items,
+                deferred_values=deferred_values,
+                resolved_deferred_paths=resolved_deferred_paths,
+            )
+        elif value_key_path in deferred_values:
+            resolved_deferred_paths.add(value_key_path)
+            yield from _node_events(
+                dumper=dumper,
+                node=_represent_uncached(
+                    dumper=dumper, data=deferred_values[value_key_path]()
+                ),
             )
         else:
             yield from _node_events(dumper=dumper, node=value_node)
@@ -320,21 +335,28 @@ def libyaml_safe_dump_with_streamed_sequence(
     envelope: Mapping[str, object],
     sequence_key_path: Sequence[str],
     items: Iterable[object],
+    deferred_values: Mapping[tuple[str, ...], Callable[[], object]],
     stream: IO[str],
     sort_keys: bool,
     indent: int,
 ) -> None:
     dumper = _StorageFormatLibyamlSafeDumper(stream, sort_keys=sort_keys, indent=indent)
+    resolved_deferred_paths: set[tuple[str, ...]] = set()
     try:
         dumper.open()
         dumper.emit(yaml.DocumentStartEvent(explicit=False))
         for event in _envelope_events(
             dumper=dumper,
             node=_represent_uncached(dumper=dumper, data=envelope),
+            key_path=(),
             remaining_key_path=sequence_key_path,
             items=items,
+            deferred_values=deferred_values,
+            resolved_deferred_paths=resolved_deferred_paths,
         ):
             dumper.emit(event)
+        if resolved_deferred_paths != deferred_values.keys():
+            raise ValueError("A deferred value key is missing from the envelope")
         dumper.emit(yaml.DocumentEndEvent(explicit=False))
         dumper.close()
     finally:

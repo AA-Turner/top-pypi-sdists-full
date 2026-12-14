@@ -37,13 +37,13 @@ class CdnTarget:
             vendor (str):
             available (bool): Whether a move to this target could be attempted right now.
             reason (str): Why not, as a machine key — `already_current`, `credential_unusable`, `account_disabled`,
-                `no_own_account`, `line_is_platform_managed`, `dns_not_proxied` (the pool row of a site whose domain's DNS is on
-                our nameservers: no edge is in front of it yet, so it is neither current nor choosable; a support ticket moves
-                it), or `edge_certificate_unsupported` (a pool network that cannot be given the certificate covering a platform
-                preview address, so visitors would get a certificate error there). A pool network whose every account is full
-                (our ceiling or the vendor's own resource quota) is not listed at all, and is listed again once it has room.
-                Empty when `available`. ⛔ A key rather than a sentence, because the sentence is rendered in your language by the
-                client.
+                `no_own_account`, `line_is_platform_managed` (retired by P6e-097, no longer returned), `dns_not_proxied` (the
+                pool row of a site whose domain's DNS is on our nameservers: no edge is in front of it yet, so it is neither
+                current nor choosable; a support ticket moves it), or `edge_certificate_unsupported` (a pool network that cannot
+                be given the certificate covering a platform preview address, so visitors would get a certificate error there).
+                A pool network whose every account is full (our ceiling or the vendor's own resource quota) is not listed at
+                all, and is listed again once it has room. Empty when `available`. ⛔ A key rather than a sentence, because the
+                sentence is rendered in your language by the client.
             is_current (bool):
             changes_nameservers (bool): Whether moving here changes the domain's **nameservers**, so your registrar must be
                 updated (or we update it, when the domain is registered with us). ⭐ True for a zone-owning CDN even when the

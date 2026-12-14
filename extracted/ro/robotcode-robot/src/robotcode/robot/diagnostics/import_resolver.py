@@ -11,8 +11,9 @@ containing all resolved entries and collected diagnostics.
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
+from robot.errors import DataError
 from robotcode.core.lsp.types import (
     Diagnostic,
     DiagnosticRelatedInformation,
@@ -23,21 +24,24 @@ from robotcode.core.lsp.types import (
 )
 from robotcode.core.uri import Uri
 from robotcode.core.utils.logging import LoggingDescriptor
-from robotcode.core.utils.path import file_id, same_file_id
+from robotcode.core.utils.path import file_id, normalized_path, same_file_id
 
 from ..utils import RF_VERSION
+from ..utils.robot_path import ImportNotFoundError
+from ..utils.variables import contains_variable
 from .entities import (
     Import,
     LibraryEntry,
     LibraryImport,
     ResourceEntry,
     ResourceImport,
+    VariableDefinition,
     VariablesEntry,
     VariablesImport,
 )
 from .errors import DIAGNOSTICS_SOURCE_NAME, Error
 from .imports_manager import ImportsManager, LibraryMetaData
-from .library_doc import BUILTIN_LIBRARY_NAME, DEFAULT_LIBRARIES, resolve_args
+from .library_doc import BUILTIN_LIBRARY_NAME, DEFAULT_LIBRARIES, ImportVariables
 from .variable_scope import VariableScope
 
 
@@ -60,18 +64,57 @@ class _NameSpaceError(Exception):
     pass
 
 
+_ROBOTCODE_CODES = frozenset(value for name, value in vars(Error).items() if name.isupper() and isinstance(value, str))
+
+_NOT_FOUND_CODES = {
+    LibraryImport: Error.LIBRARY_NOT_FOUND,
+    ResourceImport: Error.RESOURCE_NOT_FOUND,
+    VariablesImport: Error.VARIABLES_NOT_FOUND,
+}
+
+_IMPORT_FAILED_CODES = {
+    LibraryImport: Error.LIBRARY_IMPORT_FAILED,
+    ResourceImport: Error.RESOURCE_IMPORT_FAILED,
+    VariablesImport: Error.VARIABLES_IMPORT_FAILED,
+}
+
+
+_ANALYSIS_LIMITS = frozenset({Error.VARIABLE_NEEDS_PYTHON_EVALUATION, Error.VARIABLE_VALUE_UNKNOWN})
+
+
+def _failed_import_severity(code: str) -> DiagnosticSeverity:
+    """An import that needs Python where the analysis doesn't evaluate it or a value the analysis doesn't know is a
+    warning, other failures errors."""
+    return DiagnosticSeverity.WARNING if code in _ANALYSIS_LIMITS else DiagnosticSeverity.ERROR
+
+
+def _failed_import_code(imp: Import, code: str, not_found: bool = False) -> str:
+    """The code of a failed import whose error has `code`: an exception's class name or one of RobotCode's codes."""
+    if not_found:
+        return _NOT_FOUND_CODES.get(type(imp), code)
+    if code in _ROBOTCODE_CODES:
+        return code
+    return _IMPORT_FAILED_CODES.get(type(imp), code)
+
+
 @dataclass(frozen=True, slots=True)
 class FailedImport:
     """An import whose resolution raised or whose library or variables documentation has errors.
 
-    `base_dir` and `variables` are what its file or module was looked up with.
-    `found` tells whether that lookup succeeded, so that only loading failed.
+    `name` and `base_dir` are what its file or module was looked up with: the import's name with its variables
+    replaced, `None` when they couldn't be. `source` is the normalized path that lookup found, or `None` when it
+    found nothing.
     """
 
     imp: Import
     base_dir: str
-    variables: Dict[str, Any]
-    found: bool
+    name: Optional[str]
+    source: Optional[str]
+
+    @property
+    def found(self) -> bool:
+        """Whether the lookup found the file or module, so that only loading failed."""
+        return self.source is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,8 +172,8 @@ class ImportResolver:
         "_sentinel",
         "_source",
         "_source_id",
+        "_store",
         "_variables",
-        "_variables_dirty",
         "_variables_imports",
     )
 
@@ -155,14 +198,28 @@ class ImportResolver:
         self._variables_imports: Dict[str, VariablesEntry] = {}
         self._import_entries: Dict[Import, LibraryEntry] = {}
         self._diagnostics: List[Diagnostic] = []
-        self._variables: Dict[str, Any] = {}
-        self._variables_dirty = True
+        self._store: Optional[ImportVariables] = None
+        # the visible variables as a name-to-value dict for a loading process, collected until they change
+        self._variables: Optional[Dict[str, Any]] = None
         self._dependency_metas: Dict[str, Optional[Any]] = {}
         self._failed_imports: List[FailedImport] = []
 
     def resolve(self, imports: Iterable[Import]) -> ResolvedImports:
         """Resolve all imports and return the result."""
-        self._refresh_variables()
+        self._store = ImportVariables(
+            str(self._imports_manager.root_folder),
+            self._imports_manager.get_resolvable_command_line_variables(),
+            self._imports_manager.python_evaluation,
+        )
+        # the built-in variables of the scope have no values, the store has its own
+        self._store.add(
+            (v.name, v.resolvable_value)
+            for v in (
+                *self._scope.command_line_variables,
+                *self._scope.own_variables,
+                *self._scope.imported_variables,
+            )
+        )
         self._import_default_libraries()
         self._handle_imports(imports, self._base_dir, top_level=True)
         return ResolvedImports(
@@ -179,15 +236,55 @@ class ImportResolver:
     #  Helpers
     # ------------------------------------------------------------------
 
-    def _refresh_variables(self) -> None:
-        if self._variables_dirty:
-            self._variables = self._scope.as_robot_variables()
-            self._variables_dirty = False
+    def _visible_variables(self) -> Dict[str, Any]:
+        """The visible variables for a loading process: those of the store once a name or an argument has needed it,
+        with what resolving did to them, else those of the scope."""
+        if self._variables is None:
+            assert self._store is not None
+            from_store = self._store.as_dict()
+            self._variables = from_store if from_store is not None else self._scope.as_robot_variables()
+        return self._variables
 
-    def _record_failed_import(self, imp: Import, base_dir: str) -> None:
-        # _refresh_variables replaces the dict, so the import keeps the variables it was resolved with
-        found = self._imports_manager.find_import_source(imp, base_dir, self._variables) is not None
-        self._failed_imports.append(FailedImport(imp, base_dir, self._variables, found))
+    def _add_variables(self, variables: Sequence[VariableDefinition]) -> None:
+        """Add the variables an import brings, as Robot Framework does before the import's own imports."""
+        assert self._store is not None
+        self._scope.add_imported(variables)
+        self._store.add((v.name, v.resolvable_value) for v in variables)
+        self._variables = None
+
+    def _resolve_name(self, imp: Import, setting: str, base_dir: str) -> str:
+        """The name of `imp` with its variables replaced."""
+        assert imp.name is not None
+        assert self._store is not None
+        if not contains_variable(imp.name, "$@&%"):
+            return imp.name
+        # resolving can resolve or remove variables of the store
+        self._variables = None
+        return self._store.replace_import_name(
+            imp.name, setting, base_dir, self._imports_manager.python_evaluation_of(imp)
+        )
+
+    def _resolve_args(self, imp: Union[LibraryImport, VariablesImport], name: str, base_dir: str) -> Tuple[Any, ...]:
+        """The arguments of `imp`, whose name is `name` with its variables replaced, with their variables replaced;
+        one that can't be replaced stays as written, but fails the import of a variable file."""
+        assert self._store is not None
+        if not any(isinstance(arg, str) and contains_variable(arg, "$@&%") for arg in imp.args):
+            return imp.args
+        # Robot Framework replaces the variables of the arguments only of an import whose file or module it finds
+        if self._imports_manager.find_import_source(imp, name, base_dir) is None:
+            return imp.args
+        self._variables = None
+        python_evaluation = self._imports_manager.python_evaluation_of(imp)
+        # Robot Framework replaces them before it imports a variable file, the arguments of a library while loading
+        if isinstance(imp, VariablesImport):
+            self._store.check_args(imp.args, "Variables", base_dir, python_evaluation)
+        return self._store.replace_args(imp.args, base_dir, python_evaluation)
+
+    def _record_failed_import(self, imp: Import, name: Optional[str], base_dir: str) -> None:
+        found = self._imports_manager.find_import_source(imp, name, base_dir) if name is not None else None
+        self._failed_imports.append(
+            FailedImport(imp, base_dir, name, str(normalized_path(found)) if found is not None else None)
+        )
 
     def _append_diagnostics(
         self,
@@ -235,12 +332,8 @@ class ImportResolver:
         ):
             for library in DEFAULT_LIBRARIES:
                 try:
-                    library_doc, meta = self._imports_manager.get_libdoc_for_library_import_with_meta(
-                        library,
-                        (),
-                        base_dir=self._base_dir,
-                        sentinel=None,
-                        variables=self._variables,
+                    library_doc, meta = self._imports_manager.get_libdoc_for_resolved_library_import(
+                        library, (), (), self._base_dir, self._visible_variables
                     )
                     self._dependency_metas[_dependency_key("lib", meta, library)] = meta
                     entry = LibraryEntry(
@@ -291,7 +384,6 @@ class ImportResolver:
             context_name="import",
         ):
             for imp in imports:
-                self._refresh_variables()
                 self._dispatch_import(
                     imp,
                     base_dir,
@@ -312,16 +404,20 @@ class ImportResolver:
         parent_source: Optional[str] = None,
     ) -> None:
         """Dispatch a single import by type with shared error handling."""
+        name: Optional[str] = None
         try:
             if isinstance(imp, LibraryImport):
                 if imp.name is None:
                     raise _NameSpaceError("Library setting requires value.")
-                self._import_library(imp, base_dir, top_level=top_level, parent_import=parent_import)
+                name = self._resolve_name(imp, "Library", base_dir)
+                self._import_library(imp, name, base_dir, top_level=top_level, parent_import=parent_import)
             elif isinstance(imp, ResourceImport):
                 if imp.name is None:
                     raise _NameSpaceError("Resource setting requires value.")
+                name = self._resolve_name(imp, "Resource", base_dir)
                 self._import_resource(
                     imp,
+                    name,
                     base_dir,
                     top_level=top_level,
                     source=source,
@@ -331,28 +427,29 @@ class ImportResolver:
             elif isinstance(imp, VariablesImport):
                 if imp.name is None:
                     raise _NameSpaceError("Variables setting requires value.")
-                self._import_variables(imp, base_dir, top_level=top_level)
+                name = self._resolve_name(imp, "Variables", base_dir)
+                self._import_variables(imp, name, base_dir, top_level=top_level)
             else:
                 raise _NameSpaceError("Unknown import type.")
         except (SystemExit, KeyboardInterrupt):
             raise
         except BaseException as e:
-            self._record_failed_import(imp, base_dir)
+            self._record_failed_import(imp, name, base_dir)
 
             effective_source = parent_source if parent_source else source
             if top_level:
                 self._append_diagnostics(
                     range=imp.range,
                     message=str(e),
-                    severity=DiagnosticSeverity.ERROR,
+                    severity=_failed_import_severity(type(e).__qualname__),
                     source=DIAGNOSTICS_SOURCE_NAME,
-                    code=type(e).__qualname__,
+                    code=_failed_import_code(imp, type(e).__qualname__, isinstance(e, ImportNotFoundError)),
                 )
             elif parent_import is not None:
                 self._append_diagnostics(
                     range=parent_import.range,
                     message="Import definition contains errors.",
-                    severity=DiagnosticSeverity.ERROR,
+                    severity=_failed_import_severity(type(e).__qualname__),
                     source=DIAGNOSTICS_SOURCE_NAME,
                     code=Error.IMPORT_CONTAINS_ERRORS,
                     related_information=(
@@ -379,20 +476,29 @@ class ImportResolver:
         self._dependency_metas[key] = meta
 
     def _import_library(
-        self, imp: LibraryImport, base_dir: str, *, top_level: bool, parent_import: Optional[Import] = None
+        self,
+        imp: LibraryImport,
+        name: str,
+        base_dir: str,
+        *,
+        top_level: bool,
+        parent_import: Optional[Import] = None,
     ) -> None:
         assert imp.name is not None
 
-        library_doc, meta = self._imports_manager.get_libdoc_for_library_import_with_meta(
-            imp.name,
+        args = self._resolve_args(imp, name, base_dir)
+        library_doc, meta = self._imports_manager.get_libdoc_for_resolved_library_import(
+            name,
             imp.args,
-            base_dir=base_dir,
+            args,
+            base_dir,
+            self._visible_variables,
             sentinel=self._sentinel,
-            variables=self._variables,
+            python_evaluation=self._imports_manager.python_evaluation_of(imp),
         )
         self._record_dependency_meta(_dependency_key("lib", meta, imp.name), meta)
         if library_doc.errors:
-            self._record_failed_import(imp, base_dir)
+            self._record_failed_import(imp, name, base_dir)
         entry = LibraryEntry(
             name=library_doc.name,
             import_name=imp.name,
@@ -433,13 +539,6 @@ class ImportResolver:
             None,
         )
         key = entry.alias or entry.name or entry.import_name
-        args = resolve_args(
-            imp.args,
-            str(self._imports_manager.root_folder),
-            base_dir,
-            self._imports_manager.get_resolvable_command_line_variables(),
-            self._variables,
-        )
         if already_imported is None and key not in self._libraries:
             self._libraries[key] = entry
             self._library_args[key] = args
@@ -528,6 +627,7 @@ class ImportResolver:
     def _import_resource(
         self,
         imp: ResourceImport,
+        name: str,
         base_dir: str,
         *,
         top_level: bool,
@@ -537,11 +637,8 @@ class ImportResolver:
     ) -> None:
         assert imp.name is not None
 
-        resource_doc, meta = self._imports_manager.get_resource_doc_for_resource_import_with_meta(
-            imp.name,
-            base_dir,
-            sentinel=self._sentinel,
-            variables=self._variables,
+        resource_doc, meta = self._imports_manager.get_resource_doc_for_resolved_resource_import(
+            name, base_dir, sentinel=self._sentinel
         )
         if resource_doc.source is not None:
             # setdefault: on re-imports of the same resource the meta captured
@@ -591,6 +688,14 @@ class ImportResolver:
                 )
             return
 
+        # Robot Framework refuses the file: the import keeps its entry for navigation, but nothing of the file
+        # reaches the scope or the keyword lookup
+        if resource_doc.import_error is not None:
+            entry.import_range = imp.range
+            entry.import_source = imp.source
+            self._import_entries[imp] = entry
+            raise DataError(resource_doc.import_error.message)
+
         # Already imported check
         already_imported = next(
             (
@@ -627,8 +732,7 @@ class ImportResolver:
 
         # Scope growth from resource variables
         if entry.variables:
-            self._scope.add_imported(entry.variables)
-            self._variables_dirty = True
+            self._add_variables(entry.variables)
 
         # Recurse into resource's imports (ALL types, like RF)
         try:
@@ -670,19 +774,21 @@ class ImportResolver:
         if top_level:
             self._report_entry_errors(imp, entry)
 
-    def _import_variables(self, imp: VariablesImport, base_dir: str, *, top_level: bool) -> None:
+    def _import_variables(self, imp: VariablesImport, name: str, base_dir: str, *, top_level: bool) -> None:
         assert imp.name is not None
 
-        library_doc, meta = self._imports_manager.get_libdoc_for_variables_import_with_meta(
-            imp.name,
+        library_doc, meta = self._imports_manager.get_libdoc_for_resolved_variables_import(
+            name,
             imp.args,
-            base_dir=base_dir,
+            self._resolve_args(imp, name, base_dir),
+            base_dir,
+            self._visible_variables,
             sentinel=self._sentinel,
-            variables=self._variables,
+            python_evaluation=self._imports_manager.python_evaluation_of(imp),
         )
         self._record_dependency_meta(_dependency_key("var", meta, imp.name), meta)
         if library_doc.errors:
-            self._record_failed_import(imp, base_dir)
+            self._record_failed_import(imp, name, base_dir)
         entry = VariablesEntry(
             name=library_doc.name,
             import_name=imp.name,
@@ -711,8 +817,7 @@ class ImportResolver:
         if already_imported is None and entry.library_doc is not None and entry.library_doc.source_or_origin:
             self._variables_imports[entry.library_doc.source_or_origin] = entry
             if entry.variables:
-                self._scope.add_imported(entry.variables)
-                self._variables_dirty = True
+                self._add_variables(entry.variables)
         elif top_level and already_imported and already_imported.library_doc.source:
             self._append_diagnostics(
                 range=entry.import_range,
@@ -782,18 +887,18 @@ class ImportResolver:
                 self._append_diagnostics(
                     range=imp.range,
                     message=err.message,
-                    severity=DiagnosticSeverity.ERROR,
+                    severity=_failed_import_severity(err.type_name),
                     source=DIAGNOSTICS_SOURCE_NAME,
-                    code=err.type_name,
+                    code=_failed_import_code(imp, err.type_name),
                 )
         elif entry.library_doc.errors is not None:
             for err in entry.library_doc.errors:
                 self._append_diagnostics(
                     range=imp.range,
                     message=err.message,
-                    severity=DiagnosticSeverity.ERROR,
+                    severity=_failed_import_severity(err.type_name),
                     source=DIAGNOSTICS_SOURCE_NAME,
-                    code=err.type_name,
+                    code=_failed_import_code(imp, err.type_name),
                 )
 
         if entry.library_doc.loaded_without_arguments:

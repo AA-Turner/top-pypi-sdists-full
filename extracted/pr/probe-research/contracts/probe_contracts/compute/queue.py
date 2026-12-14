@@ -3,8 +3,18 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from ..compat import StrEnum
 from .compute import ENV_ALLOWLIST
@@ -22,6 +32,32 @@ MAX_MACHINE_PAGES = MAX_LISTED_MACHINES // MACHINES_PER_PAGE
 MACHINE_LIST_INTERVAL_SECONDS = 600
 #: `QueuedJob.assigned_to` is at most this long (a Kubernetes node name's limit).
 MAX_ASSIGNED_TO_CHARS = 253
+#: A job's scheduler words (task name, user, infra, schedule state) are at most this long; the reader cuts longer.
+MAX_JOB_DETAIL_CHARS = 256
+#: SkyPilot's job priority range (`sky.skylet.constants` MIN_PRIORITY / MAX_PRIORITY, 0.14.3).
+MIN_JOB_PRIORITY = -1000
+MAX_JOB_PRIORITY = 1000
+#: A reader's scope names at most this many workspaces or namespaces.
+MAX_SCOPE_NAMES = 256
+
+#: Recoveries and accelerator counts stop here (stored as Postgres INTEGER / JSON numbers).
+MAX_JOB_COUNT = 1_000_000
+
+
+def _check_no_nul(value: str) -> str:
+    # Postgres TEXT and JSONB cannot hold NUL: one would fail the whole report's write, not just this field.
+    if "\x00" in value:
+        raise ValueError("NUL is not allowed")
+    return value
+
+
+_NoNul = AfterValidator(_check_no_nul)
+_DetailText = Annotated[str, StringConstraints(max_length=MAX_JOB_DETAIL_CHARS), _NoNul]
+_WordText = Annotated[str, StringConstraints(max_length=64), _NoNul]
+_AcceleratorName = Annotated[str, StringConstraints(min_length=1, max_length=64), _NoNul]
+#: Finite only: the store writes it as JSON.
+_AcceleratorCount = Annotated[float, Field(ge=0, le=MAX_JOB_COUNT, allow_inf_nan=False)]
+_ScopeName = Annotated[str, StringConstraints(min_length=1, max_length=253), _NoNul]
 
 
 class SchedulerKind(StrEnum):
@@ -48,6 +84,27 @@ class QueuedJob(BaseModel):
     #: The machine the scheduler says a still-waiting job is bound to, in its own words (Kubernetes
     #: `spec.nodeName`, a Slurm hostlist like `gpu[01-04]`); the reader cuts longer ones. None: it named none.
     assigned_to: str | None = Field(default=None, max_length=MAX_ASSIGNED_TO_CHARS)
+    #: The job's task, for a scheduler whose job holds several (a SkyPilot pipeline or job group: one run per
+    #: task, D1). None: a single-task job, or a reader older than tasks.
+    task_id: int | None = Field(default=None, ge=0, le=MAX_JOB_COUNT)
+    #: The scheduler's details, each None when it gave none (Slurm and Kubernetes give none today; SkyPilot's
+    #: managed-job record names each). Shown as the scheduler words them.
+    task_name: _DetailText | None = None
+    user_name: _DetailText | None = None
+    #: Where it runs, in the scheduler's words (`Kubernetes/my-ctx`, `GCP/us-central1`).
+    infra: _DetailText | None = None
+    #: Accelerator name -> count asked for; SkyPilot allows fractions (`{"L4": 0.5}`).
+    accelerators: dict[_AcceleratorName, _AcceleratorCount] | None = Field(
+        default=None, max_length=16
+    )
+    #: Times the scheduler moved it to new machines (a spot preemption, a controller restart), and the last.
+    recovery_count: int | None = Field(default=None, ge=0, le=MAX_JOB_COUNT)
+    last_recovered_at: datetime | None = None
+    #: When the scheduler says it ended.
+    end_at: datetime | None = None
+    #: The scheduler's own placement word (SkyPilot `ManagedJobScheduleState`: `WAITING`, `LAUNCHING`, `ALIVE`).
+    schedule_state: _WordText | None = None
+    priority: int | None = Field(default=None, ge=MIN_JOB_PRIORITY, le=MAX_JOB_PRIORITY)
 
     @field_validator("env")
     @classmethod
@@ -95,6 +152,32 @@ class MachineList(BaseModel):
         return self
 
 
+class ReaderScope(BaseModel):
+    """What a reader can see of its scheduler (D6), so an empty queue reads as empty only where it looked. A
+    list None: the scheduler has no such part, or the reader sees all of it (a cluster-wide Kubernetes reader)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: SkyPilot workspaces the reader's identity lists jobs of.
+    workspaces: list[_ScopeName] | None = Field(default=None, max_length=MAX_SCOPE_NAMES)
+    #: Kubernetes namespaces it reads (`queue.namespaces`).
+    namespaces: list[_ScopeName] | None = Field(default=None, max_length=MAX_SCOPE_NAMES)
+
+
+class PolicyHealth(BaseModel):
+    """The SkyPilot admin policy's latest link outcome (D7), from the status file it writes beside the API
+    server. `outcome` is the policy's own word (`linked`, `no_project`, `unknown_project`, `foreign_run`,
+    `probe_unreachable`, `key_refused`), shown as it says it, so a new word needs no daemon or server release."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    outcome: Annotated[_WordText, StringConstraints(min_length=1)]
+    #: When the policy last wrote it. With its zone: it is stored as JSON and read back as written.
+    outcome_at: AwareDatetime | None = None
+    #: The policy's one-line why (the HTTP status Probe answered, the project it could not find).
+    detail: _DetailText | None = None
+
+
 class QueueReportIn(BaseModel):
     """`POST /v1/nodes/{node_id}/queue`, by the node credential: every job of one scheduler that names a
     run, waiting or just ended. A job absent from a report is not evidence of anything. A daemon that can
@@ -109,6 +192,13 @@ class QueueReportIn(BaseModel):
     machine_list: MachineList | None = None
     #: The daemon left jobs out (the MAX_QUEUED_JOBS cap, or to fit MAX_REPORT_BYTES): this read is incomplete.
     truncated: bool = False
+    #: What the reader can see (D6). None: it did not say (a daemon older than scope).
+    scope: ReaderScope | None = None
+    #: Jobs the reader saw that it left out of `jobs` because they name no run (no run key in their environment).
+    #: The server adds the jobs it sent that link no run of this team. None: not counted (an older daemon).
+    unlinked: int | None = Field(default=None, ge=0, le=MAX_JOB_COUNT)
+    #: The SkyPilot policy's latest link outcome (D7). None: no policy beside this reader, or an older daemon.
+    policy_health: PolicyHealth | None = None
 
     @model_validator(mode="after")
     def check_page_has_no_jobs(self) -> QueueReportIn:
@@ -126,6 +216,9 @@ class SubmittedJobIn(BaseModel):
 
     scheduler: SchedulerKind
     job_id: str = Field(min_length=1, max_length=128)
+    #: The job's task this run is (D1: a pipeline's tasks share one job id, each its own run). None: the whole
+    #: job (a single task, or a plugin older than tasks).
+    task_id: int | None = Field(default=None, ge=0, le=MAX_JOB_COUNT)
 
 
 class QueueReportAck(BaseModel):

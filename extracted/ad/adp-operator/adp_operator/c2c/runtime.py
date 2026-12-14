@@ -430,7 +430,6 @@ class C2CNodeRuntime(C2CDependent):
             name for name in dependencies
             if name not in available
             and name not in local
-            and not self._dependency_reachable(name)
         ]
 
     def register_operator(self, executor) -> None:

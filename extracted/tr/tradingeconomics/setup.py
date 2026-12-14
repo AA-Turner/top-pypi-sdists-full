@@ -12,7 +12,7 @@ def readme():
 setup(
     name="tradingeconomics",
     packages=find_packages(exclude=["tests*"]),
-    version="4.5.12",
+    version="4.6.0",
     description="PyPI client for the Trading Economics economic and financial data API.",
     long_description=readme(),
     long_description_content_type="text/x-rst",
@@ -58,6 +58,7 @@ setup(
     ],
     install_requires=[
         "pandas>=2.0,<4",
+        "python-dateutil>=2.8.2",
         "websocket-client>=1.0",
     ],
 )

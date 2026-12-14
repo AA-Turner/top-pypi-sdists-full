@@ -52,7 +52,7 @@ from cx_Freeze.hooks.unused_modules import (
 from cx_Freeze.module import ConstantsModule, Module
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterator, Mapping, Sequence
     from importlib.abc import Loader
 
     from cx_Freeze._typing import (
@@ -79,6 +79,7 @@ class ModuleFinder:
         *,
         excludes: list[str] | None = None,
         include_files: IncludesList | None = None,
+        include_frozen_modules: bool = False,
         optimize: int = 0,
         path: list[StrPath] | None = None,
         replace_paths: list[tuple[str, str]] | None = None,
@@ -90,6 +91,7 @@ class ModuleFinder:
         self.included_files: InternalIncludesList = process_path_specs(
             include_files
         )
+        self.include_frozen_modules: bool = include_frozen_modules
         self.optimize = optimize
         self.path: list[str] = [os.path.normpath(p) for p in path or sys.path]
         self.replace_paths: list[tuple[str, str]] = replace_paths or []
@@ -752,17 +754,16 @@ class ModuleFinder:
         """The built-in modules are based on the `freeze-core` build."""
         builtin_modules: dict[str, str] = {}
         frozen_file = resource_path(f"frozen/frozen-{SOABI}.json")
-        if frozen_file:
+        if frozen_file and not self.include_frozen_modules:
             # using freeze-core 0.7.0+
             builtin_modules.update(json.loads(frozen_file.read_bytes()))
             builtin_modules.pop("__version__", None)
             return builtin_modules
         for name in sys.builtin_module_names:
             builtin_modules[name] = "built-in"
-        if sys.version_info[:2] >= (3, 11):
-            names = _imp._frozen_module_names()  # noqa: SLF001 # ty: ignore
-            for name in names:
-                builtin_modules[name] = "frozen"
+        names = _imp._frozen_module_names()  # noqa: SLF001 # ty: ignore
+        for name in names:
+            builtin_modules[name] = "frozen"
         core_lib = resource_path("lib")
         if core_lib and core_lib.is_dir():
             # discard modules that exist in freeze-core 'lib'
@@ -798,24 +799,57 @@ class ModuleFinder:
             if module_name.startswith(f"{name}.") and module is None
         }
 
+    @staticmethod
+    def _distribution_submodules(
+        import_name: str, distribution: Distribution
+    ) -> Iterator[str]:
+        """Find the import names of a distribution's files under a package."""
+        suffixes = tuple(ALL_SUFFIXES)
+        for file in distribution.files or ():
+            parts = file.parts
+            if (
+                len(parts) < 2
+                or parts[0] != import_name
+                or not file.name.endswith(suffixes)
+            ):
+                continue
+            # Extension modules may have an ABI tag before the suffix.
+            filename = file.name.partition(".")[0]
+            parts = parts[:-1]
+            if filename != "__init__":
+                parts = (*parts, filename)
+            if len(parts) > 1:
+                yield ".".join(parts)
+
     @cached_property
     def import_distributions(self) -> Mapping[str, Distribution]:
         """Return a mapping of imports to their distributions."""
         imports = {}
+        submodules = {}
         dists = {d.name: d for d in distributions(path=self.path)}
         found = set()
         for import_name, packages in packages_distributions().items():
             candidates = []
+            available = []
             for dist_name in dict.fromkeys(packages):
                 if dist_name not in dists:
                     # Normally setuptools _vendor packages are not found
                     # because they are excluded from the self.path.
                     continue
+                available.append(dist_name)
                 if "." in dist_name:  # namespace package
                     imports[dist_name] = dists[dist_name]
                     found.add(dist_name)
                 else:
                     candidates.append(dist_name)
+            if len(available) > 1:
+                # A shared namespace can contain modules from multiple
+                # distributions. Keep their metadata reachable separately.
+                for name in available:
+                    for submodule in self._distribution_submodules(
+                        import_name, dists[name]
+                    ):
+                        submodules.setdefault(submodule, dists[name])
             if not candidates:
                 continue
             # Several distributions can install files into the same import
@@ -839,7 +873,7 @@ class ModuleFinder:
             # Even if the imports are not detected, include these distributions
             # as they will be useful for manual updates.
             imports.update(dists)
-        return imports
+        return {**submodules, **imports}
 
     def include_file_as_module(
         self, path: StrPath, name: str | None = None
@@ -914,12 +948,6 @@ class ModuleFinder:
             for module in valid_modules
             if module.name in self.builtin_modules
         }
-        if sys.version_info[:2] < (3, 11):
-            builtin |= {
-                module
-                for module in valid_modules
-                if module.file and module.file.name == "frozen"
-            }
         valid_modules -= builtin
         return sorted(valid_modules, key=lambda module: module.name)
 

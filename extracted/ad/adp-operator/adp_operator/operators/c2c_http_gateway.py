@@ -10,6 +10,7 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 import uuid
 from typing import Any
 
@@ -35,6 +36,33 @@ class C2CHttpGateway(PermanentOperator):
     def __init__(self) -> None:
         self._http_route_cache = {}
         self._http_route_cache_lock = threading.Lock()
+        self._http_stream_lock = threading.Lock()
+        self._active_http_streams = {}
+
+    def _track_http_stream(self, connection, target, setup_ms: int) -> None:
+        with self._http_stream_lock:
+            self._active_http_streams[id(connection)] = (
+                time.monotonic(), target[1], target[2],
+            )
+            active = len(self._active_http_streams)
+        logging.info(
+            "[HTTP流] 已打开: operator=%s handler=%s setup_ms=%s active=%s",
+            target[1], target[2], setup_ms, active,
+        )
+
+    def _finish_http_stream(self, connection, transferred: int) -> None:
+        with self._http_stream_lock:
+            tracked = self._active_http_streams.pop(id(connection), None)
+            active = len(self._active_http_streams)
+        if tracked is not None:
+            opened_at, operator_name, handler = tracked
+            logging.info(
+                "[HTTP流] 已关闭: operator=%s handler=%s "
+                "duration_ms=%s bytes=%s active=%s",
+                operator_name, handler,
+                int((time.monotonic() - opened_at) * 1000),
+                transferred, active,
+            )
 
     def run(self) -> None:
         return None
@@ -148,7 +176,9 @@ class C2CHttpGateway(PermanentOperator):
                     "port": request.client.port,
                 } if request.client is not None else None,
             }
+            connection = None
             try:
+                setup_started = time.monotonic()
                 with tempfile.SpooledTemporaryFile(
                     max_size=8 * 1024 * 1024
                 ) as body:
@@ -193,6 +223,10 @@ class C2CHttpGateway(PermanentOperator):
                         status_code=response["status"],
                         headers=headers,
                     )
+                self._track_http_stream(
+                    connection, target,
+                    int((time.monotonic() - setup_started) * 1000),
+                )
                 return StreamingResponse(
                     self._stream_binary_response(
                         connection,
@@ -202,6 +236,9 @@ class C2CHttpGateway(PermanentOperator):
                     headers=headers,
                 )
             except Exception as error:
+                if connection is not None:
+                    connection.close()
+                    self._finish_http_stream(connection, 0)
                 self._discard_http_route(target)
                 logging.exception(
                     "[HTTP] 转发失败: %s %s", request.method, route_path
@@ -637,10 +674,9 @@ class C2CHttpGateway(PermanentOperator):
             connection.close()
             raise
 
-    @staticmethod
-    def _stream_binary_response(connection, size: int):
+    def _stream_binary_response(self, connection, size: int):
+        remaining = size
         try:
-            remaining = size
             while remaining:
                 chunk = connection.recv(min(1024 * 1024, remaining))
                 if not chunk:
@@ -649,6 +685,7 @@ class C2CHttpGateway(PermanentOperator):
                 yield chunk
         finally:
             connection.close()
+            self._finish_http_stream(connection, size - remaining)
 
     def _open_channel_response(
         self,

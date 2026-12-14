@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 from unittest import mock
 
 import pytest
 
-from cmpnd.cli import main
+from cmpnd.cli import credentials, main
 from cmpnd.cli.api_client import CliError
 
 
@@ -112,8 +113,8 @@ class TestMainDispatch:
 class TestDevGate:
     """Every verb is registered without an env flag, and the server gates each
     one by scope — so a caller without scope gets a 403 rather than a command
-    that does not exist. `CMPND_CLI_ADMIN` still hides the operator group; there
-    is no longer any `CMPND_CLI_DEV`."""
+    that does not exist. Only the operator group stays hidden, until
+    `cmpnd login --admin`; there is no longer any `CMPND_CLI_DEV`."""
 
     def test_review_verb_available_without_flag(self, capsys):
         # `programs` used to be dev-gated; it is now always registered. The
@@ -203,39 +204,124 @@ class TestDevGate:
         assert json.loads(capsys.readouterr().out) == mock_response
 
 
+@pytest.mark.usefixtures("env")
 class TestAdminGate:
-    """CMP-126: `admin` commands gated behind CMPND_CLI_ADMIN=1; the
-    customer-facing `org members` surface is always available."""
+    """`cmpnd admin` is listed only when the stored key for the endpoint in use
+    came from `cmpnd login --admin`; the customer-facing `org members` surface is
+    always available. Serve still authorizes every admin route."""
 
-    def test_admin_command_rejected_without_flag(self):
-        env = {k: v for k, v in os.environ.items() if k != "CMPND_CLI_ADMIN"}
+    ENDPOINT = "http://serve.test"
+
+    @pytest.fixture
+    def env(self, tmp_path):
+        clean = {k: v for k, v in os.environ.items() if not k.startswith("CMPND_")}
+        clean.update({"CMPND_CONFIG_DIR": str(tmp_path), "CMPND_ENDPOINT": self.ENDPOINT})
+        with mock.patch.dict(os.environ, clean, clear=True):
+            yield clean
+
+    def _listed(self, argv: list[str] | None = None) -> bool:
+        from cmpnd import cli
+
+        root = cli.build_parser(argv)
+        sub = next(a for a in root._actions if isinstance(a, argparse._SubParsersAction))
+        return "admin" in sub.choices
+
+    def test_admin_command_rejected_without_a_marked_key(self):
+        credentials.save(self.ENDPOINT, "plain-key", org_id="o_home")
         with mock.patch("sys.argv", ["cmpnd", "admin", "org", "list"]):
-            with mock.patch.dict(os.environ, env, clear=True):
-                with pytest.raises(SystemExit) as exc_info:
-                    main()
-                # Unknown subcommand → argparse error exit 2.
-                assert exc_info.value.code == 2
+            with pytest.raises(SystemExit) as exc_info:
+                main()
+            # Unknown subcommand → argparse error exit 2.
+            assert exc_info.value.code == 2
 
-    def test_admin_command_works_with_flag(self, capsys):
+    def test_admin_command_works_with_a_marked_key(self, capsys):
+        credentials.save(self.ENDPOINT, "admin-key", org_id="o_home", admin=True)
         mock_response = {"organizations": []}
         with mock.patch("sys.argv", ["cmpnd", "admin", "org", "list"]):
-            with mock.patch.dict(os.environ, {"CMPND_API_KEY": "test-key", "CMPND_CLI_ADMIN": "1"}):
-                with mock.patch("cmpnd.cli.api_client.ApiClient.get", return_value=mock_response):
-                    main()
-        captured = capsys.readouterr()
-        output = json.loads(captured.out)
+            with mock.patch("cmpnd.cli.api_client.ApiClient.get", autospec=True, return_value=mock_response):
+                main()
+        output = json.loads(capsys.readouterr().out)
         assert "organizations" in output
 
-    def test_org_members_available_without_admin_flag(self, capsys):
-        env = {k: v for k, v in os.environ.items() if k != "CMPND_CLI_ADMIN"}
-        env["CMPND_API_KEY"] = "test-key"
+    def test_listed_iff_the_key_in_use_carries_the_mark(self):
+        assert not self._listed()
+        credentials.save(self.ENDPOINT, "admin-key", org_id="o_home", admin=True)
+        assert self._listed()
+        credentials.save(self.ENDPOINT, "acme-key", org_id="o_acme")
+        assert not self._listed()
+
+    def test_the_endpoint_flag_picks_whose_mark_counts(self):
+        other = "http://other.test"
+        credentials.save(other, "admin-key", org_id="o_home", admin=True)
+        assert not self._listed([])
+        assert self._listed(["--endpoint", other, "admin", "org", "list"])
+        assert self._listed([f"--endpoint={other}", "admin"])
+        assert self._listed(["--api-key", "k", "--endp", other, "admin"])
+        # A command's own flag is not the root's --endpoint, however it abbreviates.
+        assert not self._listed(["admin", "org", "comp", "o_1", "--end", other])
+
+    def test_a_root_flag_missing_its_value_is_refused_with_the_root_usage(self, capsys):
+        with mock.patch("sys.argv", ["cmpnd", "--endpoint"]), pytest.raises(SystemExit) as exc_info:
+            main()
+        assert exc_info.value.code == 2
+        err = capsys.readouterr().err
+        assert err.startswith("usage: cmpnd ")
+        assert "--endpoint: expected one argument" in err
+
+    def test_the_retired_env_var_has_no_effect(self, env):
+        env_with_var = {**env, "CMPND_CLI_ADMIN": "1"}
+        with mock.patch.dict(os.environ, env_with_var, clear=True):
+            assert not self._listed()
+            credentials.save(self.ENDPOINT, "admin-key", org_id="o_home", admin=True)
+            os.environ["CMPND_CLI_ADMIN"] = "0"
+            assert self._listed()
+
+    @pytest.mark.parametrize("argv", [["--help"], ["--version"]])
+    def test_a_read_only_store_with_a_legacy_entry_still_answers(self, argv, monkeypatch, capsys):
+        # A legacy entry would be migrated in place on a normal read. Deciding
+        # whether to list `admin` happens before --help and --version are parsed,
+        # so it must not write: a read-only config mount refuses the write.
+        path = credentials.credentials_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        legacy = json.dumps({"endpoints": {self.ENDPOINT: {"api_key": "legacy-key"}}})
+        path.write_text(legacy)
+
+        def read_only(_data: object) -> None:
+            raise PermissionError(30, "Read-only file system")
+
+        monkeypatch.setattr(credentials, "_write_all", read_only)
+        assert not self._listed()
+        with mock.patch("sys.argv", ["cmpnd", *argv]), pytest.raises(SystemExit) as exc_info:
+            main()
+        assert exc_info.value.code == 0
+        assert capsys.readouterr().out
+        assert path.read_text() == legacy
+
+    def test_version_answers_over_bad_bytes_inside_a_json_string(self, capsys):
+        path = credentials.credentials_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'{"endpoints": {"' + self.ENDPOINT.encode() + b'": {"api_key": "k\xff"}}}')
+        with mock.patch("sys.argv", ["cmpnd", "--version"]), pytest.raises(SystemExit) as exc_info:
+            main()
+        assert exc_info.value.code == 0
+        assert capsys.readouterr().out.startswith("cmpnd ")
+
+    def test_a_read_only_store_still_lists_admin_for_a_marked_key(self, monkeypatch):
+        credentials.save(self.ENDPOINT, "admin-key", org_id="o_home", admin=True)
+
+        def read_only(_data: object) -> None:
+            raise PermissionError(30, "Read-only file system")
+
+        monkeypatch.setattr(credentials, "_write_all", read_only)
+        assert self._listed()
+
+    def test_org_members_available_without_admin(self, capsys):
+        os.environ["CMPND_API_KEY"] = "test-key"
         mock_response = {"pending_members": [], "total": 0}
         with mock.patch("sys.argv", ["cmpnd", "org", "members", "pending"]):
-            with mock.patch.dict(os.environ, env, clear=True):
-                with mock.patch("cmpnd.cli.api_client.ApiClient.get", return_value=mock_response):
-                    main()
-        captured = capsys.readouterr()
-        output = json.loads(captured.out)
+            with mock.patch("cmpnd.cli.api_client.ApiClient.get", autospec=True, return_value=mock_response):
+                main()
+        output = json.loads(capsys.readouterr().out)
         assert output["total"] == 0
 
 

@@ -85,6 +85,17 @@ class VerifyShape(NamedTuple):
     #: fingerprint when empty, so a ring-less table keeps the key it had.
     ring: str = ""
 
+    def codec_layout(self, page_size: int) -> dict:
+        """Return the slot layout used to size and populate a timed codec cache."""
+        from tkv.kernels.cuda_compress_store import fused_cs_layout
+
+        return fused_cs_layout(
+            self.num_kv_heads,
+            (self.head_dim * self.k_bw + 7) // 8,
+            (self.head_dim * self.v_bw + 7) // 8,
+            page_size=page_size,
+        )
+
     @classmethod
     def for_codec(
         cls,
@@ -424,6 +435,9 @@ def verify_split_fingerprint(
     kernel_source_id: str,
 ) -> tuple:
     "Return the fingerprint identifying a measured verify split table."
+    # Earlier sweeps always timed row slots, even on page-tail builds.
+    if shape.loader == LOADER_TKV and shape.codec_layout(page_size)["norm_stride"]:
+        kernel_source_id += "-page-tail"
     return (
         "verify-splits",
         SELECTION_RULE,

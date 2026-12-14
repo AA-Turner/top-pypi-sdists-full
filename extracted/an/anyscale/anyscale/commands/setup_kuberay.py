@@ -41,11 +41,10 @@ from anyscale.cloud_utils import get_cloud_id_and_name
 from anyscale.controllers.cloud_controller import CloudController
 from anyscale.controllers.kubernetes_verifier import KubectlOperations
 from anyscale.errors import ResourceNotFoundError
+import anyscale.shared_anyscale_utils.conf as shared_anyscale_conf
 from anyscale.shared_anyscale_utils.conf import (
     ANYSCALE_CORS_EXPOSE_HEADERS,
-    ANYSCALE_CORS_ORIGIN,
     ANYSCALE_ENDPOINTS,
-    ANYSCALE_HOST,
 )
 from anyscale.util import get_endpoint
 from anyscale.version import __version__
@@ -306,8 +305,8 @@ class KubeRayCloudSetupCommand:
             # needs a login first.
             first = e.message.split(". ")[0].rstrip(".")
             raise click.ClickException(
-                f"Not logged in to Anyscale ({ANYSCALE_HOST}): {first}. Run `anyscale login`, "
-                "then re-run setup."
+                f"Not logged in to Anyscale ({shared_anyscale_conf.get_host()}): {first}. "
+                "Run `anyscale login`, then re-run setup."
             )
 
     def run(  # noqa: PLR0912, PLR0913
@@ -620,7 +619,10 @@ class KubeRayCloudSetupCommand:
         except Exception as e:  # noqa: BLE001
             self._debug(f"userinfo lookup failed: {e}")
             orgs = "organization unknown"
-        self.log.info(f"Logged in to {ANYSCALE_HOST} (organization: {orgs})", block_label="Setup")
+        self.log.info(
+            f"Logged in to {shared_anyscale_conf.get_host()} (organization: {orgs})",
+            block_label="Setup",
+        )
 
     def _helm_version(self) -> str:
         result = _run(["helm", "version", "--template", "{{.Version}}"])
@@ -1007,7 +1009,7 @@ class KubeRayCloudSetupCommand:
                                         "HEAD",
                                         "DELETE",
                                     ],
-                                    "AllowedOrigins": [ANYSCALE_CORS_ORIGIN],
+                                    "AllowedOrigins": [shared_anyscale_conf.get_cors_origin()],
                                     "ExposedHeaders": ANYSCALE_CORS_EXPOSE_HEADERS,
                                     "MaxAge": 3600,
                                 },
@@ -1096,7 +1098,7 @@ class KubeRayCloudSetupCommand:
         A values file cannot override the domain (--set beats -f); its
         global.controlPlaneHost still wins in the chart.
         """
-        origin = ANYSCALE_HOST.rstrip("/")
+        origin = shared_anyscale_conf.get_host().rstrip("/")
         sets = ["--set-string", f"global.controlPlaneAudience={origin}"]
         if edge_domain:
             domain: Optional[str] = edge_domain

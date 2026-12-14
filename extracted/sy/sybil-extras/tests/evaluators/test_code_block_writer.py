@@ -9,7 +9,9 @@ from pathlib import Path
 import pytest
 from sybil import Document, Example, Region, Sybil
 from sybil.example import SybilFailure
+from sybil.parsers.rest import DocTestParser
 
+from sybil_extras.evaluators._example_source import example_source
 from sybil_extras.evaluators.code_block_writer import CodeBlockWriterEvaluator
 from sybil_extras.evaluators.no_op import NoOpEvaluator
 from sybil_extras.languages import (
@@ -27,6 +29,7 @@ from sybil_extras.parsers.markdown.group_all import GroupAllParser
 
 
 def test_empty_non_lexeme_code_block_reports_parser_contract(
+    *,
     tmp_path: Path,
 ) -> None:
     """An empty custom block reports its missing source-position
@@ -35,13 +38,13 @@ def test_empty_non_lexeme_code_block_reports_parser_contract(
     source_file = tmp_path / "source.txt"
     _ = source_file.write_text(data="original", encoding="utf-8")
 
-    def modifying_evaluator(example: Example) -> None:
+    def modifying_evaluator(example: Example, /) -> None:
         """Request a write through the public writer contract."""
         example.document.namespace["modified_content"] = "modified"
 
     writer = CodeBlockWriterEvaluator(evaluator=modifying_evaluator)
 
-    def parser(document: Document) -> Iterable[Region]:
+    def parser(document: Document, /) -> Iterable[Region]:
         """Yield a valid Sybil region with a non-Lexeme parsed value."""
         del document
         yield Region(
@@ -68,7 +71,43 @@ def test_empty_non_lexeme_code_block_reports_parser_contract(
     assert source_file.read_text(encoding="utf-8") == "original"
 
 
+def test_writer_rejects_doctest_payload(*, tmp_path: Path) -> None:
+    """The writer rejects unsupported parsed values before writing."""
+    source_file = tmp_path / "example.rst"
+    source = textwrap.dedent(
+        text="""\
+        >>> 2 + 2
+        4
+        """,
+    )
+    _ = source_file.write_text(data=source, encoding="utf-8")
+    document = Sybil(parsers=[DocTestParser()]).parse(path=source_file)
+
+    def request_replacement(example: Example, /) -> None:
+        """Store a replacement in the writer's namespace key."""
+        example.document.namespace["modified_content"] = textwrap.dedent(
+            text="""\
+            >>> 3 + 3
+            6
+            """,
+        )
+
+    document.push_evaluator(
+        evaluator=CodeBlockWriterEvaluator(evaluator=request_replacement),
+    )
+    (example,) = document.examples()
+
+    with pytest.raises(
+        expected_exception=TypeError,
+        match="Writing a non-empty code block requires a string payload",
+    ):
+        example.evaluate()
+
+    assert source_file.read_text(encoding="utf-8") == source
+
+
 def test_write_back_of_group_spanning_multiple_blocks_is_rejected(
+    *,
     tmp_path: Path,
 ) -> None:
     """Writing back a group made of separate code blocks is rejected.
@@ -95,10 +134,10 @@ def test_write_back_of_group_spanning_multiple_blocks_is_rejected(
     source_file = tmp_path / "source_file.md"
     _ = source_file.write_text(data=content, encoding="utf-8")
 
-    def modifying_evaluator(example: Example) -> None:
+    def modifying_evaluator(example: Example, /) -> None:
         """Uppercase the grouped source."""
-        example.document.namespace["modified_content"] = str(
-            object=example.parsed
+        example.document.namespace["modified_content"] = example_source(
+            example=example
         ).upper()
 
     writer_evaluator = CodeBlockWriterEvaluator(evaluator=modifying_evaluator)
@@ -125,7 +164,7 @@ def test_write_back_of_group_spanning_multiple_blocks_is_rejected(
     assert source_file.read_text(encoding="utf-8") == content
 
 
-def test_concurrent_writes_keep_each_edit(tmp_path: Path) -> None:
+def test_concurrent_writes_keep_each_edit(*, tmp_path: Path) -> None:
     """Concurrent evaluations retain both code block edits."""
     content = textwrap.dedent(
         text="""\
@@ -143,9 +182,9 @@ def test_concurrent_writes_keep_each_edit(tmp_path: Path) -> None:
     first_ready = threading.Event()
     release_first = threading.Event()
 
-    def modifying_evaluator(example: Example) -> None:
+    def modifying_evaluator(example: Example, /) -> None:
         """Uppercase the block after arranging an overlapping call."""
-        source = str(object=example.parsed)
+        source = example_source(example=example)
         example.document.namespace["modified_content"] = source.upper()
         if source.strip() == "first":
             first_ready.set()
@@ -173,14 +212,14 @@ def test_concurrent_writes_keep_each_edit(tmp_path: Path) -> None:
     assert document.namespace["ordinary"] == "shared"
 
 
-def test_non_string_modified_content_raises(tmp_path: Path) -> None:
+def test_non_string_modified_content_raises(*, tmp_path: Path) -> None:
     """Modified code block content must remain a string."""
     source_file = tmp_path / "source_file.md"
     _ = source_file.write_text(
         data="```python\noriginal\n```\n", encoding="utf-8"
     )
 
-    def modifying_evaluator(example: Example) -> None:
+    def modifying_evaluator(example: Example, /) -> None:
         """Store an invalid modified content value."""
         example.document.namespace["modified_content"] = 1
 
@@ -251,7 +290,7 @@ def test_writes_modified_content(
     source_file = tmp_path / "source_file.txt"
     _ = source_file.write_text(data=original_content, encoding="utf-8")
 
-    def modifying_evaluator(example: Example) -> None:
+    def modifying_evaluator(example: Example, /) -> None:
         """Store modified content in namespace."""
         example.document.namespace["modified_content"] = "modified"
 
@@ -315,14 +354,14 @@ def test_writes_modified_content(
     assert source_file.read_text(encoding="utf-8") == expected_content
 
 
-def test_preserves_source_newline_convention(tmp_path: Path) -> None:
+def test_preserves_source_newline_convention(*, tmp_path: Path) -> None:
     """Writing a code block preserves CRLF newlines in the source file."""
     source_file = tmp_path / "source_file.md"
     _ = source_file.write_bytes(
         data=b"before\r\n\r\n```python\r\nfirst\r\n```\r\n\r\nafter\r\n"
     )
 
-    def modifying_evaluator(example: Example) -> None:
+    def modifying_evaluator(example: Example, /) -> None:
         """Store modified content in the namespace."""
         example.document.namespace["modified_content"] = "FIRST\n"
 
@@ -341,7 +380,7 @@ def test_preserves_source_newline_convention(tmp_path: Path) -> None:
     )
 
 
-def test_writes_on_evaluator_exception(tmp_path: Path) -> None:
+def test_writes_on_evaluator_exception(*, tmp_path: Path) -> None:
     """When the wrapped evaluator raises an exception, modifications are
     still
     written to the file before the exception is re-raised.
@@ -362,11 +401,11 @@ def test_writes_on_evaluator_exception(tmp_path: Path) -> None:
     class FailingEvaluator:
         """An evaluator that modifies content then raises an exception."""
 
-        def __init__(self, namespace_key: str) -> None:
+        def __init__(self, *, namespace_key: str) -> None:
             """Initialize the evaluator with a namespace key."""
             self._namespace_key = namespace_key
 
-        def __call__(self, example: Example) -> None:
+        def __call__(self, example: Example, /) -> None:
             """Modify content then raise an exception."""
             example.document.namespace[self._namespace_key] = "modified"
             msg = "Intentional failure"
@@ -397,7 +436,7 @@ def test_writes_on_evaluator_exception(tmp_path: Path) -> None:
     assert "modified" in updated_content
 
 
-def test_returns_wrapped_evaluator_failure(tmp_path: Path) -> None:
+def test_returns_wrapped_evaluator_failure(*, tmp_path: Path) -> None:
     """A textual failure from the wrapped evaluator is returned to
     Sybil.
     """
@@ -407,7 +446,7 @@ def test_returns_wrapped_evaluator_failure(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    def failing_evaluator(example: Example) -> str:
+    def failing_evaluator(example: Example, /) -> str:
         """Return a textual failure without modifying the example."""
         del example
         return "formatter reported a failure"
@@ -420,7 +459,7 @@ def test_returns_wrapped_evaluator_failure(tmp_path: Path) -> None:
     document = Sybil(parsers=[parser]).parse(path=source_file)
     (example,) = document.examples()
 
-    assert writer_evaluator(example=example) == "formatter reported a failure"
+    assert writer_evaluator(example) == "formatter reported a failure"
     with pytest.raises(
         expected_exception=SybilFailure,
         match="formatter reported a failure",
@@ -489,7 +528,7 @@ def test_empty_code_block_write_content(
     source_file = tmp_path / "source_file.txt"
     _ = source_file.write_text(data=content, encoding="utf-8")
 
-    def modifying_evaluator(example: Example) -> None:
+    def modifying_evaluator(example: Example, /) -> None:
         """Store modified content in namespace."""
         # Add multiple newlines to show that they are not included in the file.
         # No code block in reStructuredText ends with multiple newlines.
@@ -585,7 +624,7 @@ def test_empty_blockquote_code_block_write_content(
         encoding="utf-8",
     )
 
-    def modifying_evaluator(example: Example) -> None:
+    def modifying_evaluator(example: Example, /) -> None:
         """Store modified content in the namespace."""
         example.document.namespace["modified_content"] = "inserted"
 
@@ -604,7 +643,7 @@ def test_empty_blockquote_code_block_write_content(
     )
     reparsed_document = Sybil(parsers=[parser]).parse(path=source_file)
     (reparsed_example,) = reparsed_document.examples()
-    assert str(object=reparsed_example.parsed) == "inserted\n"
+    assert example_source(example=reparsed_example) == "inserted\n"
 
 
 @pytest.mark.parametrize(
@@ -623,7 +662,7 @@ def test_empty_invisible_code_block_write_content(
         encoding="utf-8",
     )
 
-    def modifying_evaluator(example: Example) -> None:
+    def modifying_evaluator(example: Example, /) -> None:
         """Store modified content in the namespace."""
         example.document.namespace["modified_content"] = "inserted"
 
@@ -642,7 +681,7 @@ def test_empty_invisible_code_block_write_content(
     )
     reparsed_document = Sybil(parsers=[parser]).parse(path=source_file)
     (reparsed_example,) = reparsed_document.examples()
-    assert str(object=reparsed_example.parsed) == "inserted\n"
+    assert example_source(example=reparsed_example) == "inserted\n"
 
 
 @pytest.mark.parametrize(
@@ -663,7 +702,7 @@ def test_quoted_code_block_starting_with_blank_line(
         encoding="utf-8",
     )
 
-    def modifying_evaluator(example: Example) -> None:
+    def modifying_evaluator(example: Example, /) -> None:
         """Store modified content in the namespace."""
         example.document.namespace["modified_content"] = "value = 2\n"
 
@@ -682,15 +721,15 @@ def test_quoted_code_block_starting_with_blank_line(
     )
     reparsed_document = Sybil(parsers=[parser]).parse(path=source_file)
     (reparsed_example,) = reparsed_document.examples()
-    assert str(object=reparsed_example.parsed) == "value = 2\n"
+    assert example_source(example=reparsed_example) == "value = 2\n"
 
 
-def test_empty_tilde_fenced_block(tmp_path: Path) -> None:
+def test_empty_tilde_fenced_block(*, tmp_path: Path) -> None:
     """Content is inserted without indentation inside a tilde fence."""
     source_file = tmp_path / "source_file.md"
     _ = source_file.write_text(data="~~~python\n~~~\n", encoding="utf-8")
 
-    def modifying_evaluator(example: Example) -> None:
+    def modifying_evaluator(example: Example, /) -> None:
         """Store modified content in the namespace."""
         example.document.namespace["modified_content"] = "inserted"
 
@@ -727,7 +766,7 @@ def test_empty_fenced_block_closing_fence_trailing_spaces(
     source_file = tmp_path / "source_file.md"
     _ = source_file.write_text(data="```python\n```   \n", encoding="utf-8")
 
-    def modifying_evaluator(example: Example) -> None:
+    def modifying_evaluator(example: Example, /) -> None:
         """Store modified content in the namespace."""
         example.document.namespace["modified_content"] = "inserted"
 
@@ -746,7 +785,7 @@ def test_empty_fenced_block_closing_fence_trailing_spaces(
     )
     reparsed_document = Sybil(parsers=[parser]).parse(path=source_file)
     (reparsed_example,) = reparsed_document.examples()
-    assert str(object=reparsed_example.parsed) == "inserted\n"
+    assert example_source(example=reparsed_example) == "inserted\n"
 
 
 def test_empty_code_block_with_options(
@@ -805,7 +844,7 @@ def test_empty_code_block_with_options(
     source_file = tmp_path / "source_file.txt"
     _ = source_file.write_text(data=content, encoding="utf-8")
 
-    def modifying_evaluator(example: Example) -> None:
+    def modifying_evaluator(example: Example, /) -> None:
         """Store modified content in namespace."""
         example.document.namespace["modified_content"] = "foobar"
 
@@ -894,7 +933,7 @@ def test_empty_code_block_write_empty(
     source_file = tmp_path / "source_file.txt"
     _ = source_file.write_text(data=content, encoding="utf-8")
 
-    def modifying_evaluator(example: Example) -> None:
+    def modifying_evaluator(example: Example, /) -> None:
         """Store modified content in namespace."""
         example.document.namespace["modified_content"] = new_content
 
@@ -914,7 +953,7 @@ def test_empty_code_block_write_empty(
 @pytest.mark.parametrize(
     argnames="markup_language",
     argvalues=(DJOT, MARKDOWN, MDX, MYST),
-    ids=lambda language: language.name,
+    ids=("Djot", "Markdown", "MDX", "MyST"),
 )
 def test_quoted_code_block(
     *,
@@ -937,7 +976,7 @@ def test_quoted_code_block(
     source_file = tmp_path / "test_document.md"
     _ = source_file.write_text(data=original_content, encoding="utf-8")
 
-    def modifying_evaluator(example: Example) -> None:
+    def modifying_evaluator(example: Example, /) -> None:
         """Store modified content in namespace."""
         example.document.namespace["modified_content"] = "y = 5"
 
@@ -966,7 +1005,7 @@ def test_quoted_code_block(
     assert document.namespace == {}
 
 
-def test_djot_unclosed_quoted_code_block(tmp_path: Path) -> None:
+def test_djot_unclosed_quoted_code_block(*, tmp_path: Path) -> None:
     """Djot closes an unclosed code block at the block quote boundary."""
     original_content = textwrap.dedent(
         text="""\
@@ -980,7 +1019,7 @@ def test_djot_unclosed_quoted_code_block(tmp_path: Path) -> None:
     source_file = tmp_path / "test_document.example.djot"
     _ = source_file.write_text(data=original_content, encoding="utf-8")
 
-    def modifying_evaluator(example: Example) -> None:
+    def modifying_evaluator(example: Example, /) -> None:
         """Store modified content in namespace."""
         example.document.namespace["modified_content"] = "y = 5"
 
@@ -1004,7 +1043,7 @@ def test_djot_unclosed_quoted_code_block(tmp_path: Path) -> None:
     assert document.namespace == {}
 
 
-def test_no_write_when_content_unchanged(tmp_path: Path) -> None:
+def test_no_write_when_content_unchanged(*, tmp_path: Path) -> None:
     """Does not write when modified content matches original."""
     content = textwrap.dedent(
         text="""\
@@ -1017,7 +1056,7 @@ def test_no_write_when_content_unchanged(tmp_path: Path) -> None:
     _ = source_file.write_text(data=content, encoding="utf-8")
     original_mtime = source_file.stat().st_mtime
 
-    def same_content_evaluator(example: Example) -> None:
+    def same_content_evaluator(example: Example, /) -> None:
         """Store same content in namespace."""
         example.document.namespace["modified_content"] = "original\n"
 
@@ -1036,7 +1075,7 @@ def test_no_write_when_content_unchanged(tmp_path: Path) -> None:
     assert source_file.stat().st_mtime == original_mtime
 
 
-def test_no_write_when_no_namespace_key(tmp_path: Path) -> None:
+def test_no_write_when_no_namespace_key(*, tmp_path: Path) -> None:
     """Does not write when namespace key is not set."""
     content = textwrap.dedent(
         text="""\
@@ -1062,7 +1101,7 @@ def test_no_write_when_no_namespace_key(tmp_path: Path) -> None:
     assert source_file.stat().st_mtime == original_mtime
 
 
-def test_custom_namespace_key(tmp_path: Path) -> None:
+def test_custom_namespace_key(*, tmp_path: Path) -> None:
     """Uses custom namespace key for modified content."""
     content = textwrap.dedent(
         text="""\
@@ -1076,7 +1115,7 @@ def test_custom_namespace_key(tmp_path: Path) -> None:
 
     custom_key = "custom_modified"
 
-    def modifying_evaluator(example: Example) -> None:
+    def modifying_evaluator(example: Example, /) -> None:
         """Store modified content with custom key."""
         example.document.namespace[custom_key] = "modified"
 
@@ -1103,7 +1142,7 @@ def test_custom_namespace_key(tmp_path: Path) -> None:
     assert source_file.read_text(encoding="utf-8") == expected_content
 
 
-def test_encoding_parameter(tmp_path: Path) -> None:
+def test_encoding_parameter(*, tmp_path: Path) -> None:
     """Uses specified encoding when writing."""
     content = textwrap.dedent(
         text="""\
@@ -1115,7 +1154,7 @@ def test_encoding_parameter(tmp_path: Path) -> None:
     source_file = tmp_path / "source_file.txt"
     _ = source_file.write_text(data=content, encoding="utf-16")
 
-    def modifying_evaluator(example: Example) -> None:
+    def modifying_evaluator(example: Example, /) -> None:
         """Store modified content."""
         example.document.namespace["modified_content"] = "modified"
 
@@ -1205,7 +1244,7 @@ def test_indented_existing_block(
     source_file = tmp_path / "source_file.txt"
     _ = source_file.write_text(data=original_content, encoding="utf-8")
 
-    def modifying_evaluator(example: Example) -> None:
+    def modifying_evaluator(example: Example, /) -> None:
         """Store modified content in namespace."""
         example.document.namespace["modified_content"] = "foobar"
 
@@ -1332,7 +1371,7 @@ def test_indented_empty_existing_block(
     source_file = tmp_path / "source_file.txt"
     _ = source_file.write_text(data=original_content, encoding="utf-8")
 
-    def modifying_evaluator(example: Example) -> None:
+    def modifying_evaluator(example: Example, /) -> None:
         """Store modified content in namespace."""
         example.document.namespace["modified_content"] = "foobar"
 
@@ -1405,7 +1444,7 @@ def test_indented_empty_existing_block(
     assert source_file_content == expected_content
 
 
-def test_multiple_blocks(tmp_path: Path) -> None:
+def test_multiple_blocks(*, tmp_path: Path) -> None:
     """Handles multiple code blocks correctly."""
     content = textwrap.dedent(
         text="""\
@@ -1423,7 +1462,7 @@ def test_multiple_blocks(tmp_path: Path) -> None:
 
     call_count = 0
 
-    def modifying_evaluator(example: Example) -> None:
+    def modifying_evaluator(example: Example, /) -> None:
         """Store modified content with incrementing value."""
         nonlocal call_count
         call_count += 1
@@ -1456,7 +1495,7 @@ def test_multiple_blocks(tmp_path: Path) -> None:
     assert source_file.read_text(encoding="utf-8") == expected_content
 
 
-def test_mixed_tab_space_indentation(tmp_path: Path) -> None:
+def test_mixed_tab_space_indentation(*, tmp_path: Path) -> None:
     """
     Changes are written correctly when code block indentation uses mixed
     tabs
@@ -1467,7 +1506,7 @@ def test_mixed_tab_space_indentation(tmp_path: Path) -> None:
     source_file = tmp_path / "source_file.rst"
     _ = source_file.write_text(data=original_content, encoding="utf-8")
 
-    def modifying_evaluator(example: Example) -> None:
+    def modifying_evaluator(example: Example, /) -> None:
         """Store modified content in namespace."""
         example.document.namespace["modified_content"] = "y = 2"
 
@@ -1487,7 +1526,7 @@ def test_mixed_tab_space_indentation(tmp_path: Path) -> None:
     assert source_file.read_text(encoding="utf-8") == expected_content
 
 
-def test_changes_lines(tmp_path: Path) -> None:
+def test_changes_lines(*, tmp_path: Path) -> None:
     """If writing to a file changes the number of lines in the file, that
     does
     not affect the next code block.
@@ -1512,7 +1551,7 @@ def test_changes_lines(tmp_path: Path) -> None:
     source_file = tmp_path / "source_file.txt"
     _ = source_file.write_text(data=content, encoding="utf-8")
 
-    def modifying_evaluator(example: Example) -> None:
+    def modifying_evaluator(example: Example, /) -> None:
         """Store modified content."""
         example.document.namespace["modified_content"] = "pass"
 

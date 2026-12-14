@@ -36,7 +36,9 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
+import sys
 import threading
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -68,6 +70,7 @@ _QUIET_ALIAS_ENV = "EVERMATTER_QUIET_MODE"
 _CONFIG_PATH_ENV = "EVERMATTER_CONFIG_PATH"
 _RELEASE_ENV = "EVERMATTER_RELEASE_GPU_WHEN_IDLE"
 _PRELOAD_ENV = "EVERMATTER_PRELOAD_MODELS"
+_PRELOAD_RERANKER_ENV = "EVERMATTER_PRELOAD_RERANKER"
 _WATCHER_MAX_EMBED_FILES_ENV = "EVERMATTER_WATCHER_MAX_EMBED_FILES"
 
 
@@ -189,6 +192,14 @@ def _finite_number(text):
     return value
 
 
+def _readable_integer(text):
+    try:
+        return int(text)
+    except ValueError:
+        # Python's own refusal of a very long integer names an interpreter switch no owner can act on.
+        raise ValueError(f"it holds a whole number too long to read ({len(text)} characters)") from None
+
+
 def config_state() -> tuple[dict | None, str | None]:
     """The config as the strict reader sees it: its object, or None and the cause, never the file's path.
 
@@ -196,7 +207,8 @@ def config_state() -> tuple[dict | None, str | None]:
     opt-out, so they make the file unreadable here; unrelated machine settings keep `read_config`.
     """
     return _load_config(
-        strict=True, object_pairs_hook=_unique_settings, parse_constant=_invalid_constant, parse_float=_finite_number
+        strict=True, object_pairs_hook=_unique_settings, parse_constant=_invalid_constant, parse_float=_finite_number,
+        parse_int=_readable_integer,
     )
 
 
@@ -244,9 +256,19 @@ def int_setting(name: str, default: int) -> int:
     raw = os.environ.get(f"EVERMATTER_{name.upper()}") or read_config().get(name)
     try:
         value = int(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     return value if value > 0 else default
+
+
+def float_setting(name: str, default: float, *, low: float, high: float = math.inf) -> float:
+    """A finite number from `low` to `high`, read as `int_setting` reads; anything else is `default`."""
+    raw = os.environ.get(f"EVERMATTER_{name.upper()}") or read_config().get(name)
+    try:
+        value = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return value if math.isfinite(value) and low <= value <= high else default
 
 
 def resolve_mode() -> str:
@@ -263,7 +285,7 @@ def resolve_mode() -> str:
 
 
 def preload_models(mode_name: str | None = None) -> bool:
-    """Whether policy permits eager model preload (performance, or an explicit opt-in).
+    """Whether policy permits eager model preload. The reranker also needs preload_reranker().
 
     `EVERMATTER_PRELOAD_MODELS` (truthy/falsy) overrides the mode default. The override
     is read HERE rather than only in `warmup` so `resolved()` — and therefore
@@ -276,6 +298,23 @@ def preload_models(mode_name: str | None = None) -> bool:
     if override is not None and override.strip() != "":
         return _truthy(override)
     return (mode_name or resolve_mode()) == "performance"
+
+
+def preload_reranker(mode_name: str | None = None) -> bool:
+    """Whether model preload also loads the cross-encoder reranker.
+
+    Off macOS the reranker runs on torch, and loading it imports torch and its CUDA libraries
+    into the serving worker even when no request uses it.
+    So preload leaves it to its first use unless `EVERMATTER_PRELOAD_RERANKER` asks for it. On
+    macOS it keeps today's preload: there auto-rerank runs on the Metal GPU. Kept out of `resolved()`:
+    bootstrap serves that whole dict, and no agent acts on this value.
+    """
+    if not preload_models(mode_name):
+        return False
+    override = os.environ.get(_PRELOAD_RERANKER_ENV)
+    if override is not None and override.strip() != "":
+        return _truthy(override)
+    return sys.platform == "darwin"
 
 
 def preload_cpu_caches() -> bool:
@@ -363,13 +402,13 @@ def reap_models_when_idle() -> bool:
     """Whether the idle reaper may unload the MODEL singletons, as opposed to caches.
 
     Preload and idle-unload are contradictory promises about the same object.
-    Preload says no user request ever pays a model load; the reaper hands exactly
+    Preload says no user request pays the load of a model it preloaded; the reaper hands exactly
     that load to whichever request arrives after the idle window closes. That is
     how a process with `preload_models: true` still reports `module_loaded: false`
     and still logs cold loads long after boot — the preload ran, and was undone.
 
-    So preload pins the models it loaded. Caches keep reaping either way: they are
-    cheap to rebuild and nothing promised to hold them. An EXPLICIT
+    Preload pins all model slots. Even a reranker that loads on first use stays resident
+    after that use. The reaper can always drop caches because they are cheap to rebuild. An explicit
     `EVERMATTER_RELEASE_GPU_WHEN_IDLE` stays authoritative in both directions — an
     operator who asked for the VRAM back gets it, and pays the reload.
     """

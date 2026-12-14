@@ -172,6 +172,23 @@ class SessionArchive:
         with self._lock:
             return self._records.get(session_id)
 
+    def records(self) -> list[ArchiveRecord]:
+        """Every archived session's record, listed or not."""
+        with self._lock:
+            return list(self._records.values())
+
+    def found(self, record: ArchiveRecord, transcript: str | None, relaunch: str) -> bool:
+        """Its conversation looked for since it was archived (`finding.py`): kept with what resumes it (and that it
+        was looked for), and where to read it when found, unless the record changed meanwhile (resumed, deleted,
+        archived again). Whether it was."""
+        with self._lock:
+            if self._records.get(record.session_id) is not record:
+                return False
+            changed = replace(record, transcript=transcript or record.transcript, relaunch=relaunch)
+            self.repo.add(changed)
+            self._records[record.session_id] = changed
+            return True
+
     def conversation(self, session_id: str, after: int, limit: int) -> Conversation:
         with self._lock:
             record = self._records.get(session_id)
@@ -199,8 +216,12 @@ class SessionArchive:
     ) -> None:  # fmt: skip
         """Keeps an ended session: its view, and its transcript or else its conversation items; `relaunch`,
         what starts it again (`recovery/`)."""
+        # Its held messages are not kept: an archived session takes no input, and one resumed runs a new turn of its
+        # agent, where text meant for a dialog of the old one would be sent blindly. The owner is told how many.
         if session.held_inputs and session.pending and session.pending.login:
             session = session.model_copy(update={"login_input_notice_id": uuid4().hex})
+        elif session.held_inputs:
+            session = session.model_copy(update={"held_not_sent": len(session.held_inputs)})
         if session.held_inputs:
             session = session.model_copy(update={"held_inputs": []})
         record = ArchiveRecord(

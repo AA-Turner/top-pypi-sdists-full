@@ -120,7 +120,9 @@ import { Video, Audio } from "./media";
 import { PrefabMetric } from "./metric";
 import { Ring } from "./ring";
 import { Condition, ForEach, Slot } from "./control-flow";
+import { PrefabTree } from "./tree";
 import { PrefabDataTable } from "./data-display";
+import { PrefabDropdownMenu, PrefabDropdownMenuItem } from "./dropdown-menu";
 import {
   PrefabTabs,
   PrefabAccordion,
@@ -235,6 +237,7 @@ export const REGISTRY: Record<string, ComponentType<any>> = {
 
   // DataTable (wrapper around @tanstack/react-table)
   DataTable: PrefabDataTable,
+  Tree: PrefabTree,
 
   // Metric/KPI display
   Metric: PrefabMetric,
@@ -312,6 +315,8 @@ export const REGISTRY: Record<string, ComponentType<any>> = {
   HoverCard: PrefabHoverCard,
   Popover: PrefabPopover,
   Dialog: PrefabDialog,
+  DropdownMenu: PrefabDropdownMenu,
+  DropdownMenuItem: PrefabDropdownMenuItem,
 
   // Calendar / DatePicker (lazy — date-fns)
   Calendar: LazyCalendar,

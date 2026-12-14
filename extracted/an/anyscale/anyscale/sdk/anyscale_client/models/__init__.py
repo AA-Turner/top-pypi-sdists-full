@@ -92,6 +92,9 @@ from anyscale_client.models.create_project import CreateProject
 from anyscale_client.models.create_sso_config import CreateSSOConfig
 from anyscale_client.models.create_schedule import CreateSchedule
 from anyscale_client.models.event_level import EventLevel
+from anyscale_client.models.free_pod_excluded_instance_type import FreePodExcludedInstanceType
+from anyscale_client.models.free_pod_matching_instance_type import FreePodMatchingInstanceType
+from anyscale_client.models.free_pod_shape_preview import FreePodShapePreview
 from anyscale_client.models.grpc_protocol_config import GrpcProtocolConfig
 from anyscale_client.models.http_validation_error import HTTPValidationError
 from anyscale_client.models.ha_job_goal_states import HaJobGoalStates

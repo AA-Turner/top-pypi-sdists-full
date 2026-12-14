@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 import os
+import re
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import pytest
 from virtualenv.discovery.py_info import PythonInfo
@@ -93,6 +95,58 @@ def test_gh_commands_without_env_option(
 
 
 @pytest.mark.parametrize(
+    ("github_actions", "toxenv", "config"),
+    [
+        pytest.param("", "", 'env_list = ["py"]', id="no-section"),
+        pytest.param("", "", '[gh]\nbase = "https://github.com"', id="non-list-base"),
+        pytest.param("true", "", '[gh.python]\n"3" = ["ci"]', id="github-actions"),
+        pytest.param("true", "explicit", '[gh.python]\n"3" = ["ci"]', id="github-actions-toxenv"),
+    ],
+)
+def test_gh_schema(
+    monkeypatch: MonkeyPatch, tox_project: ToxProjectCreator, github_actions: str, toxenv: str, config: str
+) -> None:
+    monkeypatch.setenv("GITHUB_ACTIONS", github_actions)
+    monkeypatch.setenv("TOXENV", toxenv)
+    result = tox_project({"tox.toml": config}).run("schema", "--strict")
+    result.assert_success()
+
+    section = json.loads(result.out)["properties"]["gh"]
+    assert section["additionalProperties"] is False
+    assert set(section["properties"]) == {"python", "base"}
+    assert "TOX_GH_MAJOR_MINOR" not in os.environ
+
+
+@pytest.mark.parametrize(
+    ("github_actions", "toxenv", "args"),
+    [
+        pytest.param("", "", ("list",), id="local"),
+        pytest.param("true", "py", ("list",), id="toxenv"),
+        pytest.param("true", "", ("config", "-e", "py"), id="e-flag"),
+    ],
+)
+def test_gh_inactive_does_not_load_gh_section(
+    monkeypatch: MonkeyPatch,
+    tox_project: ToxProjectCreator,
+    github_actions: str,
+    toxenv: str,
+    args: tuple[str, ...],
+) -> None:
+    monkeypatch.setenv("GITHUB_ACTIONS", github_actions)
+    monkeypatch.setenv("TOXENV", toxenv)
+    result = tox_project({
+        "tox.toml": (
+            'env_list = ["py"]\n'
+            '[gh]\nbase = "https://github.com"\n'
+            '[env.py]\npackage = "skip"\n'
+            'description = { replace = "ref", of = ["gh", "base"] }\n'
+        )
+    }).run(*args)
+    result.assert_success()
+    assert "https://github.com" in result.out
+
+
+@pytest.mark.parametrize(
     "version_env",
     [
         pytest.param(f"{sys.version_info.major}.{sys.version_info.minor}", id="env-var"),
@@ -120,7 +174,7 @@ def test_gh_ok(
     """
     result = tox_project({"tox.ini": ini, "empty.txt": ""}).run()
     result.assert_success()
-    assert result.out.splitlines() == [
+    assert _group_lines(result.out) == [
         "ROOT: running tox-gh",
         "ROOT: tox-gh set a, b",
         "::group::tox:install",
@@ -128,11 +182,11 @@ def test_gh_ok(
         mocker.ANY,  # pip install setuptools wheel
         mocker.ANY,  # .pkg: _optional_hooks
         mocker.ANY,  # .pkg: get_requires_for_build_editable
-        ".pkg: freeze> python -m pip freeze --all",
+        ".pkg: freeze> python ... freeze --all",
         mocker.ANY,  # freeze list
         mocker.ANY,  # .pkg: build_editable
         mocker.ANY,  # a: install_package
-        "a: freeze> python -m pip freeze --all",
+        "a: freeze> python ... freeze --all",
         mocker.ANY,  # freeze list
         "::endgroup::",
         "::group::tox:a",
@@ -141,7 +195,7 @@ def test_gh_ok(
         "::group::tox:install",
         "b: install_deps> python -I -m pip install -r empty.txt",
         mocker.ANY,  # b: install_package
-        "b: freeze> python -m pip freeze --all",
+        "b: freeze> python ... freeze --all",
         mocker.ANY,  # freeze list
         "::endgroup::",
         "::group::tox:b",
@@ -157,6 +211,14 @@ def test_gh_ok(
     summary_text = summary_output_path.read_text(encoding="utf-8")
     assert ":white_check_mark:: a" in summary_text
     assert ":white_check_mark:: b" in summary_text
+
+
+def _group_lines(output: str) -> list[str]:
+    # The Python flags and quoting used to launch pip vary by tox version and platform.
+    return [_FREEZE.sub(": freeze> python ... freeze --all", line) for line in output.splitlines()]
+
+
+_FREEZE: Final[re.Pattern[str]] = re.compile(r": freeze> python .+ freeze --all$")
 
 
 def test_gh_fail(
@@ -175,11 +237,11 @@ def test_gh_fail(
     result = tox_project({"tox.ini": ini}).run()
     result.assert_failed()
 
-    assert result.out.splitlines() == [
+    assert _group_lines(result.out) == [
         "ROOT: running tox-gh",
         "ROOT: tox-gh set a, b",
         "::group::tox:install",
-        "a: freeze> python -m pip freeze --all",
+        "a: freeze> python ... freeze --all",
         mocker.ANY,  # freeze list
         "::endgroup::",
         "::group::tox:a",
@@ -188,7 +250,7 @@ def test_gh_fail(
         "::endgroup::",
         mocker.ANY,  # a finished
         "::group::tox:install",
-        "b: freeze> python -m pip freeze --all",
+        "b: freeze> python ... freeze --all",
         mocker.ANY,  # freeze list
         "::endgroup::",
         "::group::tox:b",
@@ -223,16 +285,16 @@ def test_gh_notest_closes_install_group(
     result = tox_project({"tox.ini": ini}).run("r", "--notest")
     result.assert_success()
 
-    assert result.out.splitlines() == [
+    assert _group_lines(result.out) == [
         "ROOT: running tox-gh",
         "ROOT: tox-gh set a, b",
         "::group::tox:install",
-        "a: freeze> python -m pip freeze --all",
+        "a: freeze> python ... freeze --all",
         mocker.ANY,  # freeze list
         "::endgroup::",
         mocker.ANY,  # a finished
         "::group::tox:install",
-        "b: freeze> python -m pip freeze --all",
+        "b: freeze> python ... freeze --all",
         mocker.ANY,  # freeze list
         "::endgroup::",
         mocker.ANY,  # a status
@@ -259,12 +321,12 @@ def test_gh_parallel_groups_wrap_env_output(
     result = tox_project({"tox.ini": ini, "show.py": "import sys\nprint('output of', sys.argv[1])\n"}).run("p")
     result.assert_success()
 
-    lines = result.out.splitlines()
-    at = lines.index(f"{name}: freeze> python -m pip freeze --all")
+    lines = _group_lines(result.out)
+    at = lines.index(f"{name}: freeze> python ... freeze --all")
     # the line after the freeze command lists the seeded packages, whose versions vary
     assert lines[at - 1 : at + 1] + lines[at + 2 : at + 7] == [
         "::group::tox:install",
-        f"{name}: freeze> python -m pip freeze --all",
+        f"{name}: freeze> python ... freeze --all",
         "::endgroup::",
         f"::group::tox:{name}",
         f"{name}: commands[0]> python show.py {name}",
@@ -291,7 +353,7 @@ def test_gh_install_fail_closes_install_group(
     result = tox_project({"tox.ini": ini}).run()
     result.assert_failed()
 
-    assert result.out.splitlines() == [
+    assert _group_lines(result.out) == [
         "ROOT: running tox-gh",
         "ROOT: tox-gh set a, b",
         "::group::tox:install",
@@ -300,7 +362,7 @@ def test_gh_install_fail_closes_install_group(
         "::endgroup::",
         mocker.ANY,  # a finished
         "::group::tox:install",
-        "b: freeze> python -m pip freeze --all",
+        "b: freeze> python ... freeze --all",
         mocker.ANY,  # freeze list
         "::endgroup::",
         "::group::tox:b",

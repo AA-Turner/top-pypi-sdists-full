@@ -14,6 +14,7 @@ from ...image.copy_images import save_response_media
 from ...providers.response import *
 from ...tools.media import render_messages
 from ...config import SPACE_URL, AppConfig
+from ...version import get_user_agent
 from ...errors import MissingAuthError
 from ... import debug
 
@@ -96,6 +97,7 @@ class OpenaiTemplate(AsyncGeneratorProvider, ProviderModelMixin, RaiseErrorMixin
             "max_tokens": 1,
             "reasoning_effort": cls.default_reasoning_effort,
         }
+        headers["User-Agent"] = get_user_agent()
         async with StreamSession() as session:
             async with session.post(url, headers=headers, json=json_data) as response:
                 await raise_for_status(response)
@@ -111,6 +113,33 @@ class OpenaiTemplate(AsyncGeneratorProvider, ProviderModelMixin, RaiseErrorMixin
             and not api_key.startswith("g4f_")
             and not api_key.startswith("gfs_")
         ) else False
+
+    @classmethod
+    def _resolve_base_url(cls, api_key: str = None, base_url: str = None):
+        """Pick the effective base URL, treating empty strings as unset.
+
+        Returns ``(base_url, api_key)``; the API key is cleared when the
+        chosen URL is not the g4f.space gateway it was issued for, and
+        filled from the app config for gateway URLs without a key.
+        """
+        if isinstance(base_url, str):
+            base_url = base_url.strip().rstrip("/") or None
+        if base_url is None:
+            if cls.is_provider_api_key(api_key):
+                base_url = cls.base_url
+            else:
+                base_url = cls.backup_url or cls.base_url
+                if not (base_url or "").startswith(SPACE_URL):
+                    api_key = None
+            if isinstance(base_url, str):
+                base_url = base_url.strip().rstrip("/") or None
+            if base_url is None:
+                raise NotImplementedError(
+                    "No base_url or backup_url specified."
+                )
+            if base_url.startswith(SPACE_URL) and not api_key:
+                api_key = AppConfig.g4f_space_api_key
+        return base_url, api_key
 
     @classmethod
     def get_models(
@@ -129,23 +158,12 @@ class OpenaiTemplate(AsyncGeneratorProvider, ProviderModelMixin, RaiseErrorMixin
                     from ...tools.run_tools import AuthManager
 
                     api_key = AuthManager.load_api_key(cls)
-                if base_url is None:
-                    if cls.is_provider_api_key(api_key):
-                        base_url = cls.base_url
-                    else:
-                        if cls.backup_url is None:
-                            base_url = cls.base_url
-                        else:
-                            base_url = cls.backup_url
-                        if not base_url.startswith(SPACE_URL):
-                            api_key = None
-                    if base_url is None:
-                        raise NotImplementedError(
-                            "No base_url or backup_url specified."
-                        )
-                    if base_url.startswith(SPACE_URL) and not api_key:
-                        api_key = AppConfig.g4f_space_api_key
-                    elif cls.needs_auth and cls.models_needs_auth and not api_key:
+                explicit_base_url = bool(
+                    isinstance(base_url, str) and base_url.strip()
+                )
+                base_url, api_key = cls._resolve_base_url(api_key, base_url)
+                if not explicit_base_url:
+                    if cls.needs_auth and cls.models_needs_auth and not api_key:
                         raise MissingAuthError("API key is required.")
                 elif (
                     not base_url.startswith(SPACE_URL)
@@ -273,20 +291,7 @@ class OpenaiTemplate(AsyncGeneratorProvider, ProviderModelMixin, RaiseErrorMixin
     ) -> AsyncResult:
         if api_key is None and cls.api_key is not None:
             api_key = cls.api_key
-        if base_url is None:
-            if cls.is_provider_api_key(api_key):
-                base_url = cls.base_url
-            else:
-                if cls.backup_url is None:
-                    base_url = cls.base_url
-                else:
-                    base_url = cls.backup_url
-                if not base_url.startswith(SPACE_URL):
-                    api_key = None
-            if base_url is None:
-                raise NotImplementedError(
-                    "No base_url or backup_url specified."
-                )
+        base_url, api_key = cls._resolve_base_url(api_key, base_url)
         if cls.needs_auth and api_key is None:
             raise MissingAuthError('Add a "api_key"')
         async with StreamSession(
@@ -434,6 +439,7 @@ class OpenaiTemplate(AsyncGeneratorProvider, ProviderModelMixin, RaiseErrorMixin
     ) -> dict:
         return {
             "Accept": "text/event-stream" if stream else "application/json",
+            "User-Agent": get_user_agent(),
             **cls.headers,
             **({"Authorization": f"Bearer {api_key}"} if api_key else {}),
             **({} if headers is None else headers),

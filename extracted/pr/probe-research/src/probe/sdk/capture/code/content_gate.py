@@ -4,10 +4,10 @@ from __future__ import annotations
 import hashlib
 import os
 import time
-import warnings
 from dataclasses import dataclass
 from typing import Any, BinaryIO
 from ... import secret_gate as _secret_gate
+from probe.foundation.safe_warn import safe_warn  # never raises, even under `-W error` (#6890 review, B4a)
 from .unpack import ArchiveLimits, ArchiveOverLimit, _get_archive_kind, _read_archive_members
 
 #: The largest file whose bytes a capture will upload: the credential gate's own
@@ -402,7 +402,7 @@ class _ContentGate:
             if index + 1 == len(sizes) or sizes[index + 1] != size:  # every file of this size fits
                 threshold = size
         referenced = sum(1 for item in self._queued if item.fixed_threshold is None and item.size > threshold)
-        warnings.warn(
+        safe_warn.warn(
             f"code snapshot of {self.root}: the files up to {_format_mb(chosen)} MB would pass the "
             f"{_format_mb(budget)} MB upload cap, so the {referenced} file(s) over {_format_mb(threshold)} MB are "
             "recorded where they live (path, host, sha256) instead of copied; to choose the size yourself, "
@@ -411,30 +411,35 @@ class _ContentGate:
         )
         return threshold
 
-    def _fit_growth(self, rel: str, limit: int, reserved: int, size: int) -> int:
-        """This file's limit once read (``size``: exactly the bytes hashed). The threshold was picked from
-        walk-time sizes, each file holding a reservation of its own size, so a file that did not grow always
-        fits. One that grew (before or during its read) past its reservation by more than the budget has
-        left is recorded where it lives (automatic threshold: only that file moves, whatever the read
-        order), or refused when the caller chose the threshold and this capture uploads. Which files are
-        copied is the same with or without a scan or an upload; only the refusal depends on uploading."""
-        growth = size - reserved
-        if growth <= 0:
-            return limit
-        if self._planned + self._absorbed + growth <= self.budget:
+    def _fit_growth(self, rel: str, limit: int, held: int, size: int) -> tuple[int, int]:
+        """``(limit, held)`` for this file at ``size`` bytes: its limit and the bytes it now holds of the budget.
+        The threshold was picked from walk-time sizes, each file holding a reservation of its own size
+        (``held``), so a file that did not grow always fits. One read smaller (a rotated log) frees the
+        difference, and one recorded where it lives frees all it held (#6890 review, B4b). One that grew past
+        its reservation by more than the budget has left is recorded where it lives (automatic threshold: only
+        that file moves, whatever the read order), or refused when the caller chose the threshold and this
+        capture uploads. Which files are copied is the same with or without a scan or an upload; only the
+        refusal depends on uploading. Called before the read (the size from a stat, B4c) and after it (the
+        bytes hashed), so the second call settles only what changed during the read."""
+        if size > limit:
+            self._absorbed -= held  # over its limit: recorded where it lives, nothing uploaded
+            return limit, 0
+        growth = size - held
+        if growth <= 0 or self._planned + self._absorbed + growth <= self.budget:
             self._absorbed += growth
-            return limit
+            return limit, size
         if self.is_threshold_chosen:
             if self.is_uploading:
                 raise SnapshotTooLarge(_build_over_cap_message(self.budget))
-            return limit
-        warnings.warn(
-            f"code snapshot of {self.root}: {rel} grew from {reserved} to {size} bytes while it was captured, "
+            return limit, held
+        safe_warn.warn(
+            f"code snapshot of {self.root}: {rel} grew from {held} to {size} bytes while it was captured, "
             f"past what the {_format_mb(self.budget)} MB upload cap has left, so it is recorded where it "
             "lives (path, host, sha256) instead of copied",
             stacklevel=4,  # the manifest's caller of read_queued, as the threshold warning
         )
-        return 0
+        self._absorbed -= held
+        return 0, 0
 
     def _read_scanned(self, full: str, name: str, limit: int) -> tuple[str, int, tuple[str, ...], float, bool]:
         """`_read_for_capture`, skipped for content a past snapshot found clean under the same rules (T9d). A
@@ -482,10 +487,22 @@ class _ContentGate:
         The size limit does not depend on ``scan``: which files are copied, and so
         the tree's identity, must not change with whether a scan ran."""
         limit = min(reference_over_bytes, CONTENT_SCAN_MAX_BYTES)
-        sha, size, rules, seconds, out_of_time = self._read_scanned(full, os.path.basename(rel), limit)
+        held = reserved
+        try:
+            if self._planned is not None and limit and not self.is_threshold_chosen:
+                # A file grown past what the cap has left is recorded where it lives BEFORE its scan, so it never
+                # spends the snapshot's shared scan budget on bytes it will not upload (#6890 review, B4c). Never under
+                # a chosen threshold: there the cap refuses the snapshot, and only on the bytes read (one that crosses
+                # the threshold by then is a reference, #7092 review).
+                limit, held = self._fit_growth(rel, limit, held, os.path.getsize(full))
+            sha, size, rules, seconds, out_of_time = self._read_scanned(full, os.path.basename(rel), limit)
+        except FileNotFoundError:
+            if self._planned is not None:
+                self._absorbed -= held  # gone since the walk: it uploads nothing (`read_queued` drops its entry)
+            raise
         self.seconds += seconds
-        if self._planned is not None and size <= limit:
-            limit = self._fit_growth(rel, limit, reserved, size)
+        if self._planned is not None and limit:
+            limit, held = self._fit_growth(rel, limit, held, size)
         mode = "100755" if os.access(full, os.X_OK) else "100644"
         entry: dict[str, Any] = {"path": rel, "mode": mode, "sha256": sha, "size": size, **extra}
         _classify_by_size(entry, full, reference_over_bytes=limit)

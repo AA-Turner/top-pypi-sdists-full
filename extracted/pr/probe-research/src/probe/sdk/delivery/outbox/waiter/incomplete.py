@@ -68,6 +68,8 @@ def describe(result: WaitResult, *, minutes: int = 10) -> str:
         failed=result.failed, held=result.held, set_aside=result.set_aside, minutes=minutes, holder=result.holder or "?",
         service_version=result.service_version or "unknown version",
     )
+    if result.no_sender_why and result.outcome in (WaitOutcome.NO_SENDER, WaitOutcome.KEY_NOT_HANDED):
+        why = f"{why}: {result.no_sender_why}"  # why none took them (T2b)
     error = f" (first error: {result.first_error[:200]})" if result.first_error else ""
     server = ""
     if result.server:

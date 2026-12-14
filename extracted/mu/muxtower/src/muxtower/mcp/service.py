@@ -7,7 +7,7 @@ from dataclasses import replace
 from pydantic import BaseModel, Field
 
 from muxtower.concierge.service import ConciergeService
-from muxtower.errors import Invalid
+from muxtower.errors import Conflict, Invalid
 from muxtower.mcp.caller import CALLER, Caller
 from muxtower.mcp.describe import NOT_THE_CONCIERGE, line
 from muxtower.mcp.reach import events_everywhere, listing_everywhere, reaching, starting_anywhere
@@ -24,7 +24,7 @@ from muxtower.sessions.launcher import Launcher
 from muxtower.sessions.models import ConversationItemKind, ItemStatus, Listing, Session
 from muxtower.sessions.watches import SessionWatches
 from muxtower.shared.tool import ShareTool
-from muxtower.teams.service import TeamService
+from muxtower.teams.service import NOTE_CHARS, TeamService
 from muxtower.teams.tasks import TaskService
 from muxtower.terminal.models import SendInput
 
@@ -166,7 +166,7 @@ class McpTools:
 
     def read_session(self, args: ReadArgs) -> str:
         s = self._target(args.session_id)
-        out = [line(s, self.hub)]
+        out = [line(s, self.hub, note_chars=NOTE_CHARS)]
         if s.needs_attention and s.pending:
             options = ", ".join(f"{o.key}={o.label}" for o in s.pending.options) or "-"
             out.append(f"PENDING {s.pending.tool_name or s.state.value}: {s.pending.detail or ''} | options: {options}")
@@ -179,6 +179,7 @@ class McpTools:
                 out.append("Answer every question at once: approve with answers=[[labels of 1], [labels of 2], …]")
         if s.summary and (s.summary.needs or s.summary.recent):
             out.append(f"Turn summary: {s.summary.needs or ''} {s.summary.recent or ''}".strip())
+        said = False  # a conversation with something in it (one offered from launch may have nothing yet)
         if s.capabilities.conversation:
             if args.after == 0:  # from the start: the conversation API answers after=0 with the latest items
                 page = self.directory.conversation(s.id, 0, ALL_ITEMS)
@@ -186,6 +187,8 @@ class McpTools:
             else:
                 page = self.directory.conversation(s.id, args.after or 0, args.items)
             items = page.items
+            said = page.latest_seq > 0 or bool(items)
+        if said:
             step = next((i for i in reversed(items) if i.kind == ConversationItemKind.NEXT_STEP), None)
             if step and step.status == ItemStatus.PENDING and step.actions:
                 replies = "; ".join(f"{a.label} = send_message {a.message!r}" for a in step.actions)
@@ -201,19 +204,35 @@ class McpTools:
                     for i in items]  # fmt: skip
             if args.after is not None and items and page.latest_seq > items[-1].seq:
                 out.append(f'More: read_session(session_id="{s.id}", after={items[-1].seq})')
-        elif s.capabilities.screen:
+        elif s.capabilities.screen:  # none yet (a fresh OpenCode pane: its start screen, an error there) or none
             lines = self.directory.screen(s.id, 0).text.rstrip().splitlines()
             out.append("Screen (no conversation items to page through):" if args.after is not None else "Screen:")
             out += lines[-SCREEN_LINES:]
+        elif s.capabilities.conversation:
+            out.append("No conversation yet.")
         if s.last_message:
             out.append(f"Latest reply: {_clip(s.last_message, REPLY_CHARS)}")
         return "\n".join(out)
 
+    def _not_a_trust_prompt(self, s: Session) -> None:
+        if self.directory.shows_trust_prompt(s.id):
+            raise Conflict(f"{s.name} shows a trust prompt: a trust prompt is the owner's to answer")
+
     def send_message(self, args: MessageArgs) -> str:
         s = self._target(args.session_id)
-        label = caller_label(CALLER.get(), self.directory, self.teams)
+        self._not_a_trust_prompt(s)  # typed in, its Enter could trust a folder
+        caller = CALLER.get()
+        label = caller_label(caller, self.directory, self.teams)
         text = headed(args.text, label, s.needs_attention, self._offered(s))
+        if not caller.is_owner:  # an agent's "!cmd" would run as a shell command there (`sessions/shell_prefix.py`)
+            self.directory.refuse_shell_text(s, text)
+        mark = self.directory.typed_mark()
         self.directory.send_input(s.id, SendInput(text=text, enter=True))
+        if self.directory.sent_after(s.id, mark) is False:
+            raise Conflict(
+                f"Typed into {s.name}'s input box, but its Enter was not taken: the message waits there unsent "
+                "(the owner can send it). Not delivered."
+            )
         said = f"Typed into {s.name} directly" + (
             "." if text.startswith(HEAD) else ", as it is (it answers what it asks, or is a command)."
         )
@@ -234,6 +253,7 @@ class McpTools:
 
     def approve(self, args: ApproveArgs) -> str:
         s = self._target(args.session_id)
+        self._not_a_trust_prompt(s)
         result = self.directory.approve(s.id, args.option, args.answers, args.expected)
         return f"{s.name}: answered {result.option or 'the default'}."
 

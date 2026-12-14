@@ -47,6 +47,7 @@ separate, owner-clicked act on the review surface.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
@@ -236,6 +237,10 @@ async def load_verified_transactions(ledger) -> list[Transaction]:
     """Page through the FULL verified ledger. The audit is only honest over
     everything (Rule 20) — the route, the detector, and the agent tool all
     load through here so no surface audits a sample."""
+    snapshot = getattr(ledger, "verified_snapshot", None)
+    if snapshot is not None:
+        # The ledger's revision-cached copy of the same full set.
+        return list(await snapshot())
     rows: list[Transaction] = []
     offset = 0
     page = 2000
@@ -259,7 +264,8 @@ async def run_duplicate_audit(ledger, cfg: Mapping) -> AuditResult:
     getter = getattr(ledger, "get_txn_evidence", None)
     if getter is not None:
         evidence = await getter()
-    return find_duplicate_groups(txns, cfg, evidence=evidence)
+    # Pure CPU over the whole ledger: off the event loop.
+    return await asyncio.to_thread(find_duplicate_groups, txns, cfg, evidence=evidence)
 
 
 def unread_document_members(

@@ -54,7 +54,7 @@ from tabpfn.preprocessing.ensemble import TabPFNEnsemblePreprocessor
 from tabpfn.preprocessing.pipeline_interface import SharedColumnsTable
 from tabpfn.preprocessing.torch import FeatureSchema, TorchSoftClipOutliers
 from tabpfn.preprocessing.torch.member_rows import MemberRowSource
-from tabpfn.regressor import _concat_block_outputs
+from tabpfn.regressor import _join_outputs
 from tabpfn.settings import settings
 
 from .utils import get_pytest_devices, get_pytest_devices_with_mps_marked_slow
@@ -1257,23 +1257,23 @@ def test__regressor_predict_row_blocks__single_pass_outside_their_scope(
         assert out["logits"].shape[0] == n_test
 
 
-def test__concat_block_outputs__joins_every_output_shape() -> None:
+def test__join_outputs__joins_every_output_shape() -> None:
     a, b = np.arange(3.0), np.arange(3.0, 5.0)
-    np.testing.assert_array_equal(_concat_block_outputs([a, b], "mean"), np.arange(5.0))
+    np.testing.assert_array_equal(_join_outputs([a, b], "mean"), np.arange(5.0))
 
-    joined = _concat_block_outputs([[a, a + 10], [b, b + 10]], "quantiles")
+    joined = _join_outputs([[a, a + 10], [b, b + 10]], "quantiles")
     assert len(joined) == 2
     np.testing.assert_array_equal(joined[1], np.arange(5.0) + 10)
 
     part = {"mean": a, "median": a, "mode": a, "quantiles": [a]}
     other = {"mean": b, "median": b, "mode": b, "quantiles": [b]}
-    main = _concat_block_outputs([part, other], "main")
+    main = _join_outputs([part, other], "main")
     for key in ("mean", "median", "mode"):
         np.testing.assert_array_equal(main[key], np.arange(5.0))
     np.testing.assert_array_equal(main["quantiles"][0], np.arange(5.0))
 
     with pytest.raises(ValueError, match="full"):
-        _concat_block_outputs([part, other], "full")
+        _join_outputs([part, other], "full")
 
 
 class _TestModelRecordingCacheOptions(_TestModelWithKVCache):
@@ -1285,7 +1285,7 @@ class _TestModelRecordingCacheOptions(_TestModelWithKVCache):
 
     @override
     def get_supported_kv_cache_precisions(self) -> tuple[str, ...]:
-        return ("auto", "int8", "fp8", "adaptive")
+        return ("auto", "int8", "fp8", "adaptive", "int4")
 
     @override
     def forward(self, x, y, **kwargs) -> Tensor | tuple[Tensor, TabPFNV3Cache]:
@@ -1334,6 +1334,7 @@ def _cache_build_options(**engine_kwargs: Any) -> PerformanceOptions:
     [
         ("adaptive", torch.int8, True),
         ("int8", torch.int8, False),
+        ("int4", torch.uint8, False),
         ("auto", None, False),
     ],
 )
@@ -1356,8 +1357,8 @@ def test__explicit_kv_cache__on_host__reaches_the_cache_build(
     assert _cache_build_options(kv_cache_on_host=on_host).kv_cache_on_host is on_host
 
 
-def test__resolve_kv_cache_precision__warns_when_unsupported() -> None:
-    """int8 on a v2 architecture (which cannot quantize) warns and uses 'auto'."""
+def test__resolve_kv_cache_precision__unsupported__raises_except_adaptive() -> None:
+    """int8 on a v2 architecture (which cannot quantize) raises; adaptive is 'auto'."""
     arch = tabpfn_v2.get_architecture(
         tabpfn_v2.TabPFNV2Config(
             max_num_classes=10,
@@ -1369,11 +1370,16 @@ def test__resolve_kv_cache_precision__warns_when_unsupported() -> None:
             seed=0,
         ),
     )
-    with pytest.warns(UserWarning, match="not supported"):
-        resolved = _resolve_kv_cache_precision(
+    with pytest.raises(ValueError, match="not supported"):
+        _resolve_kv_cache_precision(
             "int8", architecture=arch, device=torch.device("cpu")
         )
-    assert resolved == "auto"
+    assert (
+        _resolve_kv_cache_precision(
+            "adaptive", architecture=arch, device=torch.device("cpu")
+        )
+        == "auto"
+    )
 
 
 def test__prepare_model_inputs__row_blocks__match_one_concatenation(

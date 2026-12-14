@@ -435,6 +435,10 @@ admin_panel:
   # read: can read the admin panel lists: an organization's users, sessions and API keys, and a
   # workspace's category. Only the admin panel endpoints check it, next to internal_resources.
   org_id: wildcard
+organization_record:
+  # write: can create an organization and change its record: active state, signup, Decide access,
+  # whitelabel and partner. No users, no login setup, no workspaces. No customer role gets it.
+  org_id: wildcard
 workspace_staff_only:
   # read: can see what only Taktile staff see in a workspace
   # write: can use the staff-only tools of a workspace

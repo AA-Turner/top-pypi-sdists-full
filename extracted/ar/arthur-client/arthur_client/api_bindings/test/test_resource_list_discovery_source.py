@@ -55,6 +55,7 @@ class TestResourceListDiscoverySource(unittest.TestCase):
                         last_successful_run_at = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), 
                         consecutive_failures = 56, 
                         is_enabled = True, 
+                        discovery_connection_id = '', 
                         is_deleted = True, 
                         deleted_at = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), 
                         last_updated_by_user = arthur_client.api_bindings.models.user.User(
@@ -99,6 +100,7 @@ class TestResourceListDiscoverySource(unittest.TestCase):
                         last_successful_run_at = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), 
                         consecutive_failures = 56, 
                         is_enabled = True, 
+                        discovery_connection_id = '', 
                         is_deleted = True, 
                         deleted_at = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), 
                         last_updated_by_user = arthur_client.api_bindings.models.user.User(

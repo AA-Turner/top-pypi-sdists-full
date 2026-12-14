@@ -30,7 +30,7 @@
 #include <vector>
 
 #include "_tkv_aux_meta.h"
-#include "_tkv_launch.h"
+#include "_tkv_pdl_launch.h"
 #include "_tkv_sparse_index_args.h"
 
 namespace tkv_aux {
@@ -47,8 +47,8 @@ struct Kernels {
     template <typename... A>
     void launch(int role, dim3 grid, dim3 block, size_t smem, cudaStream_t stream, A... args) const
     {
-        tkv_launch::launch(k[role], stubs, checked[role], file.c_str(), role, grid, block, smem,
-                           stream, args...);
+        tkv_pdl::launch(k[role], stubs, checked[role], file.c_str(), role, grid, block, smem,
+                        stream, args...);
     }
 
     template <typename... A>

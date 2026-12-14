@@ -394,6 +394,7 @@ _SCHEDULER_KIND_SERVICES = frozenset(  # arch:deterministic — service-name →
         "cron",
         "raw_watcher",
         "finance_inbox_watcher",
+        "file_inboxes",
         "career_inbox_watcher",
         "vault_edit_watcher",
         "fs_bridge",

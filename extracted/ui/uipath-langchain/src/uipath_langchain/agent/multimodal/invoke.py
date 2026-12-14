@@ -149,7 +149,9 @@ async def _tiff_content_blocks(
     file_info: FileInfo, max_size: int
 ) -> list[DataContentBlock]:
     with _download_errors(file_info), _tiff_errors(file_info):
-        pages = await stream_tiff_to_content_blocks(file_info.url, max_size=max_size)
+        pages = await stream_tiff_to_content_blocks(
+            file_info.url, headers=file_info.headers, max_size=max_size
+        )
     if not pages:
         raise _empty_file_error(file_info)
     return _tagged_tiff_pages(file_info, pages)
@@ -179,8 +181,9 @@ async def build_file_content_blocks_for(
     labeled ``application/vnd.ms-excel`` by a Windows uploader is sent as
     ``text/csv`` instead of being parsed by the provider as a corrupt binary
     workbook, and for a file declared with no useful type, the PDF or image
-    type its bytes name. One whose type is still unknown (``client.ovpn``) is
-    sent as ``text/plain`` if its bytes are text.
+    type its bytes name. An image declared as another image type is sent as
+    the image type its bytes name. One whose type is still unknown
+    (``client.ovpn``) is sent as ``text/plain`` if its bytes are text.
     Images then become image blocks, TIFFs are split into per-page PNG blocks
     (a file whose type after extension normalization is TIFF is streamed; a
     TIFF found only by its bytes is converted from the downloaded copy),
@@ -201,9 +204,10 @@ async def build_file_content_blocks_for(
         pdf_only_documents: The model accepts base64 documents only as PDF,
             as Claude does (see :func:`accepts_only_pdf_documents`).
         content_typing: Read an image or TIFF signature from a file declared
-            with no useful type. Without it the file is typed from its declared
-            type and name, plus the PDF and text checks, as PII masking expects
-            (see :func:`~uipath_langchain.agent.tools.internal_tools.analyze_files_tool.add_files_to_message`).
+            with no useful type or as another image type. Without it the file is
+            typed from its declared type and name, plus the PDF and text checks,
+            as PII masking expects (see
+            :func:`~uipath_langchain.agent.tools.internal_tools.analyze_files_tool.add_files_to_message`).
 
     Returns:
         A list of DataContentBlock instances for the file.
@@ -243,7 +247,9 @@ async def _build_file_content_blocks(
         return await _tiff_content_blocks(file_info, max_size), mime_type
 
     with _download_errors(file_info):
-        base64_file = await download_file_base64(file_info.url, max_size=max_size)
+        base64_file = await download_file_base64(
+            file_info.url, headers=file_info.headers, max_size=max_size
+        )
 
     if not base64_file:
         raise _empty_file_error(file_info)
@@ -303,6 +309,7 @@ def _content_type(
         file_info.name,
         base64_head(base64_file),
         images=content_typing,
+        relabel_images=content_typing,
     )
     if content_type == mime_type and is_unlabeled_text(mime_type, base64_file):
         content_type = "text/plain"

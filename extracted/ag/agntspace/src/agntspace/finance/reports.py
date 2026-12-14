@@ -64,9 +64,10 @@ async def generate_period_report(
     scope = (scope or "all").strip()
 
     try:
-        from agntspace.finance.ledger import _period_includes_date
+        from agntspace.finance.ledger import _period_includes_date, load_verified
 
-        all_txns = await ledger.list_transactions(status="verified", limit=10000)
+        # The whole verified ledger: limit=10000 here silently capped a report.
+        all_txns = await load_verified(ledger)
         txns = [t for t in all_txns if _period_includes_date(period, t.txn_date)]
         if not txns:
             return {

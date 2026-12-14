@@ -170,6 +170,7 @@ _CLASSIFICATION: list[tuple[str, str, str, str, str, str]] = [
     # The rich completion event (minutes, task) is emitted by FocusService
     # itself on finalization — that also covers server-side auto-completion,
     # which never passes through this middleware.
+    ("PUT",    "/api/file-inboxes/setup",              "user",          "file_inbox_policy", "User changed file inbox rules",      "high"),
     ("POST",   "/api/focus",                           "user",          "focus_session",     "User used the focus timer",          "low"),
     ("PUT",    "/api/focus",                           "user",          "focus_goal_updated","User changed the focus daily goal",  "low"),
     ("PUT",    "/api/agent-runs/ci/settings",          "user",          "agent_runs_ci_settings", "User changed which GitHub repositories Agent runs watches", "low"),

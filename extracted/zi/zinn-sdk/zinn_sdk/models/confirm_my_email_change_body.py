@@ -6,6 +6,8 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="ConfirmMyEmailChangeBody")
 
 
@@ -15,13 +17,14 @@ class ConfirmMyEmailChangeBody:
     Attributes:
         ticket (str):
         code (str): The code mailed to the NEW address.
-        old_code (str): ANS-098. The code mailed to the CURRENT address; both are required, so a stolen session alone
-            cannot move the account.
+        old_code (str | Unset): ANS-098. The code mailed to the CURRENT address; both are required, so a stolen session
+            alone cannot move the account. Omitted only when the start returned old_code_required false (that address was
+            never confirmed).
     """
 
     ticket: str
     code: str
-    old_code: str
+    old_code: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -37,9 +40,10 @@ class ConfirmMyEmailChangeBody:
             {
                 "ticket": ticket,
                 "code": code,
-                "old_code": old_code,
             }
         )
+        if old_code is not UNSET:
+            field_dict["old_code"] = old_code
 
         return field_dict
 
@@ -50,7 +54,7 @@ class ConfirmMyEmailChangeBody:
 
         code = d.pop("code")
 
-        old_code = d.pop("old_code")
+        old_code = d.pop("old_code", UNSET)
 
         confirm_my_email_change_body = cls(
             ticket=ticket,

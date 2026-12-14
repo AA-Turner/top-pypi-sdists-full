@@ -12,6 +12,7 @@ from ..models.aged_domain_order_state import AgedDomainOrderState
 
 if TYPE_CHECKING:
     from ..models.aged_domain_order_destination import AgedDomainOrderDestination
+    from ..models.aged_domain_order_transfer import AgedDomainOrderTransfer
 
 
 T = TypeVar("T", bound="AgedDomainOrder")
@@ -29,6 +30,12 @@ class AgedDomainOrder:
         price_minor (int): USD cents; the supplier list price quoted, no markup (D55).
         currency (str):
         destination (AgedDomainOrderDestination):
+        transfer (AgedDomainOrderTransfer): AGEDORDER r3 (owner 2026-12-14): the transfer code (EPP/auth code) the
+            supplier gave us for this domain. `code_ready` means staff entered it (kept in Vault, never in this payload).
+            For `destination.kind: code` the buyer reads it with `POST /v1/marketplace/aged-domain-orders/{id}/transfer-
+            code`; for `zinn` staff use it to move the domain into the buyer's Zinn® account. AGEDORDER r6: saving the code
+            on a `zinn` order starts the transfer-in automatically; it is delivered when the transfer completes and the
+            buyer's owner details are on the domain (a failure is held for staff, never refunded).
         order_id (None | UUID):
         ticket_id (None | UUID):
         hold_expires_at (datetime.datetime):
@@ -44,6 +51,7 @@ class AgedDomainOrder:
     price_minor: int
     currency: str
     destination: AgedDomainOrderDestination
+    transfer: AgedDomainOrderTransfer
     order_id: None | UUID
     ticket_id: None | UUID
     hold_expires_at: datetime.datetime
@@ -67,6 +75,8 @@ class AgedDomainOrder:
         currency = self.currency
 
         destination = self.destination.to_dict()
+
+        transfer = self.transfer.to_dict()
 
         order_id: None | str
         if isinstance(self.order_id, UUID):
@@ -102,6 +112,7 @@ class AgedDomainOrder:
                 "price_minor": price_minor,
                 "currency": currency,
                 "destination": destination,
+                "transfer": transfer,
                 "order_id": order_id,
                 "ticket_id": ticket_id,
                 "hold_expires_at": hold_expires_at,
@@ -115,6 +126,7 @@ class AgedDomainOrder:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.aged_domain_order_destination import AgedDomainOrderDestination  # noqa: PLC0415
+        from ..models.aged_domain_order_transfer import AgedDomainOrderTransfer  # noqa: PLC0415
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))
@@ -132,6 +144,8 @@ class AgedDomainOrder:
         currency = d.pop("currency")
 
         destination = AgedDomainOrderDestination.from_dict(d.pop("destination"))
+
+        transfer = AgedDomainOrderTransfer.from_dict(d.pop("transfer"))
 
         def _parse_order_id(data: object) -> None | UUID:
             if data is None:
@@ -191,6 +205,7 @@ class AgedDomainOrder:
             price_minor=price_minor,
             currency=currency,
             destination=destination,
+            transfer=transfer,
             order_id=order_id,
             ticket_id=ticket_id,
             hold_expires_at=hold_expires_at,

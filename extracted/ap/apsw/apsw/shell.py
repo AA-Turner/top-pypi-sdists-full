@@ -32,6 +32,7 @@ import apsw
 import apsw.ext
 import apsw.fts5
 import apsw.sqlite_extra
+import apsw.unicode
 
 class Shell:
     """Implements a SQLite shell
@@ -110,7 +111,7 @@ class Shell:
         self.header = False
         self.nullvalue = ""
         self.output: Callable = self.output_list
-        self._output_table: str = self._fmt_sql_identifier("table")
+        self._output_table: str = apsw.ext.quote_name_basic("table")
         self.widths = []
         # do we truncate output in list mode?
         self.truncate = True
@@ -451,21 +452,6 @@ OPTIONS include:
             return "".join(res)
         else:
             return "%s" % (v,)
-
-    def _fmt_sql_identifier(self, v):
-        "Return the identifier quoted in SQL syntax if needed (eg table and column names)"
-        if not len(v):  # yes sqlite does allow zero length identifiers
-            return '""'
-        nonalnum = re.sub("[A-Za-z_0-9]+", "", v)
-        if len(nonalnum) == 0:
-            if v.upper() not in self._sqlite_reserved:
-                # Ok providing it doesn't start with a digit
-                if v[0] not in "0123456789":
-                    return v
-        # double quote it unless there are any double quotes in it
-        if '"' in nonalnum:
-            return "[%s]" % (v,)
-        return '"%s"' % (v,)
 
     def _fmt_text_col(self, v):
         "Regular text formatting"
@@ -949,14 +935,14 @@ Enter ".help" for instructions
             if qd.error_text:
                 self.write_error(f"{qd.error_text}\n")
                 if qd.error_offset >= 0:
-                    offset = qd.error_offset
-                    query = qd.query.encode("utf8")
-                    before, after = (
-                        fixws(query[:offset][-35:].decode("utf8")),
-                        fixws(query[offset:][:35].decode("utf8")),
-                    )
+                    # the offset is in bytes.  sqlite may note have
+                    # sliced bytes into codepoints correctly so
+                    # replace is safety
+                    query_utf8 = qd.query.encode("utf8")
+                    before = fixws(apsw.unicode.grapheme_substr(query_utf8[:qd.error_offset].decode("utf8", "replace"), -35))
+                    after = fixws(apsw.unicode.grapheme_substr(query_utf8[qd.error_offset:].decode("utf8", "replace"), 0, 35))
                     print("  ", before + after, file=self.stderr)
-                    print("   " + (" " * len(before)) + "^--- error here", file=self.stderr)
+                    print("   " + (" " * apsw.unicode.text_width(before)) + "^--- error here", file=self.stderr)
                 qd.exception._handle_exception_saw_this = True
                 raise qd.exception
 
@@ -1215,6 +1201,8 @@ Enter ".help" for instructions
         "SQLITE_DBCONFIG_MAINDBNAME",
         "SQLITE_DBCONFIG_LOOKASIDE",
         "SQLITE_DBCONFIG_STMT_SCANSTATUS",
+        "SQLITE_DBCONFIG_FP_DIGITS", # killed in SQLite 3.55.0
+        "SQLITE_DBCONFIG_VDBE_TRACE", # added in 3.55, debug builds only
     }
 
     def command_dbconfig(self, cmd):
@@ -1262,14 +1250,14 @@ Enter ".help" for instructions
         schema = cmd[0] if cmd else "main"
 
         def total(t):
-            return self.db.execute(f"select count(*) from [{schema}].sqlite_schema where type='{t}'").get
+            return self.db.execute(f"select count(*) from {apsw.ext.quote_name(schema)}.sqlite_schema where type='{t}'").get
 
         outputs = [
             ("number of tables", total("table")),
             ("number of indexes", total("index")),
             ("number of triggers", total("trigger")),
             ("number of views", total("view")),
-            ("schema size", int(self.db.execute(f"select total(length(sql)) from [{schema}].sqlite_schema").get)),
+            ("schema size", int(self.db.execute(f"select total(length(sql)) from {apsw.ext.quote_name(schema)}.sqlite_schema").get)),
         ]
         for i, info in enumerate(apsw.ext.dbinfo(self.db, schema)):
             if i == 1:
@@ -1369,7 +1357,7 @@ Enter ".help" for instructions
                 for name in tables:
                     if len(
                         self.db.execute(
-                            "select * from " + self._fmt_sql_identifier(stat[0]) + " WHERE tbl=?", (name,)
+                            "select * from " + apsw.ext.quote_name_basic(stat[0]) + " WHERE tbl=?", (name,)
                         ).fetchall()
                     ):
                         if name not in analyze_needed:
@@ -1475,16 +1463,16 @@ Enter ".help" for instructions
                                 ),
                             )
                         else:
-                            self.write(self.stdout, "DROP TABLE IF EXISTS " + self._fmt_sql_identifier(table) + ";\n")
+                            self.write(self.stdout, "DROP TABLE IF EXISTS " + apsw.ext.quote_name_basic(table) + ";\n")
                             self.write(self.stdout, sqldef(sql[0]))
-                            self._output_table = self._fmt_sql_identifier(table)
+                            self._output_table = apsw.ext.quote_name_basic(table)
                             columns = ",".join(
-                                self._fmt_sql_identifier(column)
+                                apsw.ext.quote_name_basic(column)
                                 for (column,) in self.db.execute(
                                     "select name from pragma_table_xinfo(?) where hidden=0", (table,)
                                 )
                             )
-                            self.process_sql(f"select {columns} from " + self._fmt_sql_identifier(table), internal=True)
+                            self.process_sql(f"select {columns} from " + apsw.ext.quote_name_basic(table), internal=True)
                         # Now any indices or triggers
                         first = True
                         for name, sql in self.db.execute(
@@ -1510,7 +1498,7 @@ Enter ".help" for instructions
                     if first:
                         comment("Views")
                         first = False
-                    self.write(self.stdout, "DROP VIEW IF EXISTS %s;\n" % (self._fmt_sql_identifier(name),))
+                    self.write(self.stdout, "DROP VIEW IF EXISTS %s;\n" % (apsw.ext.quote_name_basic(name),))
                     self.write(self.stdout, sqldef(sql))
                 if not first:
                     blank()
@@ -1547,7 +1535,7 @@ Enter ".help" for instructions
             if analyze_needed:
                 comment("You had used the analyze command on these tables before.  Rerun for this new data.")
                 for n in analyze_needed:
-                    self.write(self.stdout, "ANALYZE " + self._fmt_sql_identifier(n) + ";\n")
+                    self.write(self.stdout, "ANALYZE " + apsw.ext.quote_name_basic(n) + ";\n")
                 blank()
 
             # header fields
@@ -1707,11 +1695,11 @@ Enter ".help" for instructions
         for (table,) in self.db.execute(
             "SELECT name FROM sqlite_schema WHERE type='table' AND name LIKE ?1", (tablefilter,)
         ):
-            t = self._fmt_sql_identifier(table)
+            t = apsw.ext.quote_name_basic(table)
             query = "SELECT * from %s WHERE " % (t,)
             colq = []
             for _, column, _, _, _, _ in self.db.execute("pragma table_info(%s)" % (t,)):
-                colq.append(querytemplate % ((self._fmt_sql_identifier(column),) * len(queryparams)))
+                colq.append(querytemplate % ((apsw.ext.quote_name_basic(column),) * len(queryparams)))
             query = query + " OR ".join(colq)
             self.process_sql(query, queryparams, internal=True, summary=("Table " + table + "\n", "\n"))
 
@@ -1723,7 +1711,7 @@ Enter ".help" for instructions
         """
         if len(cmd) != 2:
             raise self.Error("Expected a table name and a query")
-        query = f"select rowid, snippet({cmd[0]}, -1, '<<', '>>', '...', 10) as 'snippet' from {cmd[0]}(?) order by rank limit 20"
+        query = f"select rowid, snippet({apsw.ext.quote_name(cmd[0])}, -1, '<<', '>>', '...', 10) as 'snippet' from {apsw.ext.quote_name(cmd[0])}(?) order by rank limit 20"
         self.process_sql(query, (cmd[1],))
 
     def command_header(self, cmd):
@@ -1888,12 +1876,12 @@ Enter ".help" for instructions
             final = "ROLLBACK"
 
             # how many columns?
-            ncols = len(self.db.execute("pragma table_info(" + self._fmt_sql_identifier(cmd[1]) + ")").fetchall())
+            ncols = len(self.db.execute("pragma table_info(" + apsw.ext.quote_name_basic(cmd[1]) + ")").fetchall())
             if ncols < 1:
                 raise self.Error("No such table '%s'" % (cmd[1],))
 
             cur = self.db.cursor()
-            sql = "insert into %s values(%s)" % (self._fmt_sql_identifier(cmd[1]), ",".join("?" * ncols))
+            sql = "insert into %s values(%s)" % (apsw.ext.quote_name_basic(cmd[1]), ",".join("?" * ncols))
 
             kwargs = {}
             if self.separator == ",":
@@ -1976,7 +1964,7 @@ Enter ".help" for instructions
             if not tablename:
                 tablename = os.path.splitext(os.path.basename(cmd[0]))[0]
 
-            if c.execute("pragma table_info(%s)" % (self._fmt_sql_identifier(tablename),)).fetchall():
+            if c.execute("pragma table_info(%s)" % (apsw.ext.quote_name_basic(tablename),)).fetchall():
                 raise self.Error('Table "%s" already exists' % (tablename,))
 
             # The types we support deducing
@@ -2111,12 +2099,12 @@ Enter ".help" for instructions
                     datas[i] = identity
             # Make the table
             sql = "CREATE TABLE %s(%s)" % (
-                self._fmt_sql_identifier(tablename),
-                ", ".join([self._fmt_sql_identifier(h) for h in header]),
+                apsw.ext.quote_name_basic(tablename),
+                ", ".join([apsw.ext.quote_name_basic(h) for h in header]),
             )
             c.execute(sql)
             # prep work for each row
-            sql = "INSERT INTO %s VALUES(%s)" % (self._fmt_sql_identifier(tablename), ",".join(["?"] * ncols))
+            sql = "INSERT INTO %s VALUES(%s)" % (apsw.ext.quote_name_basic(tablename), ",".join(["?"] * ncols))
             for line in reader:
                 vals = []
                 for i in range(ncols):
@@ -2290,7 +2278,7 @@ Enter ".help" for instructions
             if len(cmd) not in (1, 2):
                 raise self.Error("Output mode %s doesn't take parameters" % (cmd[0]))
             table_name = cmd[1] if len(cmd) == 2 else "table"
-            self._output_table = self._fmt_sql_identifier(table_name)
+            self._output_table = apsw.ext.quote_name_basic(table_name)
             self.output = m
             return
 
@@ -3356,20 +3344,14 @@ Enter ".help" for instructions
                 if db == "temp":
                     master = "sqlite_temp_schema"
                 else:
-                    master = "[%s].sqlite_schema" % (db,)
+                    master = f"{apsw.ext.quote_name(db)}.sqlite_schema"
                 for row in cur.execute("select * from " + master).fetchall():
                     for col in (1, 2):
                         if row[col] not in other and not row[col].startswith("sqlite_"):
                             other.append(row[col])
                     if row[0] == "table":
                         try:
-                            for table in cur.execute(
-                                "pragma [%s].table_info([%s])"
-                                % (
-                                    db,
-                                    row[1],
-                                )
-                            ).fetchall():
+                            for table in self.db.pragma("table_info", schema=db):
                                 if table[1] not in other:
                                     other.append(table[1])
                                 for item in table[2].split():

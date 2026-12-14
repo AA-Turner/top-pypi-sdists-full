@@ -7,7 +7,6 @@ from typing import Optional
 from adp_operator.c2c.operator import normalize_operator_weight
 from adp_operator.c2c.process_supervisor import ProcessBusinessSupervisor
 from adp_operator.c2c.runtime import C2CNodeRuntime
-from adp_operator.c2c.config import BROADCAST_INTERVAL
 
 
 class C2CClient(C2CNodeRuntime):
@@ -69,7 +68,6 @@ class C2CClient(C2CNodeRuntime):
         )
         self._dependency_suspended = set()
         self._dependency_ready = set()
-        self._dependency_checks = set()
         self._dependency_states = {}
         self._dependency_suspend_reasons = {}
         self._dependency_lock = threading.Lock()
@@ -159,7 +157,6 @@ class C2CClient(C2CNodeRuntime):
         with self._dependency_lock:
             self._dependency_suspended.discard(operator_name)
             self._dependency_ready.discard(operator_name)
-            self._dependency_checks.discard(operator_name)
             self._dependency_suspend_reasons.pop(operator_name, None)
         self.state.identity_changed.set()
         self.event_bus.publish({
@@ -216,9 +213,7 @@ class C2CClient(C2CNodeRuntime):
         )
         self._enforce_generation_dependencies(generation)
 
-    def _enforce_generation_dependencies(
-        self, generation, *, startup_settled=False, authoritative_event=False,
-    ) -> None:
+    def _enforce_generation_dependencies(self, generation) -> None:
         dependencies = generation.dependencies()
         with self._dependency_lock:
             event_missing = [
@@ -244,27 +239,12 @@ class C2CClient(C2CNodeRuntime):
                 return
             with self._dependency_lock:
                 dependency_was_ready = operator_name in self._dependency_ready
-                check_scheduled = operator_name in self._dependency_checks
-                if (
-                    not authoritative_event
-                    and not startup_settled
-                    and not dependency_was_ready
-                    and not check_scheduled
-                ):
-                    self._dependency_checks.add(operator_name)
-            if (
-                not authoritative_event
-                and not startup_settled
-                and not dependency_was_ready
-            ):
-                if not check_scheduled:
-                    timer = threading.Timer(
-                        BROADCAST_INTERVAL + 1.0,
-                        self._settle_generation_dependencies,
-                        args=(generation,),
+            if not dependency_was_ready:
+                if previous_reason != tuple(missing):
+                    logging.info(
+                        "[依赖] %s 等待首次发现: missing=%s",
+                        operator_name, missing,
                     )
-                    timer.daemon = True
-                    timer.start()
                 return
             self._dependency_suspended.add(operator_name)
             logging.info(
@@ -275,7 +255,10 @@ class C2CClient(C2CNodeRuntime):
             generation.offline()
             return
         with self._dependency_lock:
-            self._dependency_ready.add(operator_name)
+            # 启动中的远端 Generation 尚未回传完整 descriptor；此时的
+            # 空依赖列表不能证明依赖已经就绪。
+            if generation.business_online:
+                self._dependency_ready.add(operator_name)
             self._dependency_suspend_reasons.pop(operator_name, None)
         if operator_name not in self._dependency_suspended:
             return
@@ -290,15 +273,6 @@ class C2CClient(C2CNodeRuntime):
             operator_name,
         )
         generation.start(self)
-
-    def _settle_generation_dependencies(self, generation) -> None:
-        with self._dependency_lock:
-            self._dependency_checks.discard(generation.operator_name)
-        if self.stop_event.is_set():
-            return
-        self._enforce_generation_dependencies(
-            generation, startup_settled=True,
-        )
 
     def _publish_generation_state(self, generation) -> None:
         business = generation.business_state()
@@ -358,10 +332,7 @@ class C2CClient(C2CNodeRuntime):
                 business_status,
             )
         for generation in affected:
-            self._enforce_generation_dependencies(
-                generation,
-                authoritative_event=True,
-            )
+            self._enforce_generation_dependencies(generation)
 
     def create_business(self, operator_name=None):
         generation = self.operator_registry.resolve_executor(operator_name)

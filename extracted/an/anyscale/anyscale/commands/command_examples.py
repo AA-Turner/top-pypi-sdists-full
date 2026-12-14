@@ -485,6 +485,11 @@ Deleted project 'prj_abc123'
 """
 
 
+PROJECT_UPDATE_EXAMPLE = """\
+Updated project 'prj_abc123'
+"""
+
+
 PROJECT_GET_DEFAULT_EXAMPLE = """\
 id: prj_abc123
 name: default
@@ -525,6 +530,14 @@ Successfully created cloud resource my-new-resource in cloud my-cloud!
 
 CLOUD_RESOURCE_DELETE_EXAMPLE = """\
 Successfully removed resource my-resource from cloud my-cloud!
+"""
+
+CLOUD_RESOURCE_CORDON_EXAMPLE = """\
+Cordoned resource my-resource in cloud my-cloud.
+"""
+
+CLOUD_RESOURCE_UNCORDON_EXAMPLE = """\
+Uncordoned resource my-resource in cloud my-cloud.
 """
 
 CLOUD_GET_CLOUD_EXAMPLE = """\
@@ -718,4 +731,30 @@ USER_LIST_PERMISSIONS_EXAMPLE = """\
     }
   ]
 }
+"""
+
+WARM_POOL_APPLY_EXAMPLE = """\
+$ cat gpu-pool.yaml
+name: gpu-pool
+cloud: my-cloud
+instance_type: g5.xlarge
+idle_timeout_s: 600
+$ anyscale warm-pool apply -f gpu-pool.yaml
+Applied warm pool 'gpu-pool' (wp_abcdef).
+"""
+
+WARM_POOL_GET_EXAMPLE = """\
+NAME      ID         INSTANCE TYPE    MARKET     CLOUD RESOURCE    ZONES      IDLE TIMEOUT (S)  MAX HOST AGE (S)
+gpu-pool  wp_abcdef  g5.xlarge        ON_DEMAND  vm-primary        any                     600  -
+"""
+
+WARM_POOL_LIST_EXAMPLE = WARM_POOL_GET_EXAMPLE
+
+WARM_POOL_HOSTS_EXAMPLE = """\
+INSTANCE ID    STATE    ZONE        CLUSTER ID    LAUNCHED AT          IDLE SINCE
+i-0abc123      IDLE     us-east-1a  -             2026-12-01T10:00:00  2026-12-01T10:05:00
+"""
+
+WARM_POOL_DELETE_EXAMPLE = """\
+Deleted warm pool 'gpu-pool'.
 """

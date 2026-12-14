@@ -76,7 +76,7 @@ class AuthenticationBlock:
                 They take precedence over `--header` and ANYSCALE_EXTRA_HEADERS.
         """
         self.log = BlockLogger(log_output=log_output)
-        self.host = host or shared_anyscale_conf.ANYSCALE_HOST
+        self.host = host or shared_anyscale_conf.get_host()
         # Read before any request, so that a bad header fails before the first one.
         self._extra_headers = get_extra_headers(headers)
         if self._extra_headers:
@@ -189,7 +189,7 @@ class AuthenticationBlock:
         if anyscale.util.credentials_check_sanity(credentials):
             return
         else:
-            url = anyscale.util.get_endpoint("/v2/api-keys")
+            url = anyscale.util.get_endpoint("/v2/api-keys", host=self.host)
             raise click.ClickException(
                 "Your user credentials are invalid. Please go to "
                 f"{url} and follow the instructions to properly set your credentials."
@@ -208,10 +208,10 @@ class AuthenticationBlock:
         except ApiExceptionInternal as e:
             if e.status == 401:
                 raise click.ClickException(
-                    f"Your user credentials for {anyscale.util.get_endpoint('')} "
+                    f"Your user credentials for {anyscale.util.get_endpoint('', host=self.host)} "
                     "are invalid or have expired. "
                     "Please run `anyscale login` or follow the instructions at "
-                    f"{anyscale.util.get_endpoint('/v2/api-keys')} to properly "
+                    f"{anyscale.util.get_endpoint('/v2/api-keys', host=self.host)} to properly "
                     "set your credentials."
                 )
             else:

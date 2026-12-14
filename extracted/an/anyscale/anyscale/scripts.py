@@ -61,6 +61,7 @@ from anyscale.commands.task_commands import task_cli
 from anyscale.commands.user_commands import user_cli
 from anyscale.commands.user_group_commands import user_group_cli
 from anyscale.commands.util import AnyscaleCommand
+from anyscale.commands.warm_pool_commands import warm_pool_group
 from anyscale.commands.workspace_commands_v2 import workspace_cli as workspace_cli_v2
 import anyscale.conf
 from anyscale.errors import handle_uncaught_exception
@@ -243,6 +244,7 @@ cli.add_command(actor_cli)
 cli.add_command(anyscale_login)
 cli.add_command(anyscale_logout)
 cli.add_command(machine_pool_cli)
+cli.add_command(warm_pool_group)
 cli.add_command(service_account_cli)
 cli.add_command(resource_quota_cli)
 cli.add_command(aggregated_instance_usage_cli)

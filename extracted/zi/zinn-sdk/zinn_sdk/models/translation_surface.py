@@ -30,6 +30,7 @@ class TranslationSurface(StrEnum):
     SURVEY = "survey"
     UI = "ui"
     ZARAZ_CONSENT = "zaraz_consent"
+    ZINNHUB_OFFER = "zinnhub_offer"
 
     def __str__(self) -> str:
         return str(self.value)

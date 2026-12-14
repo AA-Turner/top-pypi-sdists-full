@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import NamedTuple, Self
@@ -103,7 +104,11 @@ class AnnotationSemantics:
         return resolved
 
     def transparent_members(
-        self, annotation: ast.expr | None, *, seen: frozenset[str] = frozenset()
+        self,
+        annotation: ast.expr | None,
+        *,
+        seen: frozenset[str] = frozenset(),
+        annotated_metadata: list[ast.expr] | None = None,
     ) -> tuple[ast.expr, ...]:
         resolved = self.parse(annotation)
         if resolved is None:
@@ -111,8 +116,7 @@ class AnnotationSemantics:
         if isinstance(resolved, ast.Name) and resolved.id in self.aliases:
             pending = [_AnnotationMember(resolved, seen)]
         else:
-            children = self._transparent_children(resolved)
-            if children is None:
+            if (children := self._transparent_children(resolved, annotated_metadata)) is None:
                 return (resolved,)
             pending = [_AnnotationMember(child, seen) for child in reversed(children)]
         members: list[ast.expr] = []
@@ -120,7 +124,7 @@ class AnnotationSemantics:
             state = self._resolve_member(pending.pop())
             if state.node is None:
                 continue
-            children = self._transparent_children(state.node)
+            children = self._transparent_children(state.node, annotated_metadata)
             if children is None:
                 members.append(state.node)
             else:
@@ -139,7 +143,7 @@ class AnnotationSemantics:
             node = self.parse(self.aliases[node.id])
         return _AnnotationMember(node, frozenset(seen))
 
-    def _transparent_children(self, node: ast.expr) -> list[ast.expr] | None:
+    def _transparent_children(self, node: ast.expr, annotated_metadata: list[ast.expr] | None) -> list[ast.expr] | None:
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
             return bit_or_members(node)
         if not isinstance(node, ast.Subscript):
@@ -152,6 +156,8 @@ class AnnotationSemantics:
         if isinstance(node.slice, ast.Tuple):
             if not node.slice.elts:
                 return None
+            if wrapper == "Annotated" and annotated_metadata is not None:
+                annotated_metadata.extend(node.slice.elts[1:])
             return [node.slice.elts[0]]
         return [node.slice]
 
@@ -164,7 +170,7 @@ def module_rebindings(tree: ast.Module) -> set[str]:
     return {name for name, count in counts.items() if count > 1}
 
 
-def scope_bound_names(statements: list[ast.stmt]) -> set[str]:
+def scope_bound_names(statements: Sequence[ast.stmt]) -> set[str]:
     return {name for statement in statements for name in _bound_names(statement)}
 
 

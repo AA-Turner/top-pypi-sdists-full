@@ -59,7 +59,7 @@ constexpr int kTqRoundedFloatStore = 2;
     X(cm_block_y) X(cm_smem) X(cm_wide) X(cm_verify_mma) X(cm_mma_warps)           \
     X(cm_k_row) X(cm_v_row) X(cm_chunk)                                            \
     /* The MTP bypass attend kernel. */                                            \
-    X(bm_block_y) X(bm_smem) X(bm_wide)                                            \
+    X(bm_block_y) X(bm_smem) X(bm_wide) X(bm_verify_mma)                           \
     /* Shared-latent builds: MLA (TQ_VEC_SIZE_R > 0) or latent MQA. */            \
     X(mla) X(latent_mqa) X(head_dim_v) X(tail_dim) X(bdz)                          \
     /* Their attend kernel: threads, SIMT dynamic SMEM, the tensor-core body. */  \
@@ -147,6 +147,7 @@ struct TqHostBypassTensors {  // BypassDecodeLoaderT<...>::LoaderTensors
     int v_off;
     int k_dim_bytes;
     int v_dim_bytes;
+    float q_scale;
 };
 
 struct TqHostMlaTensors {  // MlaDecodeLoader::LoaderTensors
@@ -211,6 +212,8 @@ struct TqHostFinal {  // TqFinal: a single-token attend's one-split finish, sink
     int plan_rows;
     int* plan_counter;
     int o_float;
+    const void* out_gate;
+    int out_gate_stride;
 };
 
 struct TqHostOscarProblems {  // TqOscarProblems

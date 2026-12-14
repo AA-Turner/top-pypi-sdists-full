@@ -84,6 +84,7 @@ from anyscale.client.openapi_client.models import (
     DeleteResourceTagsRequest,
     DescribeSystemWorkloadResponse,
     ExperimentalWorkspace,
+    FreePodShapePreview,
     GetOrCreateBuildFromImageUriRequest,
     GpuDetail,
     InternalProductionJob,
@@ -117,10 +118,14 @@ from anyscale.client.openapi_client.models import (
     SystemWorkloadName,
     UnifiedeventListResponse,
     UpdatePolicyRequest,
+    UpdateProject,
     UpsertResourceTagsRequest,
     UserGroup,
     UsergroupListResponse,
     UserInfo,
+    WarmPool,
+    WarmPoolHosts,
+    WarmPoolSettings,
     WorkspaceDataplaneProxiedArtifacts,
     WorkspaceSshDetails,
     WriteProject,
@@ -198,7 +203,7 @@ from anyscale.sdk.anyscale_client.models import (
 from anyscale.sdk.anyscale_client.models.page_query import PageQuery
 from anyscale.sdk.anyscale_client.rest import ApiException as ExternalApiException
 from anyscale.shared_anyscale_utils.bytes_util import Bytes
-from anyscale.shared_anyscale_utils.conf import ANYSCALE_HOST
+import anyscale.shared_anyscale_utils.conf as shared_anyscale_conf
 from anyscale.shared_anyscale_utils.utils.asyncio import gather_in_batches, run_sync
 from anyscale.util import (
     AWS_PRM_USER_AGENT_STRING,
@@ -359,6 +364,10 @@ class AnyscaleClient(AnyscaleClientInterface):
         if api_clients is None:
             auth_block: AuthenticationBlock = get_auth_api_client(raise_structured_exception=True)
             api_clients = (auth_block.anyscale_api_client, auth_block.api_client)
+            # Without an explicit host, UI links use the host of the shared API clients.
+            resolved_host = host or auth_block.host
+        else:
+            resolved_host = host or shared_anyscale_conf.get_host()
 
         self._external_api_client, self._internal_api_client = api_clients
         self._workspace_requirements_file_path = workspace_requirements_file_path
@@ -373,7 +382,7 @@ class AnyscaleClient(AnyscaleClientInterface):
         self._current_workspace_cluster: Optional[Cluster] = None
         self._deployment_infra_provider: Optional[str] = None
         self._logger = logger or BlockLogger()
-        self._host = host or ANYSCALE_HOST
+        self._host = resolved_host
 
     @property
     def s3_client(self) -> AWSS3ClientInterface:
@@ -771,10 +780,18 @@ class AnyscaleClient(AnyscaleClientInterface):
         ).result
         return res.status
 
-    @handle_api_exceptions
     def create_compute_config(
         self, config: ComputeTemplateConfig, *, name: Optional[str] = None
     ) -> Tuple[str, str]:
+        full_name, compute_config_id, _ = self.create_compute_config_with_previews(
+            config, name=name
+        )
+        return full_name, compute_config_id
+
+    @handle_api_exceptions
+    def create_compute_config_with_previews(
+        self, config: ComputeTemplateConfig, *, name: Optional[str] = None
+    ) -> Tuple[str, str, List[FreePodShapePreview]]:
         result: ComputeTemplate = (
             self._internal_api_client.create_compute_template_api_v2_compute_templates_post(
                 create_compute_template=CreateComputeTemplate(
@@ -782,7 +799,8 @@ class AnyscaleClient(AnyscaleClientInterface):
                 )
             ).result
         )
-        return f"{result.name}:{result.version}", result.id
+        previews = getattr(result, "free_pod_shape_previews", None) or []
+        return f"{result.name}:{result.version}", result.id, previews
 
     @handle_api_exceptions
     def get_compute_config(self, compute_config_id: str) -> Optional[DecoratedComputeTemplate]:
@@ -1414,6 +1432,12 @@ class AnyscaleClient(AnyscaleClientInterface):
     @handle_api_exceptions
     def delete_project(self, project_id: str) -> None:
         self._internal_api_client.delete_project_api_v2_projects_project_id_delete(project_id)
+
+    @handle_api_exceptions
+    def update_project(self, project_id: str, update_project: UpdateProject) -> Project:
+        return self._internal_api_client.update_project_api_v2_projects_project_id_patch(
+            project_id, update_project
+        ).result
 
     @handle_api_exceptions
     def get_default_project(self, parent_cloud_id: str) -> Project:
@@ -3015,6 +3039,38 @@ class AnyscaleClient(AnyscaleClientInterface):
         _ = self._internal_api_client.set_resource_quota_status_api_v2_resource_quotas_resource_quota_id_status_patch(
             resource_quota_id, ResourceQuotaStatus(is_enabled=is_enabled)
         ).result
+
+    # ---- Warm pools ----
+
+    @handle_api_exceptions
+    def apply_warm_pool(self, cloud_id: str, name: str, settings: WarmPoolSettings) -> WarmPool:
+        return self._internal_api_client.apply_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_put(
+            cloud_id, name, settings
+        ).result
+
+    @handle_api_exceptions
+    def get_warm_pool(self, cloud_id: str, name: str) -> WarmPool:
+        return self._internal_api_client.get_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_get(
+            cloud_id, name
+        ).result
+
+    @handle_api_exceptions
+    def list_warm_pools(self, cloud_id: str) -> List[WarmPool]:
+        return self._internal_api_client.list_warm_pools_api_v2_clouds_cloud_id_warm_pools_get(
+            cloud_id
+        ).results
+
+    @handle_api_exceptions
+    def list_warm_pool_hosts(self, cloud_id: str, name: str) -> WarmPoolHosts:
+        return self._internal_api_client.list_warm_pool_hosts_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_hosts_get(
+            cloud_id, name
+        ).result
+
+    @handle_api_exceptions
+    def delete_warm_pool(self, cloud_id: str, name: str) -> None:
+        self._internal_api_client.delete_warm_pool_api_v2_clouds_cloud_id_warm_pools_warm_pool_name_delete(
+            cloud_id, name
+        )
 
     # ---- Scheduler config ----
 

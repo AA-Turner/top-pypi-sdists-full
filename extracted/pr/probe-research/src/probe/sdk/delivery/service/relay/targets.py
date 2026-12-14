@@ -1,7 +1,7 @@
 """AllowedTargets: where a fenced caller's `api.call` may go (plan D25, H4c): the API origins this
 service's own config names (and the API of the SDK that started a delivery service), and the storage
-hosts those APIs hand out by name in a 2xx answer (presigned https URLs). Never a loopback, link-local,
-private or metadata address unless the service's own config names it as its API."""
+hosts those APIs hand out by name in a storage grant's 2xx answer (presigned https URLs). Never a
+loopback, link-local, private or metadata address unless the service's own config names it as its API."""
 
 from __future__ import annotations
 
@@ -112,7 +112,11 @@ def is_metadata_host(host: str) -> bool:
 
 
 class AllowedTargets:
-    def __init__(self) -> None:
+    def __init__(self, *, accounts=None) -> None:
+        from .accounts import KeyAccounts
+
+        #: Which key a fenced call to the API may carry (N1, Q5).
+        self.accounts = accounts or KeyAccounts()
         self._lock = threading.Lock()
         self._handed_out: dict[str, float] = {}
         self._api: set[str] = set()
@@ -135,12 +139,24 @@ class AllowedTargets:
             return False
         return not is_forbidden_host(host)  # again at each call: a name may point elsewhere since
 
-    def record_answer(self, url: str, status: int, content_type: str, body: bytes) -> None:
-        """A 2xx JSON answer of one of the service's API origins: the https storage URLs it hands out
-        by name (`URL_KEYS`, `ITEM_LIST_KEYS`) are reachable for a while; none on a private address."""
+    def check_key(self, url: str, headers: list, *, is_fenced: bool) -> str | None:
+        """Why a fenced call to the API may not go with the key it carries (`accounts.KeyAccounts`), or None.
+        A storage URL needs none: its grant came from the API with a key checked here. Blocking: a relay thread."""
+        origin = get_origin(url)
+        if not is_fenced or origin not in self._get_api_origins():
+            return None
+        return self.accounts.check(headers)
+
+    def record_answer(self, method: str, url: str, status: int, content_type: str, body: bytes) -> None:
+        """A 2xx JSON answer of a storage grant route (`routes.is_storage_grant`, D-N1-6: never any other
+        answer, which could echo what a sandbox wrote) of one of the service's API origins: the https storage
+        URLs it hands out by name (`URL_KEYS`, `ITEM_LIST_KEYS`) are reachable for a while; none on a private
+        address."""
+        from probe.sdk.routes import is_storage_grant
+
         if not 200 <= status < 300 or "json" not in content_type or not body or len(body) > MAX_SCANNED_BYTES:
             return
-        if get_origin(url) not in self._get_api_origins():
+        if get_origin(url) not in self._get_api_origins() or not is_storage_grant(method, urlsplit(url).path):
             return
         try:
             found = list(_find_handed_out(json.loads(body)))

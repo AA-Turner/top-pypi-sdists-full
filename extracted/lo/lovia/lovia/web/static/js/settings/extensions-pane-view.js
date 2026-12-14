@@ -6,6 +6,7 @@ import { render } from '../../vendor/preact.js';
 import { useLayoutEffect, useRef, useState } from '../../vendor/preact-hooks.js';
 import { api } from '../core/api.js';
 import { currentLang, t } from '../core/i18n.js';
+import { store } from '../core/store.js';
 import { hasView, openView } from '../core/views.js';
 import { confirmDialog, showDialog } from '../ui/dialog.js';
 import { TextInput, cls, message } from '../ui/form-view.js';
@@ -19,6 +20,7 @@ import {
   canOpen,
   jobOf,
   metaLine,
+  newerOf,
   notInstalled,
   pill,
   restartOwed,
@@ -89,6 +91,9 @@ function ExtensionsPane() {
     }
   }
   useLayoutEffect(() => void read(), []);
+  // Asked of PyPI by the server, so the list doesn't wait for it either.
+  const [latest, setLatest] = useState(/** @type {Record<string, string>} */ ({}));
+  useLayoutEffect(() => void api.extensionUpdates().then(setLatest, () => {}), []);
   // Fetched online by the server: the list doesn't wait for it, and a
   // failure leaves the section out. An empty answer is a fetch that failed
   // (a slow proxy, say), which the server doesn't keep: asked again twice.
@@ -194,6 +199,8 @@ function ExtensionsPane() {
   const lang = currentLang();
   // A source typed in: its job shows under the field.
   const typed = jobOf(jobs, undefined);
+  // An app built in code (default_app) can't start itself again: its owner restarts it.
+  const canRestart = !!store.serverInfo?.features?.restart;
   return html`
     <div class="lv-cfg-pane-title lv-ext-title">
       ${t('settings.tabExtensions')}
@@ -206,8 +213,9 @@ function ExtensionsPane() {
         class=${cls('lv-cfg-notice lv-ext-restart', restart === 'failed' && 'lv-ext-restart-failed')}
         role=${restart === 'failed' ? 'alert' : 'note'}
       >
-        <span>${t(RESTART_LINES[restart])}</span>
-        ${restart !== 'failed' &&
+        <span>${t(canRestart ? RESTART_LINES[restart] : 'ext.restartServerNote')}</span>
+        ${canRestart &&
+        restart !== 'failed' &&
         html`
           <button
             class="lv-btn lv-btn-sm"
@@ -257,6 +265,7 @@ function ExtensionsPane() {
             key=${row.id}
             row=${row}
             meta=${metaLine(row, official, lang)}
+            newer=${newerOf(row, latest)}
             job=${jobOf(jobs, row.id)}
             off=${off}
             onUpdate=${() => void update(row)}
@@ -311,12 +320,14 @@ function Doing({ job }) {
 }
 
 /**
- * `meta`: the line under the name; `job`: a change of this row's, under way
- * or waiting; `off`: the server is restarting.
- * @param {{ row: ExtensionRow, meta: string, job: { key: string, waiting: boolean } | null, off: boolean,
+ * `meta`: the line under the name; `newer`: a later release to update to,
+ * '' for none; `job`: a change of this row's, under way or waiting; `off`:
+ * the server is restarting.
+ * @param {{ row: ExtensionRow, meta: string, newer: string,
+ *   job: { key: string, waiting: boolean } | null, off: boolean,
  *   onUpdate: () => void, onRemove: () => void }} props
  */
-function ExtensionRowView({ row, meta, job, off, onUpdate, onRemove }) {
+function ExtensionRowView({ row, meta, newer, job, off, onUpdate, onRemove }) {
   const { key, look } = pill(row);
   const actions = rowActions(row);
   const failed = row.status === 'error' && meta === row.error;
@@ -339,6 +350,7 @@ function ExtensionRowView({ row, meta, job, off, onUpdate, onRemove }) {
         <div class="lv-model-row-name">
           <span>${row.id}</span>
           ${row.version && html`<span class="lv-ext-version">${row.version}</span>`}
+          ${newer && html`<span class="lv-ext-version lv-ext-newer">→ ${newer}</span>`}
         </div>
         <div
           class=${cls(
@@ -362,6 +374,13 @@ function ExtensionRowView({ row, meta, job, off, onUpdate, onRemove }) {
           }}
         >
           ${t('ext.open')}
+        </button>
+      `}
+      ${newer &&
+      !job &&
+      html`
+        <button class="lv-btn lv-btn-sm lv-ext-update" type="button" disabled=${off} onClick=${onUpdate}>
+          ${t('ext.update')}
         </button>
       `}
       ${job ? html`<${Doing} job=${job} />` : html`<span class=${cls('lv-badge', look)}>${t(key)}</span>`}

@@ -33,14 +33,14 @@ use crate::project::constants::{
     ZERO_FLOAT,
 };
 use crate::project::constants::{
-    CHANGE_COUNTS, CHANGE_REACHES, CHANGES_KEYS, CONTROL_KEYS, MAX_POOL_LIMIT,
+    CHANGE_COUNTS, CHANGE_REACHES, CHANGES_KEYS, CONTROL_KEYS, MAX_PLAN_SLOTS, MAX_POOL_LIMIT,
     MIN_SYNC_INTERVAL_SECONDS, MIN_SYNC_RETRY_SECONDS, SYNC_INTERVAL_HELP, SYNC_INTERVAL_OFF,
     SYNC_RETRY_HELP,
 };
-use crate::project::constants::{TESTING_KEYS, TESTING_LOCAL_KEYS};
+use crate::project::constants::{GIT_KEYS, SINCE_INCLUDE_KEY, TESTING_KEYS, TESTING_LOCAL_KEYS};
 use crate::project::errors::ConfigFailure;
 use crate::project::models::{
-    Built, ChangesConfig, ConfigFile, ControlConfig, DynamicConfig, ReviewConfig,
+    Built, ChangesConfig, ConfigFile, ControlConfig, DynamicConfig, GitConfig, ReviewConfig,
 };
 use crate::project::types::{Entries, Fields, Loaded};
 use sqlbuild_core::constants::ZERO_DAY_DURATION;
@@ -648,16 +648,48 @@ pub(crate) fn load_diff(payload: Option<&ConfigValue>, file: ConfigFile) -> Load
     ))
 }
 
-/// `[git]`: the `base_ref` that `--since @base` compares against, when set.
-pub(crate) fn load_git(payload: Option<&ConfigValue>, file: ConfigFile) -> Loaded<Option<String>> {
+/// `[git]`: the `base_ref` that `--since @base` compares against and the paths it extracts.
+pub(crate) fn load_git(payload: Option<&ConfigValue>, file: ConfigFile) -> Loaded<GitConfig> {
     let mapping = coerce_mapping(payload, place(file, "git"))?;
-    validate_allowed_keys(mapping, &["base_ref"], place(file, "git"))?;
-    optional_str(mapping, "base_ref").map_err(|_| {
+    validate_allowed_keys(mapping, &GIT_KEYS, place(file, "git"))?;
+    let base_ref: Option<String> = optional_str(mapping, "base_ref").map_err(|_| {
         ConfigFailure::at(
             file,
             "git.base_ref must be a non-empty git ref such as 'origin/main'",
         )
+    })?;
+    let since_include: Vec<String> = string_sequence(
+        get(mapping, SINCE_INCLUDE_KEY),
+        place(file, "git.since_include"),
+    )?
+    .iter()
+    .map(|path| {
+        repository_path(path).ok_or_else(|| {
+            ConfigFailure::at(
+                file,
+                format!(
+                    "git.since_include must list paths relative to the repository root, such \
+                     as 'config'; got '{path}'"
+                ),
+            )
+        })
     })
+    .collect::<Loaded<Vec<String>>>()?;
+    Ok(GitConfig {
+        base_ref,
+        since_include,
+    })
+}
+
+/// `path` without a trailing `/` when it is relative, uses `/`, and has no `.` or `..` parts.
+fn repository_path(path: &str) -> Option<String> {
+    let trimmed: &str = path.trim().trim_end_matches('/');
+    let relative: bool =
+        !trimmed.is_empty() && !trimmed.starts_with('/') && !trimmed.contains(['\\', ':']);
+    let plain: bool = trimmed
+        .split('/')
+        .all(|part| !matches!(part, "" | "." | ".."));
+    (relative && plain).then(|| trimmed.to_owned())
 }
 
 /// A safety sync interval in seconds, `0` when off; the error completes "<setting> ...".
@@ -729,7 +761,7 @@ fn grace_failure(file: ConfigFile) -> ConfigFailure {
     )
 }
 
-/// `[control]`: where a signed-in build asks for a sync, and how often a location syncs anyway.
+/// `[control]`: where a signed-in build asks for a sync, how often a location syncs anyway, and how many plans it runs at once.
 pub(crate) fn load_control(
     payload: Option<&ConfigValue>,
     file: ConfigFile,
@@ -767,11 +799,25 @@ pub(crate) fn load_control(
             .map_err(|help| ConfigFailure::at(file, format!("control.sync_retry_after {help}")))?,
         ),
     };
+    let slots_failure = || {
+        ConfigFailure::at(
+            file,
+            format!("control.plan_slots must be a whole number from 1 to {MAX_PLAN_SLOTS}"),
+        )
+    };
+    let plan_slots = match get(mapping, "plan_slots") {
+        None => None,
+        Some(ConfigValue::Integer(slots)) if (1..=MAX_PLAN_SLOTS).contains(slots) => {
+            Some(u32::try_from(*slots).map_err(|_| slots_failure())?)
+        }
+        Some(_) => return Err(slots_failure()),
+    };
     Ok(ControlConfig {
         server,
         location,
         sync_at_least_every_seconds,
         sync_retry_after_seconds,
+        plan_slots,
     })
 }
 

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: harbor-framework-client
-Version: 0.10.0
+Version: 0.10.1
 Summary: Typed synchronous and asynchronous clients for the Harbor API.
 Project-URL: Homepage, https://harborframework.com
 Project-URL: Issues, https://github.com/harbor-framework/harbor-client/issues
@@ -103,6 +103,8 @@ The client validates requests and responses against the API contract it was buil
 | `httpx_client`, `http_client` | Reuse an `httpx.Client` or a `requests.Session`. An `httpx.AsyncClient` is not accepted. |
 
 Per call, pass `request_options={"timeout_in_seconds": 30, "max_retries": 2}`, or `additional_headers` and `additional_query_parameters`.
+
+Retryable responses use `Retry-After` when the server sends it. Upload preparation and completion also retry `503` responses by default because they replay the same request body or upload ID. Other POSTs do not retry by default. Set `max_retries` to `0` to disable retries for an individual call.
 
 ## File transfers
 

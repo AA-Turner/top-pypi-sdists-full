@@ -40,6 +40,10 @@ class ZinnHubDirectPublishPageItemsItem:
             updated_at (datetime.datetime):
             links_per_post (int | None | Unset): Links allowed in one post; null = not stated.
             mixed_targets (bool | None | Unset): Links may point at different sites; null = not stated.
+            replaces_listing (str | Unset): Present only when this direct listing replaces a Zinn Hub® house reseller
+                listing (s<N>): Zinn Hub® pauses that listing when this one publishes (owner 12-14).
+            replaces_domain (str | Unset): Present with replaces_listing: the domain of that house reseller listing, so Zinn
+                Hub® can refuse a mismatch.
     """
 
     publisher_uid: UUID
@@ -57,6 +61,8 @@ class ZinnHubDirectPublishPageItemsItem:
     updated_at: datetime.datetime
     links_per_post: int | None | Unset = UNSET
     mixed_targets: bool | None | Unset = UNSET
+    replaces_listing: str | Unset = UNSET
+    replaces_domain: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -102,6 +108,10 @@ class ZinnHubDirectPublishPageItemsItem:
         else:
             mixed_targets = self.mixed_targets
 
+        replaces_listing = self.replaces_listing
+
+        replaces_domain = self.replaces_domain
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -125,6 +135,10 @@ class ZinnHubDirectPublishPageItemsItem:
             field_dict["links_per_post"] = links_per_post
         if mixed_targets is not UNSET:
             field_dict["mixed_targets"] = mixed_targets
+        if replaces_listing is not UNSET:
+            field_dict["replaces_listing"] = replaces_listing
+        if replaces_domain is not UNSET:
+            field_dict["replaces_domain"] = replaces_domain
 
         return field_dict
 
@@ -191,6 +205,10 @@ class ZinnHubDirectPublishPageItemsItem:
 
         mixed_targets = _parse_mixed_targets(d.pop("mixed_targets", UNSET))
 
+        replaces_listing = d.pop("replaces_listing", UNSET)
+
+        replaces_domain = d.pop("replaces_domain", UNSET)
+
         zinn_hub_direct_publish_page_items_item = cls(
             publisher_uid=publisher_uid,
             listing_label=listing_label,
@@ -207,6 +225,8 @@ class ZinnHubDirectPublishPageItemsItem:
             updated_at=updated_at,
             links_per_post=links_per_post,
             mixed_targets=mixed_targets,
+            replaces_listing=replaces_listing,
+            replaces_domain=replaces_domain,
         )
 
         zinn_hub_direct_publish_page_items_item.additional_properties = d

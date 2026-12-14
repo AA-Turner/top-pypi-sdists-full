@@ -93,6 +93,10 @@ class StorageClient(BaseService):
         resolved_config = self._get_resolved_config(
             self._create_upload_config, request_options
         )
+        # Replaying the same request_id and body reuses the upload session.
+        retry = resolved_config.setdefault("retry", {})
+        retry.setdefault("http_methods_to_retry", ["POST"])
+        retry.setdefault("status_codes_to_retry", [503])
 
         request_body = request
         Validator(StorageUploadCreate).validate(request_body, "request_body")
@@ -149,6 +153,10 @@ class StorageClient(BaseService):
         resolved_config = self._get_resolved_config(
             self._complete_upload_config, request_options
         )
+        # Replaying the same upload_id returns the original receipt if published.
+        retry = resolved_config.setdefault("retry", {})
+        retry.setdefault("http_methods_to_retry", ["POST"])
+        retry.setdefault("status_codes_to_retry", [503])
 
         serialized_request = (
             Serializer(

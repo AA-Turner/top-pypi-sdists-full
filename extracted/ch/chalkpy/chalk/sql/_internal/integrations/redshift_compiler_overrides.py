@@ -4,7 +4,7 @@ import functools
 from datetime import timedelta
 from typing import Any
 
-import orjson
+import meteorjson
 import sqlalchemy
 import sqlalchemy.pool
 import sqlalchemy.sql.sqltypes
@@ -89,20 +89,20 @@ class SUPER(RedshiftTypeEngine):
 
     def bind_processor(self, dialect: Dialect):
         # Convert any python values into a json string when serializing
-        # Using orjson instead of json for performance and to coerce nan/+inf/-inf to null values
+        # meteorjson encodes NaN and infinities as JSON null.
         def default(obj: Any) -> str:
             if isinstance(obj, bytes):
                 # Convert bytes to uppercase hex string for JSON serialization
                 return obj.hex().upper()
             raise TypeError
 
-        return lambda x: orjson.dumps(x, default=default).decode("utf8")
+        return lambda x: meteorjson.dumps(x, default=default).decode("utf8")
 
     def result_processor(self, dialect: Dialect, coltype: Any):
         def _result_processor(val: str | None):
             if val is None:
                 return None
-            return orjson.loads(val)
+            return meteorjson.loads(val)
 
         return _result_processor
 

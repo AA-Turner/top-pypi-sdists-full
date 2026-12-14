@@ -78,8 +78,11 @@ class CartLineCreate:
             personally") or a paused shop is a `422`. Placement additionally needs a FRESH live check (`checkAgedDomain`) —
             see `checkoutCart`'s 409 codes.
         aged_destination (CartLineCreateAgedDestination | Unset): Where the bought aged domain goes, asked in the
-            checkout so staff never have to ask: `registrar` (pushed to your own account there — `registrar` and `account`
-            required) or `zinn` (registered with us in your name).
+            checkout so staff never have to ask: `zinn` (moved into your Zinn® account automatically with the transfer code;
+            the default; the basket adds an `aged_domain_transfer` fee line at our standard transfer-in price for the TLD,
+            which includes a year's renewal) or `code` (the transfer code is sent to you; no fee). A TLD with no transfer
+            price is switched to `code` on the next basket read and its line metadata carries `code_only: true`. AGEDORDER
+            r6 (owner 2026-12-14): `registrar` (your own registrar account) is refused with a 422.
         listing_package_id (None | Unset | UUID): Required for a `marketplace_package` line — the package on a **live**
             listing being bought. The price is the seller's and is re-read on every basket read, so a client-sent amount is
             ignored. A paused listing, an inactive package, a currency other than the basket's, or your own Zinn® are each a
@@ -122,6 +125,11 @@ class CartLineCreate:
             fulfilment will use, so a size that is not on sale, a version we do not run, an engine/size mismatch, a name the
             organisation already uses or an account out of good standing is a `422` at add-to-cart — while the customer can
             still fix it, and before any money moves.
+
+            `label` and `size` are required for a new database. P5-211: a line with `read_copy_of` buys a READ COPY of that
+            existing PostgreSQL database instead; it is priced at the copied database's own plan, takes its label and size
+            from it, and is refused with a `422` for MySQL (read copies need a 3-member cluster), a database that is not
+            available yet, or one already at the read-copy limit.
     """
 
     kind: SellableLineKind

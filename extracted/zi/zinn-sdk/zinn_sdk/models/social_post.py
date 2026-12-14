@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -32,6 +32,9 @@ class SocialPost:
         approval_state (SocialPostApprovalState):
         variants (list[SocialCalendarItem]):
         created_at (datetime.datetime | Unset):
+        category_id (None | Unset | UUID): The content category the post is filed in (row 5).
+        recycle_count (int | Unset): How many times evergreen recycling has queued this post again.
+        last_recycled_at (datetime.datetime | None | Unset):
     """
 
     id: UUID
@@ -44,6 +47,9 @@ class SocialPost:
     approval_state: SocialPostApprovalState
     variants: list[SocialCalendarItem]
     created_at: datetime.datetime | Unset = UNSET
+    category_id: None | Unset | UUID = UNSET
+    recycle_count: int | Unset = UNSET
+    last_recycled_at: datetime.datetime | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -75,6 +81,24 @@ class SocialPost:
         if not isinstance(self.created_at, Unset):
             created_at = self.created_at.isoformat()
 
+        category_id: None | str | Unset
+        if isinstance(self.category_id, Unset):
+            category_id = UNSET
+        elif isinstance(self.category_id, UUID):
+            category_id = str(self.category_id)
+        else:
+            category_id = self.category_id
+
+        recycle_count = self.recycle_count
+
+        last_recycled_at: None | str | Unset
+        if isinstance(self.last_recycled_at, Unset):
+            last_recycled_at = UNSET
+        elif isinstance(self.last_recycled_at, datetime.datetime):
+            last_recycled_at = self.last_recycled_at.isoformat()
+        else:
+            last_recycled_at = self.last_recycled_at
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -92,6 +116,12 @@ class SocialPost:
         )
         if created_at is not UNSET:
             field_dict["created_at"] = created_at
+        if category_id is not UNSET:
+            field_dict["category_id"] = category_id
+        if recycle_count is not UNSET:
+            field_dict["recycle_count"] = recycle_count
+        if last_recycled_at is not UNSET:
+            field_dict["last_recycled_at"] = last_recycled_at
 
         return field_dict
 
@@ -135,6 +165,42 @@ class SocialPost:
         else:
             created_at = datetime.datetime.fromisoformat(_created_at)
 
+        def _parse_category_id(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                category_id_type_0 = UUID(data)
+
+                return category_id_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        category_id = _parse_category_id(d.pop("category_id", UNSET))
+
+        recycle_count = d.pop("recycle_count", UNSET)
+
+        def _parse_last_recycled_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                last_recycled_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return last_recycled_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        last_recycled_at = _parse_last_recycled_at(d.pop("last_recycled_at", UNSET))
+
         social_post = cls(
             id=id,
             org_id=org_id,
@@ -146,6 +212,9 @@ class SocialPost:
             approval_state=approval_state,
             variants=variants,
             created_at=created_at,
+            category_id=category_id,
+            recycle_count=recycle_count,
+            last_recycled_at=last_recycled_at,
         )
 
         social_post.additional_properties = d

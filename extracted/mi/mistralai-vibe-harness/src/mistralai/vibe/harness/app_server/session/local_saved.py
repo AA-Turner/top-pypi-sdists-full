@@ -80,7 +80,8 @@ class SessionStorage:
     # - reopens a saved Session it does not hold on a command or subscription, so an idle
     #   Session may leave memory;
     # - gives each child Session its own saved files, and reopens it with its root;
-    # - refuses an event cursor from before a reopen, whose events are no longer in memory.
+    # - refuses an event cursor from before the events a reopen finds saved, as one older than
+    #   the retained events, rather than read on from the first event it holds.
     serves_saved_sessions = False
 
     def lock(self, session_id: str) -> LocalSessionLock | None:

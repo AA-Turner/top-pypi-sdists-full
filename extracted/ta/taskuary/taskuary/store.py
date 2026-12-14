@@ -1469,6 +1469,9 @@ def _sealed_in(cfg) -> set:
 NEVER_RELIT, NEVER_RELIT_SAID = 'review_never_relit', 'a card that is over is never lit again - a new card is raised instead'
 
 
+IDLE_NOTICE = 'Claude is waiting for your input'      # the CLI's own idle notification (hooks.py), never a question
+
+
 class SQLiteStore:
     """The local-first binding. One connection, a lock (sqlite + threads), rows as dicts."""
 
@@ -1510,7 +1513,7 @@ class SQLiteStore:
         # set because a second connection (desktop + web, or a stuck poll) otherwise
         # fails instantly with "database is locked" instead of waiting its turn.
         self.cx.execute('PRAGMA busy_timeout=5000')
-        self._poke_held = None       # one_poke(): a batch's wake-ups, held and sent once
+        self._pokes = threading.local()       # one_poke(): a batch's wake-ups, held and sent once - its own thread's (_poke_held)
         self._snap_hold = 0
         self._snap_cache, self._snap_gen = None, 0     # the gen counts writes, so a picture read across one is not cached
         self._processing_display_cache = {}
@@ -1839,6 +1842,9 @@ class SQLiteStore:
                             'Text TEXT, ChoicesJson TEXT, Source TEXT, EventId TEXT UNIQUE, CreatedAt TEXT)')
             # ...read by task on every session row, hand-raise tick and task list: without this each read scanned every event ever written
             self.cx.execute('CREATE INDEX IF NOT EXISTS idx_worker_event_task ON worker_event(TaskId, Id)')
+            # ...CLAUDE'S IDLE NOTICE IS NEVER AN ASK (hooks.py, 2026-12-01) - but rows the hook wrote before that still stood, and drew as a
+            # question card "Claude is waiting for your input", answered, under his real question (the owner's live app, 2026-12-13): gone
+            self.cx.execute("DELETE FROM worker_event WHERE Kind='input_needed' AND Source='hook' AND Text=?", (IDLE_NOTICE,))
             # the assistant's private read on the message (counsel.py) - JSON, shown on the panel
             if 'Brief' not in mcols:
                 self.cx.execute('ALTER TABLE message ADD COLUMN Brief TEXT')
@@ -2685,6 +2691,12 @@ class SQLiteStore:
         cols = list(d)
         return self._exec(f"INSERT INTO {table} ({','.join(cols)}) VALUES ({','.join('?'*len(cols))})",
                           [d[c] for c in cols])
+    # ...A BATCH HOLDS ITS OWN THREAD'S WAKE-UPS ONLY (item 5 of the design review, 2026-12-13): one attribute for the whole store, an agent's
+    # call waiting at its card inside its request's batch swallowed his press on another thread - it heard nothing until it gave up 30 s later
+    @property
+    def _poke_held(self): return getattr(self.__dict__.setdefault('_pokes', threading.local()), 'held', None)
+    @_poke_held.setter
+    def _poke_held(self, v): self.__dict__.setdefault('_pokes', threading.local()).held = v
     @contextlib.contextmanager
     def one_poke(self):
         """Hold the UI wake-ups of a batch and send them ONCE at the end.
@@ -2770,9 +2782,7 @@ class SQLiteStore:
                 payload['seq'] = None if was is None or payload['seq'] is None else max(was, payload['seq'])
             # Keyed by content so a batch shouts once per distinct wake-up - as a canonical
             # string, because a payload can nest: the ingest-status poke carries a dict, and
-            # tuple(sorted(items)) made that dict a dict KEY. `_poke_held` is one attribute on
-            # the shared store, so the poke that hit it came from ANOTHER thread's batch - the
-            # chat lane, mid-poll, inside a settle's one_poke() - and died with
+            # tuple(sorted(items)) made that dict a dict KEY, and the chat lane's poll died with
             # "unhashable type: 'dict'" before reading WhatsApp or Telegram (2026-09-16/17).
             held[key] = (kinds, payload)
             return
@@ -5832,6 +5842,12 @@ class SQLiteStore:
         and `aim`, whom: 'owner' for a scam on them, 'agent' (the default) for text written to steer the AI."""
         t = ' '.join(str(text or '').split())[:320]
         self._exec('UPDATE message SET Danger=?, DangerAim=? WHERE MessageId=?', (t or None, (aim if aim in ('owner', 'agent') else 'agent') if t else None, mid))
+    def note_message_meta(self, mid, **kv):
+        "Merge `kv` into message `mid`'s MailMetaJson - what was read of it after it landed (a pull request's changed files, strangerpr)."
+        r = self._one('SELECT MailMetaJson FROM message WHERE MessageId=?', (int(mid),)) or {}
+        try: meta = json.loads(r.get('MailMetaJson') or '{}') or {}
+        except (TypeError, ValueError): meta = {}
+        self._exec('UPDATE message SET MailMetaJson=? WHERE MessageId=?', (json.dumps({**meta, **kv}), int(mid)))
     def set_message_rank(self, mid, value: float, why: str, actor: str):
         """Where in the judging queue this arrival sits, and the words it got there by."""
         self._exec('UPDATE message SET RankValue=?, RankWhy=? WHERE MessageId=?', (float(value), str(why or ''), mid))

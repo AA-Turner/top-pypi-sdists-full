@@ -319,6 +319,25 @@ impl HarnessSession {
     pub(crate) fn pending_model_input(&self) -> Vec<Message> {
         self.state.pending_model_input()
     }
+
+    /// The model-facing names of the tools this Session runs itself: no tool
+    /// call Action reaches the Runtime for their calls.
+    #[cfg(feature = "python-binding")]
+    pub(crate) fn core_tool_names(&self) -> Vec<&'static str> {
+        crate::core::tools::execution::batch::core_tool_names(
+            self.state.config().settings.tools.programmatic.is_enabled(),
+        )
+    }
+
+    /// The key of the tool each of `names` reaches as a top-level model call in
+    /// this Session, in order, or `None` for a name no top-level tool has.
+    #[cfg(feature = "python-binding")]
+    pub(crate) fn direct_tool_keys(
+        &self,
+        names: &[String],
+    ) -> Vec<Option<crate::core::HookToolKey>> {
+        self.state.resolved_tools().direct_tool_keys(names)
+    }
 }
 
 /// Renders a Core failure as a Session Protocol rejection.

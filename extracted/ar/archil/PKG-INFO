@@ -1,6 +1,6 @@
 Metadata-Version: 2.3
 Name: archil
-Version: 0.27.0
+Version: 0.28.0
 Summary: Pure-Python client for Archil disks and sandboxes
 Keywords: archil,disk,filesystem,sandbox,s3
 Author: Archil, Inc.
@@ -31,7 +31,7 @@ Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
 Classifier: Typing :: Typed
 Requires-Dist: httpx[http2]>=0.27
-Requires-Dist: archil-api-types[process]==0.0.111
+Requires-Dist: archil-api-types[process]==0.0.124
 Requires-Dist: synchronicity>=0.12.3
 Requires-Dist: websockets>=13
 Requires-Dist: pytest>=8 ; extra == 'dev'

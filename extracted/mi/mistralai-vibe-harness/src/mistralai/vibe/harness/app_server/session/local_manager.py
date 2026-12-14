@@ -309,6 +309,7 @@ class LocalSessionManager(SessionControlPlane):
         binds_workdir: bool = False,
         http_transport_pool: HttpTransportPool | None = None,
         fork_session_id_factory: Callable[[str], str] | None = None,
+        on_tree_forgotten: Callable[[str, tuple[str, ...]], None] | None = None,
     ) -> None:
         """``saved_sessions`` makes the manager serve Sessions saved by earlier processes; see
         ``SavedSessionsPolicy``. Without it, only ``reopen`` brings a saved Session back.
@@ -386,6 +387,12 @@ class LocalSessionManager(SessionControlPlane):
         # Journal-only root moves found at reopen before the read model recorded them, kept per
         # held root so unloaded children follow them when reopened on demand.
         self._reopen_moves: dict[str, tuple[int, tuple[str | None, str | None]]] = {}
+        self._on_tree_forgotten = on_tree_forgotten
+        # Ended root Sessions retained when ``max_retained_sessions`` is set, oldest first.
+        self._ended_roots: dict[str, None] = {}
+        # Non-streaming client holds per root Session ID (``retain_tree`` / ``unretain_tree``).
+        self._held_trees: dict[str, int] = {}
+        self._eviction_task: asyncio.Task[None] | None = None
 
     @property
     def binds_workdir(self) -> bool:
@@ -684,6 +691,8 @@ class LocalSessionManager(SessionControlPlane):
                 )
             record = LocalSessionRecord.from_snapshot(
                 snapshot,
+                saved_events=await files.take_saved_events(),
+                refuses_cursors_before_saved_events=self._storage.serves_saved_sessions,
                 subagent_policy=subagent_policy,
                 max_retained_events=self._residency_policy.max_retained_events,
             )
@@ -699,7 +708,6 @@ class LocalSessionManager(SessionControlPlane):
             # The reopened Session appends to the log file of the earlier process.
             if self._event_log_factory is not None:
                 record.event_log = self._event_log_factory(session_id)
-            record.refuses_cursors_before_reopen = self._storage.serves_saved_sessions
             root = self._sessions.residency(parent.root_session_id) if parent is not None else None
             if snapshot is not saved and (parent is not None or moved is None):
                 # Before the restore, so a failed save leaves no Runtime to close. A moved root
@@ -2012,6 +2020,7 @@ class LocalSessionManager(SessionControlPlane):
             journal.path,
             session_lock=self._storage.lock(session_id),
             resident_history_bytes=self._residency_policy.resident_history_bytes,
+            max_retained_events=self._residency_policy.max_retained_events,
         )
 
     async def _held_record(
@@ -2137,6 +2146,10 @@ class LocalSessionManager(SessionControlPlane):
             residence.followers -= 1
             if residence.followers == 0:
                 residence.unfollowed.set()
+                if record.root_session_id in self._ended_roots and not self._tree_is_held(
+                    record.root_session_id
+                ):
+                    self._schedule_ended_eviction()
 
     def _start_cancel(self, root: LocalSessionRecord, reason: str) -> Awaitable[None]:
         """Start ending this Session Tree for good, as a served cancel does; return the end.
@@ -2177,6 +2190,8 @@ class LocalSessionManager(SessionControlPlane):
                 await self._dispose_tree(root_session_id)
             finally:
                 del self._cancels[root_session_id]
+                if root_session_id in self._ended_roots and not self._tree_is_held(root_session_id):
+                    self._schedule_ended_eviction()
 
     def _mark_cancelled(self, root_session_id: str) -> None:
         """End this tree's Sessions as a deployed cancel does: terminated, with no reason."""
@@ -2274,11 +2289,13 @@ class LocalSessionManager(SessionControlPlane):
         async with self._using_execution(session_id) as execution:
             return execution
 
-    @staticmethod
-    def _unpin(residence: SessionResidency) -> None:
+    def _unpin(self, residence: SessionResidency) -> None:
         residence.users -= 1
         if residence.users == 0:
             residence.released.set()
+            root_session_id = residence.record.root_session_id
+            if root_session_id in self._ended_roots and not self._tree_is_held(root_session_id):
+                self._schedule_ended_eviction()
 
     async def close(self) -> None:
         """Stop all owned workers before releasing the root workspace."""
@@ -2402,10 +2419,20 @@ class LocalSessionManager(SessionControlPlane):
                 self._mark_cancelled(root_session_id)
             tree = [record.session_id for record in self._sessions.tree(root_session_id)]
             await self._dispose_all(tree, "Local Session Tree disposal failed")
+        if self._close_task is None:
+            self._record_ended_root(root_session_id)
+            if not self._tree_is_held(root_session_id):
+                self._schedule_ended_eviction()
         return True
 
     async def _close(self) -> None:
         await self._child_ends.cancel()
+        if (eviction := self._eviction_task) is not None:
+            self._eviction_task = None
+            eviction.cancel()
+            await asyncio.gather(eviction, return_exceptions=True)
+        self._ended_roots.clear()
+        self._held_trees.clear()
         try:
             async with self._lifecycle_lock, AsyncExitStack() as trees:
                 # A reopen may wait on I/O that never ends: it stops and lets its tree go.
@@ -2447,6 +2474,131 @@ class LocalSessionManager(SessionControlPlane):
                 raise LocalSessionProcedureError("Only a closed Session Tree can be forgotten")
             self._forget([record.session_id for record in tree])
             self._completion_budgets.pop(root_session_id, None)
+
+    def retain_tree(self, root_session_id: str) -> None:
+        """Keep this root Session Tree from being evicted while a client holds it."""
+        self._held_trees[root_session_id] = self._held_trees.get(root_session_id, 0) + 1
+
+    def unretain_tree(self, root_session_id: str) -> None:
+        """Drop one hold taken with ``retain_tree`` and schedule eviction if the tree has ended."""
+        remaining = self._held_trees.get(root_session_id, 0) - 1
+        if remaining > 0:
+            self._held_trees[root_session_id] = remaining
+            return
+        self._held_trees.pop(root_session_id, None)
+        record = self._sessions.records.get(root_session_id)
+        if (
+            record is not None
+            and record.parent_session_id is None
+            and (record.closed or record.failure is not None)
+        ):
+            self._record_ended_root(root_session_id)
+            if not self._tree_is_held(root_session_id):
+                self._schedule_ended_eviction()
+
+    def _record_ended_root(self, root_session_id: str) -> None:
+        if self._residency_policy.max_retained_sessions is not None:
+            self._ended_roots.setdefault(root_session_id, None)
+
+    def _tree_is_held(self, root_session_id: str) -> bool:
+        if (
+            self._held_trees.get(root_session_id)
+            or root_session_id in self._cancels
+            or root_session_id in self._deletes
+        ):
+            return True
+        return any(
+            (residence := self._sessions.find_residency(member.session_id)) is not None
+            and (residence.users > 0 or residence.followers > 0)
+            for member in self._sessions.tree(root_session_id)
+        )
+
+    def _schedule_ended_eviction(self) -> None:
+        limit = self._residency_policy.max_retained_sessions
+        if (
+            limit is None
+            or self._close_task is not None
+            or (self._eviction_task is not None and not self._eviction_task.done())
+        ):
+            return
+        task = asyncio.get_running_loop().create_task(
+            self._evict_ended_sessions(limit), name="local-session-evict-ended"
+        )
+        self._eviction_task = task
+
+        def clear_eviction(done: asyncio.Task[None]) -> None:
+            if self._eviction_task is done:
+                self._eviction_task = None
+
+        task.add_done_callback(clear_eviction)
+
+    async def _evict_ended_sessions(self, limit: int) -> None:
+        """Drop the oldest unheld ended root trees beyond ``limit``."""
+        failed_this_pass: set[str] = set()
+        while True:
+            evictable = [
+                root_id
+                for root_id in self._ended_roots
+                if not self._tree_is_held(root_id) and root_id not in failed_this_pass
+            ]
+            if len(evictable) <= limit:
+                return
+            candidate = evictable[0]
+            try:
+                forgotten = await self._evict_ended_tree(candidate)
+            except Exception:
+                logger.exception("local_session_evict_failed", root_session_id=candidate)
+                failed_this_pass.add(candidate)
+                if candidate in self._ended_roots:
+                    self._ended_roots.pop(candidate, None)
+                    self._ended_roots[candidate] = None
+                continue
+            if forgotten:
+                logger.debug(
+                    "local_session_evicted",
+                    root_session_id=candidate,
+                    retained_ended_sessions=len(self._ended_roots),
+                )
+            elif candidate not in self._sessions.records:
+                self._ended_roots.pop(candidate, None)
+            elif not self._tree_is_held(candidate):
+                failed_this_pass.add(candidate)
+                self._ended_roots.pop(candidate, None)
+                self._ended_roots[candidate] = None
+
+    async def _evict_ended_tree(self, root_session_id: str) -> bool:
+        """Forget one ended unheld root tree under its lock and notify ``on_tree_forgotten``."""
+        tree_lock = self._sessions.find_tree_lock(root_session_id)
+        root = self._sessions.records.get(root_session_id)
+        if root is None or tree_lock is None or root.parent_session_id is not None:
+            return False
+        if self._tree_is_held(root_session_id):
+            return False
+        if not root.closed:
+            if root.failure is None:
+                return False
+            await self.dispose_tree(root_session_id)
+        async with tree_lock, AsyncExitStack() as held_residencies:
+            if self._sessions.records.get(root_session_id) is not root:
+                return False
+            if self._close_task is not None or self._tree_is_held(root_session_id):
+                return False
+            tree = self._sessions.tree(root_session_id)
+            for member in tree:
+                if (residence := self._sessions.find_residency(member.session_id)) is not None:
+                    await held_residencies.enter_async_context(residence.lock)
+            if self._close_task is not None or self._tree_is_held(root_session_id):
+                return False
+            if not all(member.closed for member in tree) or self._sessions.has_unloaded_children(
+                root_session_id
+            ):
+                return False
+            subagent_ids = tuple(member.session_id for member in tree if member is not root)
+            self._forget([member.session_id for member in tree])
+            self._completion_budgets.pop(root_session_id, None)
+        if self._on_tree_forgotten is not None:
+            self._on_tree_forgotten(root_session_id, subagent_ids)
+        return True
 
     async def delete_tree(self, session_id: str) -> CatalogDeleteResponse:
         """Delete a root Session and every subagent Session of its tree, with their saved files.
@@ -2865,6 +3017,7 @@ class LocalSessionManager(SessionControlPlane):
                         raise LocalSessionProcedureError(
                             f"Session {record.session_id!r} already exists"
                         )
+                    record.files.start_over()
                 worker = self._build_execution(
                     record, binding, journal, conversation=conversation, seed=seed
                 )
@@ -3355,6 +3508,7 @@ class LocalSessionManager(SessionControlPlane):
         """Let these Sessions go from this manager: they are unknown here afterwards."""
         for session_id in session_ids:
             self._reopen_moves.pop(session_id, None)
+            self._ended_roots.pop(session_id, None)
         self._sessions.forget(session_ids)
         for session_id in session_ids:
             self._child_ends.forget(session_id)

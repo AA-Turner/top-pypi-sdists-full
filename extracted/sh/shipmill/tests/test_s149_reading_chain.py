@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from shipmill import model
-from shipmill.model import ClauseHold, Holder, Item, Kind, Placement, Reading, Walk, chain
+from shipmill.model import ClauseHold, Holder, Item, ItemRef, Kind, Placement, Reading, Walk, chain
 from shipmill.start import Clause
 
 SRC = Path(model.__file__).parent
@@ -19,9 +19,14 @@ QUESTION = "NEEDS_DECISION: waits on the maintainer's answer"
 # its read, which the domain project folds in concept by concept (#2646)
 OTHER_RECORDS = {
     ("answer", "Item"),  # an item as the answer reader reads its comments
+    ("intake", "Item"),  # an issue or a discussion as intake counts it
+    ("plans", "Item"),  # a work item of a goal's plan
     ("pool", "Item"),  # an item as the pool review's full read gives it
     ("product", "Item"),  # a goal, non-goal or quality bar line of docs/product.md
+    ("chains", "Item"),  # an item of a chain as chains.py show reads it
+    ("fleet", "Item"),  # one row of fleet.py queue, moved as it is (S-148-9)
     ("review_history", "Item"),  # an entry of a pull request's review history
+    ("base_red", "Reading"),  # a default branch's CI runs as the base-red check reads them
     ("merge_checks", "Reading"),  # a CI job's commands as read from its workflow
 }
 WALK_VALUES = {"hand", "due", "running", "handed", "backoff", "idle", "claimed", "held", "observe", "waiting"}
@@ -37,7 +42,7 @@ def item(number: int, kind: Kind = Kind.ISSUE, *, waits_on: tuple[str, ...] = ()
         why=f"#{number}'s condition",
         clears="",
         step=None,
-        waits_on=waits_on,
+        waits_on=tuple(ItemRef.parse(ref) for ref in waits_on),  # S-153-4: the record holds ItemRefs
         conditions=(),
         note=note,
     )
@@ -89,10 +94,9 @@ def test_s149_1_a_reading_keeps_its_clause_and_verdict_to_their_cases() -> None:
         Reading(item(PULL, Kind.PULL), own=Holder.AGENT, verdict={"verdict": "READY"}, verdict_error="exit 2")
     with pytest.raises(ValueError, match="issue or pull request number"):
         ClauseHold(Clause.BLOCKER, 0)
-    with pytest.raises(ValueError, match="comes through an item"):
+    with pytest.raises(ValueError, match="comes through no item"):
         ClauseHold(Clause.VETO, BLOCKER)
-    with pytest.raises(ValueError, match="comes through an item"):
-        ClauseHold(Clause.BLOCKER)
+    assert ClauseHold(Clause.BLOCKER).on is None  # S-141-2: another repo's blocker waits elsewhere
     pull = Reading(item(PULL, Kind.PULL), own=Holder.AGENT, verdict={"verdict": "BLOCKED", "head": "abc", "lines": []})
     assert pull.item.number == pull.number == PULL
 

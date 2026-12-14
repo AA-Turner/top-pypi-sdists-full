@@ -29,6 +29,7 @@ from .ast_extension import statement_from_string
 from .ast_read_writes import HELION_LANE_LOOP_VAR_ATTR
 from .ast_read_writes import HELION_VEC_LANE_OF_ATTR
 from .compile_environment import CompileEnvironment
+from .compile_environment import FixedBlockSizeSource
 from .compile_environment import _has_unbacked
 from .compile_environment import _to_sympy
 from .cute.lane_loops.markers import _ascending_lane_loop_form
@@ -55,6 +56,7 @@ from .variable_origin import TensorSizeOrigin
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from collections.abc import Collection
     from collections.abc import Iterable
     from collections.abc import Mapping
     from collections.abc import Sequence
@@ -248,6 +250,15 @@ class DeviceLoopOrGridState:
     # (``cute/access_regions.py``).
     region_instance: int = dataclasses.field(
         default_factory=new_loop_instance, kw_only=True
+    )
+    # Lane loops of this state claimed by a register/shuffle
+    # ``hl.associative_scan`` lowering, mapped to the direction (``True`` =
+    # reverse) their lanes are visited in.  A second scan over the same lane
+    # loop must agree or it falls back to the serial lowering (see
+    # ``cute/scan_ops.py``).  Kept per state: a later loop over the same
+    # block has the same lane variable and lane loops of its own.
+    scan_lane_directions: dict[str, bool] = dataclasses.field(
+        default_factory=dict, kw_only=True
     )
 
     @property
@@ -572,19 +583,42 @@ def _lane_loop_is_live(
     )
 
 
-def _current_rename_groups() -> dict[str, str]:
-    """Every alias the device function will rename, mapped to its canonical name.
-
-    A tensor argument viewing another's storage (``alias = x.view(...)`` on
-    the host) is mapped to the first such argument too: the lane-loop and
-    thread-barrier passes key memory dependences on these names, and a store
-    through one view must order a load through the other.
+def _current_uniform_comparison() -> str | None:
+    """The call that stands in the device function being generated for the
+    comparison of a uniform draw with a probability until a pass of the
+    backend resolves it (``Backend.uniform_comparison_placeholder``), or
+    None.  The lane-loop distribution reads such a call as a register
+    computation of its operands; it serves every backend with lane loops,
+    so its callers ask the backend and hand it the name.
     """
     try:
         fn = DeviceFunction.current()
     except NoCurrentFunction:
         # Unit tests build the loop states outside a device function.
+        return None
+    return CompileEnvironment.current().backend.uniform_comparison_placeholder(fn)
+
+
+def _current_rename_groups() -> dict[str, str]:
+    """``_rename_groups`` of the device function being generated."""
+    try:
+        fn = DeviceFunction.current()
+    except NoCurrentFunction:
+        # Unit tests build the loop states outside a device function.
         return {}
+    return _rename_groups(fn)
+
+
+def _rename_groups(fn: DeviceFunction) -> dict[str, str]:
+    """Every alias ``fn`` will rename, mapped to its canonical name.
+
+    A tensor argument viewing another's storage (``alias = x.view(...)`` on
+    the host) is mapped to the first such argument too: the lane-loop and
+    thread-barrier passes key memory dependences on these names, and a store
+    through one view must order a load through the other.  Every check that
+    compares the accesses of a lane loop's statements takes its groups from
+    here, whether it runs while the body is built or on the finished body.
+    """
     groups = {name: aliases[0] for name, aliases in fn._variable_renames.items()}
     storage_owners: dict[int, str] = {}
     for arg in fn.arguments:
@@ -680,6 +714,7 @@ def _cute_lane_scopes(
     attached: dict[str, list[ast.AST]],
     wrappers: dict[str, VecLaneWrapper],
     masks: frozenset[str],
+    reversed_lanes: Collection[str] = (),
 ) -> list[LaneScope]:
     """The ``LaneScope`` of every live lane loop, outermost first, for the
     lane-loop distribution (``cute/lane_loops/``).
@@ -687,7 +722,11 @@ def _cute_lane_scopes(
     A loop's names are its coordinates and the definitions of its setup and
     attached statements; it requires the loops whose names its setup reads;
     its masks are the tile masks its setup defines; its counts are its trip
-    count and its constexpr V-loop's, by variable.
+    count and its constexpr V-loop's, by variable.  Its first-lane
+    predicate selects its first iteration, where a statement that runs once
+    per instance of the loop is issued: lane 0, or the last lane for a loop
+    of ``reversed_lanes``, which a reverse scan runs from that lane down
+    (always a plain loop: the scan declines a vector partition).
     """
     from .ast_read_writes import ReadWrites
     from .cute.lane_loops.statements import LaneScope
@@ -737,7 +776,9 @@ def _cute_lane_scopes(
             tuple(attached[lane_var]),
             frozenset(coordinates[lane_var]),
             tuple(setup_by_lane[lane_var]),
-            _cute_first_lane_predicate(lane_var, wrappers.get(lane_var)),
+            f"{lane_var} == {extent - 1}"
+            if lane_var in reversed_lanes
+            else _cute_first_lane_predicate(lane_var, wrappers.get(lane_var)),
             masks & setup_writes[lane_var],
             _vloop_index(wrappers.get(lane_var)),
             counts(lane_var, extent),
@@ -1078,7 +1119,9 @@ class DeviceGridState(DeviceLoopOrGridState):
         # only the loops it depends on (``cute/lane_loops/placement.py``).
         # The full nest stays when every statement depends on every loop or
         # the redistribution cannot be proven safe, and for loops other passes
-        # rewrite structurally (resident reductions, reverse scans).  Either
+        # rewrite structurally (resident reductions).  A loop that a reverse
+        # scan runs backwards is placed like any other: left unchecked, it
+        # repeated a per-tile statement of the body once per lane.  Either
         # nest then gets the barriers ordering the accesses threads sharing a
         # tile axis could race on (``add_thread_barriers``).
         # A vec wrapper's outer lane body carries statements of its own
@@ -1097,6 +1140,7 @@ class DeviceGridState(DeviceLoopOrGridState):
             attached,
             self.vec_lane_wrappers,
             self.tile_masks,
+            self.reversed_lane_vars,
         )
         rename_groups = _current_rename_groups()
         backend = CompileEnvironment.current().backend
@@ -1109,10 +1153,10 @@ class DeviceGridState(DeviceLoopOrGridState):
                 dataclasses.replace(scope, repeat_read_proof=repeat_read_proof)
                 for scope in scopes
             ]
+        uniform_comparison = _current_uniform_comparison()
         placement = None
         if (
             live_loops
-            and not self.reversed_lane_vars
             and not self.undistributable_lane_vars & {lane for lane, _ in live_loops}
             and not any(
                 setup_by_lane[lane_var]
@@ -1120,7 +1164,17 @@ class DeviceGridState(DeviceLoopOrGridState):
                 if lane_var not in dict(live_loops)
             )
         ):
-            placement = distribute_lane_loops(body, scopes, rename_groups=rename_groups)
+            # A body whose lane loop a reverse scan reversed is one origin/main
+            # left whole: a store through a pointer of unknown origin writes
+            # every tensor of it.
+            reversed_body = bool(self.reversed_lane_vars)
+            placement = distribute_lane_loops(
+                body,
+                scopes,
+                rename_groups=rename_groups,
+                uniform_comparison=uniform_comparison,
+                unnamed_writes_every_tensor=reversed_body,
+            )
             # The definitions a hoisted packet load reads stay body statements
             # here; they must come out before the loop that hoisted the load.
             # Otherwise the full nest stays, if it is exact.
@@ -1132,7 +1186,13 @@ class DeviceGridState(DeviceLoopOrGridState):
                 )
                 for relocation in self.pending_relocations
             ):
-                check_full_nest(body, scopes, rename_groups=rename_groups)
+                check_full_nest(
+                    body,
+                    scopes,
+                    rename_groups=rename_groups,
+                    uniform_comparison=uniform_comparison,
+                    unnamed_writes_every_tensor=reversed_body,
+                )
                 placement = None
         extents = dict(live_loops)
         # Pass order.  The deferred vector operations were emitted on the
@@ -1353,6 +1413,11 @@ class TileStrategy:
 
     def mask_var(self, block_idx: int) -> str | None:
         raise NotImplementedError
+
+    def tile_mask_names(self) -> frozenset[str]:
+        """The names this strategy defines as tile masks (``mask_var``),
+        for a pass that reads the generated statements."""
+        return frozenset()
 
     def block_size_var(self, block_idx: int) -> str | None:
         return self.fn.block_size_var_cache.get((block_idx,))
@@ -1779,6 +1844,28 @@ def _unit_grid_step(step: object) -> bool:
     return step is None or isinstance(step, (int, sympy.Integer)) and step == 1
 
 
+def _stepped_grid_block(block_id: int, block_size: object) -> bool:
+    """Whether ``block_id`` is the block of an ``hl.grid`` whose step is a
+    number other than 1.
+
+    The block of an ``hl.grid`` is sized by its step
+    (``GridIndexType.allocate``): the stride between two iterations, and no
+    number of elements.  Every iteration is one element of the loop, so a
+    thread of the block has no lanes to walk.  (The planner and the
+    strategy still read the size as the block's thread extent:
+    KNOWN_GAPS.md, ``per-thread-stepped-grid-takes-a-thread-axis``.)  A step
+    that is known only when the kernel runs is not asked for its value
+    here: such a block is planned as it was.
+    """
+    source = CompileEnvironment.current().block_sizes[block_id].block_size_source
+    return (
+        isinstance(source, FixedBlockSizeSource)
+        and source.grid_step
+        and isinstance(block_size, int)
+        and block_size != 1
+    )
+
+
 def _tile_padding_can_wrap(
     begin: object, end: object, block_size: SymIntLike, dtype: torch.dtype
 ) -> bool:
@@ -2055,6 +2142,10 @@ class BlockSizeTileStrategy(TileStrategy):
 
         def bound(value: object, *, compare: bool = False) -> str:
             text = self._expr_str(value)
+            if root_axes is not None and isinstance(value, torch.Tensor):
+                # The launcher's grid is computed on the host from this
+                # count.  A literally empty grid, above, reads no bound.
+                CompileEnvironment.current().backend.validate_root_loop_bound(value)
             if isinstance(value, torch.Tensor) and value.dtype in (
                 torch.bool,
                 torch.int8,
@@ -2666,7 +2757,19 @@ class FlattenedTileStrategy(BlockSizeTileStrategy):
         self.trip_counts: dict[int, sympy.Expr | str] = {}
 
         key = (*self.block_ids,)
-        assert key not in fn.block_size_var_cache
+        if key in fn.block_size_var_cache:
+            # An earlier flattened loop holds these blocks: loops that are
+            # given the same ``hl.register_block_size`` sizes share one
+            # flatten slot.  The dispatch lays out one flattened tile per
+            # block tuple; two would index every load and store by the
+            # outer product of their flat lanes.
+            raise exc.InvalidConfig(
+                "flatten_loops cannot flatten two loops over the same block "
+                "sizes (hl.register_block_size sizes that both loops are "
+                "given): this loop would be flattened over blocks that an "
+                "earlier flattened loop holds; leave flatten_loops off for "
+                "these loops"
+            )
         fn.block_size_var_cache[key] = bs_var = self.new_var("_BLOCK_SIZE")
         for block_index in block_ids:
             fn.block_size_var_cache[(block_index,)] = bs_var
@@ -2677,6 +2780,17 @@ class FlattenedTileStrategy(BlockSizeTileStrategy):
         )
 
     def offset_var(self, block_idx: int) -> str:
+        if not CompileEnvironment.current().backend.flattened_tile_shares_one_index():
+            # Each dim of this backend's flattened tile keeps its block.  Its
+            # index code asks for a block's offset where it does not address
+            # a tensor's dim in the loop's blocks (an explicit block size the
+            # backend does not tile that dim with), and a flattened loop has
+            # one offset for all its dims.
+            raise exc.InvalidConfig(
+                "flatten_loops is not supported for this loop: an index along "
+                "one of its dims needs that tile's own offset, which a "
+                "flattened loop does not have; leave flatten_loops off for it"
+            )
         raise NotImplementedError("offset_var not used in FlattenedTileStrategy")
 
     def grid_origin_var(self, block_idx: int) -> str:
@@ -2759,6 +2873,9 @@ class FlattenedTileStrategy(BlockSizeTileStrategy):
             ):
                 self._mask_var = None
         return self._mask_var
+
+    def tile_mask_names(self) -> frozenset[str]:
+        return frozenset() if self._mask_var is None else frozenset({self._mask_var})
 
     def block_size_var(self, block_idx: int) -> str:
         return self.fn.block_size_var_cache[tuple(self.block_ids)]
@@ -2871,6 +2988,48 @@ class FlattenedTileStrategy(BlockSizeTileStrategy):
         assert len(begins) == len(self.block_ids)
         assert len(ends) == len(self.block_ids)
         return begins, ends, steps
+
+    def _require_named_block_sizes(self, block_size_arg: object) -> None:
+        """Refuse a registered block size that ``hl.tile`` is given when its
+        expression names a value that the device function has no source for.
+
+        The expression of a block size that the config sets is its own symbol
+        until the trace ties it to other values, which a Python number taken
+        at a hint does: ``int(tile.block_size + x.storage_offset())`` leaves
+        ``18 - s`` for the size, ``s`` the storage offset's symbol.  The loop
+        prints the flattened block's size variable, not this expression, so
+        nothing else stops a kernel whose block size cannot be written down.
+        A block size written in the code has its own check where its value is
+        printed (``_setup_block_size_constexpr``).
+
+        ``codegen_grid`` asks for the loop that walks the block's elements
+        itself.  The per-thread strategy's lane loop does not ask: there such
+        a kernel renders, with the number taken at the hint.
+        """
+        env = CompileEnvironment.current()
+        for block_id, block_size in zip(
+            self.block_ids,
+            self._normalize_loop_steps(block_size_arg, len(self.block_ids)),
+            strict=True,
+        ):
+            if not isinstance(block_size, torch.SymInt) or isinstance(
+                env.block_sizes[block_id].block_size_source, FixedBlockSizeSource
+            ):
+                continue
+            unnamed = self.fn.unnamed_symbols(_to_sympy(block_size))
+            if unnamed:
+                raise exc.BackendUnsupported(
+                    env.backend.name,
+                    "an hl.tile block size that stands for an expression of a "
+                    "value the kernel cannot name "
+                    f"({', '.join(s.name for s in unnamed)}): a Python number "
+                    "taken at a hint from an expression of the block size and "
+                    "such a value, as in "
+                    "int(tile.block_size + x.storage_offset()), rewrites the "
+                    "block size. Take the number from that value alone, ahead "
+                    "of the loop, or keep a storage offset out of expressions "
+                    "of the block size",
+                )
 
     def _extract_device_loop_bounds(
         self, state: CodegenState
@@ -3098,6 +3257,15 @@ class FlattenedTileStrategy(BlockSizeTileStrategy):
                     block_thread_axes=tracker.block_axes,
                 )
         begins, ends, steps = self._extract_root_bounds(state)
+        from .type_info import TileIndexType
+
+        axes = self._root_indices()
+        if axes and all(isinstance(axis, TileIndexType) for axis in axes):
+            # ``hl.tile``'s third argument is its block size, which is no
+            # step and which this loop therefore does not print.  A block
+            # size that could not be printed is refused here; the
+            # per-thread strategy's lane loop renders it.
+            self._require_named_block_sizes(state.proxy_args[2])
         block_size_var, offsets_var, total_numel, statements = self._codegen_common(
             state,
             begins=begins,
@@ -3771,6 +3939,9 @@ class NDTileStrategy(_BaseNDTileStrategy):
     def mask_var(self, block_idx: int) -> str | None:
         return self.mask_vars[block_idx]
 
+    def tile_mask_names(self) -> frozenset[str]:
+        return frozenset(mask for mask in self.mask_vars.values() if mask is not None)
+
     @staticmethod
     def _static_thread_extent(
         block_size: SymIntLike, block_size_var: str | None
@@ -3972,6 +4143,19 @@ class PerThreadNDTileStrategy(_LaneContextOwner, NDTileStrategy):
         self.mma_mode = mma_mode
         self.inactive_block_ids = inactive_block_ids or set()
         self._lane_var_by_block: dict[int, str] = {}
+        # The blocks that are an ``hl.grid``'s with a number step other than
+        # 1.  The size of such a block is the stride of a plain loop, which
+        # visits one element an iteration: a thread of it walks no lanes,
+        # whatever thread count the planner or a sibling's shared launch
+        # gives it.  A lane loop over the step would walk the elements
+        # between two iterations.  (An MMA strategy makes no lanes.)
+        self._stepped_grid_block_ids: set[int] = set()
+        if not mma_mode:
+            self._stepped_grid_block_ids = {
+                block_id
+                for block_id, size in zip(block_ids, block_size, strict=True)
+                if _stepped_grid_block(block_id, size)
+            }
         # ``cute_tiles_per_block``: grid axis -> tiles packed per CTA (its
         # thread axis extent); see ``cute/tile_packing.py``.  Resolved here,
         # before layout planning, so the planner sees the packed axis as a
@@ -4024,7 +4208,10 @@ class PerThreadNDTileStrategy(_LaneContextOwner, NDTileStrategy):
             for block_id, nt, bs in zip(
                 block_ids, num_threads, block_size, strict=True
             ):
-                if block_id in self.inactive_block_ids:
+                if (
+                    block_id in self.inactive_block_ids
+                    or block_id in self._stepped_grid_block_ids
+                ):
                     continue
                 static_bs = self._configured_block_size_int(bs)
                 if (
@@ -4110,6 +4297,9 @@ class PerThreadNDTileStrategy(_LaneContextOwner, NDTileStrategy):
     def _set_shared_thread_extent(self, block_id: int, size: int, threads: int) -> None:
         self._shared_thread_extents[block_id] = threads
         elements_per_thread = max(1, size // threads)
+        if block_id in self._stepped_grid_block_ids:
+            # The size is the grid's step: no thread walks it as lanes.
+            elements_per_thread = 1
         # Collective caps can narrow a previously scalar tile into lane loops.
         if elements_per_thread > 1 and block_id not in self._lane_var_by_block:
             self._lane_var_by_block[block_id] = self.fn.new_var(f"lane_{block_id}")
@@ -4176,7 +4366,10 @@ class PerThreadNDTileStrategy(_LaneContextOwner, NDTileStrategy):
     def _elements_per_thread_for_block(self, block_id: int) -> int:
         """Elements per thread for *block_id* (derived from num_threads and
         the cluster split)."""
-        if block_id in self.inactive_block_ids:
+        if (
+            block_id in self.inactive_block_ids
+            or block_id in self._stepped_grid_block_ids
+        ):
             return 1
         if block_id in self._cute_pack_by_block:
             return 1  # every thread sub-group owns one tile of one element

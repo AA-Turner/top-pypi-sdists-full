@@ -5,10 +5,13 @@ It reads and never writes: it imports nothing that reads GitHub, git or the host
 from the modules that build the record from the repo's facts (`item_status`, `queue`). An issue
 line's holder rule, `held_by`, stays in `triage_state.py`, which computes it for its JSON line;
 the package reads its value as a `Holder` (S-094-4, #2485), as spec 127 reads the state table.
+
+Spec 151: it declares a label's name and the labels an item carries, the one place a label's name
+is compared, case-blind as GitHub compares it.
 """
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
@@ -39,6 +42,28 @@ class Holder(StrEnum):
         """S-094-13, S-146-2: spec 091's summary line; a person, another repo, or a postponement
         is outside the factory, so it counts on waits on nobody"""
         return self if self in (Holder.ATTENTION, Holder.MAINTAINER, Holder.AGENT) else Holder.NOBODY
+
+
+# S-152-1: a goal's holder word, as intake_state.py --goals and watch_state.py's GOAL_STATE row
+# write it (`none` for the script's null), as the Holder that reads it: a planned goal's projects
+# are built by an agent, and a goal with no plan due is nobody's (#1905)
+GOAL_HOLDER: Mapping[str, Holder] = {
+    "maintainer": Holder.MAINTAINER,
+    "agent": Holder.AGENT,
+    "projects": Holder.AGENT,
+    "none": Holder.NOBODY,
+}
+# S-152-1: a project head's holder word (spec 106's table, intake_state.py's PROJECT_HOLDERS), as
+# the Holder that reads it: a held head waits for its slot or its turn, and someone other than the
+# builder runs a closing head's check
+HEAD_HOLDER: Mapping[str, Holder] = {
+    "maintainer": Holder.MAINTAINER,
+    "agent": Holder.AGENT,
+    "start": Holder.POSTPONED,
+    "agents": Holder.AGENT,
+    "checker": Holder.PEOPLE,
+    "none": Holder.NOBODY,
+}
 
 
 class Step(StrEnum):
@@ -140,30 +165,67 @@ class Condition:
         }
 
 
-@dataclass(frozen=True, slots=True, order=True)
+REPO = re.compile(r"[\w.-]+/[\w.-]+")  # S-153-1: an owner/name in REF's grammar
+_HOME_REF = re.compile(r"#(?P<number>[1-9]\d*)")
+
+
+@dataclass(frozen=True, slots=True, eq=False)
 class ItemRef:
-    """An issue or pull request as owner/name#N; compared case-blind on its repo"""
+    """S-153-1, S-153-3: the one reference to an issue or pull request, owner/name#N. It refuses
+    a repo outside REF's grammar or a number below 1 at construction, so it never holds a quote,
+    a space or a #; equality, hash and order follow `key`, the repo compared case-blind, and its
+    str keeps the repo as it was read"""
 
     repo: str
     number: int
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.repo, str) or REPO.fullmatch(self.repo) is None:
+            raise ReleaseError(f"{self.repo!r} is no owner/name repo")
+        if isinstance(self.number, bool) or not isinstance(self.number, int) or self.number < 1:
+            raise ReleaseError(f"{self.number!r} is no item number of {self.repo}")
+
     @classmethod
-    def parse(cls, text: str) -> ItemRef:
+    def parse(cls, text: str, home: str | None = None) -> ItemRef:
+        """owner/name#N, or #N as an item of home when a home repo is given; any other text,
+        and #N with no home, is refused"""
         found = REF.fullmatch(text)
-        if found is None:
-            raise ReleaseError(f"{text!r} is no owner/name#N reference")
-        return cls(found["repo"], int(found["number"]))
+        if found is not None:
+            return cls(found["repo"], int(found["number"]))
+        own = _HOME_REF.fullmatch(text)
+        if own is not None and home is not None:
+            return cls(home, int(own["number"]))
+        raise ReleaseError(f"{text!r} is no owner/name#N reference")
 
     @property
     def key(self) -> tuple[str, int]:
         return self.repo.casefold(), self.number
 
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, ItemRef) and self.key == other.key
+
+    def __hash__(self) -> int:
+        return hash(self.key)
+
+    def __lt__(self, other: ItemRef) -> bool:
+        return self.key < other.key
+
+    def __le__(self, other: ItemRef) -> bool:
+        return self.key <= other.key
+
+    def __gt__(self, other: ItemRef) -> bool:
+        return self.key > other.key
+
+    def __ge__(self, other: ItemRef) -> bool:
+        return self.key >= other.key
+
     def __str__(self) -> str:
         return f"{self.repo}#{self.number}"
 
-    def shown(self, home: ItemRef) -> str:
-        """#N in home's repo, else owner/name#N"""
-        return f"#{self.number}" if self.repo.casefold() == home.repo.casefold() else str(self)
+    def shown(self, home: ItemRef | str) -> str:
+        """#N in home's repo (an item's, or a repo's owner/name), else owner/name#N"""
+        repo = home.repo if isinstance(home, ItemRef) else home
+        return f"#{self.number}" if self.repo.casefold() == repo.casefold() else str(self)
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,10 +260,10 @@ class Item:
     why: str
     clears: str
     step: Step | None  # S-117-3: the step kind of the condition that places it
-    waits_on: tuple[str, ...]
+    waits_on: tuple[ItemRef, ...]  # S-153-4
     conditions: tuple[Condition, ...]
     blocks: tuple[Waiter, ...] = ()
-    parent: str | None = None
+    parent: ItemRef | None = None
     answer_by: str | None = None  # S-094-17: an open goal plan's answer date, from its PLAN_STATE row
     # S-149-1: the fields the walk reads, from the reads the listing makes; None without one
     title: str | None = None
@@ -221,8 +283,8 @@ class Item:
             "why": self.why,
             "clears": self.clears,
             "step_kind": None if self.step is None else self.step.value,
-            "waits_on": list(self.waits_on),
-            "parent": self.parent,
+            "waits_on": [str(r) for r in self.waits_on],
+            "parent": None if self.parent is None else str(self.parent),
             "answer_by": self.answer_by,
         }
 
@@ -310,7 +372,8 @@ DIRECT_CLAUSES = frozenset({"veto", "claim", "wip", "questions"})
 class ClauseHold:
     """S-149-1: the start predicate's clause that holds a reading (spec 130), and the open item of
     this repo its holder comes through (a blocker's, a stack's, a spec's, or a revert's), or None
-    for a clause whose holder spec 130 gives directly (veto, claim, wip, questions)"""
+    for a clause whose holder spec 130 gives directly (veto, claim, wip, questions) and for one
+    whose item is another repo's, which waits elsewhere (S-141-2)"""
 
     clause: Clause
     on: int | None = None
@@ -318,8 +381,8 @@ class ClauseHold:
     def __post_init__(self) -> None:
         if self.on is not None and (isinstance(self.on, bool) or self.on < 1):
             raise ValueError(f"a clause's item is an issue or pull request number, got {self.on!r}")
-        if (self.on is None) != (str(self.clause) in DIRECT_CLAUSES):
-            raise ValueError(f"the {self.clause} clause's holder comes through an item exactly when it isn't direct")
+        if self.on is not None and str(self.clause) in DIRECT_CLAUSES:
+            raise ValueError(f"the {self.clause} clause's holder is direct: it comes through no item")
 
 
 @dataclass(frozen=True, slots=True)
@@ -388,8 +451,7 @@ def links(reading: Reading, repo: str, opened: frozenset[int]) -> tuple[int, ...
     """S-149-3: the open items of this repo a reading waits on: its `waits_on` and a held
     reading's clause item, in that order, each once"""
     found: list[int] = []
-    for text in reading.item.waits_on:
-        ref = ItemRef.parse(text)
+    for ref in reading.item.waits_on:
         if ref.repo.casefold() == repo.casefold() and ref.number in opened:
             found.append(ref.number)
     if reading.clause is not None and reading.clause.on is not None and reading.clause.on in opened:
@@ -431,3 +493,184 @@ def chain(readings: Sequence[Reading], repo: str) -> dict[int, Placement]:
             blocks=tuple(m for _, m in sorted(through[n])),
         )
     return found
+
+
+@dataclass(frozen=True, slots=True)
+class Frees:
+    """S-149-9: a reading the maintainer holds as its own and the readings whose root it is,
+    nearest first: what moves once its answer moves it"""
+
+    root: int
+    frees: tuple[int, ...]
+
+    def record(self) -> dict[str, object]:
+        return {"root": f"#{self.root}", "frees": [f"#{n}" for n in self.frees]}
+
+    def line(self) -> str:
+        """`after #N moves, #M and #K move`"""
+        named = [f"#{n}" for n in self.frees]
+        if len(named) == 1:
+            return f"after #{self.root} moves, {named[0]} moves"
+        return f"after #{self.root} moves, {', '.join(named[:-1])} and {named[-1]} move"
+
+
+@dataclass(frozen=True, slots=True)
+class Next:
+    """S-149-9: what the gate takes now, in the walk's order, and what each answer the maintainer
+    owes frees"""
+
+    takes: tuple[int, ...]
+    frees: tuple[Frees, ...]
+
+    def record(self) -> dict[str, object]:
+        return {"takes": list(self.takes), "frees": [f.record() for f in self.frees]}
+
+    def lines(self) -> list[str]:
+        """`  next: takes #a, #b`, then one `  after #N moves, ...` line per entry of frees"""
+        takes = ", ".join(f"#{n}" for n in self.takes) or "nothing"
+        return [f"  next: takes {takes}", *(f"  {f.line()}" for f in self.frees)]
+
+
+def next_of(readings: Sequence[Reading], placed: Mapping[int, Placement], order: Sequence[int]) -> Next:
+    """S-149-9: `takes`, the readings the walk hands now (`hand`), in the walk's order, order;
+    `frees`, for each reading whose own holder is the maintainer, ascending, the readings whose
+    root it is, nearest first (by their chain's length, then number); a root that frees nothing
+    is left out. placed is model.chain's placing of the same readings"""
+    by_number = {r.number: r for r in readings}
+    if set(placed) != set(by_number):
+        raise ValueError("next_of reads one placement per reading")
+    hands = [n for n in dict.fromkeys(order) if n in by_number and by_number[n].walk is Walk.HAND]
+    rest = sorted(n for n, r in by_number.items() if r.walk is Walk.HAND and n not in hands)
+    frees: list[Frees] = []
+    for n in sorted(by_number):
+        if by_number[n].own is not Holder.MAINTAINER:
+            continue
+        under = sorted(
+            (m for m, p in placed.items() if m != n and p.root == n), key=lambda m: (len(placed[m].chain), m)
+        )
+        if under:
+            frees.append(Frees(n, tuple(under)))
+    return Next((*hands, *rest), tuple(frees))
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class LabelName:
+    """Spec 151: a label's name as GitHub spells it. GitHub compares names without regard to
+    case, so `key` is the one comparison of a label's name in the package, and two names are
+    equal, and hash the same, when their keys are"""
+
+    value: str
+
+    def __post_init__(self) -> None:
+        if not self.value:
+            raise ValueError("a label's name is never empty")
+
+    @property
+    def key(self) -> str:
+        return self.value.lower()
+
+    def starts(self, prefix: str) -> bool:
+        """Whether the name is one of a prefix's group: it starts with the prefix in any case and
+        is longer than it (`Role:Maintainer` starts `role:`; `role:` alone doesn't)"""
+        start = prefix.lower()
+        return self.key.startswith(start) and len(self.key) > len(start)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, LabelName) and self.key == other.key
+
+    def __hash__(self) -> int:
+        return hash(self.key)
+
+    def __str__(self) -> str:
+        return self.value
+
+
+@dataclass(frozen=True, slots=True)
+class Labels:
+    """Spec 151: the labels one item carries, in the order GitHub listed them; `name in labels`
+    takes a `str` or a `LabelName` and compares by key"""
+
+    items: tuple[LabelName, ...] = ()
+
+    @classmethod
+    def of(cls, names: Iterable[str | LabelName]) -> Labels:
+        return cls(tuple(n if isinstance(n, LabelName) else LabelName(n) for n in names))
+
+    def __contains__(self, name: object) -> bool:
+        if isinstance(name, str):
+            name = LabelName(name) if name else None
+        return isinstance(name, LabelName) and any(name == label for label in self.items)
+
+    def __iter__(self) -> Iterator[LabelName]:
+        return iter(self.items)
+
+    def __len__(self) -> int:
+        return len(self.items)
+
+    def __bool__(self) -> bool:
+        return bool(self.items)
+
+    def prefixed(self, prefix: str) -> tuple[LabelName, ...]:
+        """The labels that start the prefix, in order"""
+        return tuple(label for label in self.items if label.starts(prefix))
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """The names as GitHub spelled them"""
+        return tuple(label.value for label in self.items)
+
+
+# S-141-4, S-149-2: spec 141's `waiting` holder table, the one copy. An item no tier's row names
+# reads `waiting`; an issue's holder is its state row's held_by (triage_state.py's one rule, read
+# through the reading), a pull request's comes from the watch row that names it
+WAITING: Mapping[str, Holder] = {
+    "NEEDS_DECISION": Holder.MAINTAINER,
+    "UNTRUSTED": Holder.MAINTAINER,
+    "PRS_PARKED WITH_PERSON": Holder.PEOPLE,  # the maintainer's when labelled role:maintainer and assigned them
+    "PRS_PARKED TO_MERGE": Holder.MAINTAINER,
+    "PRS_PARKED WAITS_ON": Holder.NOBODY,  # elsewhere when one target is another repo's
+    "LAND_QUEUED": Holder.NOBODY,
+    "AGENT_DRAFT_HELD": Holder.NOBODY,
+    "DRAFT": Holder.PEOPLE,  # a person's draft, in no row
+}
+
+
+@dataclass(frozen=True, slots=True)
+class PullRow:
+    """S-141-4: what decides a waiting pull request's holder: the watch row that names it as the
+    WAITING table keys it, None for one in no row; whether it is a person's draft; whether it is
+    labelled role:maintainer and assigned the maintainer (D-153); and whether a WAITS_ON target is
+    another repo's"""
+
+    row: str | None
+    draft: bool = False
+    maintainers: bool = False
+    elsewhere: bool = False
+
+
+# S-149-8: the row of a goal plan that waits on the maintainer's accept (its PLAN_STATE part PLAN_OPEN
+# or PLAN_OVERDUE, S-094-17), which only the maintainer answers
+PLAN_ROW = "PLAN_OPEN"
+
+
+def waiting_holder(item: Item, held_by: Holder | None = None, pull: PullRow | None = None) -> Holder:
+    """S-141-4, S-149-2: a waiting item's holder from the WAITING table: an issue's its reading's
+    held_by, a pull request's its row's; a pull request in no row and no person's draft waits on
+    nobody, as no row hands it. S-149-8: a goal plan on its PLAN_OPEN row waits on the maintainer"""
+    if item.kind is Kind.ISSUE and item.row == PLAN_ROW:
+        return Holder.MAINTAINER
+    if item.kind is Kind.ISSUE:
+        if held_by is None:
+            raise ValueError(f"#{item.number}: a waiting issue's holder is its state's held_by")
+        return held_by
+    if pull is None:
+        raise ValueError(f"#{item.number}: a waiting pull request's holder comes from its row")
+    if pull.row is None:
+        return WAITING["DRAFT"] if pull.draft else Holder.NOBODY
+    if pull.row == "PRS_PARKED WITH_PERSON" and pull.maintainers:
+        return Holder.MAINTAINER  # D-153
+    if pull.row == "PRS_PARKED WAITS_ON" and pull.elsewhere:
+        return Holder.ELSEWHERE
+    if pull.row not in WAITING:
+        raise ValueError(f"#{item.number}: no waiting holder for the row {pull.row!r}")
+    return WAITING[pull.row]

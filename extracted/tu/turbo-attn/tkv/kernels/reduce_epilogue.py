@@ -33,11 +33,12 @@ class ReduceEpilogue:
     """
 
     supports_per_head_rotation: ClassVar[bool] = True
-    rot: torch.Tensor
+    supports_gate_only: ClassVar[bool] = True
+    rot: torch.Tensor | None = None
     gate: torch.Tensor | None = None
     fused: bool = False
 
-    def operands(self) -> tuple[torch.Tensor, torch.Tensor | None]:
+    def operands(self) -> tuple[torch.Tensor | None, torch.Tensor | None]:
         return self.rot, self.gate
 
 

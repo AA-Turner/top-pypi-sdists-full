@@ -35,7 +35,7 @@ class ImportIssueMessage(UniversalBaseModel):
 
     user_id: typing.Optional[str] = pydantic.Field(default=None)
     """
-    The user that sent the message. Only one of user_id or contact_id can be specified.
+    The user that sent the message. Only one of user_id or contact_id can be specified. A token that acts as a non-admin teammate may only use that teammate's own ID.
     """
 
     if IS_PYDANTIC_V2:

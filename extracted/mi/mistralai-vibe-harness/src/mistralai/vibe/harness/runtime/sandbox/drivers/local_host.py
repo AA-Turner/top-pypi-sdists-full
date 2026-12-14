@@ -462,7 +462,8 @@ async def _stop_command(
     if os.name == "nt":
         await _stop_windows_process_tree(process, job)
         return
-    with suppress(ProcessLookupError):
+    # EPERM: see `_kill_process_group`, which logs it when SIGKILL is refused too.
+    with suppress(ProcessLookupError, PermissionError):
         os.killpg(process.pid, signal.SIGTERM)
     try:
         with suppress(TimeoutError):
@@ -470,8 +471,26 @@ async def _stop_command(
                 await process.wait()
     finally:
         # Also when a second cancellation cuts the grace short.
-        with suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGKILL)
+        _kill_process_group(process.pid)
+
+
+def _kill_process_group(group: int) -> None:
+    """Send SIGKILL to what is left of a command's process group.
+
+    EPERM does not fail the command: on macOS it means a group of only exited processes, such as a
+    shell between its exit and its reaping; otherwise a process this worker may not signal.
+    """
+
+    try:
+        os.killpg(group, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        logger.warning(
+            "A local host command's process group refused SIGKILL: on macOS it may hold only "
+            "exited processes; otherwise a process this worker may not signal keeps running",
+            process_group=group,
+        )
 
 
 async def _stop_windows_process_tree(

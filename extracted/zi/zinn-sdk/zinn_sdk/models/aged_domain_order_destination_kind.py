@@ -2,6 +2,7 @@ from enum import StrEnum
 
 
 class AgedDomainOrderDestinationKind(StrEnum):
+    CODE = "code"
     REGISTRAR = "registrar"
     ZINN = "zinn"
 

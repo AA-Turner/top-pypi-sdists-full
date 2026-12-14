@@ -23,7 +23,13 @@ from ..delivery.outbox.drain.credentials import (
     credential_fingerprint)
 from ..delivery.journal.journal import Journal, warn_if_on_network_drive
 from ..delivery.status_fields import StatusField
-from ..delivery.outbox.drainer import export_interval_from_env, pick_drainer
+from ..delivery.outbox.drainer import (
+    SANDBOX_EXPORT_INTERVAL_SECONDS,
+    DrainerKind,
+    export_interval_from_env,
+    is_sending_own_queue,
+    pick_drainer,
+)
 
 from ...foundation.request_identity.surface import Surface
 from ..delivery.transport.transport import Transport
@@ -222,6 +228,14 @@ class CoreMixin:
         auto_drain = self._ensure_async_drainer(
             async_writes=async_writes, auto_drain=auto_drain, transport=transport,
         )
+        # N1: every SDK client on the default transport asks (once per process) whether the machine service
+        # serves it as a sandboxed job, naming the API it sends to; its hellos then say so, sync or async.
+        is_served_fenced = (transport is None and surface == Surface.SDK.value
+                            and is_sending_own_queue(self.settings.base_url, should_keep_miss=True))
+        if is_served_fenced and async_writes and auto_drain and not self._drains_by_hand:
+            # D-N1-10: the service drains no sandbox's folder, so a thread here sends this queue, through the
+            # service's relay (`pick_drainer` -> ThreadDrainer).
+            self._drain_interval = SANDBOX_EXPORT_INTERVAL_SECONDS if named_interval is None else named_interval
         # Producer accounting (parity F4): long-lived writers get a per-process id; the CLI shares
         # one per-host id, so thousands of `probe --async log` calls are ONE producer line (sequences
         # stay safe: allocation reads the registry under the append lock).
@@ -404,13 +418,18 @@ class CoreMixin:
 
     def _kick_waiting_queues(self, *, async_writes, auto_drain):
         """Deliver a queue an earlier process left behind, in this client's queue and the shared one."""
-        if self._auto_drain:
+        # N1: a sandboxed job's own thread sends a queue an earlier job left as the service's drain would.
+        is_own_sender = self._default_transport and self._drainer.kind is DrainerKind.THREAD
+        if self._auto_drain or is_own_sender:
             # A queue left by an earlier process (pod on the same volume, laptop after sleep) drains
             # now, not at the first write (plan 1.5). One status read; only a non-empty queue is kicked.
             try:
                 waiting = Journal.read_status(self.journal.dir) or {}
                 if int(waiting.get(StatusField.PENDING) or 0) or int(waiting.get(StatusField.WAITING) or 0):
-                    self._kick_drainer()
+                    if is_own_sender:
+                        self._drainer.wake()
+                    else:
+                        self._kick_drainer()
             except Exception:  # noqa: BLE001 -- a kick is latency, never a gate
                 pass
         if async_writes and auto_drain and self._default_transport:

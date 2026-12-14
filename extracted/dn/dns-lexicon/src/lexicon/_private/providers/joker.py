@@ -41,8 +41,8 @@ class _Response:
 
 class Provider(BaseProvider):
     @staticmethod
-    def get_nameservers() -> list[str]:
-        return ["ns.joker.com"]
+    def get_ns_domains() -> list[str]:
+        return ["joker.com"]
 
     @staticmethod
     def configure_parser(parser: ArgumentParser) -> None:
@@ -148,7 +148,7 @@ You can create one in the section 'Manage Joker.com API access keys' of 'My Prof
             "type": rtype,
             "pri": 0,
             "target": content,
-            "ttl": self._get_lexicon_option("ttl"),
+            "ttl": self._get_lexicon_ttl(),
             "valid-from": None,
             "valid-to": None,
             "parameters": None,
@@ -209,7 +209,7 @@ You can create one in the section 'Manage Joker.com API access keys' of 'My Prof
                 "type": rtype if rtype else to_update[0]["type"],
                 "label": self._relative_name(name) if name else to_update[0]["label"],
                 "target": content if content else to_update[0]["content"],
-                "ttl": self._get_lexicon_option("ttl"),
+                "ttl": self._get_lexicon_ttl(),
             }
         )
 

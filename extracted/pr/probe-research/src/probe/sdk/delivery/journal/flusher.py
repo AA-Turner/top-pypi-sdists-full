@@ -486,7 +486,7 @@ class AppendBacklog:
 
     @staticmethod
     def _drop(held: _HeldWrite, exc: BaseException) -> None:
-        _report_drop(held.journal, exc, held.on_late_drop)
+        report_drop(held.journal, exc, held.on_late_drop)
         try:
             held.path.unlink()
         except OSError:
@@ -509,7 +509,7 @@ def get_lock_wait_seconds() -> float:
     return _EXIT_WAIT_SECONDS if timeout is None else timeout
 
 
-def _report_drop(journal: Any, exc: BaseException, on_late_drop) -> None:
+def report_drop(journal: Any, exc: BaseException, on_late_drop) -> None:
     """A held write that failed for good: its owner (``on_late_drop``) settles it, gap included, in one place (O6);
     one with no owner is recorded here."""
     if on_late_drop is not None:

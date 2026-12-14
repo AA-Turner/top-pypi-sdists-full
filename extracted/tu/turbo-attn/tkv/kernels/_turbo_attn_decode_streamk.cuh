@@ -29,6 +29,17 @@
 
 #include "_turbo_attn_mma_walk.cuh"
 
+#ifndef TQ_PDL_ENTER_DEFINED
+#define TQ_PDL_ENTER_DEFINED
+__device__ __forceinline__ void tq_pdl_enter()
+{
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+    asm volatile("griddepcontrol.wait;" ::: "memory");
+    asm volatile("griddepcontrol.launch_dependents;" ::: "memory");
+#endif
+}
+#endif
+
 #ifndef TQ_DECODE_STREAMK
 #define TQ_DECODE_STREAMK 0
 #endif
@@ -285,6 +296,9 @@ tq_decode_streamk_kernel(
     long long tot = 0;
     for (int i = 0; i < Sh::kWarps; ++i) tot += s_wsum[i];
     const int64_t W = tot * num_kv_heads;
+    // Pre-wait complete (centroid pair table + step work count W are independent
+    // of the preceding kernel); wait for predecessor and release dependents now.
+    tq_pdl_enter();
     // A context-parallel rank can own no KV tokens for a live sequence.
     // No work unit will visit that sequence. Its attention value is zero,
     // and its log-normalizer is the sink alone (or -inf without a sink).
@@ -666,7 +680,13 @@ tq_decode_streamk_kernel(
         // Column c is row c / BDY, head c % BDY.
         auto write_out = [&](int c, int d, float v, float Dn) {
             const int qh = head0 + c % BDY;
-            const float y = Dn > 0.0f ? v / Dn : 0.0f;
+            float y = Dn > 0.0f ? v / Dn : 0.0f;
+            if (fin.out_gate != nullptr) {
+                const float g = tq_elem2float(
+                    fin.out_gate[(int64_t)(b * Sh::kRows + c / BDY) * fin.out_gate_stride
+                                 + qh * LOGICAL_HEAD_DIM + d]);
+                y /= (1.0f + __expf(-g));
+            }
             const int64_t at = (int64_t)b * fin.o_stride_n + (int64_t)(c / BDY) * o_stride_r
                              + (int64_t)qh * fin.o_stride_h + d;
             if (fin.o_float)

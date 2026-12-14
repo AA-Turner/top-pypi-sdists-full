@@ -119,6 +119,11 @@ def setup_logging(level: str = "WARNING", log_dir: Path | None = None) -> None:
         logging.getLogger(name).setLevel(logging.WARNING)
 
 
+#: Library loggers whose records belong in AgntSpace's log files. Both
+#: report failures that otherwise only reach stderr, which ``pythonw`` lacks.
+_ROUTED_LIBRARY_LOGGERS = ("uvicorn.error", "asyncio")
+
+
 def route_uvicorn_errors_to_files() -> None:
     """Write uvicorn's error log to the same files as AgntSpace's own log.
 
@@ -134,8 +139,16 @@ def route_uvicorn_errors_to_files() -> None:
     logging config in the Config constructor, which would remove handlers
     added before. Idempotent; the console handler is not copied, so a
     console run does not print each line twice.
+
+    The ``asyncio`` logger gets the same handlers. The event loop's default
+    exception handler reports there: a failed accept that closes a
+    listening socket, a task exception nobody retrieved, a callback that
+    raised. Measured 2026-12-13: the web process lost port 8000 to such a
+    report and no file recorded it (see ``infra/listener_guard.py``).
     """
-    target = logging.getLogger("uvicorn.error")
-    for handler in logging.getLogger("agntspace").handlers:
-        if isinstance(handler, logging.FileHandler) and handler not in target.handlers:
-            target.addHandler(handler)
+    files = [h for h in logging.getLogger("agntspace").handlers if isinstance(h, logging.FileHandler)]
+    for name in _ROUTED_LIBRARY_LOGGERS:
+        target = logging.getLogger(name)
+        for handler in files:
+            if handler not in target.handlers:
+                target.addHandler(handler)

@@ -137,6 +137,8 @@ def _validated_rgba(
         isinstance(channel, int) and 0 <= channel <= 255 for channel in rgba
     ):
         raise SkpWriteError("rgba must be 3 or 4 integers in 0-255")
+    if opacity is not None and not math.isfinite(float(opacity)):
+        raise SkpWriteError("material opacity must be finite")
     return int(rgba[0]), int(rgba[1]), int(rgba[2]), int(rgba[3])
 
 
@@ -264,6 +266,8 @@ def _curve_points(
     radius = float(radius)
     if not math.isfinite(radius):
         raise SkpWriteError("a curve radius must be finite")
+    if radius <= 0:
+        raise SkpWriteError(f"a curve radius must be positive, got {radius}")
     unit_normal = _normalized(normal)
     u, w = _circle_basis(unit_normal)
     if start_angle is None or end_angle is None:
@@ -922,10 +926,16 @@ class VffBuilder:
         attribute_dict_name: str = "attributes",
         attribute_dicts: Sequence[Tuple[str, Dict[str, object]]] = (),
     ) -> int:
-        """Register a solid-colour material and return a handle for ``add_face``."""
+        """Register a solid-colour material and return a handle for ``add_face``.
+
+        An ``rgba`` alpha below 255 without ``opacity`` is written as the
+        material's opacity (``a / 255``); an explicit ``opacity`` wins.
+        """
         if name in self.materials_by_name:
             return self.materials_by_name[name]
-        red, green, blue, _alpha = _validated_rgba(rgba, opacity)
+        red, green, blue, alpha = _validated_rgba(rgba, opacity)
+        if opacity is None and alpha < 255:
+            opacity = alpha / 255.0
         resolved = _resolve_attribute_dicts(attributes, attribute_dict_name, attribute_dicts)
         try:
             identifier = self._template.add_material(
@@ -1527,7 +1537,7 @@ class VffBuilder:
         is_group: bool = False,
     ) -> ComponentDefinitionBuilder:
         """Start a component definition; add geometry inside a ``with`` block."""
-        guid_bytes = _archive_uuid(guid)
+        guid_bytes = _archive_uuid(guid) if guid else None
         return ComponentDefinitionBuilder(
             self,
             self._unique_definition_name(name),

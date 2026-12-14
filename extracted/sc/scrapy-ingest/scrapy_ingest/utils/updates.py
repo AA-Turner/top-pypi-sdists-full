@@ -15,7 +15,8 @@ _VERSION_RE = re.compile(r"^(\d+(?:\.\d+)*)(.*)$")
 
 
 def _version_key(version: str) -> tuple:
-    """Comparable key for ``1.2.3`` / ``1.2.3a1``. Final releases rank above prereleases."""
+    """Comparable key for ``1.2.3`` / ``1.2.3a1``. Final releases rank above
+    prereleases."""
     match = _VERSION_RE.match(version.lstrip("vV"))
     if not match:
         return (0,), 0, version
@@ -29,7 +30,7 @@ _update_check_started = False
 
 
 def _installed_version() -> str:
-    return _pkg_meta.version or "0.0.0"
+    return ".".join(map(str, _pkg_meta.version or (0, 0, 0)))
 
 
 def pypi_release_url(version: str, package: str | None = None) -> str:
@@ -82,7 +83,7 @@ def _notify_if_update_available() -> None:
     if url:
         info(
             f"A newer version of {_pkg_meta.name} is available. "
-            f"Update with `pip install -U {_pkg_meta.name}` or see {url}"
+            f"Update with `pip install -U {_pkg_meta.name}` or see {url}",
         )
 
 

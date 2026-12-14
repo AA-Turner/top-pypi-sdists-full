@@ -15,7 +15,9 @@ from pydantic.json_schema import SkipJsonSchema
 from agno.company.declarations import AutoAccept, Goal, Routine, Source
 from agno.company.manager import AsyncCompanyManager, CompanyManager
 from agno.company.routines import (
+    _FINDINGS_ONLY_NOTE,
     _approve_source_destinations,
+    _findings_only_config,
     _require_migrated_routine,
     _routine_executor_endpoint,
     _routine_message,
@@ -71,6 +73,7 @@ class SourceResponse(BaseModel):
     config: Optional[Dict[str, Any]] = None
     user_id: Optional[str] = None
     created_at: int
+    last_read_at: Optional[int] = Field(default=None, description="Unix seconds of the latest successful Source read.")
     updated_at: Optional[int] = None
     deleted_at: Optional[int] = None
 
@@ -545,11 +548,11 @@ def get_heartbeat_router(agent_os: Any) -> APIRouter:
         )
 
         fields = await call(_schedule_fields, body.goal_id, body, agent_os.registry, agent_os=agent_os)
-        # A person who creates a Routine and says nothing of auto_accept gets the default policy,
-        # authorized as theirs. A caller who may not authorize it creates the Routine as before, with
-        # auto-accept off. A policy the request names is authorized or refused.
+        # Only default to a personal grant when the Routine can propose work.
+        # A policy the request names is authorized or refused.
         defaulted = "auto_accept" not in body.model_fields_set
-        chosen = AutoAccept() if defaulted else body.auto_accept
+        findings_only = _findings_only_config(fields["payload"]["metadata"])
+        chosen = AutoAccept() if defaulted and not findings_only else body.auto_accept
         refused: Optional[str] = None
         if chosen:
             try:
@@ -574,8 +577,12 @@ def get_heartbeat_router(agent_os: Any) -> APIRouter:
             # Finish creation without activation so duplicate requests cannot recover this as pending.
             row = await call(handlers["disable_schedule"], row["id"], request)
         created = await routine_response(row)
-        created["auto_accept_note"] = _auto_accept_note(
-            chosen, refused, _TURN_OFF_HOW.format(id=row["id"]), _TURN_ON_HOW.format(id=row["id"])
+        created["auto_accept_note"] = (
+            _FINDINGS_ONLY_NOTE
+            if findings_only and not chosen
+            else _auto_accept_note(
+                chosen, refused, _TURN_OFF_HOW.format(id=row["id"]), _TURN_ON_HOW.format(id=row["id"])
+            )
         )
         return created
 
@@ -842,6 +849,7 @@ def get_heartbeat_router(agent_os: Any) -> APIRouter:
     @router.post("/setup", status_code=201)
     async def setup(body: Setup, request: Request, response: Response, _: bool = Depends(auth)):
         from agno.company.bootstrap import arehydrate_goal
+        from agno.company.findings import _arequire_reporting
         from agno.os.routers.run_permissions import _require_endpoint_permission
         from agno.run.authorization import current_authorization
 
@@ -853,6 +861,8 @@ def get_heartbeat_router(agent_os: Any) -> APIRouter:
             if authority is not None:
                 await authority.arequire("schedules", "write")
                 await authority.arequire("routines", "write")
+                if any("report-finding" in routine.skills for routine in body.routines):
+                    await call(_arequire_reporting, authority)
             for declaration in body.routines:
                 fields = await call(
                     _schedule_fields, "company-setup", declaration, agent_os.registry, agent_os=agent_os
@@ -875,9 +885,7 @@ def get_heartbeat_router(agent_os: Any) -> APIRouter:
             schedule_db=schedule_db,
             agent_os=agent_os,
         )
-        # Each Routine this request created that says nothing of auto_accept gets the default policy
-        # through the Routine update route, as the person who sent the request. A Routine stored
-        # before this request keeps its setting.
+        # Apply defaults only to new Routines. A Routine stored before this request keeps its setting.
         from agno.company.routines import _auto_accept_note
 
         wanted = {
@@ -891,6 +899,9 @@ def get_heartbeat_router(agent_os: Any) -> APIRouter:
             if stored is None or stored["name"] not in wanted:
                 continue
             declaration = wanted[stored["name"]]
+            if _findings_only_config(stored["payload"]["metadata"]):
+                notes[declaration.name] = _FINDINGS_ONLY_NOTE
+                continue
             policy: Any = AutoAccept()
             refused: Optional[str] = None
             try:

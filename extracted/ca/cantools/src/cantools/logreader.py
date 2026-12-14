@@ -5,7 +5,7 @@ import enum
 import io
 import re
 from collections.abc import Iterator
-from typing import Literal, overload
+from typing import Literal, TextIO, overload
 
 TimestampType = datetime.datetime | datetime.timedelta | None
 TimezoneType = datetime.tzinfo | Literal['local'] | None
@@ -215,13 +215,17 @@ class PCANTracePatternV10(BasePattern):
     <logreader.DataFrame object at ...>
     """
     pattern = re.compile(
-        r'^\s*?\d+\)\s*?(?P<timestamp>\d+)\s+(?P<can_id>[0-9A-F]+)\s+(?P<dlc>[0-9])\s+(?P<can_data>RTR|[0-9A-F ]*)$')
+        r'^\s*?\d+\)\s*?(?P<timestamp>\d+)\s+(?P<can_id>[0-9A-F]+)\s+(?P<dlc>[0-9])(\s+(?P<can_data>RTR|(?:[0-9A-F]{2} *)*))?$')
 
     def unpack(self, match_object: re.Match[str]) -> DataFrame | None:
         channel = self.parse_channel(match_object)
         frame_id = int(match_object.group('can_id'), 16)
         is_extended_frame = len(match_object.group('can_id')) > 4
         data, is_remote_frame = self.parse_data(match_object)
+        if not is_remote_frame and len(data) < int(match_object.group('dlc')):
+            # For CAN FD, the count can be a length code, not a byte count.
+            # Either way, fewer bytes than the declared value is too short.
+            return None
         millis = float(match_object.group('timestamp'))
         # timestamp = datetime.datetime.strptime(match_object.group('timestamp'), "%Y-%m-%d %H:%M:%S.%f")
         timestamp = datetime.timedelta(milliseconds=millis)
@@ -233,7 +237,8 @@ class PCANTracePatternV10(BasePattern):
         return 'pcanx'
 
     def parse_data(self, match_object: re.Match[str]) -> tuple[bytes, bool]:
-        data = match_object.group('can_data')
+        # Records of frames without data may end at the length column
+        data = match_object.group('can_data') or ''
         if data == 'RTR':
             is_remote_frame = True
             data = bytes(0)
@@ -253,7 +258,7 @@ class PCANTracePatternV11(PCANTracePatternV10):
     <logreader.DataFrame object at ...>
     """
     pattern = re.compile(
-        r'^\s*?\d+\)\s*?(?P<timestamp>\d+.\d+)\s+(?P<type>\w+)\s+(?P<can_id>[0-9A-F]+)\s+(?P<dlc>[0-9])\s+(?P<can_data>RTR|[0-9A-F ]*)$')
+        r'^\s*?\d+\)\s*?(?P<timestamp>\d+\.\d+)\s+(?P<type>\w+)\s+(?P<can_id>[0-9A-F]+)\s+(?P<dlc>[0-9])(\s+(?P<can_data>RTR|(?:[0-9A-F]{2} *)*))?$')
 
     def unpack(self, match_object: re.Match[str]) -> DataFrame | None:
         if match_object.group('type') in ('Error', 'Warng'):  # yes, they really spell Warning without the 'in'
@@ -270,7 +275,7 @@ class PCANTracePatternV12(PCANTracePatternV11):
     <logreader.DataFrame object at ...>
     """
     pattern = re.compile(
-        r'^\s*?\d+\)\s*?(?P<timestamp>\d+.\d+)\s+(?P<channel>1[0-6]|[0-9])\s+(?P<type>\w+)\s+(?P<can_id>[0-9A-F]+)\s+(?P<dlc>[0-9])\s+(?P<can_data>RTR|[0-9A-F ]*)$')
+        r'^\s*?\d+\)\s*?(?P<timestamp>\d+\.\d+)\s+(?P<channel>1[0-6]|[0-9])\s+(?P<type>\w+)\s+(?P<can_id>[0-9A-F]+)\s+(?P<dlc>[0-9])(\s+(?P<can_data>RTR|(?:[0-9A-F]{2} *)*))?$')
 
     def parse_channel(self, match_object: re.Match[str]) -> str:
         return 'pcan' + match_object.group('channel')
@@ -285,7 +290,7 @@ class PCANTracePatternV13(PCANTracePatternV12):
     <logreader.DataFrame object at ...>
     """
     pattern = re.compile(
-        r'^\s*?\d+\)\s*?(?P<timestamp>\d+.\d+)\s+(?P<channel>1[0-6]|[0-9])\s+(?P<type>\w+)\s+(?P<can_id>[0-9A-F]+)\s+-\s+(?P<dlc>[0-9])\s+(?P<can_data>RTR|[0-9A-F ]*)$')
+        r'^\s*?\d+\)\s*?(?P<timestamp>\d+\.\d+)\s+(?P<channel>1[0-6]|[0-9])\s+(?P<type>\w+)\s+(?P<can_id>[0-9A-F]+)\s+-\s+(?P<dlc>[0-9])(\s+(?P<can_data>RTR|(?:[0-9A-F]{2} *)*))?$')
 
 
 class PCANTracePatternV20(PCANTracePatternV13):
@@ -296,7 +301,7 @@ class PCANTracePatternV20(PCANTracePatternV13):
     <logreader.DataFrame object at ...>
     """
     pattern = re.compile(
-        r'^\s*?\d+?\s*?(?P<timestamp>\d+.\d+)\s+(?P<type>\w+)\s+(?P<can_id>[0-9A-F]+)\s+(?P<rxtx>\w+)\s+(?P<dlc>[0-9]+)(\s+(?P<can_data>[0-9A-F ]*))?$')
+        r'^\s*?\d+?\s*?(?P<timestamp>\d+\.\d+)\s+(?P<type>\w+)\s+(?P<can_id>[0-9A-F]+)\s+(?P<rxtx>\w+)\s+(?P<dlc>[0-9]+)(\s+(?P<can_data>(?:[0-9A-F]{2} *)*))?$')
 
     def parse_channel(self, match_object: re.Match[str]) -> str:
         return 'pcanx'
@@ -319,7 +324,7 @@ class PCANTracePatternV21(PCANTracePatternV20):
     <logreader.DataFrame object at ...>
     """
     pattern = re.compile(
-        r'^\s*?\d+?\s*?(?P<timestamp>\d+.\d+)\s+(?P<type>\w+)\s+(?P<channel>1[0-6]|[0-9])\s+(?P<can_id>[0-9A-F]+)\s+(?P<rxtx>.+)\s+-\s+(?P<dlc>[0-9]+)(\s+(?P<can_data>[0-9A-F ]*))?$')
+        r'^\s*?\d+?\s*?(?P<timestamp>\d+\.\d+)\s+(?P<type>\w+)\s+(?P<channel>1[0-6]|[0-9])\s+(?P<can_id>[0-9A-F]+)\s+(?P<rxtx>.+)\s+-\s+(?P<dlc>[0-9]+)(\s+(?P<can_data>(?:[0-9A-F]{2} *)*))?$')
 
     def parse_channel(self, match_object: re.Match[str]) -> str:
         return 'pcan' + match_object.group('channel')
@@ -336,7 +341,7 @@ class Parser:
                 print(f'{frame.timestamp}: {frame.frame_id}')
     """
 
-    def __init__(self, stream: io.TextIOBase | None = None, *, tz: TimezoneType = TZ_LOCAL) -> None:
+    def __init__(self, stream: io.TextIOBase | TextIO | None = None, *, tz: TimezoneType = TZ_LOCAL) -> None:
         '''
         :param tz: The timezone which returned datetime objects should have when parsing `candump -l`, `candump -L` or `candump -ta`.
                    (It cannot be applied to `candump -tA` because the information is missing which timezone the time stamps have.
@@ -354,8 +359,7 @@ class Parser:
 
     def detect_pattern(self, line: str) -> BasePattern | None:
         for p in [CandumpDefaultPattern(), CandumpTimestampedPattern(self.tz), CandumpDefaultLogPattern(self.tz), CandumpAbsoluteLogPattern(), PCANTracePatternV21(), PCANTracePatternV20(), PCANTracePatternV13(), PCANTracePatternV12(), PCANTracePatternV11(), PCANTracePatternV10()]:
-            mo = p.pattern.match(line)
-            if mo:
+            if p.match(line) is not None:
                 return p
 
         return None

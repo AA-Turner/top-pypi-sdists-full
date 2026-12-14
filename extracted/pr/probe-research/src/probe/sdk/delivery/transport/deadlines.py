@@ -89,6 +89,28 @@ def _patient() -> bool:
     return _patience_outer.get() is not _NOT_PATIENT
 
 
+def _should_wait_out(is_answered: bool) -> bool:
+    """Whether the open `patience` scope waits out this failure: always for a server's answer
+    (429/502/503/504), and for no answer at all (a refused connection) only when the scope
+    takes ``should_wait_out_network_errors`` or Probe has already answered inside it (D5: a launch
+    on a machine that cannot reach Probe falls back in seconds, not after the whole budget; one
+    refused connection while a restarting server answers 503 does not end the wait)."""
+    if not _patient():
+        return False
+    state = _patience_state.get()
+    if state is None or is_answered:
+        return True
+    return state.get("network_errors", True) or state.get("server_answered", False)
+
+
+def _note_server_answered() -> None:
+    """Record, on the open `patience` scope, that Probe answered a retryable status: it is
+    reachable, so a later failure with no answer is a restart's blip, not an offline node."""
+    state = _patience_state.get()
+    if state is not None:
+        state["server_answered"] = True
+
+
 #: Set by :func:`disable_retries`: every request in that block is sent once.
 _retries_off: ContextVar[bool] = ContextVar("probe_transport_retries_off", default=False)
 
@@ -106,16 +128,27 @@ def disable_retries():
 
 
 @contextmanager
-def patience(seconds: float | None):
+def patience(
+    seconds: float | None,
+    *,
+    what: str = "probe.init()",
+    budget_from: str = "PROBE_INIT_TIMEOUT_SEC",
+    should_wait_out_network_errors: bool = True,
+):
     """Retry for up to ``seconds`` of wall clock instead of ``max_retries`` quick tries, for a process
     that cannot go on without an answer (`probe.init()` opening its run, plan 2.5). What is retried
-    is unchanged; waits are jittered and honour `Retry-After` when the budget has room. ``seconds``
-    None or <= 0: no scope."""
+    is unchanged; waits are jittered and honour `Retry-After` when the budget has room. ``what`` names
+    the waiting command and ``budget_from`` where ``seconds`` came from, in the one stderr line.
+    ``should_wait_out_network_errors`` False waits out only the server's answers: a request that got no answer at
+    all (Probe unreachable) keeps the quick tries. ``seconds`` None or <= 0: no scope."""
     if seconds is None or seconds <= 0:
         yield
         return
     token = _patience_outer.set(_request_deadline.get())
-    state_token = _patience_state.set({"seconds": float(seconds), "announced": False})
+    state_token = _patience_state.set({
+        "seconds": float(seconds), "what": what, "budget_from": budget_from,
+        "network_errors": should_wait_out_network_errors, "announced": False,
+    })
     try:
         with deadline_scope(time.monotonic() + float(seconds)):
             yield
@@ -205,8 +238,8 @@ def _announce_patience(status: int | None) -> None:
     why = f"answered {status}" if status else "is not reachable"
     try:
         print(
-            f"probe: the Probe API {why}; probe.init() keeps retrying for up to "
-            f"{state['seconds']:g}s (PROBE_INIT_TIMEOUT_SEC)",
+            f"probe: the Probe API {why}; {state['what']} keeps retrying for up to "
+            f"{state['seconds']:g}s ({state['budget_from']})",
             file=sys.stderr,
             flush=True,
         )
@@ -220,7 +253,7 @@ def wait_out_retry_after(exc: BaseException, *, minimum: float = 0.0) -> bool:
     asked = getattr(exc, "retry_after", None)
     wait = max(float(minimum), float(asked or 0.0))
     deadline = _request_deadline.get()
-    if _patient() and deadline is not None:
+    if _should_wait_out(getattr(exc, "status", None) is not None) and deadline is not None:
         if wait > deadline - time.monotonic() - _PATIENCE_LAST_ATTEMPT:
             return False
         _announce_patience(getattr(exc, "status", None))
@@ -264,13 +297,16 @@ class RetryPolicyMixin:
         return httpx.Timeout(bound, connect=min(bound, _DEFAULT_CONNECT_TIMEOUT)), bound < base
 
     @staticmethod
-    def _retry_pause(attempt: int, resp: httpx.Response | None = None) -> bool:
+    def _retry_pause(attempt: int, resp: httpx.Response | None = None, *, can_wait_out: bool = True) -> bool:
         """Sleep before retry ``attempt + 1`` (0.2 s doubling to 2 s, lengthened to a `Retry-After`);
         False, without sleeping, when the retry must not happen here: a `Retry-After` over
-        `_INLINE_RETRY_AFTER_MAX`, or no room before the deadline."""
+        `_INLINE_RETRY_AFTER_MAX`, or no room before the deadline. ``can_wait_out`` False: the quick
+        step even inside `patience` (a one-off resend, never a wait for Probe)."""
         deadline = _request_deadline.get()
         retry_after = _retry_after_seconds(resp) if resp is not None else None
-        if _patient() and deadline is not None:
+        if resp is not None:
+            _note_server_answered()
+        if can_wait_out and _should_wait_out(resp is not None) and deadline is not None:
             return Transport._patient_pause(
                 attempt, retry_after, deadline, status=resp.status_code if resp is not None else None
             )
@@ -300,13 +336,14 @@ class RetryPolicyMixin:
         time.sleep(min(durable.honor_retry_after(jittered, retry_after, ceiling=room), room))
         return True
 
-    def _may_retry(self, attempt: int) -> bool:
+    def _may_retry(self, attempt: int, *, is_answered: bool = True) -> bool:
         """The COUNT half of the retry decision: ``max_retries`` quick tries, or,
-        inside :func:`patience`, as many as the deadline allows; none inside
+        inside :func:`patience`, as many as the deadline allows (for a failure with no
+        ``is_answered`` status, only when the scope takes ``should_wait_out_network_errors``); none inside
         :func:`disable_retries`."""
         if _retries_off.get():
             return False
-        return attempt <= self.max_retries or _patient()
+        return attempt <= self.max_retries or _should_wait_out(is_answered)
 
     @staticmethod
     def _deadline_error(what: str, exc: BaseException) -> errors.DeadlineExceeded:

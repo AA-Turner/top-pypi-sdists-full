@@ -21,6 +21,7 @@ from tomlrt._comma_comments import (
     CommaLeadingView,
 )
 from tomlrt._comma_ops import (
+    clear_items,
     detect_style,
     reorder_owned,
     splice_in,
@@ -34,9 +35,6 @@ from tomlrt._format import (
     set_comma_value_multiline,
 )
 from tomlrt._list_ops import replace_range, replacement_indices
-from tomlrt._trivia import (
-    emptied_bracket_pad,
-)
 from tomlrt._typecheck import _require_mapping, _validate_mapping
 from tomlrt._values import (
     ArrayItem,
@@ -130,7 +128,7 @@ class Array(_View, list[Any]):
             self._validate_item(item)
         indent_text = _prepare_indent(indent) if multiline else ""
         if items_list:
-            _container._fill_inline_array(self, items_list, None, None)  # noqa: SLF001
+            _container._fill_inline_array(self, items_list, None)  # noqa: SLF001
         if not multiline:
             return
         set_comma_value_multiline(
@@ -339,12 +337,8 @@ class Array(_View, list[Any]):
         if not self:
             return
         _layout_ops.reset_displaced_views(*self)
-        self._value.opening = emptied_bracket_pad(
-            self._value.opening, self._value.items[-1].following
-        )
-        self._value.items.clear()
+        clear_items(self._value)
         list.clear(self)
-        self._value.reset_multiline_cache()
 
     @override
     def pop(self, index: SupportsIndex = -1) -> Any:
@@ -404,13 +398,7 @@ class Array(_View, list[Any]):
             return
         new_items = [items[j] for j in order]
         new_decoded = [self[j] for j in order]
-        reorder_owned(
-            self._value,
-            range(len(items)),
-            new_items,
-            self._doc_newline,
-            is_multiline=self._style().is_multiline,
-        )
+        reorder_owned(self._value, range(len(items)), new_items, self._doc_newline)
         list.__init__(self, new_decoded)
 
     @overload
@@ -466,12 +454,7 @@ class Array(_View, list[Any]):
             removed = [_norm_index(index, len(items), "list assignment")]
         _layout_ops.reset_displaced_views(*(self[i] for i in removed))
         list.__delitem__(self, index if isinstance(index, slice) else removed[0])
-        splice_out(
-            self._value,
-            removed,
-            self._doc_newline,
-            is_multiline=self._value.is_multiline(),
-        )
+        splice_out(self._value, removed, self._doc_newline)
 
     @override
     def __iadd__(self, values: Iterable[Any]) -> Self:
@@ -559,7 +542,7 @@ class AoT(_View, list["Table"]):
     and it can be passed wherever a `list` or `Sequence` is expected.
     """
 
-    __slots__ = ("_host", "_layout_root", "_path")
+    __slots__ = ("_host", "_layout_root", "_name")
 
     _inline = False
 
@@ -571,11 +554,18 @@ class AoT(_View, list["Table"]):
         """Construct a standalone array-of-tables."""
         super().__init__()
         self._layout_root: Document | None = None
-        self._path: tuple[str, ...] = ()
+        self._name = ""
         self._host: Container | None = None
         for entry in entries:
             e = _validate_mapping(entry, label="AoT entry")
             list.append(self, _make_unattached_entry(e))
+
+    @property
+    def _path(self) -> tuple[str, ...]:
+        assert self._host is not None
+        if self:
+            return self[0]._path  # noqa: SLF001
+        return (*self._host._path, self._name)  # noqa: SLF001
 
     def to_list(self) -> list[dict[str, Any]]:
         """Return a deep copy as a list of plain Python dictionaries."""
@@ -597,10 +587,7 @@ class AoT(_View, list["Table"]):
         empty table.
         """
         body = _prepare_aot_entries((entry,))[0] if entry is not None else None
-        if self._layout_root is None:
-            list.append(self, _make_unattached_entry(body))
-            return self[-1]
-        return _layout_ops.add_aot_entry(self, body)
+        return self._append_validated(body)
 
     # Each of these must route attached vs. detached AoTs differently:
     # inherited `list` behaviour alone would corrupt the doc-stream.
@@ -680,12 +667,13 @@ class AoT(_View, list["Table"]):
         entry = _prepare_aot_entries((value,))[0]
         self._append_validated(entry)
 
-    def _append_validated(self, entry: Mapping[str, TomlInput]) -> None:
-        """Append an entry that has passed bulk-mutation preflight."""
+    def _append_validated(self, entry: Mapping[str, TomlInput] | None) -> Table:
+        """Append an entry that has passed validation."""
         if self._layout_root is None:
-            list.append(self, _make_unattached_entry(entry))
-            return
-        _layout_ops.add_aot_entry(self, entry)
+            created = _make_unattached_entry(entry)
+            list.append(self, created)
+            return created
+        return _layout_ops.add_aot_entry(self, entry)
 
     @override
     def extend(self, values: Iterable[Table | Mapping[str, TomlInput]]) -> None:

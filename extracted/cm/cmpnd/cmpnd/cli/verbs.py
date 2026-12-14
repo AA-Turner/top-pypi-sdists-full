@@ -152,6 +152,7 @@ DOMAIN_VERBS: dict[str, str] = {
     "dismiss": "declines a suggestion and keeps both datasets it named; delete would read as removing data",
     "checkout": "starts a purchase on Stripe's payment page and answers its URL; nothing changes until the payment",
     "portal": "answers a short-lived link to Stripe's customer portal; it reads and writes no record of ours",
+    "refund": "asks Stripe to return the remaining funds from a paid invoice and reports the refund status",
     "reject": "the negative half of approve — refusing is not deleting, the record stays and is decided",
     "revoke": "withdraws a credential's power while keeping its row; delete would take the audit trail with it",
     "invite": "mints a single-use invite, which is not yet the membership it may become",

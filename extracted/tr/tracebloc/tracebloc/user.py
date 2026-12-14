@@ -62,10 +62,12 @@ class User(UserUploadMethods, UserLinkMethods):
                 passing it emits a ``DeprecationWarning`` and its value is
                 used as ``stage``. If both are given, ``stage`` wins. The
                 accepted values are unchanged. Removed in 1.0.0.
-            account: Id of the account to work in: your Personal or one of
-                your organisations (``tracebloc account list`` shows the ids).
-                It wins over the account the tracebloc CLI works in; with
-                neither, your default account applies. Not a positive id:
+            account: The account to work in, your Personal or one of your
+                organisations, named by its account key (12 characters). Its
+                number, the account id ``tracebloc account list`` shows, still
+                works but is deprecated: the backend will stop taking it. It
+                wins over the account the tracebloc CLI works in; with neither,
+                your default account applies. Neither a key nor a positive id:
                 ``ValueError``, before anything is asked for.
             two_factor_code: With two-factor authentication on: the 6-digit
                 code from the authenticator app, a recovery code, or a callable

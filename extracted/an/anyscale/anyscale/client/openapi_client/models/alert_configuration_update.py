@@ -40,7 +40,8 @@ class AlertConfigurationUpdate(object):
         'throttle_minutes': 'int',
         'is_enabled': 'bool',
         'muted_until': 'datetime',
-        'obs_agent_enabled': 'bool'
+        'obs_agent_enabled': 'bool',
+        'cloud_id': 'str'
     }
 
     attribute_map = {
@@ -51,10 +52,11 @@ class AlertConfigurationUpdate(object):
         'throttle_minutes': 'throttle_minutes',
         'is_enabled': 'is_enabled',
         'muted_until': 'muted_until',
-        'obs_agent_enabled': 'obs_agent_enabled'
+        'obs_agent_enabled': 'obs_agent_enabled',
+        'cloud_id': 'cloud_id'
     }
 
-    def __init__(self, name=None, scope=None, thresholds=None, channel_ids=None, throttle_minutes=None, is_enabled=None, muted_until=None, obs_agent_enabled=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, name=None, scope=None, thresholds=None, channel_ids=None, throttle_minutes=None, is_enabled=None, muted_until=None, obs_agent_enabled=None, cloud_id=None, local_vars_configuration=None):  # noqa: E501
         """AlertConfigurationUpdate - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -68,6 +70,7 @@ class AlertConfigurationUpdate(object):
         self._is_enabled = None
         self._muted_until = None
         self._obs_agent_enabled = None
+        self._cloud_id = None
         self.discriminator = None
 
         if name is not None:
@@ -84,6 +87,7 @@ class AlertConfigurationUpdate(object):
         self.muted_until = muted_until
         if obs_agent_enabled is not None:
             self.obs_agent_enabled = obs_agent_enabled
+        self.cloud_id = cloud_id
 
     @property
     def name(self):
@@ -280,6 +284,32 @@ class AlertConfigurationUpdate(object):
         """
 
         self._obs_agent_enabled = obs_agent_enabled
+
+    @property
+    def cloud_id(self):
+        """Gets the cloud_id of this AlertConfigurationUpdate.  # noqa: E501
+
+        Move the alert to this cloud; null moves it to every cloud.  # noqa: E501
+
+        :return: The cloud_id of this AlertConfigurationUpdate.  # noqa: E501
+        :rtype: str
+        """
+        return self._cloud_id
+
+    @cloud_id.setter
+    def cloud_id(self, cloud_id):
+        """Sets the cloud_id of this AlertConfigurationUpdate.
+
+        Move the alert to this cloud; null moves it to every cloud.  # noqa: E501
+
+        :param cloud_id: The cloud_id of this AlertConfigurationUpdate.  # noqa: E501
+        :type: str
+        """
+        if (self.local_vars_configuration.client_side_validation and
+                cloud_id is not None and len(cloud_id) > 64):
+            raise ValueError("Invalid value for `cloud_id`, length must be less than or equal to `64`")  # noqa: E501
+
+        self._cloud_id = cloud_id
 
     def to_dict(self):
         """Returns the model properties as a dict"""

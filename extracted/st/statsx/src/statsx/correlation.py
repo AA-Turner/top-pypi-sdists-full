@@ -1,4 +1,27 @@
-"""Polychoric correlation of ordinal items, with bootstrap intervals over people.
+"""Correlation of two measures: Pearson, Spearman, sign agreement, a line, and polychoric.
+
+Two real-valued measures of the same items (the n items are the unit). For normal data the
+intervals below hold their level from n = 10 (see ``docs/methods/correlation.md``):
+
+- ``pearson(x, y)``: Pearson's r with a Fisher z interval, ``tanh(atanh(r) +- z / sqrt(n - 3))``.
+  It assumes a bivariate normal pair. The result also has
+  the two-sided p-value of the t test of a zero correlation (``p_value``).
+- ``spearman(x, y)``: Spearman's rho, the Pearson correlation of the midranks (tied values get
+  their mean rank). The default interval is the Fisher interval with the standard error of
+  Bonett and Wright (2000): the variance of ``atanh(rho)`` is ``(1 + rho^2 / 2) / (n - 3)``,
+  not ``1 / (n - 3)``. ``interval="bootstrap"`` resamples items instead. Its p-value is the
+  t approximation of ``scipy.stats.spearmanr``, not the exact permutation p-value.
+- ``sign_agreement(x, y)``: the share of items where ``x`` and ``y`` have the same sign (0 is
+  its own sign), with a Wilson interval. It is not corrected for chance; for labels see
+  ``statsx.agreement``.
+- ``fit_line(x, y)``: the least squares line of ``y`` on ``x``, with the slope and the
+  intercept as ``Estimate`` objects whose intervals use Student's t with ``n - 2`` degrees of
+  freedom, and the standard error and the p-value of the slope. It assumes a linear mean,
+  constant error variance and about normal errors.
+
+The rest of the module is the polychoric correlation.
+
+Polychoric correlation of ordinal items, with bootstrap intervals over people.
 
 An ordinal item has a few ordered answers, such as 1 to 5. ``polychoric(x, y)`` returns the
 polychoric correlation of two items from the answers of each person. ``polychoric_table``
@@ -110,6 +133,18 @@ References:
     and t probabilities. *Statistics and Computing* 14(3):251-260.
     https://doi.org/10.1023/B:STCO.0000035304.20635.31. The integral over the correlation.
 
+    Bonett, D. G., & Wright, T. A. (2000). Sample size requirements for estimating Pearson,
+    Kendall and Spearman correlations. *Psychometrika* 65(1):23-28.
+    https://doi.org/10.1007/BF02294183. The variance ``(1 + rho^2 / 2) / (n - 3)`` of
+    ``atanh`` of Spearman's rho. Bonett's R package ``statpsych`` (``ci.spear``) computes the same.
+
+    Fisher, R. A. (1921). On the "probable error" of a coefficient of correlation deduced from
+    a small sample. *Metron* 1:3-32. The z transformation of Pearson's r.
+
+    Fieller, E. C., Hartley, H. O., & Pearson, E. S. (1957). Tests for rank correlation
+    coefficients I. *Biometrika* 44(3-4):470-481. https://doi.org/10.1093/biomet/44.3-4.470.
+    The older variance ``1.06 / (n - 3)`` that the Bonett and Wright variance replaces.
+
     Fox, J. (2022). polycor: Polychoric and Polyserial Correlations. R package.
     https://CRAN.R-project.org/package=polycor. The same two steps, and ``maxcor``.
 
@@ -129,10 +164,13 @@ from typing import Literal, get_args
 import numpy as np
 import numpy.typing as npt
 
+from statsx._ranks import midranks
 from statsx.bootstrap import IID, IntervalMethod, bootstrap
 from statsx.errors import StatsxError, UnfittableInput
+from statsx.proportion import proportion_interval
 from statsx.reliability import SmallSampleWarning
 from statsx.result import Estimate, Interval
+from statsx.special import t_ppf, t_sf
 
 Missing = Literal["refuse", "listwise"]
 Floats = npt.NDArray[np.float64]
@@ -872,4 +910,368 @@ def polychoric_matrix(  # noqa: PLR0913 (settings are keyword-only)
         at_bound=tuple(at_bound),
         smallest_eigenvalue=smallest,
         assumption=_assumption(method),
+    )
+
+
+_MIN_ITEMS_LINEAR = 4
+_MIN_ITEMS_LINE = 3
+_PERFECT = 1.0
+
+
+def _two_measures(x: npt.ArrayLike, y: npt.ArrayLike, minimum: int) -> tuple[Floats, Floats]:
+    """Return ``x`` and ``y`` as float vectors of one length, at least ``minimum`` long."""
+    first, second = np.asarray(x, dtype=np.float64), np.asarray(y, dtype=np.float64)
+    if first.ndim != _VECTOR or second.ndim != _VECTOR or first.size != second.size:
+        raise ValueError(
+            f"x and y must be 1-D of the same length, got shapes {first.shape} and {second.shape}"
+        )
+    if not (np.all(np.isfinite(first)) and np.all(np.isfinite(second))):
+        raise ValueError("x and y must be finite: drop the items with a missing value first")
+    if first.size < minimum:
+        raise ValueError(f"need at least {minimum} items, got {first.size}")
+    return first, second
+
+
+def _check_level(level: float) -> None:
+    if not 0.0 < level < 1.0:
+        raise ValueError(f"level must be in (0, 1), got {level}")
+
+
+def _product_moment(x: Floats, y: Floats) -> float:
+    """Return Pearson's r; the data must vary in both."""
+    dx, dy = x - x.mean(), y - y.mean()
+    sxx, syy = float(dx @ dx), float(dy @ dy)
+    if sxx == 0.0 or syy == 0.0:
+        raise UnfittableInput("a measure is constant: it has no correlation")
+    return min(_PERFECT, max(-_PERFECT, float(dx @ dy) / math.sqrt(sxx * syy)))
+
+
+def _fisher_interval(r: float, variance: float, level: float) -> Interval:
+    """Return the interval of a correlation from the variance of ``atanh(r)``."""
+    if abs(r) >= _PERFECT:
+        return Interval(r, r, level)
+    half = NormalDist().inv_cdf(0.5 + level / 2.0) * math.sqrt(variance)
+    z = math.atanh(r)
+    return Interval(math.tanh(z - half), math.tanh(z + half), level)
+
+
+@dataclass(frozen=True, slots=True)
+class CorrelationEstimate(Estimate):
+    """A correlation with its interval, and the p-value of the test that it is 0.
+
+    It is an ``Estimate``, so code that reads ``estimate``, ``interval``, ``n`` and
+    ``assumption`` is unchanged.
+
+    Args:
+        p_value: The two-sided p-value of the t test of a zero correlation, on ``n - 2``
+            degrees of freedom: ``t = r * sqrt((n - 2) / (1 - r^2))``. It is 0 for ``|r| = 1``.
+    """
+
+    p_value: float
+
+
+def _t_test_p_value(r: float, n: int) -> float:
+    """Return the two-sided p-value of ``t = r sqrt((n - 2) / (1 - r^2))`` on ``n - 2`` df.
+
+    It uses the survival function, so a tiny p-value keeps its digits. It is 0 for ``|r| = 1``.
+    """
+    if abs(r) >= _PERFECT:
+        return 0.0
+    df = float(n - 2)
+    t = abs(r) * math.sqrt(df / (1.0 - r * r))
+    return min(1.0, 2.0 * float(t_sf(t, df)[()]))
+
+
+def pearson(x: npt.ArrayLike, y: npt.ArrayLike, *, level: float = 0.95) -> CorrelationEstimate:
+    """Return Pearson's correlation of two measures with a Fisher z interval.
+
+    The interval is ``tanh(atanh(r) +- z / sqrt(n - 3))``. It assumes that the pair is
+    bivariate normal and the items are independent. In simulation of normal data its coverage is
+    94.3% to 95.8% for n from 10 to 20, with and without ties (``docs/methods/correlation.md``).
+    A perfect correlation (``|r| = 1``) has the interval ``(r, r)``.
+
+    The p-value is the two-sided t test of a zero correlation on ``n - 2`` degrees of freedom,
+    the one of ``scipy.stats.pearsonr``. It assumes a bivariate normal pair.
+
+    Args:
+        x: One measure per item.
+        y: The other measure of the same items.
+        level: Coverage of the interval, in (0, 1).
+
+    Raises:
+        UnfittableInput: If ``x`` or ``y`` is constant.
+        ValueError: If the vectors differ in length, have fewer than 4 items, hold a value that
+            is not finite, or ``level`` is not in (0, 1).
+    """
+    _check_level(level)
+    first, second = _two_measures(x, y, _MIN_ITEMS_LINEAR)
+    r = _product_moment(first, second)
+    n = first.size
+    return CorrelationEstimate(
+        estimate=r,
+        interval=_fisher_interval(r, 1.0 / (n - 3.0), level),
+        n=n,
+        assumption=(
+            "items are independent; the pair is bivariate normal; Pearson's r with a Fisher z "
+            "interval and a t test of a zero correlation"
+        ),
+        p_value=_t_test_p_value(r, n),
+    )
+
+
+def _spearman_of(pairs: Floats) -> float:
+    """Return Spearman's rho of the rows of ``pairs``, NaN when a column is constant."""
+    ranks_x, ranks_y = midranks(pairs[:, 0]), midranks(pairs[:, 1])
+    dx, dy = ranks_x - ranks_x.mean(), ranks_y - ranks_y.mean()
+    sxx, syy = float(dx @ dx), float(dy @ dy)
+    if sxx == 0.0 or syy == 0.0:
+        return math.nan
+    return float(dx @ dy) / math.sqrt(sxx * syy)
+
+
+def _midranks_by_row(values: Floats) -> Floats:
+    """Return the midranks, from 1, of each row of ``values`` (tied values share the mean rank)."""
+    count = values.shape[1]
+    order = np.argsort(values, axis=1, kind="stable")
+    ordered = np.take_along_axis(values, order, axis=1)
+    starts = np.ones(ordered.shape, dtype=np.bool_)
+    starts[:, 1:] = ordered[:, 1:] != ordered[:, :-1]
+    ends = np.ones(ordered.shape, dtype=np.bool_)
+    ends[:, :-1] = starts[:, 1:]
+    position: Ints = np.arange(count, dtype=np.int64)
+    first: Ints = np.maximum.accumulate(np.where(starts, position, 0), axis=1)
+    last: Ints = np.minimum.accumulate(np.where(ends, position, count - 1)[:, ::-1], axis=1)[
+        :, ::-1
+    ]
+    ranks = np.empty(ordered.shape, dtype=np.float64)
+    np.put_along_axis(ranks, order, 0.5 * (first + last) + 1.0, axis=1)
+    return ranks
+
+
+def _spearman_by_resample(stack: Floats) -> Floats:
+    """Return Spearman's rho of each (n, 2) resample of a stack (resamples, n, 2).
+
+    The value is NaN where a column of a resample is constant. It is the vectorized form of
+    ``_spearman_of``, so the bootstrap runs without a Python loop over resamples.
+    """
+    rx, ry = _midranks_by_row(stack[:, :, 0]), _midranks_by_row(stack[:, :, 1])
+    dx, dy = rx - rx.mean(axis=1, keepdims=True), ry - ry.mean(axis=1, keepdims=True)
+    sxx, syy = np.sum(dx * dx, axis=1), np.sum(dy * dy, axis=1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        rho = np.sum(dx * dy, axis=1) / np.sqrt(sxx * syy)
+    return np.where((sxx == 0.0) | (syy == 0.0), np.nan, rho)
+
+
+def spearman(  # noqa: PLR0913 (settings are keyword-only)
+    x: npt.ArrayLike,
+    y: npt.ArrayLike,
+    *,
+    level: float = 0.95,
+    interval: Literal["fisher", "bootstrap"] = "fisher",
+    n_resamples: int = 2000,
+    seed: int = 0,
+) -> CorrelationEstimate:
+    """Return Spearman's rank correlation of two measures with an interval and a p-value.
+
+    Rho is Pearson's correlation of the midranks, so tied values share their mean rank. With
+    ``interval="fisher"`` the interval is ``tanh(atanh(rho) +- z * sqrt((1 + rho^2 / 2) / (n - 3)))``
+    (Bonett and Wright 2000). Their paper derives it for continuous data without ties; with ties
+    it is an approximation. With ``interval="bootstrap"`` the items are resampled with their
+    pairs and the interval is the percentile interval of rho. For 10 to 20 items of normal data the
+    Fisher interval has a coverage of 94.8% to 96.6% and the bootstrap interval 92% to 99%, and
+    under 95% when there are ties; use the default (``docs/methods/correlation.md``).
+
+    The p-value is the t approximation of ``scipy.stats.spearmanr``: the two-sided p-value of
+    ``t = rho * sqrt((n - 2) / (1 - rho^2))`` on ``n - 2`` degrees of freedom. It is not the exact
+    permutation p-value, which R's ``cor.test`` gives for n below 1290 without ties. The two
+    differ for small n: for the 9 pairs of the ``cor.test`` example (rho = 0.6) the exact p-value
+    is 0.0968 and this one is 0.0876. Do not trust the approximation below about 10 items.
+
+    Args:
+        x: One measure per item.
+        y: The other measure of the same items.
+        level: Coverage of the interval, in (0, 1).
+        interval: ``"fisher"`` (default) or ``"bootstrap"``.
+        n_resamples: Number of bootstrap resamples; used by ``"bootstrap"`` only.
+        seed: Seed of the bootstrap.
+
+    Raises:
+        UnfittableInput: If ``x`` or ``y`` is constant.
+        ValueError: If the vectors differ in length, have fewer than 4 items, hold a value that
+            is not finite, ``level`` is not in (0, 1), or ``interval`` is unknown.
+    """
+    _check_level(level)
+    if interval not in ("fisher", "bootstrap"):
+        raise ValueError(f"interval must be 'fisher' or 'bootstrap', got {interval!r}")
+    first, second = _two_measures(x, y, _MIN_ITEMS_LINEAR)
+    pairs = np.column_stack([first, second])
+    rho = _spearman_of(pairs)
+    if math.isnan(rho):
+        raise UnfittableInput("a measure is constant: it has no correlation")
+    n = first.size
+    if interval == "bootstrap":
+        result = bootstrap(
+            pairs,
+            _spearman_by_resample,
+            IID(),
+            n_resamples=n_resamples,
+            level=level,
+            seed=seed,
+            vectorized=True,
+        )
+        return CorrelationEstimate(
+            estimate=rho,
+            interval=result.estimate.interval,
+            n=n,
+            assumption=(
+                "items are independent; Spearman's rho of the midranks; bootstrap over items, "
+                f"percentile interval{result.dropped_note}; p-value by the t approximation"
+            ),
+            p_value=_t_test_p_value(rho, n),
+        )
+    return CorrelationEstimate(
+        estimate=rho,
+        interval=_fisher_interval(rho, (1.0 + rho * rho / 2.0) / (n - 3.0), level),
+        n=n,
+        assumption=(
+            "items are independent; Spearman's rho of the midranks; Fisher z interval with the "
+            "variance (1 + rho^2 / 2) / (n - 3) of Bonett and Wright (2000); p-value by the t "
+            "approximation"
+        ),
+        p_value=_t_test_p_value(rho, n),
+    )
+
+
+def sign_agreement(x: npt.ArrayLike, y: npt.ArrayLike, *, level: float = 0.95) -> Estimate:
+    """Return the share of items where ``x`` and ``y`` have the same sign, with a Wilson interval.
+
+    The sign of 0 is 0, so an item with ``x = 0`` and ``y = 0`` agrees and an item with
+    ``x = 0`` and ``y > 0`` does not. Use it on measures that are centred on a meaningful zero,
+    such as differences of two systems on two metrics.
+
+    The share is not corrected for chance: two independent measures with mostly positive values
+    agree in sign most of the time. For a chance-corrected agreement of labels see
+    ``statsx.agreement`` (Cohen's and Fleiss' kappa, Krippendorff's alpha).
+
+    Args:
+        x: One measure per item.
+        y: The other measure of the same items.
+        level: Coverage of the interval, in (0, 1).
+
+    Raises:
+        ValueError: If the vectors differ in length or are empty, hold a value that is not
+            finite, or ``level`` is not in (0, 1).
+    """
+    _check_level(level)
+    first, second = _two_measures(x, y, 1)
+    agree = int(np.count_nonzero(np.sign(first) == np.sign(second)))
+    share = proportion_interval(agree, first.size, method="wilson", level=level)
+    return Estimate(
+        estimate=share.estimate,
+        interval=share.interval,
+        n=first.size,
+        assumption=(
+            "items are independent; the share of items where the two signs agree (0 is its own "
+            "sign); Wilson score interval"
+        ),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class LineFit:
+    """The least squares line ``y = intercept + slope * x``.
+
+    Args:
+        slope: The slope with a Student t interval on ``n - 2`` degrees of freedom.
+        intercept: The value of ``y`` at ``x = 0``, with its interval. It is far from the data
+            when ``x = 0`` is, and then its interval is wide.
+        r_squared: The share of the variance of ``y`` that the line explains.
+        residual_sd: The standard deviation of the residuals, on ``n - 2`` degrees of freedom.
+        df: The degrees of freedom, ``n - 2``.
+        slope_se: The standard error of the slope, ``s / sqrt(Sxx)``.
+        slope_p_value: The two-sided p-value of the t test that the slope is 0, on ``n - 2``
+            degrees of freedom (the p-value of ``scipy.stats.linregress``). It equals the
+            p-value of Pearson's correlation of the same data.
+    """
+
+    slope: Estimate
+    intercept: Estimate
+    r_squared: float
+    residual_sd: float
+    df: int
+    slope_se: float
+    slope_p_value: float
+
+    def predict(self, x: npt.ArrayLike) -> Floats:
+        """Return ``intercept + slope * x``."""
+        return np.asarray(
+            self.intercept.estimate + self.slope.estimate * np.asarray(x, dtype=np.float64),
+            dtype=np.float64,
+        )
+
+
+def _slope_p_value(slope: float, se: float, df: float) -> float:
+    """Return the two-sided p-value of the t test of ``slope = 0``; 1 if both are 0, 0 if ``se`` is 0."""
+    if se == 0.0:
+        return 1.0 if slope == 0.0 else 0.0
+    return min(1.0, 2.0 * float(t_sf(abs(slope) / se, df)[()]))
+
+
+def fit_line(x: npt.ArrayLike, y: npt.ArrayLike, *, level: float = 0.95) -> LineFit:
+    """Return the ordinary least squares line of ``y`` on ``x`` with intervals.
+
+    The intervals are ``estimate +- t * se`` with Student's t on ``n - 2`` degrees of freedom,
+    ``se(slope) = s / sqrt(Sxx)`` and ``se(intercept) = s * sqrt(1 / n + mean(x)^2 / Sxx)``,
+    where ``s`` is the residual standard deviation. It assumes independent items, a linear mean,
+    a constant error variance and about normal errors.
+
+    Args:
+        x: The measure to regress on, one value per item.
+        y: The measure to explain, same length.
+        level: Coverage of the intervals, in (0, 1).
+
+    Raises:
+        UnfittableInput: If ``x`` is constant.
+        ValueError: If the vectors differ in length, have fewer than 3 items, hold a value that
+            is not finite, or ``level`` is not in (0, 1).
+    """
+    _check_level(level)
+    first, second = _two_measures(x, y, _MIN_ITEMS_LINE)
+    n = first.size
+    dx, dy = first - first.mean(), second - second.mean()
+    sxx, syy, sxy = float(dx @ dx), float(dy @ dy), float(dx @ dy)
+    if sxx == 0.0:
+        raise UnfittableInput("x is constant: the slope is undefined")
+    slope = sxy / sxx
+    intercept = float(second.mean()) - slope * float(first.mean())
+    sse = max(syy - slope * sxy, 0.0)
+    df = n - 2
+    sd = math.sqrt(sse / df)
+    quantile = float(t_ppf(0.5 + level / 2.0, float(df))[()])
+    se_slope = sd / math.sqrt(sxx)
+    se_intercept = sd * math.sqrt(1.0 / n + float(first.mean()) ** 2 / sxx)
+    assumption = (
+        "items are independent; the mean of y is linear in x with constant error variance and "
+        "about normal errors; ordinary least squares with Student t intervals"
+    )
+    return LineFit(
+        slope=Estimate(
+            slope,
+            Interval(slope - quantile * se_slope, slope + quantile * se_slope, level),
+            n,
+            assumption,
+        ),
+        intercept=Estimate(
+            intercept,
+            Interval(
+                intercept - quantile * se_intercept, intercept + quantile * se_intercept, level
+            ),
+            n,
+            assumption,
+        ),
+        r_squared=0.0 if syy == 0.0 else min(1.0, sxy * sxy / (sxx * syy)),
+        residual_sd=sd,
+        df=df,
+        slope_se=se_slope,
+        slope_p_value=_slope_p_value(slope, se_slope, float(df)),
     )

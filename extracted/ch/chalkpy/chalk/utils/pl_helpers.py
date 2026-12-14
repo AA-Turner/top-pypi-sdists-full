@@ -7,6 +7,7 @@ from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as distribution_version
 from typing import TYPE_CHECKING, Any, Iterator, TypeGuard, TypeVar, overload
 
+import meteorjson
 import pyarrow as pa
 from packaging.version import parse
 
@@ -19,14 +20,7 @@ if TYPE_CHECKING:
 
 _logger = get_logger(__name__)
 
-try:
-    import orjson
-
-    json_loads = orjson.loads
-except ImportError:
-    import json
-
-    json_loads = json.loads
+json_loads = meteorjson.loads
 
 
 def json_loads_as_str(x: str | None):
@@ -382,7 +376,8 @@ def _backup_json_encode(x: Any) -> str:
         raise missing_dependency_exception("chalkpy[runtime]")
     if isinstance(x, pl.Series):
         x = x.to_list()
-    return orjson.dumps(x, option=orjson.OPT_SORT_KEYS | orjson.OPT_UTC_Z | orjson.OPT_NAIVE_UTC).decode("utf8")
+    options = meteorjson.OPT_SORT_KEYS | meteorjson.OPT_UTC_Z | meteorjson.OPT_NAIVE_UTC
+    return meteorjson.dumps(x, option=options).decode("utf8")
 
 
 T = TypeVar("T", bound=type)

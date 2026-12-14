@@ -243,9 +243,17 @@ def open_deferred_run(
 
     mark_run_opened_during(run)  # opened inside init's `except`: that error is not its death
     # `waits_for`: Probe answers, but the run's project or experiment create waits in this outbox (#6849 R3-2).
+    from ..outbox.drainer import is_sending_own_queue
+
+    if is_sending_own_queue():
+        # N1 (a known limit): the machine service drains no sandboxed job's folder, and a deferred run has no
+        # sender of its own here; moving the process to a service of its own would stop its other clients.
+        when = "`probe outbox drain` runs outside this sandbox"
+    else:
+        when = "that create lands" if waits_for else "Probe answers"
     _say(
         f"probe: {waits_for or 'Probe could not be reached'}; run {ref} records into the outbox at {journal.dir} and "
-        f"is created, with everything it logs, once {'that create lands' if waits_for else 'Probe answers'}"
+        f"is created, with everything it logs, once {when}"
     )
     print_notice(run_home, None)
     return run

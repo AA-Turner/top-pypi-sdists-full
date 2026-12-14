@@ -6,7 +6,7 @@ import math
 import os
 import warnings
 from collections import defaultdict
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterable, AsyncIterator, Sequence
 from pathlib import Path
 from typing import Any, BinaryIO, Literal, assert_never, overload
 from urllib.parse import urlparse
@@ -716,11 +716,7 @@ class FilesAPI(APIClient):
     ) -> FileMetadata:
         file_size = self._get_file_size(path)
         part_size, num_parts = self.calculate_part_size_and_count(file_size)
-        session = await self.multipart_upload_session(
-            parts=num_parts,
-            overwrite=overwrite,
-            **file_metadata.dump(camel_case=False),
-        )
+        session = await self._init_multipart_upload_session(file_metadata, num_parts, overwrite)
         await self._run_multipart_upload(session, path, part_size, file_size, num_parts)
         return session.file_metadata
 
@@ -840,7 +836,7 @@ class FilesAPI(APIClient):
         return await self._upload_bytes(content, res.json()["items"][0])
 
     async def _upload_bytes(
-        self, content: str | bytes | BinaryIO | AsyncIterator[bytes], returned_file_metadata: dict
+        self, content: str | bytes | BinaryIO | AsyncIterable[bytes], returned_file_metadata: dict
     ) -> FileMetadata:
         upload_url = returned_file_metadata["uploadUrl"]
         if urlparse(upload_url).netloc:
@@ -872,7 +868,7 @@ class FilesAPI(APIClient):
 
     async def upload_bytes(
         self,
-        content: str | bytes | BinaryIO | AsyncIterator[bytes],
+        content: str | bytes | BinaryIO | AsyncIterable[bytes],
         name: str,
         external_id: str | None = None,
         source: str | None = None,
@@ -895,7 +891,7 @@ class FilesAPI(APIClient):
         Note that the maximum file size is 5GiB. In order to upload larger files use `multipart_upload_session`.
 
         Args:
-            content (str | bytes | BinaryIO | AsyncIterator[bytes]): The content to upload.
+            content (str | bytes | BinaryIO | AsyncIterable[bytes]): The content to upload.
             name (str): Name of the file.
             external_id (str | None): The external ID provided by the client. Must be unique within the project.
             source (str | None): The source of the file.
@@ -1042,6 +1038,11 @@ class FilesAPI(APIClient):
             source_modified_time=source_modified_time,
             security_categories=security_categories,
         )
+        return await self._init_multipart_upload_session(file_metadata, parts, overwrite)
+
+    async def _init_multipart_upload_session(
+        self, file_metadata: FileMetadataWrite, parts: int, overwrite: bool
+    ) -> FileMultipartUploadSession:
         try:
             res = await self._post(
                 url_path=self._RESOURCE_PATH + "/initmultipartupload",
@@ -1051,7 +1052,7 @@ class FilesAPI(APIClient):
             )
         except CogniteAPIError as e:
             if e.code == 403 and "insufficient access rights" in e.message:
-                dsid_notice = " Try to provide a data_set_id." if data_set_id is None else ""
+                dsid_notice = " Try to provide a data_set_id." if file_metadata.data_set_id is None else ""
                 msg = f"Could not create a file due to insufficient access rights.{dsid_notice}"
                 raise CogniteAuthorizationError(
                     message=msg,
@@ -1139,7 +1140,7 @@ class FilesAPI(APIClient):
         )
 
     async def _upload_multipart_part(
-        self, upload_url: str, content: str | bytes | BinaryIO | AsyncIterator[bytes]
+        self, upload_url: str, content: str | bytes | BinaryIO | AsyncIterable[bytes]
     ) -> None:
         """Upload part of a file to an upload URL returned from `multipart_upload_session`.
 
@@ -1148,7 +1149,7 @@ class FilesAPI(APIClient):
 
         Args:
             upload_url (str): URL to upload file chunk to.
-            content (str | bytes | BinaryIO | AsyncIterator[bytes]): The content to upload.
+            content (str | bytes | BinaryIO | AsyncIterable[bytes]): The content to upload.
         """
         headers = {"accept": "*/*"}
         file_size, file_content = prepare_content_for_upload(content)
@@ -1420,7 +1421,12 @@ class FilesAPI(APIClient):
         ids = [id["id"] for id in all_ids if "id" in id]
         external_ids = [id["externalId"] for id in all_ids if "externalId" in id]
         instance_ids = [id["instanceId"] for id in all_ids if "instanceId" in id]
-        resource_lst = await self.retrieve_multiple(ids=ids, external_ids=external_ids, instance_ids=instance_ids)
+        resource_lst = await self._retrieve_multiple(
+            list_cls=FileMetadataList,
+            resource_cls=FileMetadata,
+            identifiers=IdentifierSequence.load(ids=ids, external_ids=external_ids, instance_ids=instance_ids),
+            ignore_unknown_ids=False,
+        )
         return resource_lst._id_to_item
 
     async def _download_files_to_directory(

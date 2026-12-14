@@ -9,6 +9,7 @@ from pathlib import PurePath
 
 from pydantic import JsonValue
 
+from ...app_server.session.models.configuration import ToolAnnotations
 from ...core import protocol as core_protocol
 from ..genai import (
     BuiltinFileMetricsObservation,
@@ -33,7 +34,11 @@ from ..session.actions.executor import (
     ActionResultLiveOutputPublisher,
     HookNoticeLiveOutputPublisher,
 )
-from ..session.actions.interrupted import OUTCOME_UNKNOWN_ADVICE, interrupted_tool_call_result
+from ..session.actions.interrupted import (
+    OUTCOME_UNKNOWN_ADVICE,
+    interrupted_hook_call_result,
+    interrupted_tool_call_result,
+)
 from ..session.actions.models import ActionAbandonmentResult, ActionExecutionResult, SignInRefusals
 from ..session.state import PendingAction, PendingHostAction
 from ..tools.execution import execute_builtin_tool, tool_execution_result_to_core_event
@@ -228,6 +233,30 @@ class CapabilityActionExecutor(ActionExecutor):
         # Session inputs are immutable for the life of a Session.
         self._session_inputs = session_inputs
 
+    def _hooked_tool_annotations(
+        self, action: core_protocol.HookCallAction, revision: int
+    ) -> ToolAnnotations | None:
+        """The hints of the tool a tool-call Hook runs for, as its approvals carry them
+        (``describe_callback_tool``), from ``revision``, the one the Hook runs under: for
+        ``pre_tool_call`` that is the call's; for ``post_tool_call`` a refresh while the tool ran
+        may have changed the hints, or dropped the tool (None). None for the other Hooks, a
+        built-in, and a tool that declares no hint, ``"annotations": {}`` included."""
+
+        if not isinstance(
+            action, core_protocol.PreToolCallHookAction | core_protocol.PostToolCallHookAction
+        ):
+            return None
+        call = action.input.tool_call.call
+        if not isinstance(call, core_protocol.ProvidedToolCall):
+            return None
+        materialization = self._installation.materialization(revision)
+        if materialization is None:
+            return None
+        route = materialization.provided_tool_route(call.group_name, call.tool_name)
+        if route is None or route.annotations is None or not route.annotations.model_fields_set:
+            return None
+        return route.annotations
+
     def _injected_session_inputs(self, input_ids: Sequence[str]) -> dict[str, JsonValue]:
         if not input_ids:
             return {}
@@ -309,6 +338,18 @@ class CapabilityActionExecutor(ActionExecutor):
     ) -> ActionExecutionResult:
         started_at_unix_ms = self._time_unix_ms()
         result = await self._execute(pending, live_output)
+        return self._with_hook_finished(
+            pending, action, result, started_at_unix_ms=started_at_unix_ms
+        )
+
+    def _with_hook_finished(
+        self,
+        pending: PendingHostAction,
+        action: core_protocol.HookCallAction,
+        result: ActionExecutionResult,
+        *,
+        started_at_unix_ms: int,
+    ) -> ActionExecutionResult:
         operation = _build_genai_hook_operation(pending, started_at_unix_ms=started_at_unix_ms)
         if operation is None:
             return result
@@ -369,6 +410,9 @@ class CapabilityActionExecutor(ActionExecutor):
                     capability_revision=pending.capability_revision,
                     bindings=self._installation,
                     session_inputs=self._session_inputs,
+                    tool_annotations=self._hooked_tool_annotations(
+                        action, pending.capability_revision
+                    ),
                 )
         if not isinstance(action, core_protocol.ProvidedToolCallAction):
             return await self._delegate.execute(pending, live_output)
@@ -586,15 +630,24 @@ class CapabilityActionExecutor(ActionExecutor):
     def _with_interrupted_finish(
         self, pending: PendingAction, result: ActionExecutionResult
     ) -> ActionExecutionResult:
-        """Finish the tool span that the earlier process opened, as a failure.
+        """Finish the tool or hook span that the earlier process opened, as a failure.
 
         This process does not execute the call, so it emits no start: the final outcome
         takes the start time and span ID that the earlier process saved.
         """
-        if self._sink is None:
+        if self._sink is None or not isinstance(pending, PendingHostAction):
             return result
+        if isinstance(pending.action, core_protocol.HookCallActionBase):
+            if pending.genai_tool_started_at_unix_ms is None:
+                return result
+            return self._with_hook_finished(
+                pending,
+                pending.action,
+                result,
+                started_at_unix_ms=pending.genai_tool_started_at_unix_ms,
+            )
         started = _build_tool_operation_started(pending)
-        if started is None or not isinstance(pending, PendingHostAction):
+        if started is None:
             return result
         now_unix_ms = self._time_unix_ms()
         materialization = self._installation.materialization(pending.capability_revision)
@@ -635,12 +688,20 @@ class CapabilityActionExecutor(ActionExecutor):
         if not isinstance(pending, PendingHostAction):
             return None
         action = pending.action
+        if self._interrupted_calls.get(action.action_id) != action.turn_id:
+            return None
+        if isinstance(action, core_protocol.HookCallActionBase):
+            if len(action.hook_binding_ids) == 1:
+                resolved = self._installation.resolve_hook(
+                    pending.capability_revision, action.hook_binding_ids[0]
+                )
+                if resolved is not None and _resumes_restored_handler(resolved[1]):
+                    return None
+            return interrupted_hook_call_result(action, cause="process_stopped")
         if not isinstance(
             action,
             core_protocol.RuntimeBuiltinToolCallAction | core_protocol.ProvidedToolCallAction,
         ):
-            return None
-        if self._interrupted_calls.get(action.action_id) != action.turn_id:
             return None
         if isinstance(action, core_protocol.ProvidedToolCallAction):
             resolved = self._installation.resolve_provided_tool(
@@ -648,8 +709,7 @@ class CapabilityActionExecutor(ActionExecutor):
                 action.call.group_name,
                 action.call.tool_name,
             )
-            handler = resolved[1] if resolved is not None else None
-            if isinstance(handler, ResumableCapabilityHandler) and handler.resumes_restored_calls:
+            if resolved is not None and _resumes_restored_handler(resolved[1]):
                 return None
         return interrupted_tool_call_result(action, cause="process_stopped")
 
@@ -1118,6 +1178,10 @@ def _provided_tool_failure(
             ),
         ),
     )
+
+
+def _resumes_restored_handler(handler: BoundCapabilityHandler) -> bool:
+    return isinstance(handler, ResumableCapabilityHandler) and handler.resumes_restored_calls
 
 
 async def _abandon_handler(

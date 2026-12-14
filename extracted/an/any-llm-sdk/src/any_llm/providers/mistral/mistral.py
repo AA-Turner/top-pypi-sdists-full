@@ -4,7 +4,7 @@ import asyncio
 import base64
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from pydantic import BaseModel
 from typing_extensions import override
@@ -86,6 +86,9 @@ class MistralProvider(AnyLLM):
     SUPPORTS_RERANK = False
     SUPPORTS_AUDIO_SPEECH = True
 
+    # _patch_messages folds a replayed reasoning trace back into a thinking chunk.
+    _REPLAYS_MESSAGE_REASONING: ClassVar[bool] = True
+
     # The Mistral SDK names its per-request timeout `timeout_ms`, so the seconds-based value is
     # translated in _convert_completion_params.
     TIMEOUT_SUPPORT = "mapped"
@@ -103,6 +106,11 @@ class MistralProvider(AnyLLM):
             exclude={"model_id", "messages", "response_format", "stream", "stream_options", "user"},
         )
         converted_params["messages"] = _patch_messages(params.messages)
+
+        # Mistral names the sampling seed random_seed; its SDK rejects a seed keyword.
+        seed = converted_params.pop("seed", None)
+        if seed is not None:
+            converted_params["random_seed"] = seed
 
         # Mistral names the output limit max_tokens and does not accept max_completion_tokens.
         converted_params.pop("max_completion_tokens", None)

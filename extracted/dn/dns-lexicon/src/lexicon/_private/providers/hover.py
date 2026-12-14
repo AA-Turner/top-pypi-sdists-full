@@ -18,7 +18,7 @@ class Provider(BaseProvider):
     """Provider class for Hover"""
 
     @staticmethod
-    def get_nameservers() -> list[str]:
+    def get_ns_domains() -> list[str]:
         return ["hover.com"]
 
     @staticmethod
@@ -151,8 +151,8 @@ class Provider(BaseProvider):
             return True
 
         record = {"name": name, "type": rtype, "content": content}
-        if self._get_lexicon_option("ttl"):
-            record["ttl"] = str(self._get_lexicon_option("ttl"))
+        if self._get_lexicon_ttl():
+            record["ttl"] = str(self._get_lexicon_ttl())
 
         LOGGER.debug("create_record: %s", record)
         payload = {"id": f"domain-{self.domain}", "dns_record": record}

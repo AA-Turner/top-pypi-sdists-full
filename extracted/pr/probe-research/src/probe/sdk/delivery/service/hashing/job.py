@@ -5,6 +5,7 @@ first and last `edge_bytes`, the lineage fingerprint's digest). The wire shape: 
 from __future__ import annotations
 
 import os
+import stat
 import time
 from dataclasses import dataclass, field
 
@@ -41,6 +42,9 @@ def need_files_hash(parameters: dict, fds: list[int]) -> HashJob:
         if not isinstance(files, list) or len(files) != len(fds) or not files:
             raise invalid_params("files must list one {mode, ...} per passed fd")
         checked = [_need_file(item) for item in files]
+        if not all(_is_regular_file(fd) for fd in fds):
+            # A pipe or a device (`/dev/zero`) never ends: it would hold a hashing child to the deadline (N1).
+            raise invalid_params("each passed fd must be an open regular file")
         timeout = parameters.get("timeout", 600.0)
         if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not 0 < timeout <= MAX_TIMEOUT_S:
             raise invalid_params(f"timeout must be seconds, at most {MAX_TIMEOUT_S:.0f}")
@@ -52,6 +56,13 @@ def need_files_hash(parameters: dict, fds: list[int]) -> HashJob:
             except OSError:
                 pass
         raise
+
+
+def _is_regular_file(fd: int) -> bool:
+    try:
+        return stat.S_ISREG(os.fstat(fd).st_mode)
+    except OSError:
+        return False
 
 
 def _need_file(item: object) -> dict:

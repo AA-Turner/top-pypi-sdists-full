@@ -3,6 +3,7 @@ from enum import StrEnum
 
 class SellableLineKind(StrEnum):
     AGED_DOMAIN = "aged_domain"
+    AGED_DOMAIN_TRANSFER = "aged_domain_transfer"
     BOARDS_PLAN = "boards_plan"
     COMPUTE_SERVER = "compute_server"
     DOMAIN_REGISTER = "domain_register"

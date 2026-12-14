@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 import cmpnd_ingest.rejections
 from cmpnd_ingest.client_floor import UpgradeRequiredWarning
 
-from . import authored, credentials, lm_settings, programs, traces
+from . import authored, credentials, lm_settings, preview, programs, traces
 from ._http import ApiError, PlatformDowntimeError, Remedy, RemedyStep
 from .callback import CmpndCallback, trace_id
 from .caller_notices import CallerNoticeWarning
@@ -42,7 +42,6 @@ from .deployment_metadata import (
 from .deployment_runs import RunNotSubmitted, RunRefused, RunResultExpired, RunSubmissionUncertain, RunWaitTimeout
 from .execution import DeployedProgram, RetryableProviderError, RunCancelled, RunFailed
 from .exporter import flush, flush_exporter, sender_health, shutdown_exporter
-from .field_types import Durable
 from .lm_configuration import HostedLM, SystemOne, configure_lm
 from .lm_settings import LMOverrides, LMSettings
 from .mcp_servers import (
@@ -83,7 +82,6 @@ __all__ = [
     "configure",
     "configure_lm",
     "SystemOne",
-    "Durable",
     "HostedLM",
     "get_config",
     "require_config",
@@ -120,6 +118,8 @@ __all__ = [
     # A program declared by name
     "Program",
     "program",
+    # Preview APIs (cmpnd.preview.Durable, cmpnd.preview.Route), which may change in any release
+    "preview",
     "authored",
     "ApiError",
     # Raised by an API call while the platform is in scheduled downtime

@@ -89,8 +89,8 @@ staff_oncall:
     - staff_oncall_org/*
 staff_oncall_org/org_id:
     - w:staff_break_glass/org_id,{tier=*}
-# The only fleet role that writes: config, feature gates and release versions of every
-# workspace and module. No customer data.
+# The only fleet role that writes to a workspace: config, feature gates and release versions of
+# every workspace and module. No customer data.
 staff_config_manager:
     - staff_member
     - staff_config_manager_org/*
@@ -104,6 +104,13 @@ staff_user_viewer:
     - staff_user_viewer_org/*
 staff_user_viewer_org/org_id:
     - r:admin_panel/org_id
+# Requested the same way. Creates organizations and changes their record: active state, signup,
+# Decide access, whitelabel and partner. No users, no login setup, no workspaces, no customer data.
+staff_org_manager:
+    - staff_member
+    - staff_org_manager_org/*
+staff_org_manager_org/org_id:
+    - w:organization_record/org_id
 # Scoped staff roles: time-limited access to one org or workspace through access requests.
 # The tiers nest each other; staff_org_viewer is nested in all of them and can also be requested on its own.
 # Reads an organization's settings. No workspace access, no writes.

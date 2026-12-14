@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: valyu
-Version: 2.15.3
+Version: 2.15.5
 Summary: Deepsearch API for AI.
 Home-page: https://valyu.ai
 Author: Valyu
@@ -97,10 +97,32 @@ response = valyu.search(
 | `response_length` | `str \| int` | `None` | `"short"`, `"medium"`, `"large"`, `"max"`, or character count |
 | `include_abstracts` | `bool` | `False` | Search PubMed's complete abstract corpus instead of full-text papers |
 | `include_image_links` | `bool` | `True` | When `False`, image markdown `![alt](url)` in result content becomes `[Image: alt]` and images with no alt text are removed |
+| `highlights` | `bool \| dict` | `None` | Return verbatim passages instead of full content. `True`, or `{"max_characters": 500-25000, "query": "..."}`. Not allowed with `fast_mode` or `url_only` |
 | `category` | `str` | `None` | Category filter |
 | `fast_mode` | `bool` | `False` | Faster results, shorter content |
 
 </details>
+
+#### Highlights
+
+Get the passages that answer your query, instead of the full page. Each result has `highlights` (verbatim passages, in page order) and `highlight_scores` (0-1, same order) and has no `content`.
+
+```python
+# Default: up to 3000 highlight characters per result
+response = valyu.search("CRISPR off-target effects", highlights=True)
+
+# Object form: set the size, or pick passages with a different question
+response = valyu.search(
+    "CRISPR gene therapy",
+    highlights={"max_characters": 6000, "query": "What are the off-target risks?"},
+)
+
+for result in response.results:
+    for text, score in zip(result.highlights, result.highlight_scores):
+        print(f"{score:.2f}  {text}")
+```
+
+`max_characters` is an integer from 500 to 25000 (API default 3000). `query` is a string of at most 1000 characters. `highlights` cannot be used with `fast_mode` or `url_only`.
 
 ### Contents
 
@@ -455,6 +477,7 @@ fork = wf.runs.fork(run_id, inputs={"company": "Beta"}, plan_digest=plan.data["p
                     idempotency_key="fork-beta-1")        # reserves spend for the steps that run again
 
 wf.runs.findings(run_id, "V1")                # what a verify step found
+wf.runs.conflicts(run_id, "V1", limit=25, status=None)   # conflicts of a verify step (paged: .next_cursor)
 wf.runs.find_task(task_id)                    # the run and step that made a task
 wf.runs.delete(run_id)                        # a finished run; a 202 says call again after .retry_after seconds
 ```
@@ -464,6 +487,8 @@ Idempotency: `runs.start()`, `runs.fork()`, `runs.retry()`, `schedules.create()`
 Headers: `response.retry_after` (seconds) is set on every 429, on a run read while the run is not over and on a run delete that goes on. `runs.get(run_id, if_none_match=response.etag)` answers 304 (`response.not_modified`, `data` is `None`) when the run has not changed. `runs.wait()` does this for you and waits out a longer `Retry-After`.
 
 #### Task templates (deprecated)
+
+`validate`, `save` and `fork` answers can have `data["suggestions"]` (`WorkflowSuggestion`: `code`, `step`, `shape`, `message`, `inputs_key`, `fix`). A suggestion is a hint and never blocks a save. To hide one, pass `dismissed={"<step>:<code>": "<inputs_key>"}` to `definitions.set_layout()` (`{}` clears). A workflow can have up to 100 steps; the answer has a `near_step_limit` warning at 80 steps. A turned-off activation now has the status `paused`.
 
 The task template methods below keep working and emit a `DeprecationWarning`. Use the graph workflows above.
 

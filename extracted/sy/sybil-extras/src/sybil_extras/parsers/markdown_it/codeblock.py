@@ -11,6 +11,7 @@ from markdown_it import MarkdownIt
 from markdown_it.token import Token
 from sybil import Document, Example, Lexeme, Region
 from sybil.typing import Evaluator
+from unopt import unwrap
 
 from sybil_extras.parsers._line_offsets import line_offsets
 
@@ -38,11 +39,6 @@ class CodeBlockParser:
 
     This parser uses a proper Markdown parsing library instead of regex
     to find and parse fenced code blocks.
-
-    Args:
-        language: The language that this parser should look for.
-        evaluator: The evaluator to use for evaluating code blocks in the
-            specified language.
     """
 
     def __init__(
@@ -51,11 +47,17 @@ class CodeBlockParser:
         language: str | None = None,
         evaluator: Evaluator | None = None,
     ) -> None:
-        """Initialize the parser."""
+        """Initialize the parser.
+
+        Args:
+            language: The language that this parser should look for.
+            evaluator: The evaluator to use for evaluating code blocks in the
+                specified language.
+        """
         self._language = language
         self._evaluator = evaluator
 
-    def evaluate(self, example: Example) -> None:
+    def evaluate(self, example: Example, /) -> None:
         """Evaluate method used when no evaluator is provided.
 
         This matches the behavior of Sybil's AbstractCodeBlockParser.
@@ -63,7 +65,7 @@ class CodeBlockParser:
         """
         raise NotImplementedError
 
-    def __call__(self, document: Document) -> Iterable[Region]:
+    def __call__(self, document: Document, /) -> Iterable[Region]:
         """Parse the document and yield regions for each fenced code block."""
         md = MarkdownIt()
         # Disable the indented code block rule so that fenced code blocks
@@ -88,7 +90,7 @@ class CodeBlockParser:
                 continue
 
             # MarkdownIt always provides map for fence tokens.
-            assert token.map is not None  # noqa: S101
+            start_line, end_line = unwrap(obj=token.map)
 
             # Extract just the language from the info string.
             # The info string can contain extra metadata
@@ -101,8 +103,6 @@ class CodeBlockParser:
             # Filter by language if specified
             if self._language is not None and block_language != self._language:
                 continue
-
-            start_line, end_line = token.map
 
             # Calculate character positions
             region_start = offsets[start_line]
@@ -171,7 +171,7 @@ class CodeBlockParser:
         # The built-in HTML block rule provides a map, but plugins can emit
         # tokens of the same type without one. See the proposed typed API:
         # https://github.com/executablebooks/markdown-it-py/pull/431
-        assert token.map is not None  # noqa: S101
+        start_line, end_line = unwrap(obj=token.map)
         content = token.content
         match = _INVISIBLE_CODE_BLOCK_PATTERN.match(string=content)
         if match is None:
@@ -186,7 +186,6 @@ class CodeBlockParser:
         if end_match is None:
             return None
 
-        start_line, end_line = token.map
         region_start = offsets[start_line]
         if end_line < len(offsets):
             region_end = offsets[end_line]

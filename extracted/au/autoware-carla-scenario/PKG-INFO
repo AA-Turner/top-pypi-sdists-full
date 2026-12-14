@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: autoware-carla-scenario
-Version: 31.13.0
+Version: 31.13.1
 Summary: CARLA scenario testing framework for Autoware
 Author: Masaya Kataoka
 Author-email: Masaya Kataoka <ms.kataoka@gmail.com>
@@ -52,7 +52,7 @@ Requires-Dist: autoware-carla-scenario[hils] ; extra == 'hils-setup'
 Requires-Dist: hilspy>=0.18,<0.19 ; extra == 'hils-setup'
 Requires-Dist: ansible-runner>=2.4 ; extra == 'hils-setup'
 Requires-Dist: ansible-core>=2.15 ; extra == 'hils-setup'
-Requires-Dist: roadgen>=0.45.0 ; extra == 'map'
+Requires-Dist: roadgen>=0.47.2 ; extra == 'map'
 Requires-Dist: mini-carla==0.15.1 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux' and extra == 'mini-carla'
 Requires-Dist: carla-pack-registry>=0.5,<0.6 ; extra == 'pack'
 Requires-Dist: autoware-carla-scenario-rerun>=0.3,<0.4 ; extra == 'rerun'
@@ -64,7 +64,7 @@ Requires-Dist: eclipse-sumo>=1.23 ; extra == 'sumo'
 Requires-Dist: libsumo>=1.23 ; extra == 'sumo'
 Requires-Dist: sumolib>=1.23 ; extra == 'sumo'
 Requires-Dist: traci>=1.23 ; extra == 'sumo'
-Requires-Dist: roadgen>=0.45.0 ; extra == 'sumo'
+Requires-Dist: roadgen>=0.47.2 ; extra == 'sumo'
 Requires-Dist: autoware-carla-scenario-t4>=0.1,<0.2 ; extra == 't4'
 Requires-Dist: mcap>=1.2,<2 ; extra == 't4'
 Requires-Dist: mcap-ros2-support>=0.5,<0.8 ; extra == 't4'

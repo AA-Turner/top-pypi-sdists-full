@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 import socket
-import select
 import threading
 import time
 import uuid
@@ -15,7 +14,7 @@ from concurrent.futures import (
 from typing import Any
 
 from adp_operator.c2c.peer_registry import PeerRegistry
-from adp_operator.c2c.protocol import connection_closed, read_json_response, send_json
+from adp_operator.c2c.protocol import connection_closed, read_json_response, send_json, wait_readable
 from adp_operator.c2c.socket_channel import relay_sockets
 from adp_operator.c2c.capabilities import peer_has_capability
 
@@ -425,8 +424,7 @@ def forward_request(
             while True:
                 if connection_closed(connection):
                     return
-                readable, _, _ = select.select([downstream], [], [], 0.1)
-                if not readable:
+                if not wait_readable(downstream, 0.1):
                     continue
                 chunk = downstream.recv(65536)
                 if not chunk:

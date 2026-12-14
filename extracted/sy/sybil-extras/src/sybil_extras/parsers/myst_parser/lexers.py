@@ -12,6 +12,7 @@ from markdown_it.renderer import RendererHTML
 from myst_parser.config.main import MdParserConfig
 from myst_parser.parsers.mdit import create_md_parser
 from sybil import Document, Lexeme, Region
+from unopt import unwrap
 
 from sybil_extras.parsers._line_offsets import line_offsets
 
@@ -32,12 +33,6 @@ class DirectiveInHTMLCommentLexer:
     - ``arguments`` as a :class:`str`.
     - ``source`` as a :class:`~sybil.Lexeme` (empty for single-line
       directives).
-
-    Args:
-        directive: A string containing a regular expression pattern to
-            match directive names.
-        arguments: A string containing a regular expression pattern to
-            match directive arguments.
     """
 
     def __init__(
@@ -46,7 +41,14 @@ class DirectiveInHTMLCommentLexer:
         directive: str,
         arguments: str = ".*?",
     ) -> None:
-        """Initialize the lexer."""
+        """Initialize the lexer.
+
+        Args:
+            directive: A string containing a regular expression pattern to
+                match directive names.
+            arguments: A string containing a regular expression pattern to
+                match directive arguments.
+        """
         self._directive_pattern = re.compile(
             pattern=rf"^[ \t]*<!--+\s*(?:;\s*)?(?P<directive>{directive})"
             rf":?\s*(?P<arguments>{arguments})\s*"
@@ -54,7 +56,7 @@ class DirectiveInHTMLCommentLexer:
             flags=re.MULTILINE,
         )
 
-    def __call__(self, document: Document) -> Iterable[Region]:
+    def __call__(self, document: Document, /) -> Iterable[Region]:
         """Parse the document and yield regions for directive
         comments.
         """
@@ -71,10 +73,7 @@ class DirectiveInHTMLCommentLexer:
             # The built-in HTML block rule sets map. Upstream proposes a
             # token class with a required map:
             # https://github.com/executablebooks/markdown-it-py/pull/431
-            if token.map is None:  # pragma: no cover
-                raise ValueError(token)
-
-            start_line, end_line = token.map
+            start_line, end_line = unwrap(obj=token.map)
 
             region_start = offsets[start_line]
             if end_line < len(offsets):
@@ -127,12 +126,6 @@ class DirectiveInPercentCommentLexer:
     - ``arguments`` as a :class:`str`.
     - ``source`` as a :class:`~sybil.Lexeme` (empty for single-line
       directives).
-
-    Args:
-        directive: A string containing a regular expression pattern to
-            match directive names.
-        arguments: A string containing a regular expression pattern to
-            match directive arguments.
     """
 
     def __init__(
@@ -141,13 +134,20 @@ class DirectiveInPercentCommentLexer:
         directive: str,
         arguments: str = ".*?",
     ) -> None:
-        """Initialize the lexer."""
+        """Initialize the lexer.
+
+        Args:
+            directive: A string containing a regular expression pattern to
+                match directive names.
+            arguments: A string containing a regular expression pattern to
+                match directive arguments.
+        """
         self._directive_pattern = re.compile(
             pattern=rf"^\s*(?P<directive>{directive})"
             rf":?\s*(?P<arguments>{arguments})\s*$",
         )
 
-    def __call__(self, document: Document) -> Iterable[Region]:
+    def __call__(self, document: Document, /) -> Iterable[Region]:
         """Parse the document and yield regions for directive
         comments.
         """
@@ -163,10 +163,7 @@ class DirectiveInPercentCommentLexer:
 
             # The plugin sets the map before returning a line-comment token:
             # https://github.com/executablebooks/mdit-py-plugins/blob/da70e05b7630c38047d1921ef21d1aadc34c1ea9/mdit_py_plugins/myst_blocks/index.py#L56-L74
-            if token.map is None:  # pragma: no cover
-                raise ValueError(token)
-
-            start_line, end_line = token.map
+            start_line, end_line = unwrap(obj=token.map)
 
             region_start = offsets[start_line]
             if end_line < len(offsets):

@@ -31,11 +31,20 @@ from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
 import httpx
 
-from otari._base import REQUEST_ID_HEADER_NAME, _BaseOtariClient, _header_get, build_request
+from otari._base import (
+    REQUEST_ID_HEADER_NAME,
+    _as_dict,
+    _BaseOtariClient,
+    _header_get,
+    _url_encode,
+    build_request,
+    no_redirect_retries,
+)
 from otari._client import ApiClient, Configuration
 from otari._client.api.batches_api import BatchesApi
 from otari._client.api.chat_api import ChatApi
 from otari._client.api.embeddings_api import EmbeddingsApi
+from otari._client.api.files_api import FilesApi
 from otari._client.api.images_api import ImagesApi
 from otari._client.api.messages_api import MessagesApi
 from otari._client.api.models_api import ModelsApi
@@ -54,10 +63,12 @@ from otari._client.models.rerank_request import RerankRequest
 from otari._streaming import iter_sse
 from otari.control_plane import ControlPlane
 from otari.errors import OtariError
+from otari.mcp import MCP
 from otari.response_metadata import OtariResponse, OtariStream
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+    from uuid import UUID
 
     from otari._client.models.chat_completion import ChatCompletion
     from otari._client.models.chat_completion_chunk import ChatCompletionChunk
@@ -85,7 +96,7 @@ class OtariClient(_BaseOtariClient):
     - **Platform mode**: a Bearer token is sent in the standard ``Authorization``
       header (activated by ``platform_token`` / ``OTARI_AI_TOKEN``).
     - **Non-platform mode**: an API key is sent via the custom ``Otari-Key``
-      header (``api_key`` / ``GATEWAY_API_KEY``).
+      header (``api_key`` / ``OTARI_API_KEY``).
 
     In both modes, gateway errors are mapped to the typed exceptions in
     :mod:`otari.errors`.
@@ -93,15 +104,15 @@ class OtariClient(_BaseOtariClient):
     Args:
         api_base: Origin of the gateway, without a path prefix
             (e.g. ``"http://localhost:8000"``). Falls back to
-            ``GATEWAY_API_BASE``. In platform mode it defaults to the hosted
+            ``OTARI_API_BASE``. In platform mode it defaults to the hosted
             gateway at ``https://api.otari.ai`` when neither is set.
-        api_key: API key for non-platform mode. Falls back to ``GATEWAY_API_KEY``.
+        api_key: API key for non-platform mode. Falls back to ``OTARI_API_KEY``.
         platform_token: Platform token for platform mode. Falls back to the
-            canonical ``OTARI_AI_TOKEN`` (or legacy ``GATEWAY_PLATFORM_TOKEN``).
+            ``OTARI_AI_TOKEN``.
         admin_key: Master/admin key for the control-plane endpoints. Falls back
-            to ``GATEWAY_ADMIN_KEY`` (or the platform token in platform mode).
+            to ``OTARI_ADMIN_KEY`` (or the platform token in platform mode).
         default_headers: Additional default headers sent with every request.
-        timeout: Per-request timeout (seconds) for the streaming shim.
+        timeout: Per-request timeout (seconds) for streaming and MCP requests.
     """
 
     def __init__(
@@ -122,19 +133,22 @@ class OtariClient(_BaseOtariClient):
             default_headers=default_headers,
         )
         self._timeout = timeout
-        config = Configuration(host=self._gateway_root_url)
+        config = Configuration(host=self._gateway_root_url, retries=no_redirect_retries())
         self._api = ApiClient(config)
         # set_default_header is generated (untyped); seed the per-mode auth header.
         api_any = cast("Any", self._api)
         for name, value in self._default_headers.items():
             api_any.set_default_header(name, value)
-        # Raw httpx client used only for the SSE streaming shim (the generated
-        # core buffers and cannot stream).
-        self._http = httpx.Client(timeout=timeout)
+        # Raw httpx client for the SSE streaming shim and MCP. HTTPX defaults to
+        # retries=0 (including environment proxy transports); MCP tests count
+        # attempts below httpcore's retry loop. Keep the default transport:
+        # supplying a custom one disables environment proxy discovery.
+        self._http = httpx.Client(timeout=timeout, follow_redirects=False)
 
         self._chat = ChatApi(self._api)
         self._responses = ResponsesApi(self._api)
         self._embeddings = EmbeddingsApi(self._api)
+        self._files = FilesApi(self._api)
         self._moderations = ModerationsApi(self._api)
         self._rerank = RerankApi(self._api)
         self._messages = MessagesApi(self._api)
@@ -143,11 +157,16 @@ class OtariClient(_BaseOtariClient):
         self._batches = BatchesApi(self._api)
 
     @cached_property
+    def mcp(self) -> MCP:
+        """Stored-server tool discovery and single-attempt authorized execution."""
+        return MCP(self)
+
+    @cached_property
     def control_plane(self) -> ControlPlane:
         """Typed client for the management endpoints (keys, users, budgets, pricing, usage).
 
         Requires an admin credential: pass ``admin_key`` (the gateway master key),
-        set ``GATEWAY_ADMIN_KEY``, or use ``platform_token`` (which doubles as the
+        set ``OTARI_ADMIN_KEY``, or use ``platform_token`` (which doubles as the
         control-plane bearer in platform mode).
         """
         if not self._admin_token:
@@ -425,6 +444,111 @@ class OtariClient(_BaseOtariClient):
             return TranscriptionResult(json=response.json())
         return TranscriptionResult(text=response.text)
 
+    # -- Files --------------------------------------------------------------
+
+    def upload_file(
+        self,
+        *,
+        file: bytes,
+        filename: str,
+        purpose: str = "user_data",
+        content_type: str | None = None,
+        user: str | None = None,
+    ) -> dict[str, Any]:
+        """Upload a file to a standalone Otari gateway.
+
+        Args:
+            file: Raw file bytes.
+            filename: Filename sent in the multipart upload.
+            purpose: Caller-defined purpose, defaulting to ``"user_data"``.
+            content_type: Optional MIME type for the multipart file part.
+            user: User override accepted by the gateway's master-key flow.
+        """
+        data = {"purpose": purpose}
+        if user is not None:
+            data["user"] = user
+        file_part = (
+            (filename, file, content_type) if content_type is not None else (filename, file)
+        )
+        response = self._post("/files", data=data, files={"file": file_part})
+        return cast("dict[str, Any]", response.json())
+
+    def list_files(
+        self,
+        *,
+        purpose: str | None = None,
+        user: str | None = None,
+        workspace_id: UUID | None = None,
+        limit: int | None = None,
+        after: str | None = None,
+        order: Literal["asc", "desc"] | None = None,
+    ) -> dict[str, Any]:
+        """List one page of files visible to the authenticated standalone gateway user.
+
+        Returns the gateway's list object, including ``data`` and the pagination
+        fields ``has_more``, ``first_id`` and ``last_id``. To fetch the next page,
+        pass the previous page's ``last_id`` as ``after`` while ``has_more`` is true.
+
+        Args:
+            purpose: Only return files uploaded with this purpose.
+            user: User override accepted by the gateway's master-key flow.
+            workspace_id: Narrow a master-key listing to one workspace.
+            limit: Page size (1 to 1000; the gateway defaults to 100).
+            after: Cursor: the ``id`` of the last file on the previous page.
+            order: Sort order by creation time, ``"asc"`` or ``"desc"``.
+        """
+        result = self._call(
+            lambda: self._files.files_list_files(
+                user=user,
+                purpose=purpose,
+                workspace_id=workspace_id,
+                limit=limit,
+                after=after,
+                order=order,
+            )
+        )
+        return _as_dict(result)
+
+    def retrieve_file(
+        self,
+        file_id: str,
+        *,
+        user: str | None = None,
+    ) -> dict[str, Any]:
+        """Retrieve metadata for a file from a standalone gateway."""
+        result = self._call(lambda: self._files.files_get_file(file_id, user=user))
+        return _as_dict(result)
+
+    def download_file(
+        self,
+        file_id: str,
+        *,
+        user: str | None = None,
+    ) -> bytes:
+        """Download raw file bytes from a standalone gateway.
+
+        The whole file is read into memory; the gateway enforces its upload size limit.
+        """
+        params = {"user": user} if user is not None else None
+        response = self._get(f"/files/{_url_encode(file_id)}/content", params=params)
+        return response.content
+
+    def delete_file(
+        self,
+        file_id: str,
+        *,
+        user: str | None = None,
+    ) -> dict[str, Any]:
+        """Delete a file from a standalone gateway.
+
+        Uses raw httpx because the generated ``OpenAIFileDeleted`` model rejects
+        the gateway's boolean ``deleted: true`` and the ``anyOf`` wrapper would
+        silently fall back to the Anthropic shape, dropping fields.
+        """
+        params = {"user": user} if user is not None else None
+        response = self._delete(f"/files/{_url_encode(file_id)}", params=params)
+        return cast("dict[str, Any]", response.json())
+
     # -- Models -------------------------------------------------------------
 
     def list_models(self) -> list[ModelObject]:
@@ -520,15 +644,40 @@ class OtariClient(_BaseOtariClient):
     ) -> httpx.Response:
         """Issue a non-streaming raw httpx POST, mapping error responses.
 
-        Audio endpoints (binary speech, multipart transcription) do not fit the
-        generated JSON core, so they post directly over httpx and reuse the same
-        error mapping as the streaming shim.
+        Binary and multipart endpoints that do not fit the generated core use
+        raw httpx while retaining the SDK's typed error mapping.
         """
         url = f"{self._base_url}{path}"
         response = self._http.post(
             url, headers=self._default_headers, json=json, data=data, files=files
         )
-        if response.status_code >= 400:
+        if response.status_code >= 300:
+            raise self._map_streaming_response(response, response.content)
+        return response
+
+    def _get(
+        self,
+        path: str,
+        *,
+        params: dict[str, str] | None = None,
+    ) -> httpx.Response:
+        """Issue a non-streaming raw httpx GET, mapping error responses."""
+        url = f"{self._base_url}{path}"
+        response = self._http.get(url, headers=self._default_headers, params=params)
+        if response.status_code >= 300:
+            raise self._map_streaming_response(response, response.content)
+        return response
+
+    def _delete(
+        self,
+        path: str,
+        *,
+        params: dict[str, str] | None = None,
+    ) -> httpx.Response:
+        """Issue a non-streaming raw httpx DELETE, mapping error responses."""
+        url = f"{self._base_url}{path}"
+        response = self._http.delete(url, headers=self._default_headers, params=params)
+        if response.status_code >= 300:
             raise self._map_streaming_response(response, response.content)
         return response
 
@@ -560,7 +709,7 @@ class OtariClient(_BaseOtariClient):
             **self._default_headers,
         }
         with self._http.stream("POST", url, json=body, headers=headers) as response:
-            if response.status_code >= 400:
+            if response.status_code >= 300:
                 raw = response.read()
                 raise self._map_streaming_response(response, raw)
             if stream is not None:

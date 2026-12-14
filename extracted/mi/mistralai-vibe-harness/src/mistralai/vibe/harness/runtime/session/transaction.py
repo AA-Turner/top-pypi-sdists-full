@@ -197,6 +197,7 @@ class SessionTransaction:
         effective_config: core_protocol.HarnessConfig,
         initial_history: list[core_protocol.Message],
         initial_history_entry_count: int,
+        initial_preview: str = "",
         conversation: core_protocol.ConversationSeed | None = None,
         journal: SessionJournal,
         created_at_unix_ms: int,
@@ -236,6 +237,9 @@ class SessionTransaction:
         `stream_idle_timeout_seconds`, the limit its Host resolved; a restore keeps the
         saved one.
 
+        A new Session starts with `initial_preview`, the preview of the history it starts with.
+        A restore keeps its own.
+
         A new Session that continues one an earlier Runtime already published events
         for takes a `continuation`. Its id epoch sets the batch and history ids it counts
         from zero apart from the earlier ones; `effective_config` carries the same value as
@@ -271,6 +275,7 @@ class SessionTransaction:
                     id_epoch=continuation.id_epoch if continuation is not None else None,
                     next_history_index=initial_history_entry_count,
                     usage=starting_usage,
+                    session_preview=initial_preview,
                 ),
                 capability_materializations=capability_materializations,
                 had_stdio_mcp_source=any(
@@ -720,6 +725,7 @@ class SessionTransaction:
                     live_completions=live_completions,
                     held_notification_ids=held_notification_ids,
                     inspection=self.inspection,
+                    core=self._core,
                 )
                 draft.core_checkpoint = self._core.checkpoint()
                 transitions.append(result.transition)

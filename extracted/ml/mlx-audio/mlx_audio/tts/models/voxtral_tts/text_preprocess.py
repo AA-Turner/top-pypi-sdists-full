@@ -27,6 +27,8 @@ _CURRENCY_CHARS = "$€£¥₹¢"
 _MULTI_HYPHEN_RE = re.compile(rf"[{_DASH_LIKE_CLASS}]{{2,}}")
 _STANDALONE_HYPHEN_RE = re.compile(rf"(?<=\s)[{_DASH_LIKE_CLASS}](?=\s)")
 _TERMINAL_PUNCT = ".!?\u2026\u061f\u3002\uff01\uff1f"
+_OUTER_QUOTE_PAIRS = {"'": "'", '"': '"', "\u2018": "\u2019", "\u201c": "\u201d"}
+_APOSTROPHE_CHARS = "'\u2019"
 
 _PARENTHETICAL_RE = re.compile(r"\s*\(([^()]+)\)\s*")
 _SIMPLE_NUMERIC_PAREN_CONTENT_RE = re.compile(
@@ -84,9 +86,11 @@ _SCALES = ["", "thousand", "million", "billion", "trillion", "quadrillion"]
 
 _TOKEN_RE = re.compile(
     r"""
+    (?P<article>(?i:\ban?)\s+)?
     (?P<currency>
         (?P<symbol>[$£€¥₹¢])
-        (?P<amount>\d[\d,]*(?:\.\d+)?)
+        (?P<amount>\d+(?:,\d+)*(?:\.\d+)?)
+        (?:\s+(?P<scale>(?i:thousand|million|billion|trillion))\b)?
     )
     |
     (?P<number>
@@ -94,6 +98,13 @@ _TOKEN_RE = re.compile(
     )
     """,
     re.VERBOSE,
+)
+
+_FOLLOWING_WORD_RE = re.compile(r"\s+[a-z]", re.IGNORECASE)
+_CURRENCY_HEAD_NOUN_RE = re.compile(
+    r"\s+(?:acquisition|award|bid|budget|contract|deal|donation|fine|grant|"
+    r"investment|loan|offer|prize|project|purchase|settlement)s?\b",
+    re.IGNORECASE,
 )
 
 _CURRENCY_INFO = {
@@ -130,6 +141,32 @@ def _next_non_space_char(text: str, start_index: int) -> str | None:
     if index >= len(text):
         return None
     return text[index]
+
+
+def _strip_decorative_outer_quotes(text: str) -> str:
+    """Drop one pair of quotation marks that wraps the whole utterance.
+
+    The pair is kept when the same quote characters also appear inside, unless
+    they are word-internal apostrophes (``don't``), so quoted dialogue such as
+    ``'Hi,' she said, 'bye.'`` is left unchanged.
+    """
+    close = _OUTER_QUOTE_PAIRS.get(text[:1])
+    if close is None or len(text) < 3 or text[-1] != close:
+        return text
+    inner = text[1:-1].strip()
+    if not inner:
+        return text
+    for index, char in enumerate(inner):
+        if char not in (text[0], close):
+            continue
+        if not (
+            char in _APOSTROPHE_CHARS
+            and 0 < index < len(inner) - 1
+            and inner[index - 1].isalnum()
+            and inner[index + 1].isalnum()
+        ):
+            return text
+    return inner
 
 
 def _replace_standalone_hyphens(text: str) -> str:
@@ -354,33 +391,43 @@ def _should_verbalize_plain_number(token: str) -> bool:
     return 1_000_000 <= value < 1e18 and "," in raw_int_part
 
 
+def _verbalize_scaled_currency_en(match: re.Match[str]) -> str:
+    amount = match.group("amount")
+    if "." in amount:
+        words = _verbalize_decimal_en(amount)
+    else:
+        words = _verbalize_integer_en(amount)
+
+    # "a five million dollar telescope" or "their five million dollar investment"
+    singular, plural, _, _ = _CURRENCY_INFO[match.group("symbol")]
+    if match.group("article"):
+        modifies_noun = _FOLLOWING_WORD_RE.match(match.string, match.end())
+    else:
+        modifies_noun = _CURRENCY_HEAD_NOUN_RE.match(match.string, match.end())
+    unit = singular if modifies_noun else plural
+    return f"{words} {match.group('scale').lower()} {unit}"
+
+
 def _auto_verbalize_safe_numbers_in_text(text: str) -> str:
-    matches = list(_TOKEN_RE.finditer(text))
-    currency_symbols = [
-        m.group("symbol") for m in matches if m.group("currency") is not None
-    ]
-    only_dollar_repetitions = (
-        currency_symbols
-        and set(currency_symbols) == {"$"}
-        and len(currency_symbols) > 1
-    )
-    first_dollar_done = False
+    currency_symbols = {
+        m.group("symbol") for m in _TOKEN_RE.finditer(text) if m.group("currency")
+    }
+    only_dollars = currency_symbols == {"$"}
+    seen_currency = False
 
     def repl(match: re.Match[str]) -> str:
-        nonlocal first_dollar_done
+        nonlocal seen_currency
         if match.group("currency") is not None:
-            token = match.group("currency")
-            symbol = match.group("symbol")
+            short = only_dollars and seen_currency
+            seen_currency = True
             try:
-                short = False
-                if only_dollar_repetitions and symbol == "$":
-                    if first_dollar_done:
-                        short = True
-                    else:
-                        first_dollar_done = True
-                return _verbalize_currency_en(token, use_and=True, short=short)
+                if match.group("scale"):
+                    words = _verbalize_scaled_currency_en(match)
+                else:
+                    words = _verbalize_currency_en(match.group("currency"), short=short)
             except (ValueError, IndexError):
-                return token
+                return match.group(0)
+            return (match.group("article") or "") + words
         token = match.group("number")
         try:
             if not _should_verbalize_plain_number(token):
@@ -406,6 +453,7 @@ def sanitize_tts_input_text_for_demo(text: str) -> str:
     text = _MULTI_HYPHEN_RE.sub("\u2014", text)
     text = _replace_standalone_hyphens(text)
     text = re.sub(r"\s+", " ", text).strip()
+    text = _strip_decorative_outer_quotes(text)
     if text and text[-1] not in _TERMINAL_PUNCT:
         text += "."
     if not text:

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: nab-markersets
-Version: 0.0.33
+Version: 0.0.34
 Summary: PEP 508 marker algebra: markers as sets of environments
 Project-URL: Homepage, https://github.com/notatallshaw/nab
 Project-URL: Documentation, https://nab.readthedocs.io/

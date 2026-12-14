@@ -47,6 +47,9 @@ pub(crate) use features::permissions::{PermissionPolicy, UnmatchedToolPattern};
 pub(crate) use features::usage::CommittedTokenUsage;
 #[cfg(feature = "python-binding")]
 pub(crate) use helpers::{NormalizedImage, normalize_image_bytes};
+// Under test, the `testing` list below re-exports it.
+#[cfg(all(feature = "python-binding", not(test)))]
+pub(crate) use hooks::HookToolKey;
 pub(crate) use session::HarnessSession;
 pub(crate) use step_protocol::{HarnessApplyResult, HarnessInput, Inspection};
 pub(crate) use wire::content::ContentBlock;
@@ -112,20 +115,6 @@ pub(crate) fn hook_tool_catalog(config: &HarnessConfig) -> Vec<hooks::HookToolKe
 /// when no top-level tool has that name.
 pub(crate) fn direct_tool_key(config: &HarnessConfig, name: &str) -> Option<hooks::HookToolKey> {
     tools::resolved::direct_tool_key(config, name)
-}
-
-/// `direct_tool_key` for each of `names`, in order, reading `config` once.
-pub(crate) fn direct_tool_keys(
-    config: &HarnessConfig,
-    names: &[String],
-) -> Vec<Option<hooks::HookToolKey>> {
-    tools::resolved::direct_tool_keys(config, names)
-}
-
-/// The model-facing names of the tools Core runs itself under `config`: no
-/// tool call Action reaches the Runtime for their calls.
-pub(crate) fn core_tool_names(config: &HarnessConfig) -> Vec<&'static str> {
-    tools::execution::batch::core_tool_names(config.settings.tools.programmatic.is_enabled())
 }
 
 /// Checks one permission rule pattern with the same glob syntax that policy

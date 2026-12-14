@@ -21,6 +21,21 @@ from typing import Any
 
 from . import identity
 
+
+def validate_program_name(name: object) -> str:
+    """Check the same syntax as serve without importing the API client."""
+    if (
+        not isinstance(name, str)
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", name)
+        or name.lower().startswith("p_")
+    ):
+        raise ValueError(
+            f"{name!r} is not a valid program name. A program name is a letter or digit followed by "
+            "letters, digits, '.', '_' or '-', at most 64 characters, and does not start with p_."
+        )
+    return name
+
+
 # A program name is at most 64 characters. The suffix takes 13 of them, "-" and twelve
 # hex digits, and the class takes the rest.
 _MAX_NAME_LENGTH = 64

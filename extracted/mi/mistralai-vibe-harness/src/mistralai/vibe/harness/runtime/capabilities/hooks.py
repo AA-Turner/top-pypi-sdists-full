@@ -7,6 +7,7 @@ from typing import Protocol
 
 from pydantic import JsonValue
 
+from ...app_server.session.models.configuration import ToolAnnotations
 from ...core import protocol as core_protocol
 from ..image_sources import image_source_uri, strip_image_sources
 from ..logging import failure_error_type, get_logger
@@ -63,8 +64,13 @@ async def execute_hook_action(
     capability_revision: int,
     bindings: HookBindingResolver,
     session_inputs: Mapping[str, JsonValue] | None = None,
+    tool_annotations: ToolAnnotations | None = None,
 ) -> ActionExecutionResult:
-    """Run exactly the ordered binding IDs selected by Core."""
+    """Run exactly the ordered binding IDs selected by Core.
+
+    ``tool_annotations``: the hints of the tool a tool-call Hook runs for, which its
+    invocation carries; None when the tool declares none.
+    """
 
     selected = _resolve_selected_bindings(action, capability_revision, bindings)
     if isinstance(selected, ActionExecutionResult):
@@ -223,6 +229,7 @@ async def execute_hook_action(
                         action.input.tool_call,
                         effective_arguments,
                     ),
+                    tool_annotations=tool_annotations,
                 ),
                 session_inputs,
             )
@@ -255,6 +262,7 @@ async def execute_hook_action(
                     tool_call=action.input.tool_call,
                     tool_result=tool_result,
                     duration_ms=action.input.duration_ms,
+                    tool_annotations=tool_annotations,
                 ),
                 session_inputs,
             )

@@ -1,6 +1,6 @@
 """OnlyWorlds for Python: the world folder (read, write, push), its archive (``.owworld``) and a client for the v2 API.
 
-Folder format: v0.3.31 (``FORMAT_VERSION``). Schema: generated from the pinned
+Folder format: v0.3.32 (``FORMAT_VERSION``). Schema: generated from the pinned
 schema distribution (``SCHEMA_DIST_TAG``, ``SCHEMA_VERSION``); the package
 version runs on its own semver.
 """
@@ -151,7 +151,7 @@ from .message import (
 )
 from .name_finder import NameFinder, NameFound, NameShared, name_finder
 from .names import type_word
-from .openers import Opener, Tool, ToolOpen, openers_for
+from .openers import Opener, OpenerSkip, Tool, ToolOpen, openers_for
 from .push import Patch, PushPlan, PushResult, plan_push, push, verify_level
 from .record import RECORD_FIELD, Record, RecordMark, RecordStory, record_mark_of, records_of
 from .report import (
@@ -261,6 +261,7 @@ __all__ = [
     "NameFound",
     "NameShared",
     "Opener",
+    "OpenerSkip",
     "Patch",
     "PinKnown",
     "PinsKnownTo",

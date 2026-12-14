@@ -115,6 +115,18 @@ def resolve_cloud_id(
         "ahead of your organization's other queued workloads. Unset ranks as 0."
     ),
 )
+# Hidden until the platform can patch a running RayService: the server refuses it until then.
+@click.option(
+    "--in-place",
+    "in_place",
+    is_flag=True,
+    default=False,
+    hidden=True,
+    help=(
+        "RayService only: update the running service's Serve config in place instead of "
+        "rolling out a new version. Only spec.serveConfigV2 may change."
+    ),
+)
 def apply(
     file: str,
     cloud: Optional[str],
@@ -122,6 +134,7 @@ def apply(
     project_id: Optional[str],
     name: Optional[str],
     priority: Optional[int],
+    in_place: bool,
 ) -> None:
     """Submit a KubeRay workload defined in a YAML file to run on Anyscale.
 
@@ -150,6 +163,7 @@ def apply(
         project_id=project_id,
         name=name,
         priority=priority,
+        in_place=in_place,
     )
     log.info(
         f"Submitted {response.workload_type} '{response.name}' "

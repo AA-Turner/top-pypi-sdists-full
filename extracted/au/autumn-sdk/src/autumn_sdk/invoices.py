@@ -35,6 +35,11 @@ class Invoices(BaseSDK):
         net_terms_days: Optional[int] = None,
         issue_date: Optional[int] = None,
         due_date: Optional[int] = None,
+        tax: Optional[
+            Union[
+                models.CreateInvoiceTaxRequest, models.CreateInvoiceTaxRequestTypedDict
+            ]
+        ] = None,
         tax_rate_id: Optional[str] = None,
         payment_method_types: Optional[
             List[models.CreateInvoicePaymentMethodType]
@@ -59,7 +64,8 @@ class Invoices(BaseSDK):
         :param net_terms_days: Days until the invoice is due. Defaults to the template's terms, then the org default. Cannot be combined with due_date.
         :param issue_date: Date of issue printed on the invoice, in milliseconds. Defaults to now; cannot be in the future.
         :param due_date: When payment is due, in milliseconds. Must be in the future. Cannot be combined with net_terms_days.
-        :param tax_rate_id: Stripe tax rate ID (txr_...) applied to every line.
+        :param tax: Tax behavior for this invoice. Use automatic_tax to turn automatic tax on or off for this request, or rate_id to apply a fixed tax rate.
+        :param tax_rate_id: Stripe tax rate ID (txr_...) applied to every line instead of automatic tax. tax.rate_id takes precedence when both are set.
         :param payment_method_types: Payment method types the customer can pay the invoice with, e.g. card and us_bank_account. Defaults to the org's allowed payment methods.
         :param period_start: Start of the period being invoiced, in milliseconds. Plan, feature and license lines without their own period use this one, and every line period must fall inside it. If omitted, lines without their own period carry none and are not prorated.
         :param period_end: End of the period being invoiced, in milliseconds. Given together with period_start.
@@ -96,6 +102,7 @@ class Invoices(BaseSDK):
             net_terms_days=net_terms_days,
             issue_date=issue_date,
             due_date=due_date,
+            tax=utils.get_pydantic_model(tax, Optional[models.CreateInvoiceTaxRequest]),
             tax_rate_id=tax_rate_id,
             payment_method_types=payment_method_types,
             period_start=period_start,
@@ -189,6 +196,11 @@ class Invoices(BaseSDK):
         net_terms_days: Optional[int] = None,
         issue_date: Optional[int] = None,
         due_date: Optional[int] = None,
+        tax: Optional[
+            Union[
+                models.CreateInvoiceTaxRequest, models.CreateInvoiceTaxRequestTypedDict
+            ]
+        ] = None,
         tax_rate_id: Optional[str] = None,
         payment_method_types: Optional[
             List[models.CreateInvoicePaymentMethodType]
@@ -213,7 +225,8 @@ class Invoices(BaseSDK):
         :param net_terms_days: Days until the invoice is due. Defaults to the template's terms, then the org default. Cannot be combined with due_date.
         :param issue_date: Date of issue printed on the invoice, in milliseconds. Defaults to now; cannot be in the future.
         :param due_date: When payment is due, in milliseconds. Must be in the future. Cannot be combined with net_terms_days.
-        :param tax_rate_id: Stripe tax rate ID (txr_...) applied to every line.
+        :param tax: Tax behavior for this invoice. Use automatic_tax to turn automatic tax on or off for this request, or rate_id to apply a fixed tax rate.
+        :param tax_rate_id: Stripe tax rate ID (txr_...) applied to every line instead of automatic tax. tax.rate_id takes precedence when both are set.
         :param payment_method_types: Payment method types the customer can pay the invoice with, e.g. card and us_bank_account. Defaults to the org's allowed payment methods.
         :param period_start: Start of the period being invoiced, in milliseconds. Plan, feature and license lines without their own period use this one, and every line period must fall inside it. If omitted, lines without their own period carry none and are not prorated.
         :param period_end: End of the period being invoiced, in milliseconds. Given together with period_start.
@@ -250,6 +263,7 @@ class Invoices(BaseSDK):
             net_terms_days=net_terms_days,
             issue_date=issue_date,
             due_date=due_date,
+            tax=utils.get_pydantic_model(tax, Optional[models.CreateInvoiceTaxRequest]),
             tax_rate_id=tax_rate_id,
             payment_method_types=payment_method_types,
             period_start=period_start,

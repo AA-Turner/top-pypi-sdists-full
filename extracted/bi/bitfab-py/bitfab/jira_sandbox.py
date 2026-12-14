@@ -34,8 +34,10 @@ ISSUE = "Issue"
 SITE_SUFFIX = ".atlassian.net"
 GATEWAY_HOST = "api.atlassian.com"
 GATEWAY_PREFIX = re.compile(r"^/ex/jira/[^/]+")
-CONFLUENCE_PREFIX = "/wiki/"
-DOT_SEGMENTS = frozenset({".", ".."})
+SITE_PATH = re.compile(
+    r"^/(?:rest|secure|browse|projects|issues|plugins|servicedesk|jira|si|sr"
+    r"|gateway/api/(?:ex/)?jira)(?:/|$)"
+)
 API = r"/rest/api/(?:2|3|latest)"
 ROUTES: list[tuple[str, re.Pattern[str], str]] = [
     ("GET", re.compile(rf"^{API}/search(?:/jql)?$"), "search"),
@@ -119,26 +121,19 @@ def _segments(path: str) -> list[str]:
     return [segment.split(";", 1)[0] for segment in _decoded(path).split("/")]
 
 
-def _has_dot_segment(path: str) -> bool:
-    return not DOT_SEGMENTS.isdisjoint(_segments(path))
-
-
 def _normal_path(path: str) -> str:
-    joined = re.sub("/+", "/", "/".join(_segments(path)))
-    normal = posixpath.normpath(joined) if joined else "/"
+    joined = re.sub("/+", "/", "/" + "/".join(_segments(path)))
+    normal = posixpath.normpath(joined)
     return f"{normal}/" if joined.endswith("/") and normal != "/" else normal
 
 
-def _is_confluence(path: str) -> bool:
-    return path.startswith(CONFLUENCE_PREFIX) and not _has_dot_segment(path)
-
-
 def held_back_by_jira(host: str, path: str) -> bool:
+    candidates = (path, _normal_path(path))
     if host == GATEWAY_HOST:
-        return any(
-            GATEWAY_PREFIX.match(candidate) for candidate in (path, _normal_path(path))
-        )
-    return host.endswith(SITE_SUFFIX) and not _is_confluence(path)
+        return any(GATEWAY_PREFIX.match(candidate) for candidate in candidates)
+    if not host.endswith(SITE_SUFFIX):
+        return False
+    return path == "" or any(SITE_PATH.match(candidate) for candidate in candidates)
 
 
 def local_path(path: str) -> str:

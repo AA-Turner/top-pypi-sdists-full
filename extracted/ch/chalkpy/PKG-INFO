@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: chalkpy
-Version: 2.167.32
+Version: 2.167.33
 Summary: Python SDK for Chalk
 Author: Chalk AI, Inc.
 Project-URL: Homepage, https://chalk.ai
@@ -27,8 +27,8 @@ Requires-Dist: executing<3,>=1.2.0
 Requires-Dist: googleapis-common-protos>=1.56.0
 Requires-Dist: grpcio<2,>=1.63.0
 Requires-Dist: ipywidgets>=8.0.6
+Requires-Dist: meteorjson<4,>=3.13.0
 Requires-Dist: numpy<3
-Requires-Dist: orjson
 Requires-Dist: protobuf<8,>=4.25
 Requires-Dist: pyarrow>=16.1.0
 Requires-Dist: pydantic<3,>=1.0.0; python_version < "3.14"

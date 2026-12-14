@@ -1,6 +1,6 @@
 Metadata-Version: 2.2
 Name: moonraker-api
-Version: 4.1.1
+Version: 4.1.2
 Summary: Async websocket API client for Moonraker
 Home-page: https://github.com/cmroche/moonraker-api
 Author: Clifford Roche

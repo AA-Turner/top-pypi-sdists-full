@@ -10,29 +10,24 @@ reStructuredText.
 import re
 import textwrap
 import threading
-from collections.abc import Generator
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import override
 
 from beartype import beartype
 from sybil import Document, Example, Lexeme
 from sybil.typing import Evaluator
-from typing_extensions import override
 
-from sybil_extras.evaluators._example_source import example_source
+from sybil_extras.evaluators._example_source import (
+    example_source,
+    parsed_value,
+)
 
 CONTENT_INDENT_LEXEME = "content_indent"
 
 CONTENT_SEPARATOR_LEXEME = "content_separator"
-
-
-@beartype
-@dataclass
-class _CapturedValue:
-    """A namespace value isolated to one evaluator call."""
-
-    value: object | None
 
 
 @beartype
@@ -41,7 +36,7 @@ class _WriterLocal(threading.local):
 
     def __init__(self) -> None:
         """Initialize an empty capture stack for the current thread."""
-        self.captures: dict[str, list[_CapturedValue]] = {}
+        self.captures: dict[str, list[object]] = {}
 
 
 @beartype
@@ -55,33 +50,32 @@ class _WriterNamespace(dict[str, object]):
         self._capture_lock = threading.Lock()
         self.write_lock = threading.RLock()
 
-    def _active_capture(self, *, key: str) -> _CapturedValue | None:
-        """Return this thread's innermost capture for ``key``."""
-        captures = self._local.captures.get(key)
-        if captures is None or len(captures) == 0:
-            return None
-        return captures[-1]
-
     @contextmanager
-    def capture(self, *, key: str) -> Generator[_CapturedValue]:
-        """Capture writes to ``key`` in the current thread."""
+    def capture(self, *, key: str) -> Generator[Callable[[], object]]:
+        """Capture writes to ``key`` and expose the current value."""
         with self._capture_lock:
-            captured = _CapturedValue(value=super().pop(key, None))
+            initial_value = super().pop(key, None)
         captures = self._local.captures.setdefault(key, [])
-        captures.append(captured)
+        slot = len(captures)
+        captures.append(initial_value)
+
+        def _captured_value() -> object:
+            """Read the value from this capture's stack slot."""
+            return captures[slot]
+
         try:
-            yield captured
+            yield _captured_value
         finally:
             _ = captures.pop()
 
     @override
     def __setitem__(self, key: str, value: object) -> None:
         """Store captured writer content separately for each thread."""
-        capture = self._active_capture(key=key)
-        if capture is None:
+        captures = self._local.captures.get(key)
+        if captures is not None and len(captures) > 0:
+            captures[-1] = value
+        else:
             super().__setitem__(key, value)
-            return
-        capture.value = value
 
 
 _NAMESPACE_INSTALL_LOCK = threading.Lock()
@@ -124,7 +118,7 @@ def _get_source_newline(*, path: Path, encoding: str | None) -> str | None:
 
 
 @beartype
-def _get_within_code_block_indentation_prefix(example: Example) -> str:
+def _get_within_code_block_indentation_prefix(*, example: Example) -> str:
     """Get the indentation of the parsed code in the example."""
     first_line = example_source(example=example).split(sep="\n", maxsplit=1)[0]
     region_text = example.document.text[
@@ -202,7 +196,7 @@ def _source_offset(*, example: Example) -> int:
     so the writer can locate a block's delimiters without knowing which
     language produced the region.
     """
-    parsed = example.parsed
+    parsed = parsed_value(example=example)
     if not isinstance(parsed, Lexeme):
         msg = (
             "Writing an empty code block requires its parser to store a "
@@ -281,18 +275,22 @@ def _get_modified_region_text(
         : len(first_line) - len(first_line.lstrip())
     ]
 
-    if example.parsed:
+    parsed = parsed_value(example=example)
+    if bool(parsed):
+        if not isinstance(parsed, str):
+            msg = "Writing a non-empty code block requires a string payload"
+            raise TypeError(msg)
         edit = _RegionEdit(
             within_code_block_indent_prefix=(
                 _get_within_code_block_indentation_prefix(example=example)
             ),
-            replace_old_not_indented=example.parsed,
+            replace_old_not_indented=parsed,
             replace_new_prefix="",
         )
         search_region_text = original_region_text
     else:
         source_offset = _source_offset(example=example)
-        lexemes = example.region.lexemes
+        lexemes: Mapping[str, object] = example.region.lexemes
         edit = _empty_block_region_edit(
             original_region_text=original_region_text,
             code_block_indent_prefix=code_block_indent_prefix,
@@ -308,11 +306,11 @@ def _get_modified_region_text(
         text=edit.replace_old_not_indented,
         prefix=edit.within_code_block_indent_prefix,
     )
-    if example.parsed and ">" in edit.within_code_block_indent_prefix:
+    if bool(parsed) and ">" in edit.within_code_block_indent_prefix:
         prefixed_blank_lines = textwrap.indent(
             text=edit.replace_old_not_indented,
             prefix=edit.within_code_block_indent_prefix,
-            predicate=lambda _line: True,
+            predicate=lambda _line, /: True,
         )
         bare_prefixed_blank_lines = re.sub(
             pattern=(
@@ -450,7 +448,7 @@ class CodeBlockWriterEvaluator:
         self._namespace_key = namespace_key
         self._encoding = encoding
 
-    def __call__(self, example: Example) -> str | None:
+    def __call__(self, example: Example, /) -> str | None:
         """Run the wrapped evaluator and write any modifications back.
 
         If the wrapped evaluator raises an exception, modifications are
@@ -463,7 +461,7 @@ class CodeBlockWriterEvaluator:
             try:
                 result = self._evaluator(example)
             finally:
-                modified_content = captured.value
+                modified_content = captured()
                 if modified_content is not None and not isinstance(
                     modified_content, str
                 ):
@@ -471,7 +469,7 @@ class CodeBlockWriterEvaluator:
                     raise TypeError(msg)
                 if (
                     modified_content is not None
-                    and modified_content != example.parsed
+                    and modified_content != parsed_value(example=example)
                 ):
                     with namespace.write_lock:
                         _overwrite_example_content(

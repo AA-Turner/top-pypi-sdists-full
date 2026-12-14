@@ -1,6 +1,6 @@
 [project]
 name = "connectrpc-otel"
-version = "0.3.0"
+version = "0.4.0"
 description = "OpenTelemetry instrumentation for Connect RPC"
 readme = "README.md"
 requires-python = ">= 3.11"
@@ -33,6 +33,7 @@ classifiers = [
 dependencies = [
     "opentelemetry-api>=1.39.1",
     "opentelemetry-instrumentation>=0.60b1",
+    "wrapt>=1.14.1",
 ]
 
 [[project.maintainers]]
@@ -63,13 +64,14 @@ connectrpc = "connectrpc_otel:ConnectInstrumentor"
 test = [
     "example",
     "connectrpc",
-    "asgiref==3.12.1",
+    "anyio==4.16.0",
+    "asgiref==3.13.0",
     "opentelemetry-instrumentation-asgi>=0.60b1",
     "opentelemetry-instrumentation-wsgi>=0.60b1",
     "opentelemetry-sdk>=1.39.1",
-    "pytest==9.1.1",
-    "pytest-asyncio==1.4.0",
-    "pytest-timeout==2.5.0",
+    "pyqwest>=0.14.0",
+    "pytest==9.2.0",
+    "trio==0.35.0",
 ]
 
 [[dependency-groups.dev]]

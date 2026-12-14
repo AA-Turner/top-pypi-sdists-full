@@ -16,7 +16,7 @@ class Provider(BaseProvider):
     """Provider class for rage4"""
 
     @staticmethod
-    def get_nameservers() -> list[str]:
+    def get_ns_domains() -> list[str]:
         return ["rage4.com"]
 
     @staticmethod
@@ -55,8 +55,8 @@ class Provider(BaseProvider):
             "content": content,
             "type": rtype,
         }
-        if self._get_lexicon_option("ttl"):
-            record["ttl"] = self._get_lexicon_option("ttl")
+        if self._get_lexicon_ttl():
+            record["ttl"] = self._get_lexicon_ttl()
 
         payload = {}
         try:
@@ -105,8 +105,8 @@ class Provider(BaseProvider):
             data["name"] = self._full_name(name)
         if content:
             data["content"] = content
-        if self._get_lexicon_option("ttl"):
-            data["ttl"] = self._get_lexicon_option("ttl")
+        if self._get_lexicon_ttl():
+            data["ttl"] = self._get_lexicon_ttl()
         # if rtype:
         #     raise 'Type updating is not supported by this provider.'
 

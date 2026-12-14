@@ -31,7 +31,11 @@ from trilogy.core.models.execute import (
     pair_matches_nulls,
 )
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
-from trilogy.core.optimizations.utils import is_grouped_cte, output_addresses
+from trilogy.core.optimizations.utils import (
+    is_grouped_cte,
+    keyed_on,
+    output_addresses,
+)
 from trilogy.utility import append_new, assume_unique
 
 
@@ -50,11 +54,6 @@ def _regular_parent(cte: CTE, name: str) -> CTE | None:
                 return None
             return parent
     return None
-
-
-def _unique_on(node: CTE, key: BuildConcept) -> bool:
-    grain = set(node.grain.components)
-    return bool(grain) and grain <= key.equivalent_addresses
 
 
 def _key_anchored_on(holder: CTE, lookup: CTE, key: BuildConcept) -> bool:
@@ -107,7 +106,11 @@ def _referenced_elsewhere(consumer: CTE, join: Join, lookup: CTE) -> bool:
 def _carry(holder: CTE, lookup: CTE, addresses: list[str]) -> None:
     present = output_addresses(holder)
     for column in lookup.output_columns:
-        if column.address not in addresses or column.address in present:
+        if column.address not in addresses:
+            continue
+        # an output an earlier pass hid as unused is read again now
+        holder.hidden_concepts.discard(column.address)
+        if column.address in present:
             continue
         append_new(holder.output_columns, column)
         holder.source_map[column.address] = [lookup.name]
@@ -115,7 +118,6 @@ def _carry(holder: CTE, lookup: CTE, addresses: list[str]) -> None:
         holder.source.source_map.setdefault(column.address, set()).add(lookup.source)
         if column.address not in {c.address for c in holder.nullable_concepts}:
             holder.nullable_concepts.append(column)
-        holder.hidden_concepts.discard(column.address)
 
 
 def _drop_lookup(consumer: CTE, join: Join, lookup: CTE, holder: CTE) -> None:
@@ -164,7 +166,7 @@ class ReuseParentLookup(OptimizationRule):
         if (
             _regular_parent(holder, lookup.name) is None
             or is_grouped_cte(holder)
-            or not _unique_on(lookup, pair.right)
+            or not keyed_on(lookup, pair.right)
             or not _key_anchored_on(holder, lookup, pair.left)
             or _referenced_elsewhere(cte, join, lookup)
         ):

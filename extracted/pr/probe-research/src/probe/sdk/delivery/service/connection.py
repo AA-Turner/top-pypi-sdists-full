@@ -30,6 +30,9 @@ class Connection:
         self.fds: list[int] = []
         #: The id of the request being handled (an event about it names it: `api.progress`).
         self.request_id: object = None
+        #: The request being handled's deadline on this service's monotonic clock, when its door knew it before
+        #: dispatch (a drop folder request, `drop_door`): `api.call` never sends past it.
+        self.expires_at: float | None = None
 
     def take_fds(self) -> list[int]:
         """The request's fds, now the caller's to close."""

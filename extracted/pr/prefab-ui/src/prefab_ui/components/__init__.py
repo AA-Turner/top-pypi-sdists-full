@@ -52,6 +52,7 @@ from prefab_ui.components.dashboard import Dashboard, DashboardItem
 from prefab_ui.components.data_table import DataTable, DataTableColumn, ExpandableRow
 from prefab_ui.components.date_picker import DatePicker
 from prefab_ui.components.dialog import Dialog
+from prefab_ui.components.dropdown_menu import DropdownMenu, DropdownMenuItem
 from prefab_ui.components.div import Div, Link, Span
 from prefab_ui.components.dot import Dot
 from prefab_ui.components.drop_zone import DropZone
@@ -100,6 +101,7 @@ from prefab_ui.components.svg import Svg
 from prefab_ui.components.switch import Switch
 from prefab_ui.components.tabs import Tab, Tabs
 from prefab_ui.components.tooltip import Tooltip
+from prefab_ui.components.tree import Tree, TreeNode
 from prefab_ui.components.table import (
     Table,
     TableBody,
@@ -176,6 +178,8 @@ __all__ = [
     "Div",
     "Dot",
     "DropZone",
+    "DropdownMenu",
+    "DropdownMenuItem",
     "Elif",
     "Else",
     "Embed",
@@ -243,6 +247,8 @@ __all__ = [
     "Text",
     "Textarea",
     "Tooltip",
+    "Tree",
+    "TreeNode",
     "Video",
     "defer",
     "insert",

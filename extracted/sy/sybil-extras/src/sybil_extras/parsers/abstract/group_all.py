@@ -49,15 +49,15 @@ class _GroupAllEvaluator:
         evaluator: Evaluator,
         pad_groups: bool,
     ) -> None:
-        """
+        """Initialize the group all evaluator.
+
         Args:
             evaluator: The evaluator to use for evaluating the combined
-        region.
+                region.
             pad_groups: Whether to pad groups with empty lines.
                 This is useful for error messages that reference line
-        numbers.
-                However, this is detrimental to commands that expect the
-        file
+                numbers.
+                However, this is detrimental to commands that expect the file
                 to not have a bunch of newlines in it, such as formatters.
         """
         self._document_state: WeakKeyDictionary[Document, _GroupAllState] = (
@@ -80,7 +80,7 @@ class _GroupAllEvaluator:
             expected_code_blocks=expected_code_blocks,
         )
 
-    def collect(self, example: Example) -> None:
+    def collect(self, *, example: Example) -> None:
         """Collect an example to be grouped."""
         state = self._document_state[example.document]
 
@@ -95,7 +95,7 @@ class _GroupAllEvaluator:
 
         raise NotEvaluated
 
-    def finalize(self, example: Example) -> None:
+    def finalize(self, *, example: Example) -> None:
         """Finalize the grouping and evaluate all collected examples."""
         state = self._document_state[example.document]
 
@@ -137,7 +137,7 @@ class _GroupAllEvaluator:
                 # parser instances across multiple documents.
                 del self._document_state[example.document]
 
-    def __call__(self, example: Example) -> None:
+    def __call__(self, example: Example, /) -> None:
         """Call the evaluator."""
         # We use ``id`` equivalence rather than ``is`` to avoid a
         # ``pyright`` error:
@@ -171,15 +171,15 @@ class AbstractGroupAllParser:
         evaluator: Evaluator,
         pad_groups: bool,
     ) -> None:
-        """
+        """Initialize the abstract group all parser.
+
         Args:
             evaluator: The evaluator to use for evaluating the combined
-        region.
+                region.
             pad_groups: Whether to pad groups with empty lines.
                 This is useful for error messages that reference line
-        numbers.
-                However, this is detrimental to commands that expect the
-        file
+                numbers.
+                However, this is detrimental to commands that expect the file
                 to not have a bunch of newlines in it, such as formatters.
         """
         self._evaluator = _GroupAllEvaluator(
@@ -187,7 +187,7 @@ class AbstractGroupAllParser:
             pad_groups=pad_groups,
         )
 
-    def __call__(self, document: Document) -> Iterable[Region]:
+    def __call__(self, document: Document, /) -> Iterable[Region]:
         """
         Yield a single region at the end of the document to trigger
         finalization.

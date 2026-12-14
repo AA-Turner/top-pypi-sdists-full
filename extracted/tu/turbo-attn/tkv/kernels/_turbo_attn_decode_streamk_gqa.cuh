@@ -106,8 +106,16 @@ __device__ __noinline__ void tq_skg_merge(
         #pragma unroll
         for (int i = 0; i < VEC_SIZE; ++i) {
             const int d = tx * VEC_SIZE + i;
-            if (TQ_FUSE_OSCAR_OUT || d < LOGICAL_HEAD_DIM)
-                orow[d] = tq_float2elem<TqIoDtype>(o_m[i] * inv_d);
+            if (TQ_FUSE_OSCAR_OUT || d < LOGICAL_HEAD_DIM) {
+                float val = o_m[i] * inv_d;
+                if (fin.out_gate != nullptr) {
+                    const float g = tq_elem2float(
+                        fin.out_gate[(int64_t)(b * TQ_BLOCK_M + r) * fin.out_gate_stride
+                                     + qo_head * LOGICAL_HEAD_DIM + d]);
+                    val /= (1.0f + __expf(-g));
+                }
+                orow[d] = tq_float2elem<TqIoDtype>(val);
+            }
         }
         if (fin.lse != nullptr && tx == 0)
             fin.lse[(int64_t)b * fin.lse_stride_n + (int64_t)r * lse_out_stride_r + qo_head] =
@@ -373,6 +381,7 @@ tq_verify_streamk_gqa_kernel(
     const TqScoreMod sm_base{nullptr, 0, nullptr, nullptr, 0, 0};
 #endif
     constexpr int kBlock = tq_verify_streamk_block<Loader>();
+    tq_pdl_enter();
     tq_skg_drive<kBlock, RangePolicy>(
         page_indptr, last_page_len, num_seqs, num_kv_heads, page_size, sliding_window,
         partial_o, partial_lse, o_stride_split, o_stride_head, lse_stride_split, lse_stride_head,

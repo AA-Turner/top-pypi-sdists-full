@@ -65,6 +65,8 @@ TQ_MIRROR(TqFinal, TqHostFinal, plan);
 TQ_MIRROR(TqFinal, TqHostFinal, plan_rows);
 TQ_MIRROR(TqFinal, TqHostFinal, plan_counter);
 TQ_MIRROR(TqFinal, TqHostFinal, o_float);
+TQ_MIRROR(TqFinal, TqHostFinal, out_gate);
+TQ_MIRROR(TqFinal, TqHostFinal, out_gate_stride);
 TQ_MIRROR(TqSink, TqHostSink, row_stride);
 static_assert(sizeof(TqRotGate) == sizeof(TqHostRotGate) && alignof(TqRotGate) == alignof(TqHostRotGate),
               "TqHostRotGate does not mirror TqRotGate");
@@ -97,6 +99,7 @@ TQ_MIRROR(BypassDecodeLoader::LoaderTensors, TqHostBypassTensors, k_off);
 TQ_MIRROR(BypassDecodeLoader::LoaderTensors, TqHostBypassTensors, v_off);
 TQ_MIRROR(BypassDecodeLoader::LoaderTensors, TqHostBypassTensors, k_dim_bytes);
 TQ_MIRROR(BypassDecodeLoader::LoaderTensors, TqHostBypassTensors, v_dim_bytes);
+TQ_MIRROR(BypassDecodeLoader::LoaderTensors, TqHostBypassTensors, q_scale);
 
 #if TQ_WINDOW_SPAN
 // The host passes TqHostMlaTensors with the span pointer after it
@@ -281,13 +284,16 @@ constexpr TqDecodeMeta tq_decode_meta_value()
     {
         using L = BypassDecodeLoader;
         constexpr bool kWide = tq_verify_mma_wide_on<L>();
+        constexpr bool kVerify = tq_verify_mma_on<L>();
         constexpr int floats = L::codec_smem_floats<K_BIT_WIDTH, V_BIT_WIDTH>();
         m.bm_wide = kWide ? 1 : 0;
-        m.bm_block_y = kWide ? tq_mtp_block_size<L>() / BDX : BDY;
-        m.bm_smem = (kWide ? tq_verify_mma_wide_kv_bytes<L>()
-                           : 2 * TILE_TOKENS * (TQ_HEAD_DIM + SMEM_PAD_FLOATS)
-                                 * (int)sizeof(typename L::SmemDtype))
-                  + floats * (int)sizeof(float);
+        m.bm_verify_mma = kVerify ? 1 : 0;
+        m.bm_block_y = (kWide || kVerify) ? tq_mtp_block_size<L>() / BDX : BDY;
+        m.bm_smem = kVerify ? tq_verify_mma_smem_bytes<L>()
+                            : (kWide ? tq_verify_mma_wide_kv_bytes<L>()
+                                     : 2 * TILE_TOKENS * (TQ_HEAD_DIM + SMEM_PAD_FLOATS)
+                                           * (int)sizeof(typename L::SmemDtype))
+                                  + floats * (int)sizeof(float);
     }
 #endif
 #endif

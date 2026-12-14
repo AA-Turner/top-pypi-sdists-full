@@ -4221,7 +4221,7 @@ class SageMakerClient(BaseClient):
         self, **kwargs: Unpack[ListLeaderboardsRequestTypeDef]
     ) -> ListLeaderboardsResponseTypeDef:
         """
-        Lists the leaderboards in the caller's account and Region.
+        Lists the leaderboards in your account in the current Region.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/list_leaderboards.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#list_leaderboards)

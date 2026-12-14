@@ -49,6 +49,7 @@ from _helpers import (
 )
 from tomlrt import AoT, Array, Table
 from tomlrt._container import Container, _is_section
+from tomlrt._slots import StructuralHeaderSlot
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -134,18 +135,30 @@ _OPS = (
 
 
 def foreign_refs(doc: Document) -> list[tuple[tuple[str, ...], Slot]]:
-    """Refs filed on ``doc``'s containers naming slots outside its chain.
-
-    A container's caches should only ever name slots of its own
-    document; anything else means two documents share bookkeeping.
-    """
+    """Headers, body tails, bindings, or dotted KVs naming slots outside ``doc``."""
     in_chain = {id(s) for s in _chain(doc)}
-    return [
-        (c._path, slot)  # noqa: SLF001
-        for c in _containers(doc)
-        for slot in c._refs  # noqa: SLF001
-        if id(slot) not in in_chain
-    ]
+    foreign: list[tuple[tuple[str, ...], Slot]] = []
+    for c in _containers(doc):
+        if c._header is not None and id(c._header) not in in_chain:  # noqa: SLF001
+            foreign.append((c._path, c._header))  # noqa: SLF001
+        if c._body_tail is not None and id(c._body_tail) not in in_chain:  # noqa: SLF001
+            foreign.append((c._path, c._body_tail))  # noqa: SLF001
+        if (
+            isinstance(c._tail_header, StructuralHeaderSlot)  # noqa: SLF001
+            and id(c._tail_header) not in in_chain  # noqa: SLF001
+        ):
+            foreign.append((c._path, c._tail_header))  # noqa: SLF001
+        foreign.extend(
+            (c._path, slot)  # noqa: SLF001
+            for slot in c._bindings.values()  # noqa: SLF001
+            if id(slot) not in in_chain
+        )
+        foreign.extend(
+            (c._path, slot)  # noqa: SLF001
+            for slot in c._dotted_kvs or ()  # noqa: SLF001
+            if id(slot) not in in_chain
+        )
+    return foreign
 
 
 def _view_paths(node: Container, prefix: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
@@ -176,7 +189,16 @@ def _run_program(src: str, seed: int) -> None:
     """Run one random detach / adopt / write program against ``src``."""
     rng = random.Random(seed)  # noqa: S311
     doc = tomlrt.loads(src)
-    orphan = doc.pop("root")
+    root = doc["root"]
+    if (
+        isinstance(root, Container)
+        and "a" in root
+        and _is_section(root["a"])
+        and rng.random() < 0.5
+    ):
+        orphan = root.pop("a")
+    else:
+        orphan = doc.pop("root")
     held: list[Any] = []
 
     for step in range(rng.randint(1, _MAX_STEPS)):
@@ -263,7 +285,10 @@ def _run_program(src: str, seed: int) -> None:
                 # keeps its key and renders `k = []`, which is a shape
                 # nothing else here produces.
                 if len(aot) and rng.getrandbits(1):
-                    aot.pop(rng.randrange(len(aot)))
+                    popped = aot.pop(rng.randrange(len(aot)))
+                    private_entry = popped._layout_root  # noqa: SLF001
+                    assert private_entry is not None
+                    _check_orphan(private_entry, "popped AoT entry")
                 else:
                     aot.append({f"e{step}": step})
         elif op == "attach_commented":
@@ -308,13 +333,16 @@ def _run_program(src: str, seed: int) -> None:
         # the orphan's, and the destination has already been checked.
         private = orphan._layout_root  # noqa: SLF001
         if private is not None and private is not doc:
-            check_slot_chain(private, f"{ctx} [orphan]")
-            check_view_caches(private, f"{ctx} [orphan]")
-            assert foreign_refs(private) == [], f"{ctx}: orphan holds a foreign ref"
-            left = tomlrt.dumps(private)
-            assert tomli.loads(left) == private.to_dict(), (
-                f"{ctx}: orphan render disagrees with its model"
-            )
+            _check_orphan(private, f"{ctx} [orphan]")
+
+
+def _check_orphan(private: Document, ctx: str) -> None:
+    check_slot_chain(private, ctx)
+    check_view_caches(private, ctx)
+    assert foreign_refs(private) == [], f"{ctx}: orphan holds a foreign ref"
+    assert tomli.loads(tomlrt.dumps(private)) == private.to_dict(), (
+        f"{ctx}: orphan render disagrees with its model"
+    )
 
 
 @pytest.mark.parametrize("src", _SHAPES)

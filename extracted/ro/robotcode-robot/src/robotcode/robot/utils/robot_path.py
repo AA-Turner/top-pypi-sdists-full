@@ -2,20 +2,30 @@ import os
 import os.path
 import sys
 from os import PathLike
-from typing import List, Optional, Union
+from typing import List, Optional, Tuple, Union
+
+from robot.errors import DataError
 
 _PathLike = Union[str, "PathLike[str]"]
 
-# Cache of sys.path entries that are valid directories.
-# Populated lazily on first use; call invalidate_sys_path_cache()
-# if sys.path changes during the process lifetime.
+
+class ImportNotFoundError(DataError):
+    """The file of a `Library`, `Resource` or `Variables` import does not exist."""
+
+
+# Cache of the sys.path entries that are valid directories, for the sys.path it was made from.
+# Populated lazily and again when sys.path changes; call invalidate_sys_path_cache()
+# when a directory of it is created or removed.
 _valid_sys_path: Optional[List[str]] = None
+_valid_sys_path_of: Optional[Tuple[str, ...]] = None
 
 
 def _get_valid_sys_path() -> List[str]:
-    global _valid_sys_path
-    if _valid_sys_path is None:
-        _valid_sys_path = [p for p in sys.path if p and os.path.isdir(p)]
+    global _valid_sys_path, _valid_sys_path_of
+    current = tuple(sys.path)
+    if _valid_sys_path is None or _valid_sys_path_of != current:
+        _valid_sys_path = [p for p in current if p and os.path.isdir(p)]
+        _valid_sys_path_of = current
     return _valid_sys_path
 
 
@@ -29,8 +39,6 @@ def find_file_ex(
     basedir: _PathLike = ".",
     file_type: Optional[str] = None,
 ) -> str:
-    from robot.errors import DataError
-
     ret = _find_absolute_path(path) if os.path.isabs(path) else _find_relative_path(path, basedir)
     if ret:
         return ret
@@ -47,7 +55,7 @@ def find_file_ex(
         else default
     )
 
-    raise DataError("%s '%s' does not exist." % (file_type, path))
+    raise ImportNotFoundError("%s '%s' does not exist." % (file_type, path))
 
 
 def find_file(
@@ -59,8 +67,10 @@ def find_file(
 
 
 def _find_absolute_path(path: _PathLike) -> Optional[str]:
-    if _is_valid_file(path):
-        return os.fspath(path)
+    # normalized as Robot Framework's `find_file` does, so `${CURDIR}/../lib.py` names the same file as `lib.py` there
+    normalized = os.path.normpath(path)
+    if _is_valid_file(normalized):
+        return normalized
     return None
 
 

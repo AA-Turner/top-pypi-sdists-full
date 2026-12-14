@@ -1,16 +1,20 @@
 """An evaluator for running shell commands on example files."""
 
 import contextlib
+import math
+import os
 import platform
 import subprocess
-from collections.abc import Mapping, Sequence
+import sys
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
-from beartype import beartype
+from beartype import BeartypeConf, beartype
 from sybil import Example
 from sybil.evaluators.python import pad
 
+from sybil_extras.evaluators._example_source import parsed_value
 from sybil_extras.evaluators._subprocess_utils import (
     lstrip_newlines,
     run_command,
@@ -24,6 +28,16 @@ from sybil_extras.evaluators.shell_evaluator.source_preparer import (
     NOOP_SOURCE_PREPARER,
     SourcePreparer,
 )
+
+
+@runtime_checkable
+class _LineOffset(Protocol):
+    """Line offset supplied by a parser for padding shell input."""
+
+    @property
+    def line_offset(self) -> int:
+        """Get the line offset relative to the example start."""
+        ...
 
 
 @beartype
@@ -86,11 +100,13 @@ class _ShellCommandRunner:
         pad_file: bool,
         write_to_file: bool,
         use_pty: bool,
+        timeout: float | None,
         encoding: str | None,
         on_modify: _ExampleModified | None,
         namespace_key: str,
         source_preparer: SourcePreparer,
         result_transformer: ResultTransformer,
+        system_name: Callable[[], str],
     ) -> None:
         """Initialize the shell command runner.
 
@@ -104,12 +120,14 @@ class _ShellCommandRunner:
             pad_file: Whether to pad the file with newlines at the start.
             write_to_file: Whether to write changes to the file.
             use_pty: Whether to use a pseudo-terminal for running commands.
+            timeout: Maximum time in seconds for the command and its output.
             encoding: The encoding to use for the temporary file.
             on_modify: A callback to run when the example is modified.
             namespace_key: The key to store modified content in the namespace.
             source_preparer: A callable that extracts source from an example.
             result_transformer: A callable that transforms the result before
                 it is written back.
+            system_name: A callable that returns the operating system name.
         """
         self._args = args
         self._env = env
@@ -118,21 +136,31 @@ class _ShellCommandRunner:
         self._write_to_file = write_to_file
         self._newline = newline
         self._use_pty = use_pty
+        self._system_name = system_name
+        self._timeout = timeout
         self._encoding = encoding
         self._on_modify = on_modify
         self._namespace_key = namespace_key
         self._source_preparer = source_preparer
         self._result_transformer = result_transformer
 
-    def __call__(self, example: Example) -> None:
+    def __call__(self, example: Example, /) -> None:
         """Run the shell command on the example file."""
-        if self._use_pty and platform.system() == "Windows":
-            msg = "Pseudo-terminal not supported on Windows."
-            raise ValueError(msg)
+        open_pty = None
+        if self._use_pty:
+            if sys.platform == "win32" or self._system_name() == "Windows":
+                msg = "Pseudo-terminal not supported on Windows."
+                raise ValueError(msg)
+            # Windows static checks need a guard on the attribute itself.
+            open_pty = os.openpty if sys.platform != "win32" else None
 
-        padding_line = (
-            example.line + example.parsed.line_offset if self._pad_file else 0
-        )
+        padding_line = 0
+        if self._pad_file:
+            parsed = parsed_value(example=example)
+            if not isinstance(parsed, _LineOffset):
+                msg = "Padding shell input requires a parsed line offset"
+                raise TypeError(msg)
+            padding_line = example.line + parsed.line_offset
 
         raw_source = self._source_preparer(example=example)
         source = pad(source=raw_source, line=padding_line)
@@ -150,12 +178,14 @@ class _ShellCommandRunner:
                 encoding=self._encoding,
                 newline=self._newline,
             )
+            command: list[str | Path] = [
+                str(object=item) for item in [*self._args, temp_file]
+            ]
             result = run_command(
-                command=[
-                    str(object=item) for item in [*self._args, temp_file]
-                ],
+                command=command,
                 env=self._env,
-                use_pty=self._use_pty,
+                timeout=self._timeout,
+                open_pty=open_pty,
             )
 
             if self._write_to_file or self._on_modify is not None:
@@ -192,14 +222,14 @@ class _ShellCommandRunner:
 
         if result.returncode != 0:
             raise subprocess.CalledProcessError(
-                cmd=result.args,
+                cmd=command,
                 returncode=result.returncode,
                 output=result.stdout,
                 stderr=result.stderr,
             )
 
 
-@beartype
+@beartype(conf=BeartypeConf(is_pep484_tower=True))
 class ShellCommandEvaluator:
     """Run a shell command on the example file."""
 
@@ -217,10 +247,12 @@ class ShellCommandEvaluator:
         pad_file: bool,
         write_to_file: bool,
         use_pty: bool,
+        timeout: float | None = None,
         encoding: str | None = None,
         on_modify: _ExampleModified | None = None,
         source_preparer: SourcePreparer = NOOP_SOURCE_PREPARER,
         result_transformer: ResultTransformer = NOOP_RESULT_TRANSFORMER,
+        system_name: Callable[[], str] = platform.system,
     ) -> None:
         """Initialize the evaluator.
 
@@ -243,6 +275,8 @@ class ShellCommandEvaluator:
             use_pty: Whether to use a pseudo-terminal for running commands.
                 This can be useful e.g. to get color output, but can also break
                 in some environments. Not supported on Windows.
+            timeout: Maximum time in seconds to run the command and drain
+                its output. The default, None, allows unlimited execution.
             encoding: The encoding to use reading documents which include a
                 given example, and for the temporary file. If ``None``,
                 use the system default.
@@ -254,10 +288,15 @@ class ShellCommandEvaluator:
             result_transformer: A callable that transforms the result content
                 before it is written back to the document. By default the
                 content is used as-is.
+            system_name: A callable returning the operating system name.
 
         Raises:
-            ValueError: If pseudo-terminal is requested on Windows.
+            ValueError: If the timeout is negative or non-finite.
         """
+        if timeout is not None and (timeout < 0 or not math.isfinite(timeout)):
+            msg = "Timeout must be finite and non-negative."
+            raise ValueError(msg)
+
         namespace_key = "_shell_evaluator_modified_content"
         runner = _ShellCommandRunner(
             args=args,
@@ -267,11 +306,13 @@ class ShellCommandEvaluator:
             pad_file=pad_file,
             write_to_file=write_to_file,
             use_pty=use_pty,
+            timeout=float(timeout) if timeout is not None else None,
             encoding=encoding,
             on_modify=on_modify,
             namespace_key=namespace_key,
             source_preparer=source_preparer,
             result_transformer=result_transformer,
+            system_name=system_name,
         )
         self._evaluator: _ShellCommandRunner | CodeBlockWriterEvaluator
         if write_to_file:
@@ -283,6 +324,13 @@ class ShellCommandEvaluator:
         else:
             self._evaluator = runner
 
-    def __call__(self, example: Example) -> None:
-        """Run the shell command on the example file."""
-        _ = self._evaluator(example=example)
+    def __call__(self, example: Example, /) -> None:
+        """Run the shell command on the example file.
+
+        Args:
+            example: The example to evaluate.
+
+        Raises:
+            TimeoutExpired: If the deadline expires.
+        """
+        _ = self._evaluator(example)

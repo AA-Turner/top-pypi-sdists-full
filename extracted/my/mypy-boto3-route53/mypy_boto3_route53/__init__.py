@@ -20,6 +20,7 @@ Usage::
         ListHealthChecksBySourcePaginator,
         ListHealthChecksPaginator,
         ListHostedZoneChangeBatchesPaginator,
+        ListHostedZonesByVPCPaginator,
         ListHostedZonesPaginator,
         ListQueryLoggingConfigsPaginator,
         ListResourceRecordSetChangesPaginator,
@@ -44,6 +45,7 @@ Usage::
     list_health_checks_by_source_paginator: ListHealthChecksBySourcePaginator = client.get_paginator("list_health_checks_by_source")
     list_health_checks_paginator: ListHealthChecksPaginator = client.get_paginator("list_health_checks")
     list_hosted_zone_change_batches_paginator: ListHostedZoneChangeBatchesPaginator = client.get_paginator("list_hosted_zone_change_batches")
+    list_hosted_zones_by_vpc_paginator: ListHostedZonesByVPCPaginator = client.get_paginator("list_hosted_zones_by_vpc")
     list_hosted_zones_paginator: ListHostedZonesPaginator = client.get_paginator("list_hosted_zones")
     list_query_logging_configs_paginator: ListQueryLoggingConfigsPaginator = client.get_paginator("list_query_logging_configs")
     list_resource_record_set_changes_paginator: ListResourceRecordSetChangesPaginator = client.get_paginator("list_resource_record_set_changes")
@@ -62,6 +64,7 @@ from .paginator import (
     ListHealthCheckSourcesPaginator,
     ListHealthChecksPaginator,
     ListHostedZoneChangeBatchesPaginator,
+    ListHostedZonesByVPCPaginator,
     ListHostedZonesPaginator,
     ListQueryLoggingConfigsPaginator,
     ListResourceRecordSetChangesPaginator,
@@ -89,6 +92,7 @@ __all__ = (
     "ListHealthChecksBySourcePaginator",
     "ListHealthChecksPaginator",
     "ListHostedZoneChangeBatchesPaginator",
+    "ListHostedZonesByVPCPaginator",
     "ListHostedZonesPaginator",
     "ListQueryLoggingConfigsPaginator",
     "ListResourceRecordSetChangesPaginator",

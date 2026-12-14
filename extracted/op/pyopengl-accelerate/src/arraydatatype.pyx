@@ -28,9 +28,35 @@ cdef class HandlerRegistry:
         self.all_output_handlers = []
     def __setitem__( self,key,value ):
         self.registry[key] = value
+    # The pure-Python HandlerRegistry is a dict subclass, so it answers a
+    # lookup by type as well as a lookup by value.  This one held its mapping
+    # privately and offered only __setitem__, so `FormatHandler.typeLookup`
+    # -- a public classmethod, and how a third party asks which handler its
+    # own array format resolved to -- raised
+    #     TypeError: 'HandlerRegistry' object is not subscriptable
+    # wherever the accelerators are installed, which is most installations.
+    # Its `except KeyError` could not catch that, so the caller got an error
+    # about the registry's type rather than the answer or the KeyError the
+    # method documents.
+    def __getitem__( self, key ):
+        return self.registry[key]
+    def __contains__( self, key ):
+        return key in self.registry
+    def __len__( self ):
+        return len( self.registry )
+    def __iter__( self ):
+        return iter( self.registry )
+    def get( self, key, default=None ):
+        return self.registry.get( key, default )
+    def keys( self ):
+        return self.registry.keys()
+    def values( self ):
+        return self.registry.values()
+    def items( self ):
+        return self.registry.items()
     def __call__( self, value ):
         return self.c_lookup( value )
-    
+
     cdef object c_lookup( self, object value ):
         """C-level lookup of handler for given value"""
         cdef object typ, handler,base
@@ -292,7 +318,99 @@ cdef class Output(cArgConverter):
     cdef object c_call( self, tuple pyArgs, int index, object baseOperation ):
         """Return pyArgs[ self.index ]"""
         return self.arrayType.c_zeros( self.c_getSize(pyArgs), self.arrayType.typeConstant )
-    
+
+    cdef object c_orInput( self, tuple pyArgs, int index ):
+        """Coerce a passed-in output array, refusing a lossy copy.
+
+        When the caller's array is already an acceptable buffer, asArray returns
+        it unchanged and the GL result is written straight back into it. When it
+        is the wrong type, asArray must *copy* it to match; if that copy is
+        smaller than the caller's buffer, the read is truncated into the copy and
+        never reaches the caller's array -- the silent "returns zeroes" bug.
+        Detect the shrinking copy and raise. Correctly-typed arrays are not
+        copied, so they never trip this.
+
+        Then the other question, which the count answers: an array shorter than
+        the call will write into is a heap overrun rather than an exception, so
+        it is refused. See ``Output.checkOutputSize`` in OpenGL/converters.py,
+        which is the same check for the pure-Python converter -- this one is
+        what runs where accelerate is installed, whichever dispatch layer the
+        entry points come from.
+        """
+        value = pyArgs[index]
+        result = self.arrayType.asArray( value )
+        if result is not value:
+            try:
+                rbytes = self.arrayType.arrayByteCount( result )
+                vbytes = self.arrayType.arrayByteCount( value )
+            except Exception:
+                # Not measurable -- a list has no byte count of its own -- so
+                # there is no shrinking coercion to detect. The size the call
+                # will write is still checked below.
+                rbytes = vbytes = 0
+            if rbytes < vbytes:
+                raise TypeError(
+                    '%s: pass-in output array was coerced to a smaller buffer '
+                    '(%d < %d bytes), so the GL result cannot be written back '
+                    'into your array. Pass a correctly-typed array, or None to '
+                    'have one allocated.' % ( self.name, rbytes, vbytes )
+                )
+        self.c_checkOutputSize( result, pyArgs )
+        return result
+
+    cdef int c_checkOutputSize( self, object array, tuple pyArgs ) except -1:
+        """Nothing to check: a fixed declared size is a maximum.
+
+        Which of it a call fills depends on the pname -- glGetVertexAttribiv
+        declares four and writes one for most of them -- so a shorter array is
+        legitimate here.  :class:`SizedOutput` overrides this, because its size
+        is a count the caller passed and so says what will be written.
+        """
+        return 0
+
+    cdef int c_checkPromisedSize( self, object array, tuple pyArgs ) except -1:
+        """Refuse an output array smaller than the call will write into it.
+
+        Only a shortfall: a larger array is a caller deliberately reusing one
+        buffer for several calls, which is ordinary and safe.
+        """
+        cdef long wanted = 1
+        try:
+            shape = self.c_getSize( pyArgs )
+        except Exception:
+            return 0
+        if shape is None:
+            return 0
+        for dimension in shape:
+            try:
+                wanted = wanted * int(dimension)
+            except (TypeError, ValueError):
+                return 0
+        if wanted <= 0:
+            return 0
+        # Compared in bytes, not elements.  The count is in units of the type
+        # the *declaration* names -- glGetBufferSubData's `size` is a byte
+        # count, glGenTextures' `n` is a count of GLuint -- and the caller may
+        # pass an array of some other type holding the same bytes.
+        # Only what carries its own length.  A bare ctypes pointer does not --
+        # the hand-written wrappers in OpenGL/GL/exceptional.py pass
+        # `typedPointer` results straight down -- and arrayByteCount answers
+        # for one anyway, with the size of a single element.
+        if not hasattr( array, '__len__' ):
+            return 0
+        try:
+            wanted_bytes = wanted * ctypes.sizeof( self.arrayType.baseType )
+            held_bytes = self.arrayType.arrayByteCount( array )
+        except Exception:
+            return 0
+        if held_bytes < wanted_bytes:
+            raise ValueError(
+                '%s: output array holds %d byte(s), but the call will '
+                'write %d. Pass a larger array, or None to have one '
+                'allocated.' % ( self.name, held_bytes, wanted_bytes )
+            )
+        return 0
+
     def oldStyleReturn( self, object result, object baseOperation, tuple pyArgs, tuple cArgs ):
         """Retrieve cArgs[ self.index ]"""
         #TODO: make this a c_api-bearing value, not a Python function call
@@ -313,7 +431,7 @@ cdef class OutputOrInput( Output ):
     cdef object c_call( self, tuple pyArgs, int index, object baseOperation ):
         """Return pyArgs[ self.index ]"""
         if pyArgs[index] is not DO_OUTPUT[0] and pyArgs[index] is not DO_OUTPUT[1]:
-            return self.arrayType.asArray( pyArgs[index] )
+            return self.c_orInput( pyArgs, index )
         return self.arrayType.c_zeros( self.c_getSize(pyArgs), self.arrayType.typeConstant )
 
 cdef class SizedOutput( Output ):
@@ -334,6 +452,24 @@ cdef class SizedOutput( Output ):
     def finalise( self, wrapper ):
         super( SizedOutput,self).finalise( wrapper )
         self.index = wrapper.pyArgIndex( self.specifier )
+    cdef int c_checkOutputSize( self, object array, tuple pyArgs ) except -1:
+        """Check the size only where it says what this call will write.
+
+        It does when it comes from a *count* the caller passed --
+        glGenTextures(n, names) writes n, glGetBufferSubData writes `size`
+        bytes -- which the declaration spells `size=lambda x: (x,)`.
+
+        It does not when it comes from a table keyed on a *pname*, which says
+        how large that piece of state is in total; how much of it a call fills
+        is the call's business, and glGetIntegeri_v writes one element of a
+        three-element pname at a time.  The declaration spells that
+        `size=<a dict>`, handed on as its `__getitem__` -- so the dict it is
+        bound to is what tells the two apart.
+        """
+        if isinstance( getattr( self.lookup, '__self__', None ), dict ):
+            return 0
+        return self.c_checkPromisedSize( array, pyArgs )
+
     cdef tuple c_getSize( self, tuple pyArgs ):
         """Retrieve the array size for this argument"""
         try:
@@ -353,7 +489,7 @@ cdef class SizedOutputOrInput( SizedOutput ):
     cdef object c_call( self, tuple pyArgs, int index, object baseOperation ):
         """Return pyArgs[ self.index ]"""
         if pyArgs[index] is not DO_OUTPUT[0] and pyArgs[index] is not DO_OUTPUT[1]:
-            return self.arrayType.asArray( pyArgs[index] )
+            return self.c_orInput( pyArgs, index )
         return self.arrayType.c_zeros( self.c_getSize(pyArgs), self.arrayType.typeConstant )
     
 
@@ -381,6 +517,14 @@ cdef class AsArrayOfType(pyArgConverter):
         self.typeIndex = wrapper.pyArgIndex( self.typeName )
     cdef object c_call( self, object incoming, object function, tuple arguments ):
         """Get the arg as an array of the appropriate type"""
+        # An integer is a byte offset into the bound buffer rather than one
+        # datum to upload: this converter serves glDrawElements and the pixel
+        # calls, whose data argument the GL reads as an offset whenever a
+        # buffer object is bound.  Kept in step with the ctypes converter of
+        # the same name in OpenGL/arrays/arrayhelpers.py, and with
+        # OpenGL.arrays.arraydatatype.buffer_offset, which decides.
+        if type(incoming) is int:
+            return ctypes.c_void_p( incoming )
         return self.arrayType.asArray( incoming, arguments[ self.typeIndex ] )
 
 cdef class AsArrayTyped(pyArgConverter):

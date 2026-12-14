@@ -1,11 +1,11 @@
 Metadata-Version: 2.5
 Name: opensandbox-server
-Version: 1.3.0
+Version: 1.3.1
 Summary: FastAPI control plane for OpenSandbox that manages sandbox lifecycle on Docker (ready) and Kubernetes (planned) runtimes.
 Project-URL: Homepage, https://github.com/opensandbox-group/OpenSandbox
 Project-URL: Repository, https://github.com/opensandbox-group/OpenSandbox
 Project-URL: Issues, https://github.com/opensandbox-group/OpenSandbox/issues
-Author-email: OpenSandbox Team <pangjiping.pjp@alibaba-inc.com>
+Author: OpenSandbox Team
 License: Apache-2.0
 License-File: LICENSE
 Keywords: control-plane,fastapi,opensandbox,sandbox,server
@@ -22,6 +22,7 @@ Classifier: Programming Language :: Python :: 3.13
 Classifier: Topic :: Software Development :: Libraries
 Classifier: Typing :: Typed
 Requires-Python: >=3.10
+Requires-Dist: cryptography>=43.0.0
 Requires-Dist: docker
 Requires-Dist: fastapi>=0.137.0
 Requires-Dist: grpcio>=1.83.0
@@ -34,6 +35,7 @@ Requires-Dist: protobuf>=7.35.1
 Requires-Dist: psycopg[binary,pool]<4,>=3.2
 Requires-Dist: pydantic
 Requires-Dist: pydantic-settings>=2.14.2
+Requires-Dist: pyjwt[crypto]>=2.14.0
 Requires-Dist: python-multipart>=0.0.31
 Requires-Dist: pyyaml
 Requires-Dist: redis>=5

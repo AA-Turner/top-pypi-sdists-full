@@ -16720,10 +16720,25 @@ class ToolExecutor:
         }
         limit = int(inp.get("limit") or 50)
         offset = int(inp.get("offset") or 0)
+        # A product phrase that matches no line as written is narrowed before
+        # the answer is "nothing found" (finance/item_search.py): the owner's
+        # "vattenreningsanläggning RFA 600" is stored as "Kombinationsfilter
+        # RFA600". The term that matched is reported, never passed off as the
+        # phrase.
+        asked = filters["search"].strip()
+        total = await self._finance_ledger.count_line_items(**filters)
+        if total == 0 and asked:
+            from agntspace.finance.item_search import search_fallbacks
+
+            for term in search_fallbacks(asked):
+                narrowed = {**filters, "search": term}
+                count = await self._finance_ledger.count_line_items(**narrowed)
+                if count:
+                    filters, total = narrowed, count
+                    break
         rows = await self._finance_ledger.list_line_items(
             **filters, limit=limit, offset=offset,
         )
-        total = await self._finance_ledger.count_line_items(**filters)
         out: dict = {
             "total": total,
             "amounts_by_currency": await self._finance_ledger.line_item_amounts(**filters),
@@ -16761,6 +16776,14 @@ class ToolExecutor:
                 for r in rows
             ],
         }
+        if asked and filters["search"] != asked:
+            out["searched_for"] = asked
+            out["matched_on"] = filters["search"]
+            out["search_note"] = (
+                f"No line item contains \"{asked}\". These rows contain "
+                f"\"{filters['search']}\", part of what was asked. Say that the "
+                "match is on that part, and name the items as they are written."
+            )
         # Asked about ONE project, answer the question the list alone cannot:
         # which receipts are filed here but contribute fewer items than they
         # hold — or none at all — because their lines name other projects.

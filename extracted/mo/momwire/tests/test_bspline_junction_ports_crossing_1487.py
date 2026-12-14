@@ -151,11 +151,17 @@ def test_the_g8hul_stake_end_drive_matches_the_gap_feed_model():
 # them by 5.0e-6 (raised and raised_buried, 9.80 m) and 9.5e-7 (raised,
 # 0.25 m) relative from 82.15360800285062-19.691367550729918j,
 # 82.15363784563948-19.68768234416326j and
-# 1891.0719281232205-7749.056828418276j.
+# 1891.0719281232205-7749.056828418276j. raised_buried is a detached deck,
+# re-pinned when momwire#2354 moved its cross blocks onto the crossing serve:
+# 4.5e-9 relative from 82.15329686431787-19.687931246255737j.
+# momwire#2296 (the close, touching and coaxial pairs and their images on the
+# graded rule) moved raised by 4.7e-5 (9.80 m) and 5.6e-5 (0.25 m) relative
+# from 82.15326712929895-19.691616675431938j and
+# 1891.0717104418572-7749.049249769515j.
 _UNCHANGED = {
-    ("raised", 9.80): 82.15326712929895 - 19.691616675431938j,
-    ("raised_buried", 9.80): 82.15329686431787 - 19.687931246255737j,
-    ("raised", 0.25): 1891.0717104418572 - 7749.049249769515j,
+    ("raised", 9.80): 82.15322771123527 - 19.687638867829463j,
+    ("raised_buried", 9.80): 82.15329722622138 - 19.687931357526697j,
+    ("raised", 0.25): 1890.6481648320914 - 7748.915619529426j,
 }
 
 

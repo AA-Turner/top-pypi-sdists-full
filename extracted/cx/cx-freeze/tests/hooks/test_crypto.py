@@ -11,6 +11,7 @@ import pytest
 from cx_Freeze._compat import (
     ABI_THREAD,
     IS_ARM_64,
+    IS_CONDA,
     IS_MACOS,
     IS_MINGW,
     IS_WINDOWS,
@@ -106,11 +107,12 @@ pyproject.toml
 """
 
 
-@pytest.mark.xfail(
-    sys.version_info[:2] >= (3, 15) and ABI_THREAD == "t",
-    raises=ModuleNotFoundError,
-    reason="bcrypt does not support Python 3.15t yet",
-    strict=not bool(int(os.getenv("PYTEST_LAX_XFAIL", "0"))),
+@pytest.mark.skipif(
+    sys.version_info[:2] >= (3, 15)
+    and IS_MACOS
+    and IS_X86_64
+    and not IS_CONDA,
+    reason="bcrypt does not support Python 3.15+ on macOS x64",
 )
 @pytest.mark.venv(install_dependencies=False)
 @zip_packages
@@ -212,15 +214,6 @@ pyproject.toml
 """
 
 
-@pytest.mark.xfail(
-    IS_WINDOWS
-    and IS_ARM_64
-    and sys.version_info[:2] >= (3, 15)
-    and ABI_THREAD == "t",
-    raises=ModuleNotFoundError,
-    reason="cryptography does not support Python 3.15t Windows ARM64",
-    strict=not bool(int(os.getenv("PYTEST_LAX_XFAIL", "0"))),
-)
 @pytest.mark.xfail(
     IS_MACOS
     and IS_X86_64

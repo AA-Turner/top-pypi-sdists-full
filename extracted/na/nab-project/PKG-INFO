@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: nab-project
-Version: 0.0.33
+Version: 0.0.34
 Summary: Python project resolution, lockfiles and downloads for nab
 Project-URL: Homepage, https://github.com/notatallshaw/nab
 Project-URL: Documentation, https://nab.readthedocs.io/
@@ -21,11 +21,11 @@ Classifier: Programming Language :: Python :: 3.15
 Classifier: Typing :: Typed
 Requires-Python: >=3.10
 Requires-Dist: installer>=1.1
-Requires-Dist: nab-candidates==0.0.33
-Requires-Dist: nab-index[urllib3]==0.0.33
-Requires-Dist: nab-markersets==0.0.33
-Requires-Dist: nab-provider==0.0.33
-Requires-Dist: nab-resolver==0.0.33
+Requires-Dist: nab-candidates==0.0.34
+Requires-Dist: nab-index[urllib3]==0.0.34
+Requires-Dist: nab-markersets==0.0.34
+Requires-Dist: nab-provider==0.0.34
+Requires-Dist: nab-resolver==0.0.34
 Requires-Dist: packaging>=26.4
 Requires-Dist: pyproject-hooks>=1.2
 Requires-Dist: tomli>=2.2

@@ -147,7 +147,7 @@ class ActivitiesClient:
             Optional link text to display on the activity. Defaults to "Open link" if not provided. Applies only if a link is provided.
 
         user_id : typing.Optional[str]
-            Optional user ID of the actor of the activity.
+            Optional user ID of the actor of the activity. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -324,7 +324,7 @@ class AsyncActivitiesClient:
             Optional link text to display on the activity. Defaults to "Open link" if not provided. Applies only if a link is provided.
 
         user_id : typing.Optional[str]
-            Optional user ID of the actor of the activity.
+            Optional user ID of the actor of the activity. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.

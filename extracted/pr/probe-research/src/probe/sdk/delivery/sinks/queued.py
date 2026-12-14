@@ -20,6 +20,8 @@ if TYPE_CHECKING:
     from ..ops.ops import SentWrite
 from ..journal.artifact_names.artifact_names import warn_skipped_name
 from ..journal.headroom import OutboxFull
+from ..journal.append import append_lock_timeout
+from ..journal.hung_mount import OutboxNotAnswering, WriteAbandoned, claim_write, run_bounded
 from ..journal.journal import Journal
 from ..notices import get_drop_cause
 from ..status_fields import StatusField
@@ -44,7 +46,8 @@ def _usable_journal(directory: Path | None) -> Journal:
 
     primary = Journal(directory)
     try:
-        reason = primary.usable()
+        # Only the default root is shared by every host on the home; an explicit folder is the caller's choice.
+        reason = primary.usable(should_check_lock_reach=directory is None and not os.environ.get("PROBE_OUTBOX_DIR"))
     except Exception:  # noqa: BLE001 -- cannot tell: keep the configured queue
         return primary
     if reason is None:
@@ -63,7 +66,10 @@ def _usable_journal(directory: Path | None) -> Journal:
         return primary
     try:
         fallback = Journal(fallback_dir())
-        if fallback.dir == primary.dir or fallback.usable() is not None:
+        # A primary refused only for its lock reach keeps working: a fallback shared the same way is no
+        # better. A primary that cannot take appends at all takes any working fallback.
+        is_reach_only = primary.usable() is None
+        if fallback.dir == primary.dir or fallback.usable(should_check_lock_reach=is_reach_only) is not None:
             return primary
     except Exception:  # noqa: BLE001
         return primary
@@ -121,8 +127,8 @@ def _kubernetes_notice(journal: Journal) -> None:
     _diagnostics.warn(
         f"probe: running on Kubernetes with the outbox on the container's disk "
         f"({journal.dir}); writes still queued when the pod is deleted are lost. Set "
-        "PROBE_OUTBOX_DIR to a persistent volume, and PROBE_FINISH_TIMEOUT_SEC=600 with "
-        "terminationGracePeriodSeconds at least that long."
+        "PROBE_OUTBOX_DIR to a persistent ReadWriteOnce volume, not NFS/EFS/RWX, and "
+        "PROBE_FINISH_TIMEOUT_SEC=600 with terminationGracePeriodSeconds at least that long."
     )
 
 
@@ -172,8 +178,23 @@ class QueuedSink:
         client = self._client
         if not self.queues(strict=policy.strict, sync=policy.sync):
             return client._delivery.sender.land(method, path, body, policy=policy, blocking=blocking, admitted=admitted)
+        # Everything below touches the outbox (its free space, the append, the drainer's wake), so all of it runs
+        # within the one `log()` bound: an outbox that stopped answering drops the write, never holds training (T2).
+        # An admitted write (a run's terminal status) waits however long it takes, as its append does.
+        try:
+            return run_bounded(client.journal.dir, lambda: self._send_or_queue(method, path, body, is_blocking=blocking,
+                                                                                 is_admitted=admitted),
+                               bound=None if admitted else append_lock_timeout(), landing=None)
+        except OutboxNotAnswering as exc:
+            self._settle_lost_write(f"{method} {path}", exc, get_call_writes(), run_ref=routes.run_ref_of(path))
+            return None
+
+    def _send_or_queue(self, method: str, path: str, body: dict | None, *, is_blocking: bool,
+                       is_admitted: bool) -> None:
+        client = self._client
         sent = None
         if self._can_send_around(path):
+            claim_write()  # a send cannot be taken back: from here its caller keeps the write
             # One key for the write on every path out (`Sender.land`'s rule, T9.1): a send whose answer was lost is
             # queued under the key it went with, so its resend replays the stored row, never writes a second.
             sent = mint_sent_write(method, path)
@@ -181,8 +202,8 @@ class QueuedSink:
             if failure is None:
                 return None
             sent = to_fallback(sent, failure)
-        if client._enqueue(method, path, body, blocking=blocking, prepared=True, direct_ok=True, admitted=admitted,
-                           sent=sent):
+        if client._enqueue(method, path, body, blocking=is_blocking, prepared=True, direct_ok=True,
+                           admitted=is_admitted, sent=sent):
             client._after_enqueue()
         return None
 
@@ -239,7 +260,7 @@ class QueuedSink:
             client.journal.append_http(method, path, body, blocking=is_blocking, **options)
             count_call_write(WriteOutcome.LANDED, call)
             return True
-        except (KeyboardInterrupt, SystemExit):
+        except (KeyboardInterrupt, SystemExit, WriteAbandoned):
             # A Ctrl-C (or `sys.exit`) mid-append is the user stopping the process, not a
             # broken outbox: counting it a dropped write let training carry on past the
             # Ctrl-C and closed an interrupted run with a drop notice. Nothing is left
@@ -321,6 +342,8 @@ class QueuedSink:
         # One line per kind, then at most one per 5 min with the running count (plan
         # 1.7): a warning per drop was 44 lines for 50 drops.
         client._note_drop(f"{what}: {_diagnostics.describe(enqueue_error)}")
+        if isinstance(enqueue_error, OutboxNotAnswering):
+            return  # the report's throttle stamp lives in that outbox: writing it would hang this caller (T2)
         # The warning reaches the operator's terminal and nothing else. This is DATA
         # LOSS (neither server nor journal got the write): exactly what must not stay local.
         _sink._capture_swallowed(

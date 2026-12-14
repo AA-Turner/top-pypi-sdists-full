@@ -18,7 +18,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.site_domain_pointing_holder_mix_type_0 import SiteDomainPointingHolderMixType0
     from ..models.site_domain_pointing_move import SiteDomainPointingMove
-    from ..models.site_domain_pointing_observed import SiteDomainPointingObserved
+    from ..models.site_domain_pointing_observed_type_0 import SiteDomainPointingObservedType0
     from ..models.site_domain_pointing_set import SiteDomainPointingSet
     from ..models.site_domain_pointing_www_type_0 import SiteDomainPointingWwwType0
     from ..models.site_own_domain_diagnosis import SiteOwnDomainDiagnosis
@@ -53,7 +53,8 @@ class SiteDomainPointing:
             `set.nameservers`, and the own-DNS option (`set.own_dns`) is the way to go live.
         measured_at (datetime.datetime | None): When the VERDICT was reached. Null means never measured. Deliberately
             not the delegation row's `checked_at`, which moves on every reading including one that established nothing.
-        observed (SiteDomainPointingObserved):
+        observed (None | SiteDomainPointingObservedType0): Null means no DNS reading is taken for this name (a name we
+            hold no zone for, judged by visiting the site); clients show no observed block.
         set_ (SiteDomainPointingSet): What the customer must set. Empty lists mean "not applicable".
         move (SiteDomainPointingMove | Unset): Present when a partner moved (or is moving) the site in: who holds the
             zone, the records pointing at us, proxied or not, the SSL mode and the certificate state.
@@ -94,7 +95,7 @@ class SiteDomainPointing:
     reason: str
     next_action: SiteDomainPointingNextAction
     measured_at: datetime.datetime | None
-    observed: SiteDomainPointingObserved
+    observed: None | SiteDomainPointingObservedType0
     set_: SiteDomainPointingSet
     move: SiteDomainPointingMove | Unset = UNSET
     progress: SiteOwnDomainProgress | Unset = UNSET
@@ -113,6 +114,7 @@ class SiteDomainPointing:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.site_domain_pointing_holder_mix_type_0 import SiteDomainPointingHolderMixType0  # noqa: PLC0415
+        from ..models.site_domain_pointing_observed_type_0 import SiteDomainPointingObservedType0  # noqa: PLC0415
         from ..models.site_domain_pointing_www_type_0 import SiteDomainPointingWwwType0  # noqa: PLC0415
 
         hostname = self.hostname
@@ -129,7 +131,11 @@ class SiteDomainPointing:
         else:
             measured_at = self.measured_at
 
-        observed = self.observed.to_dict()
+        observed: dict[str, Any] | None
+        if isinstance(self.observed, SiteDomainPointingObservedType0):
+            observed = self.observed.to_dict()
+        else:
+            observed = self.observed
 
         set_ = self.set_.to_dict()
 
@@ -215,7 +221,7 @@ class SiteDomainPointing:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.site_domain_pointing_holder_mix_type_0 import SiteDomainPointingHolderMixType0  # noqa: PLC0415
         from ..models.site_domain_pointing_move import SiteDomainPointingMove  # noqa: PLC0415
-        from ..models.site_domain_pointing_observed import SiteDomainPointingObserved  # noqa: PLC0415
+        from ..models.site_domain_pointing_observed_type_0 import SiteDomainPointingObservedType0  # noqa: PLC0415
         from ..models.site_domain_pointing_set import SiteDomainPointingSet  # noqa: PLC0415
         from ..models.site_domain_pointing_www_type_0 import SiteDomainPointingWwwType0  # noqa: PLC0415
         from ..models.site_own_domain_diagnosis import SiteOwnDomainDiagnosis  # noqa: PLC0415
@@ -245,7 +251,20 @@ class SiteDomainPointing:
 
         measured_at = _parse_measured_at(d.pop("measured_at"))
 
-        observed = SiteDomainPointingObserved.from_dict(d.pop("observed"))
+        def _parse_observed(data: object) -> None | SiteDomainPointingObservedType0:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                observed_type_0 = SiteDomainPointingObservedType0.from_dict(data)
+
+                return observed_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SiteDomainPointingObservedType0, data)
+
+        observed = _parse_observed(d.pop("observed"))
 
         set_ = SiteDomainPointingSet.from_dict(d.pop("set"))
 

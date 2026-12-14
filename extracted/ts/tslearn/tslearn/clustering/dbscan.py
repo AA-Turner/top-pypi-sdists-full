@@ -5,18 +5,15 @@ import copy
 import numpy as np
 
 from sklearn.base import BaseEstimator, ClusterMixin
-from sklearn.utils.validation import check_is_fitted
+from sklearn.cluster._dbscan_inner import dbscan_inner
+from sklearn.neighbors import NearestNeighbors
 
-from tslearn.bases import TimeSeriesMixin, BaseModelPackage
-from tslearn.bases.bases import ALLOW_VARIABLE_LENGTH
+from tslearn.bases import TimeSeriesMixin
 from tslearn.metrics import TSLEARN_VALID_METRICS, METRIC_TO_FUNCTION, VARIABLE_LENGTH_METRICS
 from tslearn.utils import check_array, to_time_series_dataset, check_dims, to_sklearn_dataset
-from tslearn.neighbors import KNeighborsTimeSeries
-
-from sklearn.cluster._dbscan_inner import dbscan_inner
 
 
-class TimeSeriesDBSCAN(TimeSeriesMixin, ClusterMixin, BaseEstimator, BaseModelPackage):
+class TimeSeriesDBSCAN(TimeSeriesMixin, ClusterMixin, BaseEstimator):
     """
     DBSCAN clustering for time series.
 
@@ -43,7 +40,7 @@ class TimeSeriesDBSCAN(TimeSeriesMixin, ClusterMixin, BaseEstimator, BaseModelPa
         Ignored if the cross-distance matrix cannot be computed using
         parallelization.
         ``None`` means 1 unless in a :obj:`joblib.parallel_backend` context.
-        ``-1`` means using all processors. See scikit-learns'
+        ``-1`` means using all processors. See scikit-learn's
         `Glossary <https://scikit-learn.org/stable/glossary.html#term-n_jobs>`_
         for more details.
 
@@ -96,9 +93,6 @@ class TimeSeriesDBSCAN(TimeSeriesMixin, ClusterMixin, BaseEstimator, BaseModelPa
         self.metric_params = metric_params
         self.n_jobs = n_jobs
 
-    def _is_fitted(self):
-        return check_is_fitted(self) or True # pragma: no cover
-
     def _get_metric_params(self):
         if self.metric_params is None:
             metric_params = {}
@@ -139,12 +133,11 @@ class TimeSeriesDBSCAN(TimeSeriesMixin, ClusterMixin, BaseEstimator, BaseModelPa
         # Force the use of n_job attribute in underlying model
         model_metric_params = self._get_metric_params()
         model_n_jobs = model_metric_params.pop("n_jobs", None)
-        neighbors_model = KNeighborsTimeSeries(
-            metric=self.metric,
-            metric_params=model_metric_params,
+        neighbors_model = NearestNeighbors(
+            metric=self.metric if self.metric not in TSLEARN_VALID_METRICS else "precomputed",
+            radius=self.eps,
             n_jobs=model_n_jobs,
         )
-        neighbors_model.fit(X)
 
         if self.metric in TSLEARN_VALID_METRICS:
             # Get metric function and filter parameters accordingly
@@ -157,13 +150,14 @@ class TimeSeriesDBSCAN(TimeSeriesMixin, ClusterMixin, BaseEstimator, BaseModelPa
                 X,
                 **metric_params
             )
-            with neighbors_model._patch_attribute("metric", "precomputed"):
-                neighborhoods = neighbors_model.radius_neighbors(
-                    distance_matrix,
-                    radius=self.eps,
-                    return_distance=False
-                )
+            neighbors_model.fit(distance_matrix)
+            neighborhoods = neighbors_model.radius_neighbors(
+                distance_matrix,
+                radius=self.eps,
+                return_distance=False
+            )
         else:
+            neighbors_model.fit(to_sklearn_dataset(X))
             neighborhoods = neighbors_model.radius_neighbors(
                 to_sklearn_dataset(X),
                 radius=self.eps,
@@ -187,7 +181,7 @@ class TimeSeriesDBSCAN(TimeSeriesMixin, ClusterMixin, BaseEstimator, BaseModelPa
             self.components_ = X[self.core_ts_indices_].copy()
         else:
             # no core samples
-            self.components_ = np.empty((0, X.shape[1]))
+            self.components_ = np.empty((0,) + X.shape[1:], dtype=X.dtype)
 
         self.n_features_in_ = X.shape[-1]
         return self
@@ -210,14 +204,6 @@ class TimeSeriesDBSCAN(TimeSeriesMixin, ClusterMixin, BaseEstimator, BaseModelPa
         """
         self.fit(X)
         return self.labels_
-
-    def _more_tags(self):
-        tags = super()._more_tags()
-        tags.update({
-            "allow_nan": self.metric in VARIABLE_LENGTH_METRICS,
-            ALLOW_VARIABLE_LENGTH: self.metric in VARIABLE_LENGTH_METRICS}
-        )
-        return tags
 
     def __sklearn_tags__(self):
         tags = super().__sklearn_tags__()

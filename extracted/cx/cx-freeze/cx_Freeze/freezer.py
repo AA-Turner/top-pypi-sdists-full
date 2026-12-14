@@ -118,6 +118,7 @@ class Freezer:
         bin_path_includes: list[str] | None = None,
         bin_path_excludes: list[str] | None = None,
         include_files: IncludesList | None = None,
+        include_frozen_modules: bool = False,
         zip_includes: IncludesList | None = None,
         silent: bool | int = 0,
         metadata: Any = None,
@@ -142,6 +143,7 @@ class Freezer:
         self.compress: bool = True if compress is None else compress
         self.optimize: int = int(optimize or 0)
         self.path: list[str] = self._validate_path(path)
+        self.include_frozen_modules: bool = bool(include_frozen_modules)
         # include-msvcr is used on Windows and some MSYS2 environments
         self.include_msvcr: bool = IS_UCRT and bool(include_msvcr)
         self.include_msvcr_version: str | None = include_msvcr_version
@@ -292,6 +294,8 @@ class Freezer:
         ]
         if not IS_MACOS:
             ignore_patterns.append(".DS_store")
+        if module.root.lazy:  # lazy_loader uses stub_files
+            ignore_patterns.remove("*.pyi")
 
         def copy_tree(
             source_dir: Path, target_dir: Path, excludes: set[str]
@@ -427,7 +431,7 @@ class Freezer:
     def _default_bin_path_includes(self) -> list[str]:
         """Return the directories with files that should be included.
 
-        (Overridden on Windows, inherited in macOS).
+        (Overridden on Windows, inherited in Linux and macOS).
         """
         bin_path = [
             sysconfig.get_config_var("LIBDIR"),
@@ -441,6 +445,7 @@ class Freezer:
             self.constants_module,
             excludes=self.excludes,
             include_files=self.include_files,
+            include_frozen_modules=self.include_frozen_modules,
             optimize=self.optimize,
             path=cast("list[StrPath]", self.path),
             replace_paths=self.replace_paths,
@@ -494,7 +499,8 @@ class Freezer:
         Finally, check the default variables.
 
         Files are included unless specifically excluded but inclusions take
-        precedence over exclusions.
+        precedence over exclusions, for user-defined values.
+        (Overridden on macOS).
         """
         dirname = path.parent
         filename = Path(os.path.normcase(path.name))
@@ -526,18 +532,18 @@ class Freezer:
                 return False
 
         # check the default variables
+        for binfile in self.default_bin_excludes:
+            if filename.match(binfile) or filename_noversion.match(binfile):
+                return False
         for binfile in self.default_bin_includes:
             if path.match(binfile):
-                return True
-        for binfile in self.default_bin_excludes:
-            if filename_noversion.match(binfile):
-                return False
-        for binpath in self.default_bin_path_includes:
-            if dirname.is_relative_to(binpath):
                 return True
         for binpath in self.default_bin_path_excludes:
             if dirname.is_relative_to(binpath):
                 return False
+        for binpath in self.default_bin_path_includes:
+            if dirname.is_relative_to(binpath):
+                return True
 
         return True
 
@@ -546,7 +552,7 @@ class Freezer:
     ) -> list[Executable]:
         """Return valid Executable list."""
         dist = Distribution(attrs={"executables": executables})
-        return dist.executables  # ty: ignore[unresolved-attribute]
+        return dist.executables  # ty: ignore[missing-attribute]
 
     @staticmethod
     def _validate_path(path: list[StrPath] | None) -> list[str]:
@@ -590,13 +596,16 @@ class Freezer:
 
         For bin_path_includes and bin_path_excludes.
         """
-        if bin_path is None:
-            return []
-        return [
-            os.fspath(path.resolve())
-            for path in map(Path, bin_path)
-            if path.is_dir()
-        ]
+        resolved: list[str] = []
+        if bin_path is not None:
+            for path in map(Path, bin_path):
+                if not path.is_dir():
+                    continue
+                norm_path = os.path.normcase(path.resolve())
+                if norm_path in resolved:
+                    continue
+                resolved.append(norm_path)
+        return resolved
 
     def _populate_zip_options(
         self,
@@ -895,7 +904,11 @@ class Freezer:
             self.finder.report_missing_modules()
         if self.silent < 3:
             # Display a list of dependencies that weren't found
-            names = {name for name, value in self._warnings.items() if value}
+            names = {
+                name
+                for name, value in self._warnings.items()
+                if value and self._should_copy_file(Path(name))
+            }
             copied = {file.name for file in self.files_copied}
             missing = names.difference(copied)
             if missing:
@@ -1387,11 +1400,14 @@ class LinuxFreezer(Freezer, ELFParser):
             "ld64.so",
             "ld-linux.so",
             "ld-linux-*.so*",  # ld-linux-x86-64.so.2, ld-linux-aarch64.so.2
-            "libc.so*",
-            "libdl.so*",
-            "libm.so*",
-            "libpthread.so*",
-            "libutil.so*",
+            "libc.so.6",
+            "libdl.so.2",
+            "libm.so.6",
+            "libpthread.so.0",
+            "libresolv.so.2",
+            "librt.so.1",
+            "libthread_db.so.1",
+            "libutil.so.1",
             # musllinux
             "ld-musl-*.so",
         ]
@@ -1406,13 +1422,21 @@ class LinuxFreezer(Freezer, ELFParser):
             "/usr/lib64",
         ]
 
+    def _default_bin_path_includes(self) -> list[str]:
+        # use manylinux distributed files if available
+        bin_path = super()._default_bin_path_includes()
+        core_lib = resource_path("lib")
+        if core_lib:
+            bin_path = [core_lib, *bin_path]
+        return self._validate_bin_path(bin_path)
+
     def _get_top_dependencies(self, source: StrPath) -> None:  # noqa: ARG002
         lib_files = self.finder.lib_files
         for src in map(Path, self.default_bin_includes):
-            tgt = f"lib/{src.name}"
-            lib_files.setdefault(src, tgt)
+            target = f"lib/{src.name}"
+            lib_files[src] = target
             if IS_CONDA:
-                self.finder.include_files(src, tgt)
+                self.finder.include_files(src, target)
 
     def _post_copy_hook(
         self,

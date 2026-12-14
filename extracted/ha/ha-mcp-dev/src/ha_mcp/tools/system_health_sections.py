@@ -4,6 +4,7 @@ The baseline is Core's ``system_health/info`` stream in the shape Core serves
 it, labelled with Core's ``system_health`` strings; the repair texts are Core's
 own ``issues`` strings. The other sections read what the System information
 dialog, the Integration startup dialog and the Matter panel read.
+``read_system_health`` also serves ``ha_report_issue``.
 """
 
 from __future__ import annotations
@@ -65,7 +66,7 @@ async def read_system_health(ws_client: Any) -> dict[str, Any]:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + HEALTH_DEADLINE_SECONDS
     subscription, queue = await ws_client.subscribe_command(
-        "system_health/info", wait_timeout=HEALTH_DEADLINE_SECONDS
+        "system_health/info", _wait_timeout=HEALTH_DEADLINE_SECONDS
     )
     data: dict[str, Any] | None = None
     try:

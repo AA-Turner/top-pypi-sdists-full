@@ -376,7 +376,7 @@ EntryType = Union[
     ],
     UnrecognizedStr,
 ]
-r"""A kind of ledger entry. usage: tracks, track groups and finalized locks. top_ups: a plan change whose action is manual_topup or auto_topup, a plan change that only adds one-off add-on plans and only raises the balance, and an update that adds to the balance. resets: resets. plan_changes: every other plan change. adjustments: adjustments, every other update, deletes and recalculations. missing_history and history_started entries belong to no type."""
+r"""A kind of ledger entry. usage: tracks, track groups and finalized locks. top_ups: a plan change whose action is manual_topup or auto_topup, a plan change that only adds one-off add-on plans and only raises the balance, and an update that adds to the balance. resets: resets. plan_changes: every other plan change. adjustments: adjustments, rerates, every other update, deletes and recalculations. missing_history and history_started entries belong to no type."""
 
 
 class BeforeTotalsTypedDict(TypedDict):

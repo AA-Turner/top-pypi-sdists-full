@@ -53,7 +53,7 @@ def _run(
 
     monkeypatch.setattr(httpx, "Client", client)
     env = {"CMPND_API_KEY": "k", "CMPND_ENDPOINT": "http://serve.test"}
-    clean = {k: v for k, v in os.environ.items() if k not in ("CMPND_CLI_ADMIN", "CMPND_API_KEY", "CMPND_ENDPOINT")}
+    clean = {k: v for k, v in os.environ.items() if k not in ("CMPND_API_KEY", "CMPND_ENDPOINT")}
     with mock.patch("sys.argv", ["cmpnd", *argv]), mock.patch.dict(os.environ, {**clean, **env}, clear=True):
         try:
             main()

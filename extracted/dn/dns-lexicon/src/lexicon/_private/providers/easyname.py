@@ -32,7 +32,7 @@ class Provider(BaseProvider):
     }
 
     @staticmethod
-    def get_nameservers() -> list[str]:
+    def get_ns_domains() -> list[str]:
         return ["easyname.eu"]
 
     @staticmethod
@@ -320,7 +320,8 @@ class Provider(BaseProvider):
             "priority": str(record["priority"]) if is_update else "10",
             "ttl": str(record["ttl"]) if is_update else "360",
         }
-        ttl = self._get_lexicon_option("ttl")
+        # On update, keep the current TTL of the record if the user did not specify a TTL
+        ttl = self._get_lexicon_ttl(use_default=not is_update)
         if ttl and ttl > 360:
             data["ttl"] = str(ttl)
 

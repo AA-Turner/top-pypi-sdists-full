@@ -51,8 +51,10 @@ constexpr int kHintWarps = HEAD_DIM_V <= 128 ? 12 : 8;
 // (TKV_SMEM_OPTIN, _turbo_attn_decode_mma_wide.cuh) less 8 KB for the
 // kernel's static SMEM. tq_decode_mma_warps keeps as many warps as fit it.
 constexpr int kCodecSmemBudget = TKV_SMEM_OPTIN - 8 * 1024;
-// A bypass CTA's rings, which carry no codec tables: the opt-in less 3 KB.
-constexpr int kBypassSmemBudget = TKV_SMEM_OPTIN - 3 * 1024;
+// A bypass CTA's Q lead and rings, which carry no codec tables: reserve 16 KB
+// for the kernel's static SMEM (s_s + s_qf + s_m/s_d + launcher static SMEM can
+// exceed 8 KB at wide heads like D=224, kWarps=4 on 99 KB sm_89).
+constexpr int kBypassSmemBudget = TKV_SMEM_OPTIN - 16 * 1024;
 // The sliding-window range's split floor, in sub-tiles per warp (see the
 // kernel's split sizing): its scan is the window whatever the context.
 #ifndef TQ_MMA_WINDOW_MIN_SUBTILES
@@ -268,7 +270,7 @@ __host__ __device__ constexpr int tq_decode_mma_warps()
         constexpr int kTile =
             (TILE_TOKENS / 4) < 1 ? 1 : ((TILE_TOKENS / 4) > 8 ? 8 : (TILE_TOKENS / 4));
         if constexpr (tq_mma_bypass_v<Loader>) {
-            constexpr int kFit = tq_mma::kBypassSmemBudget
+            constexpr int kFit = (tq_mma::kBypassSmemBudget - tq_decode_mma_q_lead_bytes<Loader>())
                                / (tq_decode_mma_stages<Loader>() * tq_decode_mma_stage_bytes<Loader>());
             return kTile < kFit ? kTile : (kFit < 1 ? 1 : kFit);
         } else {

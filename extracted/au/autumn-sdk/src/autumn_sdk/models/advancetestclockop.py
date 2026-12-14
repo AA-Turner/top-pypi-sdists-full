@@ -39,17 +39,17 @@ class AdvanceTestClockGlobals(BaseModel):
 
 class AdvanceTestClockParamsTypedDict(TypedDict):
     customer_id: str
-    r"""The ID of the customer whose Stripe test clock to advance."""
+    r"""The ID of the customer whose Stripe test clock to advance. In a billing group, any member or the payer moves the group's one clock."""
     frozen_time: int
-    r"""Target time as a Unix timestamp in milliseconds. Rounded down to whole seconds; must be later than the current clock time."""
+    r"""Target time as a Unix timestamp in milliseconds. Rounded down to whole seconds; must not be earlier than the current clock time."""
 
 
 class AdvanceTestClockParams(BaseModel):
     customer_id: str
-    r"""The ID of the customer whose Stripe test clock to advance."""
+    r"""The ID of the customer whose Stripe test clock to advance. In a billing group, any member or the payer moves the group's one clock."""
 
     frozen_time: int
-    r"""Target time as a Unix timestamp in milliseconds. Rounded down to whole seconds; must be later than the current clock time."""
+    r"""Target time as a Unix timestamp in milliseconds. Rounded down to whole seconds; must not be earlier than the current clock time."""
 
 
 AdvanceTestClockStatus = Union[
@@ -60,6 +60,7 @@ AdvanceTestClockStatus = Union[
     ],
     UnrecognizedStr,
 ]
+r"""`ready`: the clock is at the target and every renewal on the way is processed. `advancing`: the call ran out of time first; call again with the same `frozen_time`. `internal_failure`: Stripe failed to advance the clock."""
 
 
 class AdvanceTestClockResponseTypedDict(TypedDict):
@@ -67,8 +68,9 @@ class AdvanceTestClockResponseTypedDict(TypedDict):
 
     customer_id: str
     frozen_time: int
-    r"""The Stripe test clock's frozen time in milliseconds."""
+    r"""The time the clock reached, in milliseconds: the target when `status` is `ready`."""
     status: AdvanceTestClockStatus
+    r"""`ready`: the clock is at the target and every renewal on the way is processed. `advancing`: the call ran out of time first; call again with the same `frozen_time`. `internal_failure`: Stripe failed to advance the clock."""
 
 
 class AdvanceTestClockResponse(BaseModel):
@@ -77,6 +79,7 @@ class AdvanceTestClockResponse(BaseModel):
     customer_id: str
 
     frozen_time: int
-    r"""The Stripe test clock's frozen time in milliseconds."""
+    r"""The time the clock reached, in milliseconds: the target when `status` is `ready`."""
 
     status: AdvanceTestClockStatus
+    r"""`ready`: the clock is at the target and every renewal on the way is processed. `advancing`: the call ran out of time first; call again with the same `frozen_time`. `internal_failure`: Stripe failed to advance the clock."""

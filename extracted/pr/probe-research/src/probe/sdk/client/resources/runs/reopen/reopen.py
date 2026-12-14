@@ -6,6 +6,8 @@ import time
 import uuid
 from ......foundation.safe_warn import safe_warn as _diagnostics
 
+from probe.generated.enums import RunStatus
+
 from ..... import errors
 
 
@@ -43,49 +45,9 @@ class ReopenMixin:
         handle's resume guard. Snapshot again after this returns — each
         attempt's code+env is its own execution record.
 
-        ``rewind_to_step`` asks the reopen to discard the record from that
-        step onward in the same transaction. The echo check is the second
-        lock behind the feature preflight: never trust a destructive request
-        a server did not explicitly confirm honoring.
-
-        ``takeover`` (2.3) reopens a `running` incumbent the server judges
-        silent, waiting within ``PROBE_TAKEOVER_WAIT_SEC`` when it is not
-        silent yet. Either way the incumbent's own queued ops in this outbox
-        are delivered FIRST: a replacement pod on a persistent outbox finds
-        the old attempt's epoch-E ops there, and the reopen's E+1 would fence
-        every one of them.
-
-        The incumbent's queued STATUS writes are held aside meanwhile, and
-        retired only once the reopen succeeds: then the relaunch owns the
-        verdict (and 1.10's fence would refuse them anyway). Any refusal or
-        error puts them back, so a relaunch that does NOT take over never
-        costs the incumbent its close (review of #2019, MED-A)."""
-        from .....delivery.transport.deadlines import without_patience
-
-        # Both long steps have their own bounds (PROBE_TAKEOVER_DRAIN_SEC and
-        # PROBE_TAKEOVER_WAIT_SEC), and `probe.init()`'s budget (#2027,
-        # PROBE_INIT_TIMEOUT_SEC) must not cut them off: a requeue that waits
-        # for its dead incumbent to go quiet would otherwise die at 90 s with
-        # a DeadlineExceeded after doing most of the wait.
-        closes = self._queued_completed_close(old) if takeover else False
-        with without_patience():
-            held = self._drain_before_takeover(old)
-        if closes:
-            # The incumbent FINISHED: its `completed` close was still queued
-            # here, and the barrier just delivered it. A resume never appends
-            # onto a completed run; a rewind still may (review of #2019).
-            fresh = self.get_run(old["id"])
-            if fresh.get("status") == "completed":
-                if rewind_to_step is None:
-                    self._release_status_writes(held, retire=False)
-                    name = old.get("slug") or old.get("id")
-                    # `_create_run_with_policy` opens the attempt as its retry, as for any completed run (#18).
-                    raise IncumbentCompleted(
-                        f"run {name!r} already completed -- its close was still queued "
-                        "in this outbox and has now been delivered. Resuming would append "
-                        "onto a good record."
-                    )
-                takeover = False  # a rewind of a completed run is a plain reopen
+        The reopen itself, its backlog barrier and its takeover wait are
+        `_drain_then_reopen`'s; ``IncumbentCompleted`` when the incumbent
+        turned out completed."""
         session_id = str(uuid.uuid4())
         # 2.8: the resumed attempt writes under its own lease -- a launcher's
         # when a launcher resumes, and none when it will not beat (as a create).
@@ -94,34 +56,15 @@ class ReopenMixin:
             if run_kw.get("heartbeat", True) and self._leases_available()
             else None
         )
-        try:
-            if takeover:
-                with without_patience():
-                    receipt = self._reopen_taking_over(
-                        old,
-                        session_id,
-                        rewind_to_step,
-                        heartbeat=run_kw.get("heartbeat", True),
-                        launcher=bool(run_kw.get("launcher")),
-                        writer=writer,
-                    )
-            else:
-                receipt = self.reopen_run(
-                    old["id"], session_id=session_id, rewind_to_step=rewind_to_step, writer=writer
-                )
-        except BaseException:
-            self._release_status_writes(held, retire=False)
-            raise
-        self._release_status_writes(held, retire=True)
-        self._clear_draining_tag(old, receipt)
-        if rewind_to_step is not None and receipt.get("rewound_to") != rewind_to_step:
-            raise errors.ConflictError(
-                f"reopen returned no rewind echo for step {rewind_to_step} — "
-                "the server did not honor the rewind (a pre-0185 backend "
-                f"drops the field silently). Run {old['id']} is now reopened "
-                "WITHOUT anything deleted; its old points still hold their "
-                "steps. Upgrade the server, then retry."
-            )
+        receipt = self._drain_then_reopen(
+            old,
+            session_id,
+            rewind_to_step=rewind_to_step,
+            is_takeover=takeover,
+            should_heartbeat=run_kw.get("heartbeat", True),
+            is_launcher=bool(run_kw.get("launcher")),
+            writer=writer,
+        )
         row = receipt.get("run") or receipt
         if receipt.get("write_epoch") is not None:
             _repin_bracket_lease(old["id"], receipt["write_epoch"])
@@ -138,6 +81,265 @@ class ReopenMixin:
 
         mark_run_opened_during(handle)
         return handle
+
+    def _wait_then_reopen(
+        self,
+        run_id: str,
+        *,
+        session_id: str,
+        rewind_to_step: int | None,
+        should_heartbeat: bool | None,
+        is_launcher: bool,
+        writer: dict | None,
+    ) -> dict:
+        """`reopen_run(wait=True)`: reopen run ``run_id`` by id the way a relaunch with its
+        ``external_id`` does (T14): its queued backlog first, then a `running` one taken over
+        once silent, within ``PROBE_TAKEOVER_WAIT_SEC``. A completed run is refused with the
+        choices, and so is one that ended past the attach window (`_get_reopen_window_seconds`)."""
+        if rewind_to_step is not None:
+            # Before any state changes, as `on_conflict=Rewind` does: an older server would reopen and delete nothing.
+            self._require_feature(
+                "run_rewind",
+                "this server predates run rewind (0185): a reopen would silently ignore rewind_to_step and "
+                "delete nothing. Upgrade research-os, or start a new attempt.",
+            )
+        old = self.get_run(run_id)
+        status = old.get("status")
+        self._refuse_past_reopen_window(old)
+        try:
+            return self._drain_then_reopen(
+                old,
+                session_id,
+                rewind_to_step=rewind_to_step,
+                is_takeover=status in self._LIVE_RUN_STATUSES and self._supports_takeover(),
+                should_heartbeat=should_heartbeat,
+                is_launcher=is_launcher,
+                writer=writer,
+            )
+        except IncumbentCompleted as exc:
+            raise IncumbentCompleted(
+                f"{exc} To continue it in place, rewind it from a checkpoint: "
+                f"reopen_run({old['id']!r}, session_id=..., rewind_to_step=N, wait=True), or "
+                "on_conflict=probe.Rewind(step=N) under probe.init. To keep it, start a new attempt: "
+                'a new run, or probe.init(external_id=..., on_conflict="auto"), which opens it as '
+                "its linked retry <key>-rN.",
+                detail=exc.detail,
+            ) from exc
+
+    def _refuse_past_reopen_window(self, row: dict) -> None:
+        """`reopen_run(wait=True)` adopts an ended run only within the attach window (`_get_reopen_window_seconds`)."""
+        ended_at = row.get("ended_at")
+        if row.get("status") not in self._LIVE_RUN_STATUSES and ended_at and self._older_than_reopen_window(
+            ended_at, row
+        ):
+            raise errors.ConflictError(
+                f"run {row.get('slug') or row.get('id')} ended at {ended_at}, past the "
+                f"{self._describe_reopen_window(row)} reopen_run(wait=True) adopts: an id this old is more likely "
+                "stale than meant. To continue it anyway, call reopen_run without wait."
+            )
+
+    def _drain_then_reopen(
+        self,
+        old: dict,
+        session_id: str,
+        *,
+        rewind_to_step: int | None,
+        is_takeover: bool,
+        should_heartbeat: bool | None,
+        is_launcher: bool,
+        writer: dict | None,
+    ) -> dict:
+        """Deliver what the incumbent left queued in this outbox, then reopen it: the receipt.
+
+        ``rewind_to_step`` asks the reopen to discard the record from that
+        step onward in the same transaction. The echo check is the second
+        lock behind the feature preflight: never trust a destructive request
+        a server did not explicitly confirm honoring.
+
+        ``is_takeover`` (2.3) reopens a `running` incumbent the server judges
+        silent, waiting within ``PROBE_TAKEOVER_WAIT_SEC`` when it is not
+        silent yet. Either way the incumbent's own queued ops in this outbox
+        are delivered FIRST: a replacement pod on a persistent outbox finds
+        the old attempt's epoch-E ops there, and the reopen's E+1 would fence
+        every one of them.
+
+        The incumbent's queued STATUS writes are held aside meanwhile, and
+        retired only once the reopen succeeds: then the relaunch owns the
+        verdict (and 1.10's fence would refuse them anyway). Any refusal or
+        error puts them back, so a relaunch that does NOT take over never
+        costs the incumbent its close (review of #2019, MED-A).
+
+        ``IncumbentCompleted`` (no rewind) when the incumbent completed: its
+        queued close was delivered here, or it closed while the takeover
+        waited (T14). A resume never appends onto a completed run."""
+        from .....delivery.transport.deadlines import without_patience
+
+        # Both long steps have their own bounds (PROBE_TAKEOVER_DRAIN_SEC and
+        # PROBE_TAKEOVER_WAIT_SEC), and `probe.init()`'s budget (#2027,
+        # PROBE_INIT_TIMEOUT_SEC) must not cut them off: a requeue that waits
+        # for its dead incumbent to go quiet would otherwise die at 90 s with
+        # a DeadlineExceeded after doing most of the wait.
+        closes = self._queued_completed_close(old) if is_takeover else False
+        with without_patience():
+            held = self._drain_before_takeover(old)
+        name = old.get("slug") or old.get("id")
+        if closes:
+            # The incumbent FINISHED: its `completed` close was still queued
+            # here, and the barrier just delivered it. A resume never appends
+            # onto a completed run; a rewind still may (review of #2019).
+            fresh = self.get_run(old["id"])
+            if fresh.get("status") == "completed":
+                if rewind_to_step is None:
+                    self._release_status_writes(held, retire=False)
+                    # `_create_run_with_policy` opens the attempt as its retry, as for any completed run (#18).
+                    raise IncumbentCompleted(
+                        f"run {name!r} already completed -- its close was still queued "
+                        "in this outbox and has now been delivered. Resuming would append "
+                        "onto a good record."
+                    )
+                is_takeover = False  # a rewind of a completed run is a plain reopen
+        try:
+            if is_takeover:
+                with without_patience():
+                    receipt = self._reopen_taking_over(
+                        old,
+                        session_id,
+                        rewind_to_step,
+                        heartbeat=should_heartbeat,
+                        launcher=is_launcher,
+                        writer=writer,
+                    )
+            else:
+                with without_patience():
+                    self._wait_for_incumbent_data(
+                        old, time.monotonic() + _takeover_wait_budget(), rewind_to_step=rewind_to_step
+                    )
+                if self._get_reopen_window_seconds(old) > self._REOPEN_MAX_AGE_SECONDS:
+                    # C4: the 7 days were for a run with no data; what the drain just delivered may be its first. A run
+                    # this read sees completed is `IncumbentCompleted`, so `auto` opens its linked retry.
+                    fresh = self.get_run(old["id"])
+                    if fresh.get("status") == "completed" and rewind_to_step is None and self._older_than_reopen_window(
+                        fresh.get("ended_at") or old["ended_at"], fresh
+                    ):
+                        raise IncumbentCompleted(f"run {name!r} is completed. Resuming would append onto a good record.")
+                    self._refuse_past_reopen_window(fresh)
+                receipt = self.reopen_run(
+                    old["id"], session_id=session_id, rewind_to_step=rewind_to_step, writer=writer
+                )
+        except errors.ConflictError as exc:
+            self._release_status_writes(held, retire=False)
+            if (
+                rewind_to_step is None
+                and not isinstance(exc, IncumbentCompleted)
+                and (_is_closing_completed(exc) or self._is_completed_now(old))
+            ):
+                # It closed `completed` while the takeover waited (a stopped pod's own finish(), T14), or its writer's
+                # `completed` close waits on the server for the data (the 409 says so, decided under the run lock).
+                raise IncumbentCompleted(
+                    f"run {name!r} is completed. Resuming would append onto a good record.",
+                    detail=exc.detail,
+                ) from exc
+            raise
+        except BaseException:
+            self._release_status_writes(held, retire=False)
+            raise
+        self._release_status_writes(held, retire=True)
+        self._clear_draining_tag(old, receipt)
+        if rewind_to_step is not None and receipt.get("rewound_to") != rewind_to_step:
+            raise errors.ConflictError(
+                f"reopen returned no rewind echo for step {rewind_to_step} — "
+                "the server did not honor the rewind (a pre-0185 backend "
+                f"drops the field silently). Run {old['id']} is now reopened "
+                "WITHOUT anything deleted; its old points still hold their "
+                "steps. Upgrade the server, then retry."
+            )
+        return receipt
+
+    def _wait_for_incumbent_data(self, old: dict, deadline: float, *, rewind_to_step: int | None = None) -> None:
+        """Before a reopen moves the epoch: wait, until ``deadline`` (monotonic), for the server to STORE what the
+        incumbent sent. Accepted data stored after the reopen is refused as a stale writer's, past the stored steps
+        D17 fills (T14 smoke: a SIGTERM'd writer's last 13 points, applied 48 s after they were accepted). Still
+        storing at ``deadline``: ConflictError saying so. A server or team without the ingest queue serves no
+        `ingest`: nothing waits. A fresh read showing the run closing `completed` (its writer's close kept for the data)
+        raises IncumbentCompleted unless this is a rewind: an older server's reopen would clear that close."""
+        from .....delivery.outbox.waiter import DeliveryIncomplete
+        from .....run.closing.stored import describe_storing, has_reached, wait_for_stored_data
+        from . import takeover  # its `_takeover_sleep`, looked up per wait: tests replace it
+
+        name = old.get("slug") or old.get("id")
+        seen: dict = {}
+        target: list = []  # what was accepted when the wait began: a live writer's later data never holds it
+
+        def read_row() -> dict | None:
+            try:
+                row = self.get_run(old["id"])
+            except errors.DeadlineExceeded:
+                raise  # the caller's own budget (probe.init's), not a read to retry
+            except errors.RosError:
+                return None
+            if isinstance(row, dict):
+                seen["row"] = row
+                if rewind_to_step is None and row.get("closing_status") == RunStatus.completed.value:
+                    raise IncumbentCompleted(
+                        f"run {name!r} is closing completed: its writer finished it and the server is storing its "
+                        "last data. Resuming would append onto a good record."
+                    )
+            return row
+
+        def is_storing() -> bool:
+            ingest = (seen.get("row") or {}).get("ingest")
+            return isinstance(ingest, dict) and not has_reached(ingest, target[0] if target else None)
+
+        row = read_row()
+        while row is None:
+            # Unread is not "nothing pending": read again until the deadline (never start a read past it).
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            takeover._takeover_sleep(min(5.0, left))
+            if time.monotonic() >= deadline:
+                break
+            row = read_row()
+        if row is None:
+            raise errors.ConflictError(
+                f"run {name}: could not read whether the server stored what its previous attempt sent, so it was "
+                "not reopened (a reopen before then would make the server refuse that data). Retry in a minute, "
+                "or allow a longer wait with PROBE_TAKEOVER_WAIT_SEC."
+            )
+        if isinstance((seen.get("row") or {}).get("ingest"), dict):
+            target.append(seen["row"]["ingest"].get("accepted_offset"))
+        if not is_storing():
+            return
+        pending = int(seen["row"]["ingest"].get("pending_points") or 0)
+        left = max(0.0, deadline - time.monotonic())
+        if left > 0:
+            _diagnostics.warn(
+                f"probe: run {name}: the server is still storing {pending or 'the last'} point(s) its previous "
+                f"attempt sent; waiting up to {left:.0f}s (PROBE_TAKEOVER_WAIT_SEC) so the reopen does not refuse them."
+            )
+        try:
+            wait_for_stored_data(
+                read_row, row, run_ref=str(name), write_epoch=None, deadline=deadline,
+                on_progress=lambda _line: None, sleep=lambda seconds: takeover._takeover_sleep(seconds),
+            )
+        except DeliveryIncomplete:
+            pass  # refusals of the incumbent's own: already lost, not a reason to wait or refuse
+        if is_storing():
+            ingest = seen["row"]["ingest"]
+            why = describe_storing(ingest)
+            raise errors.ConflictError(
+                f"run {name}: the server is still storing {int(ingest.get('pending_points') or 0)} point(s) its "
+                f"previous attempt sent{f' ({why})' if why else ''}. Reopening now moves the run to a new write epoch "
+                "and the server would refuse them, so it was not reopened. Retry in a minute, or allow a longer "
+                "wait with PROBE_TAKEOVER_WAIT_SEC."
+            )
+
+    def _is_completed_now(self, old: dict) -> bool:
+        """Whether the incumbent reads `completed` now (one read; False when it cannot be read)."""
+        try:
+            return self.get_run(old["id"]).get("status") == RunStatus.completed.value
+        except errors.RosError:
+            return False
 
     def _queued_completed_close(self, old: dict) -> bool:
         """Whether this outbox still holds the incumbent's queued `completed`
@@ -351,4 +553,9 @@ class ReopenMixin:
             return count
         return count
 from probe.sdk.client.resources.runs.reopen.conflict import IncumbentCompleted, _repin_bracket_lease, _writer_lease  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.client.resources.runs.reopen.takeover import _env_seconds  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.client.resources.runs.reopen.takeover import _env_seconds, _takeover_wait_budget  # noqa: E402 -- pieces need each other; the front door loads this one first
+
+
+def _is_closing_completed(exc: errors.ConflictError) -> bool:
+    """The server's 409 for a run whose writer's `completed` close waits for its data (T14)."""
+    return isinstance(exc.detail, dict) and exc.detail.get("closing_status") == RunStatus.completed.value

@@ -43,6 +43,7 @@ from .types.update_issues_request_tags_apply_mode import UpdateIssuesRequestTags
 if typing.TYPE_CHECKING:
     from .followers.client import AsyncFollowersClient, FollowersClient
     from .messages.client import AsyncMessagesClient, MessagesClient
+    from .slas.client import AsyncSlasClient, SlasClient
     from .survey_responses.client import AsyncSurveyResponsesClient, SurveyResponsesClient
     from .threads.client import AsyncThreadsClient, ThreadsClient
     from .voice_calls.client import AsyncVoiceCallsClient, VoiceCallsClient
@@ -56,6 +57,7 @@ class IssuesClient:
         self._client_wrapper = client_wrapper
         self._followers: typing.Optional[FollowersClient] = None
         self._messages: typing.Optional[MessagesClient] = None
+        self._slas: typing.Optional[SlasClient] = None
         self._survey_responses: typing.Optional[SurveyResponsesClient] = None
         self._threads: typing.Optional[ThreadsClient] = None
         self._voice_calls: typing.Optional[VoiceCallsClient] = None
@@ -233,7 +235,7 @@ class IssuesClient:
             Set to "ticket" to create the issue as a ticket. Issues with destination "slack" are otherwise created as conversations so that new top-level channel messages can be grouped into them; all other issues are created as tickets.
 
         user_id : typing.Optional[str]
-            The internal Pylon user to attribute the first message to. This does not assign the user as the requester. Only one of user_id or contact_id can be provided. If neither is set, the API token's user is used.
+            The internal Pylon user to attribute the first message to. This does not assign the user as the requester. Only one of user_id or contact_id can be provided. If neither is set, the API token's user is used. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -891,6 +893,7 @@ class IssuesClient:
         issue_id: str,
         *,
         body_html: str,
+        attachment_urls: typing.Optional[typing.Sequence[str]] = OMIT,
         bcc_emails: typing.Optional[typing.Sequence[str]] = OMIT,
         cc_emails: typing.Optional[typing.Sequence[str]] = OMIT,
         to_emails: typing.Optional[typing.Sequence[str]] = OMIT,
@@ -910,6 +913,9 @@ class IssuesClient:
         body_html : str
             The draft body in HTML.
 
+        attachment_urls : typing.Optional[typing.Sequence[str]]
+            URLs of up to 50 files to attach to this draft reply. On update, this replaces the attachment list. Omit it or pass an empty list to clear the attachments.
+
         bcc_emails : typing.Optional[typing.Sequence[str]]
             The draft's BCC recipients. See to_emails.
 
@@ -920,7 +926,7 @@ class IssuesClient:
             The draft's To recipients. If any of to_emails, cc_emails, or bcc_emails is provided, the draft uses exactly those lists and an omitted list is saved empty; omit all three to use the composer's default recipients.
 
         user_id : typing.Optional[str]
-            The active Pylon user who should own and see the draft. Defaults to the API-token user when it is a human Pylon user; required for unlinked or service API tokens.
+            The active Pylon user who should own and see the draft. Defaults to the API-token user when it is a human Pylon user; required for unlinked or service API tokens. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -945,6 +951,7 @@ class IssuesClient:
         _response = self._raw_client.create_draft_reply(
             issue_id,
             body_html=body_html,
+            attachment_urls=attachment_urls,
             bcc_emails=bcc_emails,
             cc_emails=cc_emails,
             to_emails=to_emails,
@@ -1118,7 +1125,7 @@ class IssuesClient:
             Optional name for a new Pylon-only internal thread. Used only when neither thread_id nor message_id is provided and no Slack-backed internal thread exists.
 
         user_id : typing.Optional[str]
-            Optional user ID to post the message as. If not provided, the API token user will be used.
+            Optional user ID to post the message as. If not provided, the API token user will be used. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -1197,7 +1204,7 @@ class IssuesClient:
         email_info : typing.Optional[CreateIssueReplyEmailInfo]
 
         user_id : typing.Optional[str]
-            Optional user ID to post the message as. Only one of user_id or contact_id can be provided.
+            Optional user ID to post the message as. Only one of user_id or contact_id can be provided. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -1293,6 +1300,14 @@ class IssuesClient:
         return self._messages
 
     @property
+    def slas(self):
+        if self._slas is None:
+            from .slas.client import SlasClient  # noqa: E402
+
+            self._slas = SlasClient(client_wrapper=self._client_wrapper)
+        return self._slas
+
+    @property
     def survey_responses(self):
         if self._survey_responses is None:
             from .survey_responses.client import SurveyResponsesClient  # noqa: E402
@@ -1323,6 +1338,7 @@ class AsyncIssuesClient:
         self._client_wrapper = client_wrapper
         self._followers: typing.Optional[AsyncFollowersClient] = None
         self._messages: typing.Optional[AsyncMessagesClient] = None
+        self._slas: typing.Optional[AsyncSlasClient] = None
         self._survey_responses: typing.Optional[AsyncSurveyResponsesClient] = None
         self._threads: typing.Optional[AsyncThreadsClient] = None
         self._voice_calls: typing.Optional[AsyncVoiceCallsClient] = None
@@ -1508,7 +1524,7 @@ class AsyncIssuesClient:
             Set to "ticket" to create the issue as a ticket. Issues with destination "slack" are otherwise created as conversations so that new top-level channel messages can be grouped into them; all other issues are created as tickets.
 
         user_id : typing.Optional[str]
-            The internal Pylon user to attribute the first message to. This does not assign the user as the requester. Only one of user_id or contact_id can be provided. If neither is set, the API token's user is used.
+            The internal Pylon user to attribute the first message to. This does not assign the user as the requester. Only one of user_id or contact_id can be provided. If neither is set, the API token's user is used. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -2241,6 +2257,7 @@ class AsyncIssuesClient:
         issue_id: str,
         *,
         body_html: str,
+        attachment_urls: typing.Optional[typing.Sequence[str]] = OMIT,
         bcc_emails: typing.Optional[typing.Sequence[str]] = OMIT,
         cc_emails: typing.Optional[typing.Sequence[str]] = OMIT,
         to_emails: typing.Optional[typing.Sequence[str]] = OMIT,
@@ -2260,6 +2277,9 @@ class AsyncIssuesClient:
         body_html : str
             The draft body in HTML.
 
+        attachment_urls : typing.Optional[typing.Sequence[str]]
+            URLs of up to 50 files to attach to this draft reply. On update, this replaces the attachment list. Omit it or pass an empty list to clear the attachments.
+
         bcc_emails : typing.Optional[typing.Sequence[str]]
             The draft's BCC recipients. See to_emails.
 
@@ -2270,7 +2290,7 @@ class AsyncIssuesClient:
             The draft's To recipients. If any of to_emails, cc_emails, or bcc_emails is provided, the draft uses exactly those lists and an omitted list is saved empty; omit all three to use the composer's default recipients.
 
         user_id : typing.Optional[str]
-            The active Pylon user who should own and see the draft. Defaults to the API-token user when it is a human Pylon user; required for unlinked or service API tokens.
+            The active Pylon user who should own and see the draft. Defaults to the API-token user when it is a human Pylon user; required for unlinked or service API tokens. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -2303,6 +2323,7 @@ class AsyncIssuesClient:
         _response = await self._raw_client.create_draft_reply(
             issue_id,
             body_html=body_html,
+            attachment_urls=attachment_urls,
             bcc_emails=bcc_emails,
             cc_emails=cc_emails,
             to_emails=to_emails,
@@ -2492,7 +2513,7 @@ class AsyncIssuesClient:
             Optional name for a new Pylon-only internal thread. Used only when neither thread_id nor message_id is provided and no Slack-backed internal thread exists.
 
         user_id : typing.Optional[str]
-            Optional user ID to post the message as. If not provided, the API token user will be used.
+            Optional user ID to post the message as. If not provided, the API token user will be used. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -2579,7 +2600,7 @@ class AsyncIssuesClient:
         email_info : typing.Optional[CreateIssueReplyEmailInfo]
 
         user_id : typing.Optional[str]
-            Optional user ID to post the message as. Only one of user_id or contact_id can be provided.
+            Optional user ID to post the message as. Only one of user_id or contact_id can be provided. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -2688,6 +2709,14 @@ class AsyncIssuesClient:
 
             self._messages = AsyncMessagesClient(client_wrapper=self._client_wrapper)
         return self._messages
+
+    @property
+    def slas(self):
+        if self._slas is None:
+            from .slas.client import AsyncSlasClient  # noqa: E402
+
+            self._slas = AsyncSlasClient(client_wrapper=self._client_wrapper)
+        return self._slas
 
     @property
     def survey_responses(self):

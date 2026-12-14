@@ -210,6 +210,60 @@ def test_only_reads_should_retry(write, expected):
     assert len(requests) == expected
 
 
+@pytest.mark.parametrize(
+    "operation,status,max_retries,expected_waits",
+    [
+        ("trial", 503, 2, [2, 2]),
+        ("prepare", 503, 2, [2, 2]),
+        ("complete", 503, 2, [2, 2]),
+        ("prepare", 500, 2, []),
+        ("complete", 503, 0, []),
+    ],
+)
+def test_capacity_retries_honor_retry_after_and_replay_the_same_request(
+    monkeypatch, operation, status, max_retries, expected_waits
+):
+    requests = []
+    waits = []
+    resource_id = "11111111-1111-4111-8111-111111111111"
+
+    def handler(request):
+        requests.append((request.method, request.url.path, request.content))
+        return httpx.Response(status, headers={"Retry-After": "2"}, json={})
+
+    monkeypatch.setattr(
+        "harbor_client.net.request_chain.handlers.retry_handler.sleep", waits.append
+    )
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        client = HarborAPIClient(
+            harbor_api_version=API_VERSION, token="test", httpx_client=http
+        )
+        options = {"max_retries": max_retries}
+        with pytest.raises(ApiError) as error:
+            if operation == "trial":
+                client.trials.get(trial_id=resource_id, request_options=options)
+            elif operation == "prepare":
+                client.storage.create_upload(
+                    request={
+                        "kind": "dataset",
+                        "request_id": resource_id,
+                        "organization_id": resource_id,
+                        "name": "fixture",
+                        "files": [],
+                        "metadata": {"tasks": []},
+                    },
+                    request_options=options,
+                )
+            else:
+                client.storage.complete_upload(
+                    upload_id=resource_id, request_options=options
+                )
+
+    assert error.value.status_code == status
+    assert waits == expected_waits
+    assert requests[1:] == [requests[0]] * len(expected_waits)
+
+
 def test_post_retries_can_be_disabled_per_request():
     requests = []
 

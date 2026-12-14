@@ -10,6 +10,7 @@ structure.
 
 from __future__ import annotations
 
+from itertools import chain
 from typing import TYPE_CHECKING, TypeVar
 
 from tomlrt._list_ops import delete_runs, index_runs
@@ -481,6 +482,7 @@ class Boundary:
             not is_terminal
             and (row_closed or break_before_comma)
             and not leading_break(holder)
+            and "#" not in self.following.above
         ):
             holder = (
                 reindent_as_leader(holder, indent)
@@ -833,97 +835,135 @@ def splice_insert(
         _rehome_above(cv, index, displaced, style, nl)
 
 
+def clear_items(cv: CommaValue[_CV_ItemT]) -> None:
+    """Empty a nonempty value, preserving bracket trivia."""
+    cv.opening = emptied_bracket_pad(cv.opening, cv.items[-1].following)
+    cv.items.clear()
+    cv.reset_multiline_cache()
+
+
 def splice_out(
-    cv: CommaValue[_CV_ItemT],
-    removed_indices: Sequence[int],
-    nl: str,
-    *,
-    is_multiline: bool,
+    cv: CommaValue[_CV_ItemT], removed_indices: Sequence[int], nl: str
 ) -> None:
     """Remove valid distinct item indices and repair the surviving seams."""
     assert removed_indices
     items = cv.items
     assert items
-    # A single-line value cannot gain a newline by removal, so only a
-    # currently multi-line value can flip (the removed item may hold the
-    # sole newline, or emptying may collapse the pads).
+    if len(removed_indices) == len(items):
+        clear_items(cv)
+        return
+    # Removal can lose the sole newline but cannot introduce one.
+    is_multiline = cv.is_multiline()
     if is_multiline:
         cv.reset_multiline_cache()
-    orig_len = len(items)
     removed_runs = index_runs(sorted(removed_indices))
-    last_idx = orig_len - 1
-
-    # Removal only disturbs the boundaries adjacent to a run of removed
-    # items, so walk the runs: the cost is in what is removed, not in how
-    # many items the value holds. A run bounded by survivors on both sides
-    # leaves a seam, recorded as (position after removal, boundary before);
-    # a run reaching an end of the value exposes the survivor beyond it.
-    seams: list[tuple[int, int]] = []
-    first_survivor: int | None = None
-    last_survivor: int | None = None
+    seams: dict[int, Boundary] = {}
     dropped = 0
     for start, stop in removed_runs:
-        if start == 0:
-            first_survivor = stop if stop < orig_len else None
-        elif stop == orig_len:
-            last_survivor = start - 1
-        else:
-            seams.append((start - dropped, stop))
+        seams[start - dropped] = _bridge_gap(cv, start, cv, stop)
         dropped += stop - start
-
-    needed = {boundary for _, boundary in seams}
-    if first_survivor is not None:
-        needed.add(first_survivor)
-    if last_survivor is not None:
-        needed.update((last_survivor + 1, orig_len))
-    boundaries_before = {b: Boundary.capture(cv, b) for b in needed}
-    new_last_eol = ""
-    new_terminal_has_comma = False
-    if last_survivor is not None:
-        left_boundary = last_survivor + 1
-        boundaries_before[left_boundary].copy().remove_above().restore(
-            cv, left_boundary
-        )
-        new_last_eol = _take_eol(items[last_survivor])
-        new_terminal_has_comma = items[last_idx].has_comma
-
-    final = items[-1].following
-    for start, stop in removed_runs:
-        if start:
-            items[start - 1].following = items[stop - 1].following
     delete_runs(items, removed_runs)
+    _repair_gaps(cv, seams, nl, is_multiline=is_multiline)
 
-    if not items:
-        cv.opening = emptied_bracket_pad(cv.opening, final)
-        return
-    if last_survivor is not None:
-        new_last = items[-1]
-        new_last.after = ""
-        new_last.has_comma = new_terminal_has_comma
-        if not new_terminal_has_comma and "\n" in new_last.before:
-            new_last.before = ""
-        _put_eol(new_last, new_last_eol)
-        if is_multiline:
-            _shift_carried_boundary(
-                cv,
-                len(items),
-                nl,
-                old=boundaries_before[orig_len],
-            )
+
+def _bridge_gap(
+    target: _BoundaryValue, start: int, source: _BoundaryValue, stop: int
+) -> Boundary:
+    """Join the retained left item to the gap preceding the next survivor."""
+    right = Boundary.capture(source, stop)
+    if start:
+        left = target.items[start - 1]
+        if stop == len(source.items):
+            Boundary.capture(target, start).remove_above().restore(target, start)
+            eol = _take_eol(left)
+            left.after = ""
+            left.has_comma = right.has_comma
+            if not left.has_comma and "\n" in left.before:
+                left.before = ""
+            _put_eol(left, eol)
+        left.following = source.items[stop - 1].following
+    return right
+
+
+def _repair_gaps(
+    cv: CommaValue[_CV_ItemT],
+    seams: dict[int, Boundary],
+    nl: str,
+    *,
+    is_multiline: bool,
+) -> None:
+    """Repair row breaks and above-blocks at their final positions."""
+    end = len(cv.items)
+    assert end
+    closing = seams.pop(end, None)
     if is_multiline:
-        for pos, boundary in seams:
-            _shift_carried_boundary(cv, pos, nl, old=boundaries_before[boundary])
-    indent = (
-        _value_indent(cv)
-        if any(boundary.above for boundary in boundaries_before.values())
-        else ""
-    )
-    if first_survivor is not None:
-        _replace_above(cv, 0, boundaries_before[first_survivor], nl, indent)
-    for pos, boundary in seams:
-        _replace_above(cv, pos, boundaries_before[boundary], nl, indent)
-    if last_survivor is not None:
-        _replace_above(cv, len(items), boundaries_before[orig_len], nl)
+        if closing is not None:
+            _shift_carried_boundary(cv, end, nl, old=closing)
+        for pos, boundary in seams.items():
+            if pos:
+                _shift_carried_boundary(cv, pos, nl, old=boundary)
+    indent = _value_indent(cv) if any(gap.above for gap in seams.values()) else ""
+    for pos, boundary in seams.items():
+        _replace_above(cv, pos, boundary, nl, indent)
+    if closing is not None:
+        _replace_above(cv, end, closing, nl)
+
+
+def _gap_has_comment(cv: _BoundaryValue, b: int) -> bool:
+    if not b:
+        return "#" in cv.opening
+    item = cv.items[b - 1]
+    return "#" in item.before or "#" in item.after or "#" in item.following
+
+
+def _reorder_comments(
+    cv: CommaValue[_CV_ItemT],
+    incoming: dict[int, _CV_ItemT],
+    nl: str,
+) -> dict[int, Boundary]:
+    """Compose only gaps that lose or gain an item-owned comment."""
+    items = cv.items
+    boundaries: dict[int, Boundary] = {}
+    for pos in incoming:
+        if pos - 1 not in incoming and _gap_has_comment(cv, pos):
+            boundaries[pos] = Boundary.capture(cv, pos)
+        if _gap_has_comment(cv, pos + 1):
+            boundaries[pos + 1] = Boundary.capture(cv, pos + 1)
+    if not boundaries:
+        return {}
+
+    above = {items[b]: gap for b, gap in boundaries.items() if b in incoming}
+    eol = {items[b - 1]: gap for b, gap in boundaries.items() if b - 1 in incoming}
+    for pos, item in incoming.items():
+        if item in above and pos not in boundaries:
+            boundaries[pos] = Boundary.capture(cv, pos)
+        if item in eol and pos + 1 not in boundaries:
+            boundaries[pos + 1] = Boundary.capture(cv, pos + 1)
+
+    indent = _value_indent(cv)
+    for b, boundary in boundaries.items():
+        shell = boundary.copy()
+        right = incoming.get(b)
+        if right is not None and "#" in shell.above:
+            shell.remove_above()
+        left = incoming.get(b - 1)
+        if left is not None:
+            shell.remove_eol()
+            if left in eol:
+                shell.put_eol_from(eol[left], boundary)
+            shell.shift_carried_from(boundary, nl, indent, is_terminal=b == len(items))
+        if right is not None and right in above:
+            shell.carry_above_from(above[right], nl, indent)
+        elif (
+            right is None
+            and b < len(items)
+            and boundary.attached_lane == "before"
+            and shell.row_closed
+        ):
+            # A new post-comma EOL separates the unmoved item from its block.
+            shell.carry_above_from(boundary, nl, indent)
+        boundaries[b] = shell
+    return boundaries
 
 
 def reorder_owned(
@@ -931,56 +971,42 @@ def reorder_owned(
     owned_positions: Sequence[int],
     new_owned: Sequence[_CV_ItemT],
     nl: str,
-    *,
-    is_multiline: bool,
 ) -> None:
     """Reorder selected items while boundary shells stay positional."""
-    if len(owned_positions) <= 1:
-        return
-    assert len(owned_positions) == len(new_owned)
     items = cv.items
-    if all(
-        items[pos] is entry
+    incoming = {
+        pos: entry
         for pos, entry in zip(owned_positions, new_owned, strict=True)
-    ):
+        if items[pos] is not entry
+    }
+    if not incoming:
         return
-    affected = {b for pos in owned_positions for b in (pos, pos + 1)}
-    boundaries = {b: Boundary.capture(cv, b) for b in affected}
-    above_by_item = {items[pos]: boundaries[pos] for pos in owned_positions}
-    left_by_item = {items[pos]: boundaries[pos + 1] for pos in owned_positions}
-    owned = set(owned_positions)
-    incoming = dict(zip(owned_positions, new_owned, strict=True))
-    indent = _value_indent(cv)
-    composed: dict[int, Boundary] = {}
-    for b, boundary in boundaries.items():
-        shell = boundary.copy()
-        if b in owned and "#" in shell.above:
-            shell.remove_above()
-        if b - 1 in owned:
-            shell.remove_eol()
-        left = incoming.get(b - 1)
-        if left is not None:
-            shell.put_eol_from(left_by_item[left], boundary)
-        if is_multiline and b - 1 in owned:
-            shell.shift_carried_from(
-                boundary,
-                nl,
-                indent,
-                is_terminal=b == len(items),
-            )
-        right = incoming.get(b)
-        if right is not None:
-            shell.carry_above_from(above_by_item[right], nl, indent)
-        composed[b] = shell
-
-    for pos, entry in incoming.items():
+    composed = _reorder_comments(cv, incoming, nl)
+    gaps = []
+    for pos in incoming:
+        item = items[pos]
+        gaps.append((item.before, item.has_comma, item.after, item.following))
+    for (pos, entry), gap in zip(incoming.items(), gaps, strict=True):
         items[pos] = entry
-    for b in sorted(affected):
-        composed[b].restore(cv, b)
+        entry.before, entry.has_comma, entry.after, entry.following = gap
+    for b, shell in composed.items():
+        shell.restore(cv, b)
 
 
-def strip_framing_comments(cv: CommaValue[_CV_ItemT]) -> None:
-    """Remove bracket-owned comments from a nonempty extracted value."""
+def project_layout(
+    source: CommaValue[_CV_ItemT],
+    cv: CommaValue[_CV_ItemT],
+    indices: list[int],
+    nl: str,
+) -> None:
+    """Join copied items across skipped runs, dropping bracket-owned comments."""
+    seams = {}
+    start = 0
+    for pos, index in enumerate(chain(indices, (len(source.items),))):
+        if index != start:
+            seams[pos] = _bridge_gap(cv, pos, source, index)
+        start = index + 1
+    _repair_gaps(cv, seams, nl, is_multiline=source.is_multiline())
     opening = Boundary.capture(cv, 0)
     _pad, comment, terminator = split_line(opening.following.head)
     if comment:
@@ -992,7 +1018,9 @@ def strip_framing_comments(cv: CommaValue[_CV_ItemT]) -> None:
 __all__ = [
     "Boundary",
     "CommaStyle",
+    "clear_items",
     "detect_style",
+    "project_layout",
     "reindent_as_leader",
     "reorder_owned",
     "seam_eol_channel",
@@ -1002,5 +1030,4 @@ __all__ = [
     "splice_in",
     "splice_insert",
     "splice_out",
-    "strip_framing_comments",
 ]

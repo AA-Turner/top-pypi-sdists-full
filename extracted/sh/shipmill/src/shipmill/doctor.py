@@ -2,7 +2,6 @@
 workflows the bot calls"""
 
 import datetime as dt
-import importlib.util
 import os
 import re
 import shlex
@@ -83,7 +82,6 @@ from shipmill.gate import (
     for_mode,
     load_launch,
     sandbox_where,
-    skills_dir,
     state_dir,
 )
 from shipmill.github import UPGRADE_LABEL, GitHub
@@ -92,7 +90,7 @@ from shipmill.gitrepo import REMOTE, Git
 from shipmill.hooks import HookTest
 from shipmill.host_pause import preflight_pauses
 from shipmill.item_links import strict_refs
-from shipmill.label_registry import DECIDED, REGISTRY, ROLE, ConfigKey, Label, LabelName, Prefix, Registry, Wanted
+from shipmill.label_registry import DECIDED, REGISTRY, ROLE, ConfigKey, Label, Prefix, Registry, Wanted
 from shipmill.label_waits import BLOCKED, TEXT_WAIT
 from shipmill.land import BLOCKING_BRANCH, WORK_PREFIX, blocked
 from shipmill.land_job import LOCAL_LAND, calls_local_land, copy_check
@@ -100,7 +98,7 @@ from shipmill.landing import ROW as LANDING
 from shipmill.landing import Branch, Landing, RulesReader, land_environment, landing_checks, opts_in_to_bot_land
 from shipmill.launchd import EVERY_FLAG
 from shipmill.leaks import PRIVATE_FILE, Private, Visibility, checkout_dotenvs, secrets
-from shipmill.model import ItemRef
+from shipmill.model import ItemRef, LabelName, Labels
 from shipmill.plugin import PLUGIN, USER_UPDATE, Fetch, GateCli, PyPI, publish_fix
 from shipmill.plugin import pypi as ask_pypi
 from shipmill.policy import BumpFrom, Lane, Mode, Policy, VersionFiles
@@ -184,16 +182,13 @@ class LeakProbe:
 
 def read_plugin_rows(repo: str, root: Path) -> list[PluginRow]:
     """watch_state.py's shipmill_rows for the checkout (D-23): the same installs, latest
-    release (the marketplace entry's ref, spec 031), and fix text as `shipmill status`, read in this process"""
-    script = skills_dir() / "github-ship-watch" / "scripts" / "watch_state.py"
-    spec = importlib.util.spec_from_file_location("shipmill_watch_state", script)
-    if spec is None or spec.loader is None:
-        raise ReleaseError(f"can't load {script}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module  # its dataclasses look their module up by name
-    spec.loader.exec_module(module)
+    release (the marketplace entry's ref, spec 031), and fix text as `shipmill status`, read in this process.
+    The package's shipmill.state.watch (S-148-7), imported only here, so a command that reads no
+    install doesn't import the watch or look for the skills folder"""
+    from shipmill.state import watch
+
     try:
-        rows = module.shipmill_rows(repo, root, host_wide=False)  # the repo's keyed installs (#764)
+        rows = watch.shipmill_rows(repo, root, host_wide=False)  # the repo's keyed installs (#764)
     except SystemExit as exc:  # watch_state's way to refuse input or report a failed command
         raise ReleaseError(f"watch_state.py stopped: {exc if str(exc) != '2' else 'see the error above'}") from None
     except OSError as exc:  # gh or git missing
@@ -905,7 +900,7 @@ def label_checks(policy: Policy, github: GitHub | None, registry: Registry = REG
     if github is None:
         return []
     try:
-        have = {label.name.lower(): label for label in github.described_labels()}
+        have = {LabelName(label.name): label for label in github.described_labels()}
     except ReleaseError as exc:
         return [Check("WARN", LABELS_ROW, f"can't read the labels: {exc}")]
     app = policy.agents is not None and policy.agents.app_id is not None
@@ -913,7 +908,7 @@ def label_checks(policy: Policy, github: GitHub | None, registry: Registry = REG
     checks: list[Check] = []
     wanted = [(name, label) for name, label in wanted_labels(policy, registry) if name != DECIDED_LABEL]
     for name, label in wanted:
-        if name.lower() in have:
+        if LabelName(name) in have:
             continue
         create = shlex.join(
             [
@@ -932,7 +927,7 @@ def label_checks(policy: Policy, github: GitHub | None, registry: Registry = REG
             " or run shipmill-setup's setup_state.py --fix"
         )
         checks.append(Check("WARN", LABELS_ROW, detail))
-    for held in sorted(have.values(), key=lambda h: h.name.lower()):
+    for held in sorted(have.values(), key=lambda h: LabelName(h.name).key):
         record = registry.covering(held.name)
         if record is None or isinstance(record.identity, Prefix):
             continue
@@ -977,7 +972,7 @@ def _decided_label(github: GitHub | None, app: bool) -> Check:
         have = github.label_names()
     except ReleaseError as exc:
         return Check("WARN", DECISIONS_SECTION, f"can't read the labels for {DECIDED_LABEL}: {exc}")
-    if DECIDED_LABEL in have:
+    if DECIDED_LABEL in Labels.of(have):  # spec 151: case-blind, as GitHub compares names
         return Check("PASS", DECISIONS_SECTION, f"the {DECIDED_LABEL} label exists")
     create = f"{cli_command()} gh label create {DECIDED_LABEL}" if app else f"gh label create {DECIDED_LABEL}"
     detail = (

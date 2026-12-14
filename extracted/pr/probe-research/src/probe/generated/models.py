@@ -5931,6 +5931,25 @@ class PointValue(BaseModel):
     weight: float | None = Field(1.0, ge=0.0, title='Weight')
 
 
+class Detail(RootModel[str]):
+    root: str = Field(..., max_length=256, title='Detail')
+
+
+class PolicyHealth(BaseModel):
+    """
+    The SkyPilot admin policy's latest link outcome (D7), from the status file it writes beside the API
+    server. `outcome` is the policy's own word (`linked`, `no_project`, `unknown_project`, `foreign_run`,
+    `probe_unreachable`, `key_refused`), shown as it says it, so a new word needs no daemon or server release.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    detail: Detail | None = Field(None, title='Detail')
+    outcome: str = Field(..., max_length=64, min_length=1, title='Outcome')
+    outcome_at: AwareDatetime | None = Field(None, title='Outcome At')
+
+
 class PolicyRef(BaseModel):
     """
     This run's policy at a weight version. The epoch is the sample's own.
@@ -7286,6 +7305,35 @@ class RLViews(BaseModel):
     rollouts: bool | None = Field(False, title='Rollouts')
 
 
+class Namespace(RootModel[str]):
+    root: str = Field(..., max_length=253, min_length=1)
+
+
+class Namespaces(RootModel[list[Namespace]]):
+    root: list[Namespace] = Field(..., max_length=256, title='Namespaces')
+
+
+class Workspace(RootModel[str]):
+    root: str = Field(..., max_length=253, min_length=1)
+
+
+class Workspaces(RootModel[list[Workspace]]):
+    root: list[Workspace] = Field(..., max_length=256, title='Workspaces')
+
+
+class ReaderScope(BaseModel):
+    """
+    What a reader can see of its scheduler (D6), so an empty queue reads as empty only where it looked. A
+    list None: the scheduler has no such part, or the reader sees all of it (a cluster-wide Kubernetes reader).
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    namespaces: Namespaces | None = Field(None, title='Namespaces')
+    workspaces: Workspaces | None = Field(None, title='Workspaces')
+
+
 class ReconnectIn(BaseModel):
     credentials: dict[str, str] = Field(..., title='Credentials')
 
@@ -8158,7 +8206,7 @@ class SampleBatchQueued(BaseModel):
     queued: bool | None = Field(True, title='Queued')
 
 
-class Detail(RootModel[str]):
+class Detail1(RootModel[str]):
     root: str = Field(..., max_length=1024, title='Detail')
 
 
@@ -9536,6 +9584,10 @@ class SubNoteWriteOut(BaseModel):
     updated_at: AwareDatetime = Field(..., title='Updated At')
 
 
+class TaskId(RootModel[int]):
+    root: int = Field(..., ge=0, le=1000000, title='Task Id')
+
+
 class SubmittedJobIn(BaseModel):
     """
     `POST /v1/runs/{run_id}/queue-jobs`, by a SkyPilot API server's `runs:submit` key (its plugin's
@@ -9547,6 +9599,7 @@ class SubmittedJobIn(BaseModel):
     )
     job_id: str = Field(..., max_length=128, min_length=1, title='Job Id')
     scheduler: SchedulerKind
+    task_id: TaskId | None = Field(None, title='Task Id')
 
 
 class Html(RootModel[str]):
@@ -14798,8 +14851,11 @@ class QueueReaderOut(BaseModel):
     last_read_at: AwareDatetime = Field(..., title='Last Read At')
     last_skipped: int = Field(..., title='Last Skipped')
     node_id: UUID = Field(..., title='Node Id')
+    policy_health: PolicyHealth | None = None
     reader_cluster: ClusterRef | None
     scheduler: SchedulerKind
+    scope: ReaderScope | None = None
+    unlinked: int | None = Field(None, title='Unlinked')
 
 
 class QueueRunOut(BaseModel):
@@ -15637,7 +15693,7 @@ class RunUpstreamOut(BaseModel):
 
 class SampleEvent(BaseModel):
     at: AwareDatetime = Field(..., title='At')
-    detail: Detail | None = Field(None, title='Detail')
+    detail: Detail1 | None = Field(None, title='Detail')
     kind: SampleEventKind
     turn: Turn1 | None = Field(None, title='Turn')
     weight_version: WeightVersion | None = Field(None, title='Weight Version')
@@ -16183,7 +16239,7 @@ class TurnFailure(BaseModel):
     Why a turn failed, apart from its tool calls; the timeline shows `detail` as the turn's "Why".
     """
 
-    detail: Detail | None = Field(None, title='Detail')
+    detail: Detail1 | None = Field(None, title='Detail')
     kind: TurnFailureKind
 
 
@@ -17976,23 +18032,33 @@ class QueueJobOut(BaseModel):
     reason (it may hold the scheduler's free text), its owner kept.
     """
 
+    accelerators: dict[str, float] | None = Field(None, title='Accelerators')
     assigned_to: str | None = Field(..., title='Assigned To')
+    end_at: AwareDatetime | None = Field(None, title='End At')
     first_seen_at: AwareDatetime = Field(..., title='First Seen At')
     in_latest_read: bool = Field(..., title='In Latest Read')
+    infra: str | None = Field(None, title='Infra')
     is_redacted: bool = Field(..., title='Is Redacted')
     job_id: str = Field(..., title='Job Id')
+    last_recovered_at: AwareDatetime | None = Field(None, title='Last Recovered At')
     last_seen_at: AwareDatetime = Field(..., title='Last Seen At')
     owner: str | None = Field(..., title='Owner')
     owner_name: str | None = Field(..., title='Owner Name')
     phase: JobPhase
+    priority: int | None = Field(None, title='Priority')
     reader_cluster: ClusterRef | None
     reason: str | None = Field(..., title='Reason')
+    recovery_count: int | None = Field(None, title='Recovery Count')
     reported_by_node_id: UUID | None = Field(..., title='Reported By Node Id')
     run: QueueRunOut | None
+    schedule_state: str | None = Field(None, title='Schedule State')
     scheduler: SchedulerKind
     state: str = Field(..., title='State')
     submitted_at: AwareDatetime | None = Field(..., title='Submitted At')
     target_cluster: ClusterRef | None
+    task_id: int | None = Field(None, title='Task Id')
+    task_name: str | None = Field(None, title='Task Name')
+    user_name: str | None = Field(None, title='User Name')
     waiting_seen_at: AwareDatetime | None = Field(..., title='Waiting Seen At')
 
 

@@ -258,6 +258,15 @@ pub enum BindingShape {
     /// are asked again: the union over parsed objects, which no accepting record
     /// shape reaches.
     JsonUnion,
+    /// Two hundred values of a union of three `TypedDict`s each pinning `kind`
+    /// to its own literal, parsed from a JSON document: the tag a parsed value
+    /// holds, compared with each record's literal, which no other JSON shape
+    /// holds.
+    JsonTagged,
+    /// Two hundred words of a `Literal` of four, parsed from a JSON document:
+    /// a parsed string against a union of literals, which no other JSON shape
+    /// holds.
+    JsonLiteral,
     /// A document of records read through a typed catch-all, `{"id": int, str:
     /// str}`: every key but one is covered by the clause rather than named by a
     /// field, which is the reading an open record takes in place.
@@ -296,11 +305,34 @@ pub enum BindingShape {
     /// and without this shape what `validate` spends on such a list is
     /// measured by nothing.
     TextMeetExplain,
+    /// Sixty-four records of a union of three `TypedDict`s each pinning `kind`
+    /// to its own literal, each tag the constant its record pins: the walk
+    /// reads the tag and the one record it names. No other shape walks a
+    /// union of records wide enough to be tagged.
+    Tagged,
+    /// The values and schema of [`Tagged`](BindingShape::Tagged) in the
+    /// explaining walk `validate` takes: a list of a tagged union that
+    /// belongs. No other shape explains a union of records that admits its
+    /// value, so without this one what `validate` spends on it is measured by
+    /// nothing.
+    TaggedExplain,
+    /// Sixty-four words against a list of a `Literal` of four, each word the
+    /// constant its literal holds, in the walk `is_valid` takes: a list of a
+    /// union of literals, which a reader of its own reads by the union's table.
+    /// No other shape reads a literal.
+    Literal,
+    /// The values and schema of [`Literal`](BindingShape::Literal) in the
+    /// explaining walk `validate` takes: a list of literals that belongs, read
+    /// by the table as the walk that decides reads it.
+    LiteralExplain,
     /// A `dict[str, int]` of sixty-four entries: a mapping, read entry by entry
     /// through its clause. Every record shape names its keys and asks the dict
     /// for each; a mapping declares none, so each entry is iterated and asked
     /// of the clause, a reading no other shape over a Python value reaches.
     Mapping,
+    /// A `dict[str, str]` of sixty-four entries: a mapping of two scalar kinds
+    /// read by a loop of its own, as [`Mapping`](BindingShape::Mapping) is.
+    MappingText,
     /// A `dict[str, list[int]]` of sixty-four entries, each a list of two
     /// integers: a mapping whose value no type test decides, so each entry is
     /// read by the scan every mapping takes but one of scalar kinds, which
@@ -364,6 +396,8 @@ impl BindingShape {
             "memo" => BindingShape::Memo,
             "json-reject" => BindingShape::JsonReject,
             "json-union" => BindingShape::JsonUnion,
+            "json-tagged" => BindingShape::JsonTagged,
+            "json-literal" => BindingShape::JsonLiteral,
             "json-open" => BindingShape::JsonOpen,
             "json-bounded" => BindingShape::JsonBounded,
             "json-deep" => BindingShape::JsonDeep,
@@ -375,6 +409,11 @@ impl BindingShape {
             "refined-float" => BindingShape::RefinedFloat,
             "refined-explain" => BindingShape::RefinedExplain,
             "text-meet-explain" => BindingShape::TextMeetExplain,
+            "tagged" => BindingShape::Tagged,
+            "mapping-text" => BindingShape::MappingText,
+            "literal" => BindingShape::Literal,
+            "literal-explain" => BindingShape::LiteralExplain,
+            "tagged-explain" => BindingShape::TaggedExplain,
             "record-list" => BindingShape::RecordList,
             "nullable" => BindingShape::Nullable,
             "set" => BindingShape::Set,
@@ -726,6 +765,27 @@ const JSON_UNION: &str = json_shape!(
      {'kind': 'login', 'at': i, 'tags': ['x']} for i in range(200)]).encode()\n"
 );
 
+/// The values of [`TAGGED`], two hundred of them, against the union of the
+/// three records.
+const JSON_TAGGED: &str = json_shape!(
+    "from typing import Literal\n\
+     Cat = TypedDict('Cat', {'kind': Literal['cat'], 'lives': int})\n\
+     Dog = TypedDict('Dog', {'kind': Literal['dog'], 'bark': str})\n\
+     Bird = TypedDict('Bird', {'kind': Literal['bird'], 'wings': int})\n\
+     SPELLING = list[Cat | Dog | Bird]\n\
+     DOCUMENT = json.dumps([[{'kind': 'cat', 'lives': i}, \
+     {'kind': 'dog', 'bark': 'woof'}, {'kind': 'bird', 'wings': 2}][i % 3] \
+     for i in range(200)]).encode()\n"
+);
+
+/// The words of [`LITERAL`], two hundred of them, against the same list.
+const JSON_LITERAL: &str = json_shape!(
+    "from typing import Literal\n\
+     SPELLING = list[Literal['red', 'green', 'blue', 'cyan']]\n\
+     DOCUMENT = json.dumps([('red', 'green', 'blue', 'cyan')[i % 4] \
+     for i in range(200)]).encode()\n"
+);
+
 /// Records whose every key but `id` is read through the `str` clause.
 const JSON_OPEN: &str = json_shape!(
     "SPELLING = list[{'id': int, str: str}]\n\
@@ -808,25 +868,7 @@ pub fn binding_perf_workload_shape(py: Python<'_>, shape: BindingShape, iters: u
             }
             checksum
         }
-        BindingShape::Build => {
-            let spelling = wide_spelling(py);
-            settle_the_heap(py);
-            let mut checksum: u64 = 0;
-            for _ in 0..iters {
-                let mut literals = Pool::default();
-                let mut definitions = Vec::new();
-                let schema = build_root(
-                    std::hint::black_box(&spelling).as_any(),
-                    &mut literals,
-                    &mut definitions,
-                )
-                .expect("fifty fields typed `int` always build");
-                let validator = Validator::checked(schema, literals.into_items(), definitions)
-                    .expect("a fifty-field record is within every limit");
-                checksum = checksum.wrapping_add(validator.schema.node_count() as u64);
-            }
-            checksum
-        }
+        BindingShape::Build => wide_build(py, iters),
         BindingShape::Recursive => recursive_walk(py, iters),
         BindingShape::Memo => memo_walk(py, iters),
         BindingShape::Compose => compose_walk(py, iters),
@@ -834,6 +876,8 @@ pub fn binding_perf_workload_shape(py: Python<'_>, shape: BindingShape, iters: u
         BindingShape::Json => json_walk(py, iters, JSON_DOCUMENT, Expect::Member),
         BindingShape::JsonReject => json_walk(py, iters, JSON_REJECT, Expect::NonMember),
         BindingShape::JsonUnion => json_walk(py, iters, JSON_UNION, Expect::Member),
+        BindingShape::JsonTagged => json_walk(py, iters, JSON_TAGGED, Expect::Member),
+        BindingShape::JsonLiteral => json_walk(py, iters, JSON_LITERAL, Expect::Member),
         BindingShape::JsonOpen => json_walk(py, iters, JSON_OPEN, Expect::Member),
         BindingShape::JsonBounded => json_walk(py, iters, JSON_BOUNDED, Expect::Member),
         BindingShape::JsonDeep => json_deep_walk(py, iters),
@@ -842,7 +886,12 @@ pub fn binding_perf_workload_shape(py: Python<'_>, shape: BindingShape, iters: u
         BindingShape::RefinedFloat => spelled_walk(py, iters, REFINED_FLOAT),
         BindingShape::RefinedExplain => spelled_explain(py, iters, REFINED),
         BindingShape::TextMeetExplain => text_meet_explain(py, iters),
+        BindingShape::Tagged => spelled_walk(py, iters, TAGGED),
+        BindingShape::Literal => spelled_walk(py, iters, LITERAL),
+        BindingShape::LiteralExplain => spelled_explain(py, iters, LITERAL),
+        BindingShape::TaggedExplain => spelled_explain(py, iters, TAGGED),
         BindingShape::Mapping => spelled_walk(py, iters, MAPPING),
+        BindingShape::MappingText => spelled_walk(py, iters, MAPPING_TEXT),
         BindingShape::MappingLists => spelled_walk(py, iters, MAPPING_LISTS),
         BindingShape::NarrowedKey => spelled_walk(py, iters, NARROWED_KEY),
         BindingShape::RecordList => spelled_walk(py, iters, RECORD_LIST),
@@ -877,6 +926,27 @@ pub fn binding_perf_workload_shape(py: Python<'_>, shape: BindingShape, iters: u
             checksum
         }
     }
+}
+
+/// [`BindingShape::Build`]: the fifty-field record built from its spelling.
+fn wide_build(py: Python<'_>, iters: usize) -> u64 {
+    let spelling = wide_spelling(py);
+    settle_the_heap(py);
+    let mut checksum: u64 = 0;
+    for _ in 0..iters {
+        let mut literals = Pool::default();
+        let mut definitions = Vec::new();
+        let schema = build_root(
+            std::hint::black_box(&spelling).as_any(),
+            &mut literals,
+            &mut definitions,
+        )
+        .expect("fifty fields typed `int` always build");
+        let validator = Validator::checked(schema, literals.into_items(), definitions)
+            .expect("a fifty-field record is within every limit");
+        checksum = checksum.wrapping_add(validator.schema.node_count() as u64);
+    }
+    checksum
 }
 
 /// The walk over an instance of the fifty-field dataclass, one validator call
@@ -1086,6 +1156,10 @@ const REFINED_FLOAT: &str = "from typing import Annotated\n\
 const MAPPING: &str = "SPELLING = dict[str, int]\n\
      VALUE = {f'k{i}': i for i in range(64)}\n";
 
+/// Sixty-four string keys, each holding a string.
+const MAPPING_TEXT: &str = "SPELLING = dict[str, str]\n\
+     VALUE = {f'k{i}': f'v{i}' for i in range(64)}\n";
+
 /// Sixty-four string keys, each holding two integers.
 const MAPPING_LISTS: &str = "SPELLING = dict[str, list[int]]\n\
      VALUE = {f'k{i}': [i, i] for i in range(64)}\n";
@@ -1101,6 +1175,21 @@ const RECORD_LIST: &str = "from typing import TypedDict\n\
      User = TypedDict('User', {'id': int, 'name': str, 'tags': list[str]})\n\
      SPELLING = list[User]\n\
      VALUE = [{'id': i, 'name': f'n{i}', 'tags': ['a', 'b']} for i in range(64)]\n";
+
+/// Sixty-four records of three kinds, each pinning `kind` to its own
+/// literal, in turn.
+const TAGGED: &str = "from typing import Literal, TypedDict\n\
+     Cat = TypedDict('Cat', {'kind': Literal['cat'], 'lives': int})\n\
+     Dog = TypedDict('Dog', {'kind': Literal['dog'], 'bark': str})\n\
+     Bird = TypedDict('Bird', {'kind': Literal['bird'], 'wings': int})\n\
+     SPELLING = list[Cat | Dog | Bird]\n\
+     VALUE = [[{'kind': 'cat', 'lives': i}, {'kind': 'dog', 'bark': 'woof'}, \
+     {'kind': 'bird', 'wings': 2}][i % 3] for i in range(64)]\n";
+
+/// Sixty-four words of a `Literal` of four, in turn.
+const LITERAL: &str = "from typing import Literal\n\
+     SPELLING = list[Literal['red', 'green', 'blue', 'cyan']]\n\
+     VALUE = [('red', 'green', 'blue', 'cyan')[i % 4] for i in range(64)]\n";
 
 /// Sixty-four integers and `None`, alternating.
 const NULLABLE: &str = "SPELLING = list[int | None]\n\

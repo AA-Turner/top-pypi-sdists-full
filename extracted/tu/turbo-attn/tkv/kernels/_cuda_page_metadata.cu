@@ -15,6 +15,7 @@
 #include <c10/cuda/CUDAStream.h>
 #endif
 #include <cuda_runtime.h>
+#include "_tkv_pdl.cuh"
 
 // The length-balanced decode work list (tkv.kernels.page_metadata.
 // compute_decode_plan): one block. Sequence i of length L_i gets
@@ -181,12 +182,14 @@ __global__ void compute_decode_plan_kernel(
     extern __shared__ int sm[];
     int* P = sm;                      // batch + 1: chunk prefix
     int* L = sm + batch_size + 1;     // batch: lengths
+    tkv_pdl_wait();
     for (int i = threadIdx.x; i < batch_size; i += blockDim.x) {
         const int np = indptr[i + 1] - indptr[i];
         L[i] = np > 0 ? (np - 1) * page_size + lpl[i] : 0;
     }
     __syncthreads();
     decode_plan_block(indptr, L, P, plan, batch_size, W, G);
+    tkv_pdl_launch_dependents();
 }
 
 // Block-wide exclusive prefix sum of one int per thread; blockDim.x a
@@ -233,6 +236,7 @@ __global__ void compute_page_meta_header_kernel(
     const int t = threadIdx.x, nt = blockDim.x;
     const int per = (batch_size + nt - 1) / nt;
     const int lo = min(batch_size, t * per), hi = min(batch_size, lo + per);
+    tkv_pdl_wait();
     int run = 0;
     for (int i = lo; i < hi; ++i) {
         const int sl = seq_lens[i];
@@ -246,7 +250,10 @@ __global__ void compute_page_meta_header_kernel(
         acc += (seq_lens[i] + page_size - 1) / page_size;
         indptr[i + 1] = acc;
     }
-    if (plan == nullptr) return;
+    if (plan == nullptr) {
+        tkv_pdl_launch_dependents();
+        return;
+    }
     // The plan's scratch: lengths, then the chunk prefix (batch + 1).
     extern __shared__ int plan_shared[];
     int* L = plan_shared;
@@ -255,6 +262,7 @@ __global__ void compute_page_meta_header_kernel(
     __syncthreads();
     const int W = batch_size * num_splits;
     decode_plan_block(indptr, L, P, plan, batch_size, W, W + batch_size);
+    tkv_pdl_launch_dependents();
 }
 
 // Kernel B: grid-stride copy of every (seq, page) cell in parallel.
@@ -280,6 +288,7 @@ __global__ void compute_page_meta_copy_kernel(
     int batch_size,
     long bt_row_stride
 ) {
+    tkv_pdl_wait();
     int total = indptr[batch_size];
     for (int pos = blockIdx.x * blockDim.x + threadIdx.x; pos < total;
          pos += gridDim.x * blockDim.x) {
@@ -292,6 +301,7 @@ __global__ void compute_page_meta_copy_kernel(
         int j = pos - indptr[lo];
         indices[pos] = block_table[(long)lo * bt_row_stride + j];
     }
+    tkv_pdl_launch_dependents();
 }
 
 #ifdef TQ_DEVICE_ONLY

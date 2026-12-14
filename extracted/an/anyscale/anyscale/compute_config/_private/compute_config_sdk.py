@@ -9,6 +9,7 @@ from anyscale.client.openapi_client.models import (
     ComputeTemplateConfig,
     DecoratedComputeTemplate,
     DecoratedComputeTemplateConfig,
+    FreePodShapePreview,
     HeadNodeOption,
     PhysicalResources,
     Resources,
@@ -23,9 +24,11 @@ from anyscale.compute_config.models import (
     ComputeConfigVersion,
     HeadNodeConfig,
     HeadNodeOptionConfig,
+    INSTANCE_FAMILY_LABEL,
     MarketType,
     MultiResourceComputeConfig,
     PhysicalResources as UserPhysicalResources,
+    stored_config_context,
     WorkerNodeGroupConfig,
 )
 from anyscale.sdk.anyscale_client.models import ClusterComputeConfig
@@ -46,7 +49,8 @@ RAY_ACCELERATOR_TYPE_LABEL = "ray.io/accelerator-type"
 # Labels that affect VM instance selection in free pod shapes.
 # Labels not in this set are ignored for VM instance resolution and will generate a warning.
 VM_SCHEDULING_RELEVANT_LABELS = {
-    "ray.io/accelerator-type",
+    RAY_ACCELERATOR_TYPE_LABEL,
+    INSTANCE_FAMILY_LABEL,
 }
 
 
@@ -140,6 +144,85 @@ def _validate_no_tpu_on_vm_stack(
             f"Node group '{node_name}': TPUs are currently not supported on VMs. "
             f"For TPU workloads, please use a Kubernetes (GKE) cloud deployment, or switch to GPU resources."
         )
+
+
+# Checked only when sending a config, so reading back one saved through the console or API still works.
+def _refuse_settings_a_warm_pool_decides(
+    config: Union[HeadNodeConfig, WorkerNodeGroupConfig],
+) -> None:
+    if config.warm_pool is None:
+        return
+    if config.required_resources is not None:
+        raise ValueError(
+            f"A node that names warm pool '{config.warm_pool}' gets its shape from the pool's "
+            "instance type, so it can't also set 'required_resources'."
+        )
+    if isinstance(config, WorkerNodeGroupConfig) and config.market_type != MarketType.ON_DEMAND:
+        raise ValueError(
+            f"A worker group that names warm pool '{config.warm_pool}' gets its market from the "
+            f"pool, so it can't set market_type {MarketType(config.market_type).value}."
+        )
+
+
+_CROSS_ZONE_FLAG = "allow-cross-zone-autoscaling"
+
+
+def _resolve_cross_zone_scaling(
+    flags: Dict[str, Any],
+    enable_cross_zone_scaling: Optional[bool],
+    cloud_resource: Optional[str],
+) -> bool:
+    """The typed field wins when set; otherwise the merged flags decide, and unset means false."""
+    if enable_cross_zone_scaling is not None:
+        return enable_cross_zone_scaling
+
+    value = flags.get(_CROSS_ZONE_FLAG, False)
+    if isinstance(value, bool):
+        return value
+
+    # Coercing would be wrong (bool("false") is True), and the value is not echoed.
+    received = "null" if value is None else type(value).__name__
+    where = f" for cloud resource '{cloud_resource}'" if cloud_resource else ""
+    raise TypeError(
+        f"'{_CROSS_ZONE_FLAG}' in 'flags' must be a boolean (true or false), got {received}"
+        f"{where}. Set it to true or false, or set enable_cross_zone_scaling."
+    )
+
+
+def _pop_cross_zone_scaling(flags: Dict[str, Any]) -> Any:
+    # A null stored by another API client reads as false, as the cluster manager treats it.
+    value = flags.pop(_CROSS_ZONE_FLAG, None)
+    return False if value is None else value
+
+
+def _format_free_pod_shape_previews(previews: List[FreePodShapePreview]) -> List[str]:
+    """The lines that print the instance types each free pod shape group matched at save, one
+    block per group and cloud resource: the group, then each matching type in cost order with its
+    model, CPUs, memory in GiB, and on-demand price, then the excluded types with their reasons,
+    then the warnings. No lines for no previews."""
+    lines: List[str] = []
+    for preview in previews:
+        lines.append(
+            f"{preview.instance_group_name} (cloud resource {preview.cloud_resource_id}): "
+            "cost order"
+        )
+        for matched in preview.matching_instance_types or []:
+            # on_demand_price is in hundredths of a cent per hour, and 0 when the index holds no
+            # price.
+            price = (
+                f"${matched.on_demand_price / 10000:.2f}/h"
+                if matched.on_demand_price
+                else "price unknown"
+            )
+            lines.append(
+                f"  {matched.instance_type}  {matched.accelerator or '-'}  {matched.cpus} CPU  "
+                f"{matched.memory_mib / 1024:g} GiB  {price}"
+            )
+        for excluded in preview.excluded_instance_types or []:
+            lines.append(f"  excluded: {excluded.instance_type} ({excluded.reason})")
+        for warning in preview.warnings or []:
+            lines.append(f"  warning: {warning}")
+    return lines
 
 
 class PrivateComputeConfigSDK(BaseSDK):
@@ -247,6 +330,7 @@ class PrivateComputeConfigSDK(BaseSDK):
         else:
             # Make mypy happy.
             assert isinstance(config, HeadNodeConfig)
+            _refuse_settings_a_warm_pool_decides(config)
 
             flags: Dict[str, Any] = deepcopy(config.flags) if config.flags else {}
             if config.cloud_deployment:
@@ -269,6 +353,8 @@ class PrivateComputeConfigSDK(BaseSDK):
                         "accelerator",
                         "tpu",
                         "cpu_architecture",
+                        "max_cpu",
+                        "max_memory",
                     ]
                     if field in pr_dict
                 }
@@ -288,6 +374,7 @@ class PrivateComputeConfigSDK(BaseSDK):
                 required_labels=config.required_labels,
                 flags=flags or None,
                 advanced_configurations_json=config.advanced_instance_config or None,
+                warm_pool=config.warm_pool,
             )
 
         return api_model
@@ -311,6 +398,8 @@ class PrivateComputeConfigSDK(BaseSDK):
             for option in head_node_options
         ]
         api_model = converted[0]
+        # Each option names its own warm pool, and a head with options names none.
+        api_model.warm_pool = None
         api_model.head_options = [
             HeadNodeOption(
                 name=option.name,
@@ -318,6 +407,7 @@ class PrivateComputeConfigSDK(BaseSDK):
                 instance_type=None if node.required_resources is not None else node.instance_type,
                 required_resources=node.required_resources,
                 advanced_configurations_json=node.advanced_configurations_json,
+                warm_pool=option.warm_pool,
             )
             for option, node in zip(head_node_options, converted)
         ]
@@ -334,6 +424,7 @@ class PrivateComputeConfigSDK(BaseSDK):
         for config in configs:
             # Make mypy happy.
             assert isinstance(config, WorkerNodeGroupConfig)
+            _refuse_settings_a_warm_pool_decides(config)
 
             flags: Dict[str, Any] = deepcopy(config.flags) if config.flags else {}
             if config.cloud_deployment:
@@ -356,6 +447,8 @@ class PrivateComputeConfigSDK(BaseSDK):
                         "accelerator",
                         "tpu",
                         "cpu_architecture",
+                        "max_cpu",
+                        "max_memory",
                     ]
                     if field in pr_dict
                 }
@@ -377,6 +470,7 @@ class PrivateComputeConfigSDK(BaseSDK):
                 fallback_to_ondemand=config.market_type == MarketType.PREFER_SPOT,
                 flags=flags or None,
                 advanced_configurations_json=config.advanced_instance_config or None,
+                warm_pool=config.warm_pool,
             )
             api_models.append(api_model)
 
@@ -393,10 +487,13 @@ class PrivateComputeConfigSDK(BaseSDK):
         # is explicitly set to an empty list.
 
         # Merge the MultiResourceComputeConfig flags (which apply to all cloud resources) with the individual compute config flags.
-        # The individual compute config flags will override the base flags.
+        # The individual compute config flags will override the base flags, and a set
+        # enable_cross_zone_scaling overrides both.
         flags = deepcopy(base_flags) if base_flags else {}
         flags.update(compute_config.flags or {})
-        flags["allow-cross-zone-autoscaling"] = compute_config.enable_cross_zone_scaling
+        flags[_CROSS_ZONE_FLAG] = _resolve_cross_zone_scaling(
+            flags, compute_config.enable_cross_zone_scaling, compute_config.cloud_resource
+        )
 
         if compute_config.min_resources:
             flags["min_resources"] = compute_config.min_resources
@@ -486,10 +583,12 @@ class PrivateComputeConfigSDK(BaseSDK):
             advanced_configurations_json=deployment_config.advanced_configurations_json or None,
         )
 
-        full_name, compute_config_id = self.client.create_compute_config(
+        full_name, compute_config_id, previews = self.client.create_compute_config_with_previews(
             compute_config_api_model, name=name
         )
         self.logger.info(f"Created compute config: '{full_name}'")
+        for line in _format_free_pod_shape_previews(previews):
+            self.logger.info(line)
         ui_url = self.client.get_compute_config_ui_url(compute_config_id, cloud_id=cloud_id)
         self.logger.info(f"View the compute config in the UI: '{ui_url}'")
         return full_name, compute_config_id
@@ -532,10 +631,12 @@ class PrivateComputeConfigSDK(BaseSDK):
             flags=default_config.flags,
             advanced_configurations_json=default_config.advanced_configurations_json or None,
         )
-        full_name, compute_config_id = self.client.create_compute_config(
+        full_name, compute_config_id, previews = self.client.create_compute_config_with_previews(
             compute_config_api_model, name=name
         )
         self.logger.info(f"Created compute config: '{full_name}'")
+        for line in _format_free_pod_shape_previews(previews):
+            self.logger.info(line)
 
         ui_url = self.client.get_compute_config_ui_url(compute_config_id, cloud_id=cloud_id)
         self.logger.info(f"View the compute config in the UI: '{ui_url}'")
@@ -614,6 +715,7 @@ class PrivateComputeConfigSDK(BaseSDK):
             ),
             flags=flags or None,
             cloud_deployment=cloud_deployment,
+            warm_pool=api_model.warm_pool,
         )
 
     def _convert_api_model_to_head_node_options(
@@ -639,6 +741,7 @@ class PrivateComputeConfigSDK(BaseSDK):
                 ),
                 flags=head.flags,
                 cloud_deployment=head.cloud_deployment,
+                warm_pool=option.warm_pool,
             )
             for option in api_model.head_options
         ]
@@ -697,6 +800,7 @@ class PrivateComputeConfigSDK(BaseSDK):
                     market_type=market_type,
                     flags=flags or None,
                     cloud_deployment=cloud_deployment,
+                    warm_pool=api_model.warm_pool,
                 )
             )
 
@@ -723,9 +827,8 @@ class PrivateComputeConfigSDK(BaseSDK):
         if api_model.allowed_azs not in [["any"], []]:
             zones = api_model.allowed_azs
 
-        enable_cross_zone_scaling = False
         flags: Dict[str, Any] = deepcopy(api_model.flags) or {}
-        enable_cross_zone_scaling = flags.pop("allow-cross-zone-autoscaling", False)
+        enable_cross_zone_scaling = _pop_cross_zone_scaling(flags)
         min_resources = flags.pop("min_resources", None)
         max_resources = flags.pop("max_resources", None)
         if max_resources is None:
@@ -755,6 +858,8 @@ class PrivateComputeConfigSDK(BaseSDK):
             auto_select_worker_config=api_model.auto_select_worker_config or False,
         )
 
+    # The API serves stored configs that the backend accepts under its stored rules.
+    @stored_config_context()
     def _convert_api_model_to_compute_config_version(
         self,
         api_model: DecoratedComputeTemplate,  # noqa: ARG002
@@ -806,9 +911,8 @@ class PrivateComputeConfigSDK(BaseSDK):
         if api_model_config.allowed_azs not in [["any"], []]:
             zones = api_model_config.allowed_azs
 
-        enable_cross_zone_scaling = False
         flags: Dict[str, Any] = deepcopy(api_model_config.flags) or {}
-        enable_cross_zone_scaling = flags.pop("allow-cross-zone-autoscaling", False)
+        enable_cross_zone_scaling = _pop_cross_zone_scaling(flags)
         min_resources = flags.pop("min_resources", None)
         max_resources = flags.pop("max_resources", None)
         if max_resources is None:

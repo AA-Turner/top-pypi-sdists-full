@@ -58,6 +58,9 @@ struct Ctx {
     std::vector<double> seg_r;
     // `BasisPolynomials`: per basis and wing, (c0, c1).
     std::vector<double> polys;  // (n_basis, 2, 2)
+    // `near_factor` (momwire#2354 follow-up): per segment, the factor on
+    // `axis_data`'s plain Gauss order on a detached deck; empty: none.
+    std::vector<int64_t> near_factor;
 };
 
 Ctx make_ctx(const Front &f) {
@@ -242,11 +245,21 @@ RAxis axis_data(const Ctx &c, const std::vector<int64_t> &seg_idx, double a_wire
         const bool touch_hi = std::fabs(sr[2] - c.gz) < PLANE_TOL;
         const double d_lo = std::fabs(sl[2] - c.gz), d_hi = std::fabs(sr[2] - c.gz);
         std::vector<double> u, w;
+        const int64_t factor = c.near_factor.empty() ? 1 : c.near_factor[static_cast<size_t>(g)];
         if (touch_lo || touch_hi) {
             graded_u(h, !touch_lo, a_wire, growth, gx, gw, u, w);
         } else if (std::max(d_lo, d_hi) > 2.0 * std::min(d_lo, d_hi)) {
             const double d = std::min(d_lo, d_hi);
             graded_u(h, !(d_lo <= d_hi), std::max(d, a_wire), growth, gx, gw, u, w);
+        } else if (factor > 1) {
+            // momwire#2354 follow-up: a plain segment near the other medium
+            // takes the field form's raised order (`near_plane_factor`)
+            std::vector<double> xr, wr;
+            leggauss(12 * factor, xr, wr);
+            for (size_t k = 0; k < xr.size(); k++) {
+                u.push_back(h * (0.5 * (xr[k] + 1.0)));
+                w.push_back(0.5 * h * wr[k]);
+            }
         } else {
             for (size_t k = 0; k < xg.size(); k++) {
                 const double tq = 0.5 * (xg[k] + 1.0);
@@ -1429,14 +1442,25 @@ void end_vectors_cheb(const Ctx &c, ni_eval::CrossingCheb &cheb, const BlockEval
             }
         }
         if (stop.load()) throw ni_core::Aborted();
+        // A distinct end's vectors go to the last end of the batch at its
+        // point by move, to any earlier one by copy: `uv` is not read after
+        // this, and a moved vector holds the same values. Serial, two
+        // basis-length vectors an end.
+        std::vector<size_t> last(uniq.size());
+        for (size_t e = g0; e < g1; e++) last[rep[e - g0]] = e;
         out.assign(g1 - g0, EndVec{});
         for (size_t e = g0; e < g1; e++) {
             EndVec &o = out[e - g0];
-            const EndVec &u = uv[rep[e - g0]];
+            EndVec &u = uv[rep[e - g0]];
             o.sign = ends[e].sign;
             o.fv = &ends[e].fv;
-            o.vV = u.vV;
-            o.vW = u.vW;
+            if (last[rep[e - g0]] == e) {
+                o.vV = std::move(u.vV);
+                o.vW = std::move(u.vW);
+            } else {
+                o.vV = u.vV;
+                o.vW = u.vW;
+            }
         }
         fn(static_cast<const std::vector<EndVec> &>(out));
     }
@@ -1915,7 +1939,15 @@ bool crossing_blocks_exact(const Front &f, cd *z, const std::vector<std::pair<in
                            uintptr_t cancel_flag, bool cheb_only = false, bool *small = nullptr,
                            const KeptRows *kr = nullptr) {
     if (kr != nullptr && !cheb_only) throw std::logic_error("crossing: a restricted fill is the table's alone");
-    const Ctx c = make_ctx(f);
+    Ctx c = make_ctx(f);
+    if (f.buried == Buried::detached) {
+        // `RazorSolver._near_plane_factor`: per segment, its wire's medium
+        std::vector<char> below(static_cast<size_t>(f.n_seg), 0);
+        for (int64_t w = 0; w < f.n_wires; w++)
+            for (int64_t g = f.seg_offsets[w]; g < f.seg_offsets[w + 1]; g++)
+                below[static_cast<size_t>(g)] = f.media_below[static_cast<size_t>(w)];
+        c.near_factor = near_plane_factor(f.seg_p0.data(), c.seg_r.data(), f.seg_h.data(), below, c.gz);
+    }
     const int64_t n = f.n_basis;
     const RAxis A = crossing_path_axis(f, tents, false);
     const RAxis P = crossing_path_axis(f, tents, true);

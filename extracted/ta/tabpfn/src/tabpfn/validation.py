@@ -14,6 +14,7 @@ import warnings
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, TypeVar
 
+import numpy as np
 import pandas as pd
 import torch
 from sklearn.base import is_classifier
@@ -30,7 +31,6 @@ from tabpfn.preprocessing.clean import coerce_nullable_dtypes_to_numpy
 from tabpfn.settings import settings
 
 if TYPE_CHECKING:
-    import numpy as np
     import numpy.typing as npt
     import torch
     from sklearn.base import BaseEstimator
@@ -239,6 +239,18 @@ def validate_dataset_size(
     )
 
 
+def has_several_targets(y: YType) -> bool:
+    """Whether `y` has shape `(n_samples, n_targets)` with more than one target.
+
+    A single target column is not several targets: it keeps the single-target
+    path, including its handling of column vectors.
+    """
+    # Not `np.shape(y)`: numpy functions dispatch to array-likes that refuse
+    # them, like sklearn's `_NotAnArray`, while `np.asarray` only converts.
+    shape = y.shape if hasattr(y, "shape") else np.asarray(y).shape
+    return len(shape) == 2 and shape[1] > 1
+
+
 def ensure_compatible_fit_inputs_sklearn(
     X: XType,
     y: YType,
@@ -246,6 +258,7 @@ def ensure_compatible_fit_inputs_sklearn(
     estimator: TabPFNRegressor | TabPFNClassifier,
     ensure_y_numeric: bool = False,
     check_finite: bool = True,
+    multi_output: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Validate the values of already-shape-captured fit inputs.
 
@@ -257,6 +270,7 @@ def ensure_compatible_fit_inputs_sklearn(
         estimator: The estimator to validate the data for.
         ensure_y_numeric: Whether to ensure the target data is numeric.
         check_finite: If True, refuse infinities in X unless `PASSTHROUGH_INF` is set.
+        multi_output: Whether to accept a 2D target of shape (n_samples, n_targets).
 
     Returns:
         A tuple of the validated input data X and target data y.
@@ -273,6 +287,7 @@ def ensure_compatible_fit_inputs_sklearn(
             ensure_min_samples=2,
             ensure_min_features=1,
             y_numeric=ensure_y_numeric,
+            multi_output=multi_output,
             estimator=estimator,
         )
 

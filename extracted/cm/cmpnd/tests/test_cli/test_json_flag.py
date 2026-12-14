@@ -13,6 +13,7 @@ from collections.abc import Iterator
 import pytest
 
 from cmpnd import cli
+from cmpnd.cli import api_client, credentials
 
 
 def _commands(parser: argparse.ArgumentParser, path: tuple[str, ...] = ()) -> Iterator[tuple[str, ...]]:
@@ -38,9 +39,10 @@ def _options(parser: argparse.ArgumentParser) -> set[str]:
 
 
 @pytest.fixture
-def root(monkeypatch: pytest.MonkeyPatch) -> argparse.ArgumentParser:
-    # The operator commands register only under this switch; they print JSON too.
-    monkeypatch.setenv("CMPND_CLI_ADMIN", "1")
+def root() -> argparse.ArgumentParser:
+    # The operator commands register only for a key `cmpnd login --admin` stored;
+    # they print JSON too.
+    credentials.save(api_client.resolve_endpoint(None), "k", org_id="o_ops", admin=True)
     return cli.build_parser()
 
 

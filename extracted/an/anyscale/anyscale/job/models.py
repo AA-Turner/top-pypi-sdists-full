@@ -314,7 +314,12 @@ connections: # (Optional) List of third-party connections for credential injecti
     name: Optional[str] = field(
         default=None,
         metadata={
-            "docstring": "Name of the job. Multiple jobs can be submitted with the same name."
+            "docstring": "Name of the job. Multiple jobs can be submitted with the same name, "
+            "except in Anyscale on Azure, where job names must be unique within a project and "
+            "a finished or archived job keeps its name until it is deleted. In Anyscale on "
+            "Azure, give each job a unique name (for example, add a timestamp or run ID), or "
+            "delete the earlier job with `anyscale job delete` or `anyscale.job.delete()` "
+            "before reusing its name."
         },
     )
 
@@ -538,7 +543,9 @@ state: STARTING
 
     name: str = field(
         metadata={
-            "docstring": "Name of the job. Multiple jobs can be submitted with the same name."
+            "docstring": "Name of the job. Multiple jobs can be submitted with the same name, "
+            "except in Anyscale on Azure, where a job's name is unique within its project "
+            "until the job is deleted."
         },
     )
 

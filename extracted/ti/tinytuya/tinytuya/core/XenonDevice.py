@@ -9,6 +9,7 @@ import logging
 import os
 import socket
 import struct
+import threading
 import time
 import sys
 
@@ -20,6 +21,10 @@ from .message_helper import MessagePayload, TuyaMessage, pack_message, unpack_me
 from . import command_types as CT, header as H
 
 log = logging.getLogger(__name__)
+
+# Per thread: (device, socket) of the _send_receive() call running in this thread,
+# see XenonDevice._with_socket()
+_CALL = threading.local()
 
 class _DeviceLogAdapter(logging.LoggerAdapter):
     """
@@ -265,7 +270,7 @@ class XenonDevice(object):
             version=3.1, # pylint: disable=W0621
             persist=False, cid=None, node_id=None, parent=None,
             connection_retry_limit=5, connection_retry_delay=5, port=TCPPORT,
-            max_simultaneous_dps=0, send_retry_limit=None
+            max_simultaneous_dps=0, send_retry_limit=None, preserve_spaces=False
     ):
         """
         Represents a Tuya device.
@@ -278,6 +283,10 @@ class XenonDevice(object):
                 after a receive timeout or connection error. None (default)
                 keeps the historical behavior (same as connection_retry_limit);
                 0 sends each payload exactly once.
+            preserve_spaces (bool, optional): Keep spaces inside JSON keys and
+                values when building payloads (see set_preserve_spaces()).
+                False (default) keeps the historical behavior of removing
+                every space.
             cid (str: Optional sub device id. Default to None.
             node_id (str: alias for cid)
             parent (object: gateway device this device is a child of)
@@ -306,6 +315,9 @@ class XenonDevice(object):
         # connection error; None keeps the historical behavior (same limit as
         # connection retries). 0 = send each payload exactly once.
         self.sendRetryLimit = send_retry_limit
+        # False = remove every space from payload JSON (historical behavior);
+        # True = compact separators only, so spaces inside keys/values survive
+        self.preserve_spaces = preserve_spaces
         self.version = 0
         self.version_str = None
         self.version_bytes = None
@@ -471,6 +483,24 @@ class XenonDevice(object):
         # existing socket active
         return True
 
+    def _with_socket(self, sock, func):
+        """Run func() with `sock` as the socket of the call in this thread: _receive() and
+        _recv_all() read from it, whatever self.socket is by then.  A thread-local instead
+        of an argument, so overrides of _receive() and _recv_all() keep their signature."""
+        previous = getattr(_CALL, 'used', None)
+        _CALL.used = (self, sock)
+        try:
+            return func()
+        finally:
+            _CALL.used = previous
+
+    def _call_socket(self):
+        """The socket of the call running in this thread, or None"""
+        used = getattr(_CALL, 'used', None)
+        if used is not None and used[0] is self:
+            return used[1]
+        return None
+
     def _check_socket_close(self, force=False):
         if (force or not self.socketPersistent) and self.socket:
             self.socket.close()
@@ -480,11 +510,17 @@ class XenonDevice(object):
     def _recv_all(self, length):
         tries = 2
         data = b''
+        sock = self._call_socket()
+        if sock is None:
+            sock = self.socket
 
         while length > 0:
-            newdata = self.socket.recv(length)
+            newdata = sock.recv(length)
             if not newdata or len(newdata) == 0:
                 self._log.debug("_recv_all(): no data? %r", newdata)
+                if self.socket is not sock:
+                    # another thread closed or replaced it, e.g. set_socketPersistent(False)
+                    raise ConnectionAbortedError('socket closed by another thread')
                 # connection closed?
                 tries -= 1
                 if tries == 0:
@@ -501,6 +537,13 @@ class XenonDevice(object):
         # make sure to use the parent's self.seqno and session key
         if self.parent:
             return self.parent._receive()
+        if self._call_socket() is None:
+            # not called by a call that holds a socket: read self.socket once, for the whole frame
+            return self._with_socket(self.socket, self._receive_frame)
+        return self._receive_frame()
+
+    def _receive_frame(self):
+        """The body of _receive(): one frame from the socket of the call in this thread"""
         # message consists of header + retcode + [data] + crc (4 or 32) + footer
         min_len_55AA = struct.calcsize(H.MESSAGE_HEADER_FMT_55AA) + 4 + 4 + len(H.SUFFIX_BIN)
         # message consists of header + iv + retcode + [data] + crc (16) + footer
@@ -633,21 +676,31 @@ class XenonDevice(object):
         dev_type = self.dev_type
         do_send = True
         msg = None
+        sock = None
         self.raw_recv = []
         self.cmd_retcode = None
         while not success:
+            if payload is None and sock is not None and self.socket is not sock and not self.socketPersistent:
+                # another thread closed or cleared this call's socket after its last read
+                # (set_socketPersistent(False) or close()): end as when the retries run out,
+                # without reading or connecting again
+                return None if decode_response else msg
             # open up socket if device is available
             sock_result = self._get_socket(False)
             if sock_result is not True:
                 # unable to get a socket - device likely offline
                 self._check_socket_close(True)
                 return error_json( sock_result if sock_result else ERR_OFFLINE )
+            sock = self.socket
+            if payload is None and sock is None and not self.socketPersistent:
+                # cleared by another thread since _get_socket(): a cancel, as above
+                return None if decode_response else msg
             # send request to device
             try:
                 if payload is not None and do_send:
                     self._log.debug("sending payload")
                     enc_payload = self._encode_message(payload) if type(payload) == MessagePayload else payload
-                    self.socket.sendall(enc_payload)
+                    sock.sendall(enc_payload)
                     try:
                         self.raw_sent = parse_header(enc_payload)
                     except:
@@ -656,7 +709,7 @@ class XenonDevice(object):
                         time.sleep(self.sendWait)  # give device time to respond
                 if getresponse:
                     do_send = False
-                    rmsg = self._receive()
+                    rmsg = self._with_socket(sock, self._receive)
                     # device may send null ack (28 byte) response before a full response
                     # consider it an ACK and do not retry the send even if we do not get a full response
                     if rmsg:
@@ -684,7 +737,8 @@ class XenonDevice(object):
                 # a socket timeout occurred
                 if payload is None:
                     # Receive only mode - return None
-                    self._check_socket_close()
+                    if self.socket is sock:  # else another thread replaced it: not ours to close
+                        self._check_socket_close()
                     return None
                 do_send = True
                 retries += 1
@@ -716,11 +770,17 @@ class XenonDevice(object):
                     self._check_socket_close(True)
                     return error_json(ERR_PAYLOAD)
             except Exception as err:
+                if payload is None and self.socket is not sock and not self.socketPersistent:
+                    # another thread closed or cleared the socket under this receive-only
+                    # call (set_socketPersistent(False) or close()): return as on a
+                    # timeout, and leave any new socket alone
+                    return None
                 # likely network or connection error
                 do_send = True
                 retries += 1
                 # toss old socket and get new one
                 self._check_socket_close(True)
+                sock = None  # closed by this call itself, not by another thread
                 self._log.debug(
                     "Network connection error in _send_receive() - retry %s/%s",
                     retries, retry_limit(), exc_info=True
@@ -1221,9 +1281,16 @@ class XenonDevice(object):
 
     def set_socketPersistent(self, persist):
         self.socketPersistent = persist
-        if self.socket and not persist:
-            self.socket.close()
+        sock = self.socket
+        if sock and not persist:
             self.socket = None
+            # shutdown() wakes a recv() blocked on this socket in another thread
+            # (AttributeError: a stand-in socket without shutdown())
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except (OSError, AttributeError):
+                pass
+            sock.close()
             self.cache_clear()
 
     def set_socketNODELAY(self, nodelay):
@@ -1243,6 +1310,15 @@ class XenonDevice(object):
         payload exactly once (connection retries are controlled separately by
         set_socketRetryLimit())."""
         self.sendRetryLimit = limit
+
+    def set_preserve_spaces(self, preserve):
+        """Keep spaces inside JSON keys and values when building payloads.
+        By default (False) every space is removed from the serialized JSON,
+        which also mangles string values and sub-device ids that contain
+        spaces. True serializes with compact separators instead, so only the
+        whitespace between JSON tokens is dropped.  For a sub-device, set it
+        on the child: the child builds its own payloads."""
+        self.preserve_spaces = preserve
 
     def _send_retry_limit_for(self, from_child=None):
         """The send_retry_limit for a send by this device, possibly on behalf of a
@@ -1279,14 +1355,14 @@ class XenonDevice(object):
 
     def close(self):
         # In case we have a lingering socket connection, close it
+        # clear it first: a read woken by the close() in another thread must see it gone
+        sock, self.socket = self.socket, None
         try:
-            if self.socket:
-                # self.socket.shutdown(socket.SHUT_RDWR)
-                self.socket.close()
+            if sock:
+                # sock.shutdown(socket.SHUT_RDWR)
+                sock.close()
         except:
             pass
-
-        self.socket = None
 
     @staticmethod
     def find(did):
@@ -1434,10 +1510,14 @@ class XenonDevice(object):
         # Create byte buffer from hex data
         if json_data == "":
             payload = ""
+        elif self.preserve_spaces:
+            # devices reject whitespace between tokens, so compact the
+            # separators but keep spaces inside keys and values
+            payload = json.dumps(json_data, separators=(',', ':'))
         else:
             payload = json.dumps(json_data)
-        # if spaces are not removed device does not respond!
-        payload = payload.replace(" ", "")
+            # if spaces are not removed device does not respond!
+            payload = payload.replace(" ", "")
         payload = payload.encode("utf-8")
         self._log.debug("building command %s payload=%r", command, payload)
 

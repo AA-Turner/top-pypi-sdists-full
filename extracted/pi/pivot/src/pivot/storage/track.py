@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import fcntl
 import functools
 import logging
@@ -13,7 +14,7 @@ from typing import TYPE_CHECKING, Literal, NamedTuple, NotRequired, TypedDict, T
 
 import yaml
 
-from pivot import config, exceptions, project
+from pivot import config, exceptions, gc_guard, project
 from pivot.storage import cache, listing, mounts, regular_file
 
 logger = logging.getLogger(__name__)
@@ -151,14 +152,24 @@ def pvt_field_error(data: Mapping[str, object]) -> str | None:
 
 @functools.cache
 def _warn_old_format(pvt_path: pathlib.Path) -> None:
-    """Warn once per process for each directory .pvt an older pivot wrote, naming the command
-    that converts it as typed from the working directory."""
+    """Warn once per process about an older directory record and how to rename or convert it."""
+    data_name = _data_filename(pvt_path)
+    if data_name is None:
+        advice = (
+            "Its name has no data filename before '.pvt'. Move the .pvt beside its data "
+            + "and give it the data's name plus '.pvt'."
+        )
+    else:
+        repair_path = shlex.quote(os.path.relpath(pvt_path.with_name(data_name)))
+        advice = (
+            f"Run `pivot track --force {repair_path}` to convert it to a .pvt "
+            + "and a committed .pvt.listing file"
+        )
     logger.warning(
         "%s was written by an older pivot, with its files listed inside it; pivot reads that "
-        + "list as the directory's listing. Run `pivot track --force %s` to convert it to a "
-        + ".pvt and a committed .pvt.listing file",
+        + "list as the directory's listing. %s",
         os.path.relpath(pvt_path),
-        shlex.quote(os.path.relpath(get_data_path(pvt_path))),
+        advice,
     )
 
 
@@ -287,10 +298,12 @@ def _load_pvt(
     its fields are read but refused (``parse_pvt``), for a caller to name.
     """
     try:
-        with open(pvt_path) as f:
+        with open(pvt_path) as f, gc_guard.pause_gc():
             data: object = yaml.load(f, Loader=_Loader)
     except (FileNotFoundError, PermissionError, UnicodeDecodeError, yaml.YAMLError):
         return None
+    except RecursionError:
+        return "YAML is nested too deep"
     parsed = parse_pvt(data)
     if isinstance(parsed, str):
         return parsed
@@ -320,6 +333,30 @@ def get_data_path(pvt_path: pathlib.Path) -> pathlib.Path:
         raise ValueError(f"Expected .pvt file, got: {pvt_path}")
     # Remove .pvt suffix
     return pvt_path.with_suffix("")
+
+
+def _data_filename(pvt_path: pathlib.Path) -> str | None:
+    """Return the filename before one .pvt ending, or None when it names no data."""
+    name = pvt_path.name.removesuffix(".pvt")
+    return name if name not in ("", ".", "..") else None
+
+
+def data_path_for(path: pathlib.Path) -> pathlib.Path | None:
+    """Resolve data or sidecar; None when a sidecar has no usable data filename.
+
+    An entry at the path's own sidecar makes it data, regardless of the entry's kind.
+    """
+    if not path.name.endswith(".pvt"):
+        return path
+    try:
+        get_pvt_path(path).lstat()
+    except OSError as e:
+        # Another suffix can exceed a filesystem limit on an otherwise valid sidecar.
+        if e.errno not in (errno.ENOENT, errno.ENOTDIR, errno.ENAMETOOLONG):
+            raise
+        data_name = _data_filename(path)
+        return path.with_name(data_name) if data_name is not None else None
+    return path
 
 
 def _followed_mode(path: pathlib.Path) -> int | None:
@@ -396,8 +433,8 @@ def restore_target(
       directory holding the .pvt, which a restore would replace with the file;
     - the file's directory really lies outside the project, through a symlink or because it
       cannot be resolved: skipped, because a .pvt restores its file only inside the project;
-    - any other value: the file it names, with a warning that it is not the .pvt's own name, as
-      the commands that take a target use the name instead.
+    - any other value: the file it names, with a warning that the sidecar's name does not
+      identify that file. Names ``.pvt``, ``..pvt`` and ``...pvt`` give targets no usable filename.
 
     An absolute or ``..`` value never reaches here: ``read_pvt_file`` refuses that .pvt.
     """
@@ -408,8 +445,8 @@ def restore_target(
             f"Skipping {display}: its path {data_path_value!r} names no file; set path: to the "
             + "name of the file or directory beside the .pvt.",
         )
-    own_name = pvt_path.name.removesuffix(".pvt")
-    if data_path_value == own_name:
+    own_name = _data_filename(pvt_path)
+    if own_name is not None and data_path_value == own_name:
         return RestoreTarget(pvt_path.parent / own_name, None)
 
     data_path = pathlib.Path(os.path.normpath(pvt_path.parent / data_path_value))
@@ -422,6 +459,16 @@ def restore_target(
             + f"'{outside / data_path.name}', outside the project root '{resolved_root}'. "
             + "A .pvt restores its file only inside the project; move it beside its data and "
             + "set path: to the data's name.",
+        )
+    if own_name is None:
+        return RestoreTarget(
+            data_path,
+            f"{display}: its path {data_path_value!r} is restored by 'pivot checkout' with no "
+            + "target, 'pivot pull' and 'pivot repro --checkout-missing'. "
+            + f"The name {display!r} has no data filename before '.pvt', so 'pivot checkout', "
+            + "'pivot push', 'pivot fetch', 'pivot pull' and 'pivot update' refuse it as a target. "
+            + "Move the .pvt beside its data and give it the data's name plus '.pvt'. "
+            + "Set path: to the data's name.",
         )
     mismatch = (
         f"{display}: its path {data_path_value!r} is not the .pvt's own name {own_name!r}. "
@@ -626,7 +673,7 @@ def _read_pvt_files(
 ) -> dict[str, PvtData]:
     result = dict[str, PvtData]()
     for pvt_path in candidates:
-        if not pvt_path.is_file():
+        if data_path_for(pvt_path) == pvt_path or not pvt_path.is_file():
             continue
         parsed = _load_pvt(pvt_path)
         data = parsed[0] if isinstance(parsed, tuple) else None
@@ -668,9 +715,9 @@ def refuse_unreadable_pvt_files(
         if os.fspath(path) in tracked:
             continue
         try:
-            with path.open() as stream:
+            with path.open() as stream, gc_guard.pause_gc():
                 raw: object = yaml.load(stream, Loader=_Loader)
-        except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        except (OSError, UnicodeDecodeError, yaml.YAMLError, RecursionError):
             current_format = True
         else:
             current_format = raw is None or (
@@ -701,10 +748,14 @@ def refuse_unreadable_pvt_files(
             if path.relative_to(directory).as_posix() in member_names[data_path]:
                 break
         else:
-            repair_path = shlex.quote(os.fspath(get_data_path(path)))
+            repair = ""
+            data_name = _data_filename(path)
+            if data_name is not None:
+                repair_path = shlex.quote(os.fspath(path.with_name(data_name)))
+                repair = f" or run `pivot track --force {repair_path}` to repair it"
             raise exceptions.ValidationError(
                 f"Cannot read .pvt file {path}: {reason}; restore the sidecar from version "
-                + f"control or run `pivot track --force {repair_path}` to repair it"
+                + f"control{repair}"
             )
 
 
@@ -927,11 +978,12 @@ def discover_pvt_files(
     unreadable: list[tuple[pathlib.Path, str]] | None = None,
     warned: set[str] | None = None,
 ) -> dict[str, PvtData]:
-    """Find all readable .pvt files under root, returning {data_path: PvtData}.
+    """Find readable .pvt tracking sidecars under root, returning {data_path: PvtData}.
 
     Finds what ``os.walk`` over the whole tree finds. Directories the memo vouches for are stat'ed
-    instead of listed; every .pvt found is read. Never writes or creates the memo: only the
-    repro/run pre-flight does (``discover_pvt_files_and_update_memo``). A .pvt whose ``path:``
+    instead of listed. A candidate with its own sidecar entry is data; remaining file candidates
+    are read as metadata. Never writes or creates the memo: only the repro/run pre-flight does
+    (``discover_pvt_files_and_update_memo``). A .pvt whose ``path:``
     names no file, or a file outside the project, is left out with a warning, so no command it
     feeds writes there (see ``restore_target``). ``skip`` receives None for unreadable files.
     Those left out are warned about and optionally collected in ``unreadable``; the command's

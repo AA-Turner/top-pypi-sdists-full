@@ -177,8 +177,13 @@ def _ancestors(pid: "int | None" = None) -> "list[tuple[int, str, str]]":
     return chain
 
 
+#: A release asset named for its target (`codex-x86_64-unknown-linux-musl`) is that harness's binary too.
+_TARGET_SUFFIX = ("-x86_64-", "-aarch64-", "-arm64-")
+
+
 def _titled(title: str, wanted: str) -> bool:
-    return os.path.basename(title) == wanted or title == wanted
+    base = os.path.basename(title)
+    return base == wanted or title == wanted or any(base.startswith(wanted + suffix) for suffix in _TARGET_SUFFIX)
 
 
 #: The machine's own pid namespace: the kernel gives it this fixed inode (PROC_PID_INIT_INO).
@@ -463,6 +468,16 @@ def harness_process(
     return None
 
 
+def _read_process_record(pid: int, start: str, harness: str) -> "str | None":
+    """The chat `harness`'s hook recorded for that exact process (`record_harness_process`), or None."""
+    try:
+        data = json.loads(_process_record_path(pid, start).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    session_id = data.get("session_id") if isinstance(data, dict) and data.get("harness") == harness else None
+    return session_id if valid_session_id(session_id) else None
+
+
 def _any_harness_process_record() -> bool:
     """Whether any harness process is recorded here (`record_harness_process`)."""
     try:
@@ -496,3 +511,114 @@ def harness_process_session(
     return None
 
 
+
+
+# ---------------------------------------------------------------------------
+# A CHAT NO PERSON ATTENDS (Q3, audit 12-13), read once, at its start.
+#
+# The harness decides "no person", never the agent: its registry row answers
+# `is_headless` (Claude Code's own attended variable, else `-p` / `--print`;
+# Codex's `exec`). A headless chat started from inside another chat (an agent
+# shelling out to `claude -p` or `codex exec`) is that chat's child: the
+# harness process was launched from the parent's shell, so its own launch
+# environment carries the parent's session variable (every harness puts it in
+# the shells it starts). Where that cannot be read (no /proc) the hook's own
+# environment names a parent of another harness; failing both, a harness
+# process above this one says there is a parent Probe cannot name.
+# ---------------------------------------------------------------------------
+
+
+def _read_argv(pid: int) -> "list[str]":
+    """A process's argv (Linux /proc, else one `ps`), or [] when unreadable. Off Linux the
+    command line is split at spaces, and only its leading flags are kept."""
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as fh:
+            return [part.decode("utf-8", "replace") for part in fh.read().split(b"\0") if part]
+    except OSError:
+        pass
+    if os.path.isdir("/proc/self"):
+        return []
+    import subprocess  # noqa: PLC0415 -- only off Linux
+
+    try:
+        out = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)],  # noqa: S603,S607
+                             capture_output=True, text=True, timeout=3, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    # Split at spaces, a prompt's words read as arguments, and a subcommand can't be told from a prompt's first
+    # word: keep only the leading flags (`claude -p` reads; `codex exec` off Linux reads as attended).
+    words = out.split()
+    first = next((at for at, word in enumerate(words[1:], 1) if not word.startswith("-")), len(words))
+    return words[:first]
+
+
+def _get_harness_titles(row: object) -> "tuple[str, ...]":
+    return tuple(t for t in (getattr(row, "binary", None), getattr(row, "process_title", None)) if t)
+
+
+def _find_harness_pid(harness: object, env: "dict | os._Environ") -> "int | None":
+    """The pid of the harness process running this hook: the variable it sets to its own pid
+    (`pid_env`) for a harness that sets one, else the nearest ancestor titled as it is."""
+    pid_env = getattr(harness, "pid_env", None)
+    if pid_env:
+        named = env.get(pid_env) or ""
+        return int(named) if named.isascii() and named.isdigit() and int(named) > 1 else None
+    titles = _get_harness_titles(harness)
+    for pid, _start, title in _ancestors():
+        if any(_titled(title, wanted) for wanted in titles):
+            return pid
+    return None
+
+
+def _find_process_harness(harnesses: "tuple | list", pid: int, title: str, launched: "dict | None") -> list:
+    """The harness row the process `pid` (titled `title`) runs, as a list of at most one: its title first, then the
+    pid a harness put in its shells' `pid_env` (Claude Code run as `node .../cli.js` sets `CLAUDE_PID`), as
+    `launched` carries it. A title wins: an inherited pid variable can name a process of another harness."""
+    for row in harnesses:
+        if any(_titled(title, wanted) for wanted in _get_harness_titles(row)):
+            return [row]
+    for row in harnesses:
+        pid_env = getattr(row, "pid_env", None)
+        if pid_env and launched and launched.get(pid_env) == str(pid):
+            return [row]
+    return []
+
+
+def find_headless_start(
+    session_id: str, harness: object, harnesses: "tuple | list", env: "dict | None" = None
+) -> "dict | None":
+    """From a hook at a chat's start: None when a person attends it (its harness's registry row,
+    `harness.is_headless`), else `{"parent": <chat id> | None, "nested": bool}`: the chat it was
+    started from, and whether it was started from inside one at all (`nested` with no `parent`: a
+    chat Probe cannot name). `harness` is the current registry row, `harnesses` every row. Never raises."""
+    try:
+        values = os.environ if env is None else env
+        pid = _find_harness_pid(harness, values)
+        argv = _read_argv(pid) if pid is not None else []
+        if not harness.is_headless(argv, values):
+            return None
+        own = getattr(harness, "session_env", None)
+        launched = process_environ(pid) if pid is not None else None
+        above = _ancestors(pid)[1:] if pid is not None else []
+        found = next(((row, above_pid, start) for above_pid, start, title in above for row in _find_process_harness(
+            harnesses, above_pid, title, launched)), None)
+        nearest = found[0] if found is not None else None
+        # The nearest harness above started this one: only its variable names the parent (an outer chat's
+        # is inherited through it). With none in sight, any harness's variable, in registry order.
+        if nearest is not None:
+            names = [nearest.session_env] if getattr(nearest, "session_env", None) else []
+        else:
+            names = [row.session_env for row in harnesses if getattr(row, "session_env", None)]
+        # The launch environment names the parent whatever its harness; the hook's own has this
+        # harness's variable set to this chat, so there only another harness's names one.
+        source, wanted = (launched, names) if launched is not None else (values, [n for n in names if n != own])
+        for name in wanted:
+            parent = source.get(name)
+            if parent != session_id and valid_session_id(parent):
+                return {"parent": parent, "nested": True}
+        recorded = _read_process_record(found[1], found[2], nearest.id) if found is not None else None
+        if recorded is not None and recorded != session_id:
+            return {"parent": recorded, "nested": True}  # a harness that exports no id (Kimi Code): its hook's record
+        return {"parent": None, "nested": nearest is not None}
+    except Exception:  # noqa: BLE001 -- a hook must never break; an unread start is attended
+        return None

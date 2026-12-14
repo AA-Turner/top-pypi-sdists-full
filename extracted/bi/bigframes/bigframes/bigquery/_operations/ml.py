@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import warnings
 from typing import List, Mapping, Optional, Union
 
 import bigframes_vendored.constants
@@ -24,6 +25,7 @@ import bigframes.core.col as col
 import bigframes.core.logging.log_adapter as log_adapter
 import bigframes.core.sql.ml
 import bigframes.dataframe as dataframe
+import bigframes.exceptions as bfe
 import bigframes.ml.base
 import bigframes.session
 from bigframes.bigquery._operations import utils
@@ -37,6 +39,38 @@ def _get_model_metadata(
     model_metadata = bqclient.get_model(model_name)
     model_dict = model_metadata.to_api_repr()
     return pd.Series(model_dict)
+
+
+def _options_with_kms_key(
+    options: Mapping[str, str | int | float | bool | list | col.Expression] | None,
+    *,
+    session_kms_key_name: str,
+    connection_name: str | None,
+) -> Mapping[str, str | int | float | bool | list | col.Expression] | None:
+    """Returns options with the session's key added, so the model is encrypted with it.
+
+    Returns options as they are if they already set kms_key_name. For a remote
+    model, warns and returns options without the key.
+    """
+    option_names = {str(name).strip().strip("`").lower() for name in options or {}}
+    if "kms_key_name" in option_names:
+        return options
+
+    # BigQuery ML rejects kms_key_name for remote models, which have a
+    # connection and no model_type. A regular model can have a connection
+    # too, and a warm start can leave out model_type.
+    # See: https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/bigqueryml-syntax-create#model_type
+    if connection_name and "model_type" not in option_names:
+        msg = bfe.format_message(
+            "BigQuery ML does not support customer-managed encryption keys "
+            "(kms_key_name) for remote models. Proceeding without kms_key_name. "
+            "See https://cloud.google.com/bigquery/docs/customer-managed-encryption#limitations",
+            fill=False,
+        )
+        warnings.warn(msg, category=UserWarning)
+        return options
+
+    return {**(options or {}), "kms_key_name": session_kms_key_name}
 
 
 @log_adapter.method_logger(custom_base_name="bigquery_ml")
@@ -117,6 +151,19 @@ def create_model(
         ]
         if dfs:
             session = dfs[0]._session
+        elif bpd.options.bigquery.kms_key_name:
+            # The session's key goes into the SQL, so get the session first.
+            # Without a key, bpd.read_gbq_query below creates the session and
+            # can pick its location from the query.
+            session = bpd.get_global_session()
+
+    session_kms_key_name = None if session is None else session._bq_kms_key_name
+    if session_kms_key_name:
+        options = _options_with_kms_key(
+            options,
+            session_kms_key_name=session_kms_key_name,
+            connection_name=connection_name,
+        )
 
     sql = bigframes.core.sql.ml.create_model_ddl(
         model_name=model_name,
@@ -137,6 +184,10 @@ def create_model(
         assert session is not None, (
             f"Missing connection to BigQuery. Please report how you encountered this error at {bigframes_vendored.constants.FEEDBACK_LINK}."
         )
+    elif session_kms_key_name:
+        # read_gbq_query sends the session's kms_key_name as a job setting,
+        # which BigQuery rejects for CREATE MODEL.
+        session._start_query_ml_ddl(sql)
     else:
         session.read_gbq_query(sql)
 

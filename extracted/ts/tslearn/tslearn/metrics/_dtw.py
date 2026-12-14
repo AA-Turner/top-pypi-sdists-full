@@ -630,7 +630,6 @@ def dtw_path_from_metric(
         acc_cost_mat = _njit_acc_matrix_from_dist_matrix(dist_mat, mask)
         path = _njit_compute_path(acc_cost_mat)
     else:
-        dist_mat = be.array(dist_mat)
         acc_cost_mat = _acc_matrix_from_dist_matrix(dist_mat, mask)
         path = _compute_path(acc_cost_mat)
     return path, acc_cost_mat[-1, -1]
@@ -705,7 +704,7 @@ def cdist_dtw(
     n_jobs : int or None, optional (default=None)
         The number of jobs to run in parallel.
         ``None`` means 1 unless in a :obj:`joblib.parallel_backend` context.
-        ``-1`` means using all processors. See scikit-learns'
+        ``-1`` means using all processors. See scikit-learn's
         `Glossary <https://scikit-learn.org/stable/glossary.html#term-n_jobs>`__
         for more details.
 
@@ -714,7 +713,7 @@ def cdist_dtw(
         Above 50, the output is sent to stdout.
         The frequency of the messages increases with the verbosity level.
         If it more than 10, all iterations are reported.
-        `Glossary <https://joblib.readthedocs.io/en/latest/parallel.html#parallel-reference-documentation>`__
+        `Glossary <https://joblib.readthedocs.io/en/latest/generated/joblib.Parallel.html>`__
         for more details.
 
     be : Backend object or string or None
@@ -753,6 +752,8 @@ def cdist_dtw(
     dataset1 = to_time_series_dataset(dataset1, be=be)
     if dataset2 is not None:
         dataset2 = to_time_series_dataset(dataset2, be=be)
+        if dataset1.shape[-1] != dataset2.shape[-1]:
+            raise ValueError("Datasets must have the same feature size.")
 
     return _cdist_dtw(
         dataset1=dataset1,

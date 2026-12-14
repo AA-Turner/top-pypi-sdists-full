@@ -1,12 +1,14 @@
 //! The per-validator precompute: record-field lookups, literal-union decision
 //! tables, and compiled string patterns, built once and reused across calls.
 
+use jiter::JsonValue;
 use pyo3::basic::CompareOp;
 use pyo3::prelude::*;
 use pyo3::types::{PyFloat, PyInt, PyString};
 use regex_automata::util::syntax;
 use regex_automata::{MatchKind, meta};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::hash_map::Entry;
 use std::sync::{Arc, LazyLock, Mutex, Weak};
@@ -122,32 +124,118 @@ pub(crate) type RecordIndex = FxHashMap<usize, RecordPlan>;
 pub(crate) struct UnionPlan {
     ints: FxHashSet<i64>,
     strs: FxHashSet<Box<str>>,
-    pooled: FxHashSet<usize>,
+    pooled: Pooled,
 }
+
+/// The addresses of a union of literals' pooled `int` and `str` constants.
+///
+/// A list of literals asks this of every element, so it is asked as
+/// [`TaggedPlan::constant_at`] asks a tag: the bit [`address_bit`] sets for an
+/// address, and where that bit is set, the addresses compared in turn. A value
+/// that is none of them, as a string `json.loads` built is, costs the bit and
+/// no comparison, unless another constant's address sets it. Past
+/// [`UNION_POOLED_MAX`] addresses the bits are mostly set and the comparisons
+/// many, so the addresses are a hash set behind the same bits.
+struct Pooled {
+    /// The bits [`address_bit`] sets for the addresses held.
+    bits: u64,
+    /// How many addresses `few` holds.
+    held: usize,
+    /// The addresses, in the first `held` places, where there are at most
+    /// [`UNION_POOLED_MAX`]; none otherwise.
+    few: [usize; UNION_POOLED_MAX],
+    /// The addresses, where there are more; empty otherwise.
+    many: FxHashSet<usize>,
+}
+
+impl Pooled {
+    fn of(addresses: &[usize]) -> Pooled {
+        let bits = addresses
+            .iter()
+            .fold(0, |bits, address| bits | address_bit(*address));
+        let mut few = [0; UNION_POOLED_MAX];
+        if addresses.len() > UNION_POOLED_MAX {
+            return Pooled {
+                bits,
+                held: 0,
+                few,
+                many: addresses.iter().copied().collect(),
+            };
+        }
+        for (place, address) in few.iter_mut().zip(addresses) {
+            *place = *address;
+        }
+        Pooled {
+            bits,
+            held: addresses.len(),
+            few,
+            many: FxHashSet::default(),
+        }
+    }
+
+    /// Whether `address` is one of the constants'.
+    #[inline]
+    fn holds(&self, address: usize) -> bool {
+        if self.bits & address_bit(address) == 0 {
+            return false;
+        }
+        if self.many.is_empty() {
+            self.few
+                .get(..self.held)
+                .is_some_and(|few| few.contains(&address))
+        } else {
+            self.many.contains(&address)
+        }
+    }
+}
+
+/// The most constants a [`UnionPlan`] finds a value among by comparing their
+/// addresses in turn, behind their bits ([`Pooled`]).
+pub(crate) const UNION_POOLED_MAX: usize = 8;
 
 impl UnionPlan {
     /// Decide membership of `value` if the value's exact type is one this plan
     /// covers, else `None` to defer to the linear scan. Only an exact `int`
     /// matches `int` literals and only an exact `str` matches `str` literals
     /// (Python's cross-type equality is excluded by the same-type literal rule),
-    /// so the set lookup is authoritative for those two types. A boolean, float,
-    /// `None`, bytes, big integer, subclass instance, or JSON value returns `None`
-    /// and is scanned linearly, matching `literal_matches` exactly.
+    /// so the set lookup is authoritative for those two types. A boolean,
+    /// float, `None`, bytes, big integer, subclass instance, or JSON value
+    /// returns `None` and is scanned linearly, matching `literal_matches`
+    /// exactly; a parsed value is asked of [`UnionPlan::decide_parsed`] apart.
     pub(crate) fn decide(&self, value: &Value<'_, '_>) -> Option<bool> {
         let Value::Py(v) = value else { return None };
+        self.decide_object(v)
+    }
+
+    /// [`UnionPlan::decide`] for a parsed JSON value. A string is the exact `str`
+    /// and an integer that fits a machine word the exact `int` that `json.loads`
+    /// builds of it, so the two sets answer for it as they answer for that
+    /// object: its text is valid UTF-8, so no literal the `str` set leaves out --
+    /// one holding a lone surrogate -- equals it, and no big-integer literal
+    /// equals a machine word. Any other parsed value is scanned.
+    pub(crate) fn decide_parsed(&self, json: &JsonValue<'_>) -> Option<bool> {
+        match json {
+            JsonValue::Str(text) => Some(self.strs.contains(text.as_ref())),
+            JsonValue::Int(number) => Some(self.ints.contains(number)),
+            _ => None,
+        }
+    }
+
+    /// [`UnionPlan::decide`] for a Python object, which a reader holding one
+    /// asks without making a [`Value`] of it.
+    pub(crate) fn decide_object(&self, v: &Bound<'_, PyAny>) -> Option<bool> {
+        // Asked before the type: the object at a pooled address is the
+        // constant, an exact `int` or `str` equal to itself.
+        if self.pooled.holds(v.as_ptr() as usize) {
+            return Some(true);
+        }
         if v.is_exact_instance_of::<PyInt>() {
-            if self.pooled.contains(&(v.as_ptr() as usize)) {
-                return Some(true);
-            }
             // A big integer (outside i64) cannot equal any i64-valued literal, so
             // deferring to the scan handles it against any big-integer literal.
             let i = v.extract::<i64>().ok()?;
             return Some(self.ints.contains(&i));
         }
         if v.is_exact_instance_of::<PyString>() {
-            if self.pooled.contains(&(v.as_ptr() as usize)) {
-                return Some(true);
-            }
             let s = v.cast::<PyString>().ok()?.to_str().ok()?;
             return Some(self.strs.contains(s));
         }
@@ -170,9 +258,39 @@ pub(crate) type UnionIndex = FxHashMap<usize, UnionPlan>;
 pub(crate) struct TaggedPlan {
     /// The key every record requires, interned.
     pub(crate) key: Py<PyString>,
+    /// The key's text, which a parsed JSON object's keys are compared with.
+    name: Arc<str>,
     ints: FxHashMap<i64, usize>,
     strs: FxHashMap<Box<str>, usize>,
+    /// The address of each pooled `str` constant, with its record, so a tag
+    /// that is the constant itself -- what a program spelling the tag in its
+    /// own source holds -- is found without decoding or hashing its text, as
+    /// [`UnionPlan`] finds it ([`TaggedPlan::constant_at`]). Compared in turn,
+    /// and held only where there are at most [`TAGGED_POOLED_MAX`] of them.
+    pooled: Box<[(usize, usize)]>,
+    /// The bits [`address_bit`] sets for the addresses in `pooled`: a tag whose
+    /// bit is clear is none of them, and is read with no address compared.
+    pooled_bits: u64,
 }
+
+/// One of 64 bits for an object's address. An object `pymalloc` serves sits
+/// on a 16-byte boundary, so the four bits below carry nothing and the six
+/// above them tell neighbors apart.
+fn address_bit(address: usize) -> u64 {
+    1 << ((address >> 4) & 63)
+}
+
+/// The most `str` constants a [`TaggedPlan`] finds a tag among by address.
+///
+/// A tag that is none of them, as one parsed from JSON text is, costs the bit
+/// its address sets, and where another address sets that bit too, a comparison
+/// with each, so past this many the tag is read by its text alone. On the
+/// profile-guided build, `is_valid` over three hundred values of a union of
+/// `TypedDict`s that `json.loads` parsed read 0.26% more instructions with
+/// three kinds and 0.74% more with eight; compared in turn with no bit, 1.78%
+/// and 4.48% more, and looked up in a hash table of the addresses, 3.26% and
+/// 3.35% more.
+pub(crate) const TAGGED_POOLED_MAX: usize = 8;
 
 /// What a tag says of a tagged union's members.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,6 +308,41 @@ impl Tagged {
 }
 
 impl TaggedPlan {
+    /// The record whose pooled `str` constant is the object at `address`, if
+    /// one is. The pool holds each constant for as long as the validator lives,
+    /// so the object there is that constant, an exact `str`, and its record is
+    /// the one its text names.
+    pub(crate) fn constant_at(&self, address: usize) -> Option<usize> {
+        if self.pooled_bits & address_bit(address) == 0 {
+            return None;
+        }
+        self.pooled
+            .iter()
+            .find(|(at, _)| *at == address)
+            .map(|(_, position)| *position)
+    }
+
+    /// [`TaggedPlan::branch`] for a parsed JSON object: the record its value at
+    /// the key names, the last of a repeated key's values as `json.loads` keeps
+    /// it, or `None` where the plan cannot say. A string tag is the exact `str`
+    /// and an integer tag that fits a machine word the exact `int` that
+    /// `json.loads` builds of it, so the tables answer it as they answer that
+    /// object. An object without the key is no record's, since every record
+    /// requires it, and any other tag is the scan's.
+    pub(crate) fn parsed_branch(
+        &self,
+        entries: &[(Cow<'_, str>, JsonValue<'_>)],
+    ) -> Option<Tagged> {
+        let Some((_, tag)) = entries.iter().rev().find(|(key, _)| **key == *self.name) else {
+            return Some(Tagged::Nothing);
+        };
+        match tag {
+            JsonValue::Str(text) => Some(Tagged::of(self.strs.get(text.as_ref()))),
+            JsonValue::Int(number) => Some(Tagged::of(self.ints.get(number))),
+            _ => None,
+        }
+    }
+
     /// What `tag` says of the union's members, or `None` where it is no exact
     /// `int` or `str`, which the scan reads.
     pub(crate) fn branch(&self, tag: &Bound<'_, PyAny>) -> Option<Tagged> {
@@ -1070,24 +1223,45 @@ pub(crate) struct ValidatorIndex {
     readings: Option<Box<Readings>>,
 }
 
-/// The leaves the validator reads by a value's type, and its trees of scalars.
+/// The leaves the validator reads by a value's type, the lists of a tagged
+/// union it reads by the tag, and its trees of scalars.
 #[derive(Default)]
 struct Readings {
     /// Each definition's [`TreePlan`] at its place in the definitions table,
     /// and empty where no definition is a tree.
     trees: Vec<Option<TreePlan>>,
-    /// The [`LeafPlan`] of each list's element that is a union, a meet or a
-    /// complement of leaves, keyed by the element's address.
-    leaves: FxHashMap<usize, LeafPlan>,
+    /// The [`ListPlan`] of each list's element that is a union, a meet or a
+    /// complement of leaves, or a union of records one key tags, and of each
+    /// value a mapping of `str` keys holds that is one of leaves, keyed by its
+    /// address.
+    leaves: FxHashMap<usize, ListPlan>,
+}
+
+/// How a list's element is read, held by the element's address.
+pub(crate) enum ListPlan {
+    /// A union, a meet or a complement of leaves, boxed: a plan is eight
+    /// leaves and their answers, which the mark beside it does not need.
+    Leaf(Box<LeafPlan>),
+    /// A union of records one key tags, read off the tag by the
+    /// [`TaggedPlan`] the index holds for the union.
+    ///
+    /// Held beside the leaves, so a list of a union that is neither asks the
+    /// one lookup it asked: a test of the union's first member in the readers
+    /// of a list of a union cost each such list one to three instructions on
+    /// the build without a profile, a list of `int | list[T]` 0.2% of its
+    /// walk. The explaining walk declines it, after the lookup: a list of a
+    /// tagged union explained reads 0.14% more there, and 0.05% more on the
+    /// profiled wheel.
+    Tagged,
 }
 
 impl ValidatorIndex {
-    /// Whether the index holds a reading, of a tree of scalars or of a leaf:
-    /// one word, which the reference's arm asks before it asks for a tree. A
-    /// validator holding leaves and no tree pays a call that declines at each
-    /// reference, where asking for the trees themselves would be a load more in
-    /// that arm, which every walk of a nested list reads three instructions a
-    /// level dearer on the profiled wheel.
+    /// Whether the index holds a reading, of a tree of scalars, a leaf or a
+    /// list of a tagged union: one word, which the reference's arm asks before
+    /// it asks for a tree. A validator holding leaves and no tree pays a call
+    /// that declines at each reference, where asking for the trees themselves
+    /// would be a load more in that arm, which every walk of a nested list
+    /// reads three instructions a level dearer on the profiled wheel.
     #[inline]
     pub(crate) fn has_readings(&self) -> bool {
         self.readings.is_some()
@@ -1103,6 +1277,16 @@ impl ValidatorIndex {
     /// complement of leaves.
     #[inline]
     pub(crate) fn leaf(&self, element: &Schema) -> Option<&LeafPlan> {
+        match self.list_plan(element)? {
+            ListPlan::Leaf(plan) => Some(plan),
+            ListPlan::Tagged => None,
+        }
+    }
+
+    /// How a list's `element` is read, where it is a union, a meet or a
+    /// complement of leaves, or a union of records one key tags.
+    #[inline]
+    pub(crate) fn list_plan(&self, element: &Schema) -> Option<&ListPlan> {
         self.readings
             .as_ref()?
             .leaves
@@ -1114,6 +1298,20 @@ impl ValidatorIndex {
     #[cfg(all(test, feature = "interpreter-tests"))]
     pub(crate) fn forget_readings(&mut self) {
         self.readings = None;
+    }
+
+    /// Drop every tagged union's plan, so the walk reads each such union by
+    /// its scan: what the tests hold the tag's reading to.
+    #[cfg(all(test, feature = "interpreter-tests"))]
+    pub(crate) fn forget_tags(&mut self) {
+        self.tagged.clear();
+    }
+
+    /// Drop every union of literals' table, so the walk reads each such union
+    /// by its scan: what the tests hold the table's readings to.
+    #[cfg(all(test, feature = "interpreter-tests"))]
+    pub(crate) fn forget_literal_tables(&mut self) {
+        self.unions.clear();
     }
 
     /// The float the order bound's operand at `slot` is exactly, where the index
@@ -1215,13 +1413,14 @@ pub(crate) fn build_index_from(
     }
     index.memo = memo::plan(py, schema, defs, pool);
     if !cfg!(PyPy) {
-        index.readings = readings(schema, defs, pool, py);
+        index.readings = readings(schema, defs, pool, py, &index.tagged);
     }
     index
 }
 
-/// The readings of the leaves and the trees of scalars `schema` and `defs`
-/// hold, or `None` where they hold neither. Out of line: the index is built
+/// The readings of the leaves, the lists of a tagged union `tagged` holds a
+/// plan of and the trees of scalars `schema` and `defs` hold, or `None` where
+/// they hold none. Out of line: the index is built
 /// where a validator is first used, and inlined there the plans grow the frame
 /// of every caller that builds one.
 #[inline(never)]
@@ -1230,6 +1429,7 @@ fn readings(
     defs: &[Schema],
     pool: &[Py<PyAny>],
     py: Python<'_>,
+    tagged: &FxHashMap<usize, TaggedPlan>,
 ) -> Option<Box<Readings>> {
     let mut readings = Readings::default();
     let trees: Vec<_> = defs
@@ -1238,7 +1438,7 @@ fn readings(
         .map(|(def, body)| TreePlan::of(def, body, pool, py))
         .collect();
     for node in std::iter::once(schema).chain(defs) {
-        hold_leaves(node, pool, py, &trees, &mut readings.leaves);
+        hold_leaves(node, pool, py, &trees, tagged, &mut readings.leaves);
     }
     if trees.iter().any(Option::is_some) {
         readings.trees = trees;
@@ -1247,15 +1447,17 @@ fn readings(
 }
 
 /// Hold the plan of each list's element below `schema` that is a union, a
-/// meet or a complement of leaves, by the element's address. A union of
-/// scalar kinds has a reader of its own, and holds none: a validator holding
-/// no plan keeps the list's tail call to that reader.
+/// meet or a complement of leaves, or a union of records `tagged` holds a plan
+/// of, by the element's address. A union of scalar kinds has a reader of its
+/// own, and holds none: a validator holding no plan keeps the list's tail call
+/// to that reader.
 fn hold_leaves(
     schema: &Schema,
     pool: &[Py<PyAny>],
     py: Python<'_>,
     trees: &[Option<TreePlan>],
-    leaves: &mut FxHashMap<usize, LeafPlan>,
+    tagged: &FxHashMap<usize, TaggedPlan>,
+    leaves: &mut FxHashMap<usize, ListPlan>,
 ) {
     // A list's element, or the value a mapping of `str` keys holds.
     let held = match schema {
@@ -1274,15 +1476,24 @@ fn hold_leaves(
         },
         _ => None,
     };
-    if let Some(element @ (Schema::Union(_) | Schema::Intersection(_) | Schema::Complement(_))) =
-        held
+    if let Some(element @ Schema::Union(members)) = held
+        && matches!(schema, Schema::Seq { .. })
+        && tagged.contains_key(&(members.as_ptr() as usize))
+    {
+        leaves.insert(std::ptr::from_ref(element) as usize, ListPlan::Tagged);
+    } else if let Some(
+        element @ (Schema::Union(_) | Schema::Intersection(_) | Schema::Complement(_)),
+    ) = held
         && !matches!(element, Schema::Union(members) if members.iter().all(|m| matches!(m, Schema::NoneType | Schema::Bool | Schema::Int | Schema::Float | Schema::Str | Schema::Bytes)))
         && let Some(plan) = LeafPlan::of(element, pool, py, trees)
     {
-        leaves.insert(std::ptr::from_ref(element) as usize, plan);
+        leaves.insert(
+            std::ptr::from_ref(element) as usize,
+            ListPlan::Leaf(Box::new(plan)),
+        );
     }
     for_each_child(schema, &mut |child| {
-        hold_leaves(child, pool, py, trees, leaves);
+        hold_leaves(child, pool, py, trees, tagged, leaves);
     });
 }
 
@@ -1421,7 +1632,7 @@ pub(crate) fn ordered(number: f64, op: CompareOp, operand: f64) -> bool {
 fn literal_union_plan(py: Python<'_>, members: &[Schema], pool: &[Py<PyAny>]) -> Option<UnionPlan> {
     let mut ints = FxHashSet::default();
     let mut strs = FxHashSet::default();
-    let mut pooled = FxHashSet::default();
+    let mut pooled = Vec::new();
     for member in members {
         let Schema::Literal(idx) = member else {
             return None;
@@ -1438,7 +1649,7 @@ fn literal_union_plan(py: Python<'_>, members: &[Schema], pool: &[Py<PyAny>]) ->
                     ints.reserve(members.len());
                 }
                 ints.insert(i);
-                pooled.insert(constant.as_ptr() as usize);
+                pooled.push(constant.as_ptr() as usize);
             }
         } else if constant.is_exact_instance_of::<PyString>()
             && let Some(s) = constant
@@ -1450,10 +1661,14 @@ fn literal_union_plan(py: Python<'_>, members: &[Schema], pool: &[Py<PyAny>]) ->
                 strs.reserve(members.len());
             }
             strs.insert(s.into());
-            pooled.insert(constant.as_ptr() as usize);
+            pooled.push(constant.as_ptr() as usize);
         }
     }
-    Some(UnionPlan { ints, strs, pooled })
+    Some(UnionPlan {
+        ints,
+        strs,
+        pooled: Pooled::of(&pooled),
+    })
 }
 
 /// The fewest records a tagged union holds before its plan is built.
@@ -1483,6 +1698,7 @@ fn tagged_union_plan(py: Python<'_>, members: &[Schema], pool: &[Py<PyAny>]) -> 
         .find_map(|candidate| {
             let mut ints = FxHashMap::default();
             let mut strs = FxHashMap::default();
+            let mut pooled = Vec::new();
             for (position, member) in members.iter().enumerate() {
                 let Schema::KeyedMap { fields, .. } = member else {
                     return None;
@@ -1496,6 +1712,7 @@ fn tagged_union_plan(py: Python<'_>, members: &[Schema], pool: &[Py<PyAny>]) -> 
                         ints.insert(constant.extract::<i64>().ok()?, position)
                     } else if constant.is_exact_instance_of::<PyString>() {
                         let text = constant.cast::<PyString>().ok()?.to_str().ok()?;
+                        pooled.push((constant.as_ptr() as usize, position));
                         strs.insert(text.into(), position)
                     } else {
                         return None;
@@ -1505,10 +1722,18 @@ fn tagged_union_plan(py: Python<'_>, members: &[Schema], pool: &[Py<PyAny>]) -> 
                     }
                 }
             }
+            if pooled.len() > TAGGED_POOLED_MAX {
+                pooled.clear();
+            }
             Some(TaggedPlan {
                 key: PyString::intern(py, &candidate.name).unbind(),
+                name: Arc::clone(&candidate.name),
                 ints,
                 strs,
+                pooled_bits: pooled
+                    .iter()
+                    .fold(0, |bits, (address, _)| bits | address_bit(*address)),
+                pooled: pooled.into_boxed_slice(),
             })
         })
 }

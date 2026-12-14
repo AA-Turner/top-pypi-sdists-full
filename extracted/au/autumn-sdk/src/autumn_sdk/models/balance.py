@@ -83,6 +83,8 @@ class BalanceCreditSchema3TypedDict(TypedDict):
     metered_feature_id: Literal[""]
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
     dimensions: NotRequired[Dict[str, CreditDimensionUnionTypedDict]]
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
     multipliers: NotRequired[Dict[str, BalanceMultipliers3TypedDict]]
@@ -101,6 +103,9 @@ class BalanceCreditSchema3(BaseModel):
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
 
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
     dimensions: Optional[Dict[str, CreditDimensionUnion]] = None
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
 
@@ -109,7 +114,9 @@ class BalanceCreditSchema3(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_units", "dimensions", "multipliers"])
+        optional_fields = set(
+            ["billing_units", "starts_at", "dimensions", "multipliers"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -167,6 +174,8 @@ class BalanceCreditSchema2TypedDict(TypedDict):
     r"""Credits consumed per billing-unit group."""
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
     dimensions: NotRequired[Dict[str, CreditDimensionUnionTypedDict]]
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
     multipliers: NotRequired[Dict[str, BalanceMultipliers2TypedDict]]
@@ -183,6 +192,9 @@ class BalanceCreditSchema2(BaseModel):
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
 
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
     dimensions: Optional[Dict[str, CreditDimensionUnion]] = None
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
 
@@ -191,7 +203,9 @@ class BalanceCreditSchema2(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_units", "dimensions", "multipliers"])
+        optional_fields = set(
+            ["billing_units", "starts_at", "dimensions", "multipliers"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -278,6 +292,8 @@ class BalanceCreditSchema1TypedDict(TypedDict):
     tiers: List[BalanceFeatureTierTypedDict]
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
     dimensions: NotRequired[Dict[str, CreditDimensionUnionTypedDict]]
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
     multipliers: NotRequired[Dict[str, BalanceMultipliers1TypedDict]]
@@ -294,6 +310,9 @@ class BalanceCreditSchema1(BaseModel):
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
 
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
     dimensions: Optional[Dict[str, CreditDimensionUnion]] = None
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
 
@@ -307,7 +326,9 @@ class BalanceCreditSchema1(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_units", "dimensions", "multipliers"])
+        optional_fields = set(
+            ["billing_units", "starts_at", "dimensions", "multipliers"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -678,6 +699,7 @@ class BreakdownTierTypedDict(TypedDict):
     to: BreakdownToTypedDict
     amount: float
     flat_amount: NotRequired[float]
+    feature_amounts: NotRequired[Dict[str, float]]
 
 
 class BreakdownTier(BaseModel):
@@ -687,9 +709,11 @@ class BreakdownTier(BaseModel):
 
     flat_amount: Optional[float] = None
 
+    feature_amounts: Optional[Dict[str, float]] = None
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["flat_amount"])
+        optional_fields = set(["flat_amount", "feature_amounts"])
         serialized = handler(self)
         m = {}
 
@@ -788,10 +812,11 @@ BalanceSource = Union[
     Literal[
         "customer",
         "entity",
+        "account",
     ],
     UnrecognizedStr,
 ]
-r"""Where this row's credits come from: shared at the customer level, or owned by the entity."""
+r"""Where this row's credits come from: shared at the customer level, owned by the entity, or shared across the customer's account (a balance its account's payer holds for every customer it pays for)."""
 
 
 class BalanceAllocationTypedDict(TypedDict):
@@ -910,7 +935,7 @@ class BreakdownTypedDict(TypedDict):
     id: NotRequired[str]
     r"""The unique identifier for this balance breakdown."""
     source: NotRequired[BalanceSource]
-    r"""Where this row's credits come from: shared at the customer level, or owned by the entity."""
+    r"""Where this row's credits come from: shared at the customer level, owned by the entity, or shared across the customer's account (a balance its account's payer holds for every customer it pays for)."""
     allocation: NotRequired[Nullable[BalanceAllocationTypedDict]]
     r"""Set when this row's numbers are the entity's allocated share of the customer's credits."""
     contributions: NotRequired[ContributionsTypedDict]
@@ -949,7 +974,7 @@ class Breakdown(BaseModel):
     r"""The unique identifier for this balance breakdown."""
 
     source: Optional[BalanceSource] = None
-    r"""Where this row's credits come from: shared at the customer level, or owned by the entity."""
+    r"""Where this row's credits come from: shared at the customer level, owned by the entity, or shared across the customer's account (a balance its account's payer holds for every customer it pays for)."""
 
     allocation: OptionalNullable[BalanceAllocation] = UNSET
     r"""Set when this row's numbers are the entity's allocated share of the customer's credits."""

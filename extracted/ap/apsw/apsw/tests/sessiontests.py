@@ -4,14 +4,15 @@
 # mypy: ignore-errors
 # type: ignore
 
-import unittest
 import functools
 import sys
+import unittest
 
 import apsw
 import apsw.ext
 
 
+@unittest.skipIf(not hasattr(apsw, "Session"), "session extension not available")
 class Session(unittest.TestCase):
     def memdb(self, name):
         "helper to get a memory db with connection in uri mode to allow attaches as memdb too"
@@ -130,14 +131,17 @@ class Session(unittest.TestCase):
 
     def testSessionDiff(self):
         "diff"
-        self.db.execute("""
-            CREATE TABLE t(x PRIMARY KEY, y);
+        name1="y "
+        name2="y \""
+        q=apsw.ext.quote_name_basic
+        self.db.execute(f"""
+            CREATE TABLE t(x PRIMARY KEY, {q(name1)});
             INSERT INTO t VALUES(1,2), (0,0);
             ATTACH '' AS other;
-            CREATE TABLE other.t(x, y PRIMARY key);
+            CREATE TABLE other.t(x, {q(name2)} PRIMARY key);
             INSERT INTO other.t VALUES(1,2);
             ATTACH '' AS another;
-            CREATE TABLE another.t(x PRIMARY KEY, y);
+            CREATE TABLE another.t(x PRIMARY KEY, {q(name1)});
             INSERT INTO another.t VALUES(1,3), (2,3);
             CREATE TABLE zebra(one PRIMARY KEY, two);
             INSERT INTO zebra VALUES(1,2);
@@ -157,9 +161,9 @@ class Session(unittest.TestCase):
         # check it worked
         self.assertEqual(
             [
-                "INSERT INTO t(x, y) VALUES (0, 0);",
-                "UPDATE t SET y=2 WHERE x = 1 AND y = 3;",
-                "DELETE FROM t WHERE x = 2 AND y = 3;",
+                "INSERT INTO t(x, \"y \") VALUES (0, 0);",
+                "UPDATE t SET \"y \"=2 WHERE x = 1 AND \"y \" = 3;",
+                "DELETE FROM t WHERE x = 2 AND \"y \" = 3;",
             ],
             list(
                 apsw.ext.changeset_to_sql(
@@ -528,10 +532,15 @@ class Session(unittest.TestCase):
 
         # streaming and non-streaming should give identical content
         # but we have to filter out the address
-        non = [str(tc).split(", at 0x")[0] for tc in apsw.Changeset.iter(changeset, flags=apsw.SQLITE_CHANGESETSTART_INVERT)]
-        streamed  = [str(tc).split(", at 0x")[0] for tc in apsw.Changeset.iter(StreamInput(changeset), flags=apsw.SQLITE_CHANGESETSTART_INVERT)]
+        non = [
+            str(tc).split(", at 0x")[0]
+            for tc in apsw.Changeset.iter(changeset, flags=apsw.SQLITE_CHANGESETSTART_INVERT)
+        ]
+        streamed = [
+            str(tc).split(", at 0x")[0]
+            for tc in apsw.Changeset.iter(StreamInput(changeset), flags=apsw.SQLITE_CHANGESETSTART_INVERT)
+        ]
         self.assertEqual(non, streamed)
-
 
     def testCorrupt(self):
         "corrupt changesets"
@@ -900,7 +909,7 @@ class Session(unittest.TestCase):
         "Adding manual changes"
         # from sqlite 3.53"
 
-        db=apsw.Connection("")
+        db = apsw.Connection("")
         # this is why there are 5 columns
         all_types = ("one", 2, 3.3, b"\x04\x04\x04\x04", None)
         db.execute("""create table "insert"(one, two, three, four, five, PRIMARY KEY(one, three));
@@ -985,7 +994,7 @@ class Session(unittest.TestCase):
         builder = apsw.ChangesetBuilder()
         builder.schema(db, "main")
         # max uint64
-        self.assertRaises(OverflowError, builder.add_insert, "insert", True, (0xffff_ffff_ffff_ffff,))
+        self.assertRaises(OverflowError, builder.add_insert, "insert", True, (0xFFFF_FFFF_FFFF_FFFF,))
         # these should all work
         for t in (iter, list, tuple):
             builder.add_insert("insert", False, t(all_types))
@@ -1059,13 +1068,6 @@ class ErrorStreamInput(StreamInput):
             1 / 0
         return super().__call__(amount)
 
-
-has_session = hasattr(apsw, "Session")
-
-if not has_session:
-    del Session
-
-__all__ = ("Session",) if has_session else tuple()
 
 if __name__ == "__main__":
     unittest.main()

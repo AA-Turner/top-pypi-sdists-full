@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import datetime
 import fnmatch
+import html
 import inspect
 import logging
 import os
@@ -72,20 +73,21 @@ import bigframes.core.indexes.multi
 import bigframes.core.pyformat
 import bigframes.core.sql
 import bigframes.formatting_helpers
-import bigframes.functions.function as bff
 import bigframes.session._io.bigquery as bf_io_bigquery
 import bigframes.session.clients
 import bigframes.session.validation
 from bigframes import exceptions as bfe
+from bigframes import functions as bff
 from bigframes import version
 from bigframes.core import blocks, utils
 from bigframes.core.compile.sqlglot import sql as sg_sql
 from bigframes.core.logging import log_adapter
-from bigframes.functions import _function_client, _function_session
 from bigframes.session import bigquery_session, executor, proxy_executor
 
 # Avoid circular imports.
 if typing.TYPE_CHECKING:
+    import google.cloud.run_v2
+
     import bigframes.dataframe as dataframe
     import bigframes.series
     import bigframes.streaming.dataframe as streaming_dataframe
@@ -143,11 +145,19 @@ class _ExecutionHistory:
         # Filter columns to only those that exist in the dataframe
         available_cols = [c for c in cols if c in self._df.columns]
 
+        def escape_text(value):
+            return html.escape(value) if isinstance(value, str) else value
+
         def format_url(url):
             return f'<a target="_blank" href="{url}">Open Job</a>' if url else ""
 
         try:
             df_display = self._df[available_cols].copy()
+            # to_html(escape=False) below lets the job link render, but it also
+            # stops escaping every other cell. Escape the text here, before
+            # the link is built around the URL.
+            for col in df_display.columns:
+                df_display[col] = df_display[col].apply(escape_text)
             if "total_bytes_processed" in df_display.columns:
                 df_display["total_bytes_processed"] = df_display[
                     "total_bytes_processed"
@@ -315,21 +325,20 @@ class Session(
             kms_key=self._bq_kms_key_name,
             publisher=self._publisher,
         )
-        self._function_session = _function_session.FunctionSession(
-            _function_client.FunctionClient(
-                gcp_project_id=project,
-                bq_location=self._location,
-                bq_client=self._clients_provider.bqclient,
-                bq_connection_manager=bigframes.clients.BqConnectionManager(
-                    self._clients_provider.bqconnectionclient,
-                    self._clients_provider.resourcemanagerclient,
-                ),
-                cloud_functions_client=self._clients_provider.cloudfunctionsclient,
-                publisher=self._publisher,
+        self._function_session = bff.FunctionSession(
+            gcp_project_id=project,
+            location=self._location,
+            bq_client=self._clients_provider.bqclient,
+            bq_connection_manager=bigframes.clients.BqConnectionManager(
+                self._clients_provider.bqconnectionclient,
+                self._clients_provider.resourcemanagerclient,
+                cloud_run_client=self._clients_provider.cloudrunclient,
             ),
+            cloud_functions_client=self._clients_provider.cloudfunctionsclient,
+            cloud_resource_manager_client=self._clients_provider.resourcemanagerclient,
+            publisher=self._publisher,
             dataset_manager=self._anon_dataset_manager,
             default_connection=self._bq_connection,
-            location=self._location,
             session_id=self._session_id,
             manage_connections=not self._skip_bq_connection_check,
         )
@@ -411,6 +420,10 @@ class Session(
         return self._clients_provider.cloudfunctionsclient
 
     @property
+    def cloudrunclient(self) -> google.cloud.run_v2.ServicesClient:
+        return self._clients_provider.cloudrunclient
+
+    @property
     def resourcemanagerclient(self):
         return self._clients_provider.resourcemanagerclient
 
@@ -420,7 +433,9 @@ class Session(
     def bqconnectionmanager(self):
         if not self._skip_bq_connection_check and not self._bq_connection_manager:
             self._bq_connection_manager = bigframes.clients.BqConnectionManager(
-                self.bqconnectionclient, self.resourcemanagerclient
+                self.bqconnectionclient,
+                self.resourcemanagerclient,
+                cloud_run_client=self.cloudrunclient,
             )
         return self._bq_connection_manager
 
@@ -1830,18 +1845,18 @@ class Session(
             * BigQuery Data Editor (roles/bigquery.dataEditor)
             * BigQuery Connection Admin (roles/bigquery.connectionAdmin)
             * Cloud Functions Developer (roles/cloudfunctions.developer)
+            * Cloud Run Admin (roles/run.admin) or Cloud Functions Admin (roles/cloudfunctions.admin) (Required to grant ``roles/run.invoker`` on the deployed Cloud Run service unless IAM is pre-configured with ``skip_bq_connection_check=True``.)
             * Service Account User (roles/iam.serviceAccountUser) on the service account `PROJECT_NUMBER-compute@developer.gserviceaccount.com`
             * Storage Object Viewer (roles/storage.objectViewer)
-            * Project IAM Admin (roles/resourcemanager.projectIamAdmin) (Only required if the bigquery connection being used is not pre-created and is created dynamically with user credentials.)
 
-        3. Either the user has setIamPolicy privilege on the project, or a BigQuery connection is pre-created with necessary IAM role set:
+        3. Either the user has ``run.services.setIamPolicy`` privilege on the deployed Cloud Run service, or a BigQuery connection is pre-created with necessary IAM role set:
 
             1. To create a connection, follow https://cloud.google.com/bigquery/docs/reference/standard-sql/remote-functions#create_a_connection
             2. To set up IAM, follow https://cloud.google.com/bigquery/docs/reference/standard-sql/remote-functions#grant_permission_on_function
 
                Alternatively, the IAM could also be setup via the gcloud CLI:
 
-               `$ gcloud projects add-iam-policy-binding PROJECT_ID --member="serviceAccount:CONNECTION_SERVICE_ACCOUNT_ID" --role="roles/run.invoker"`.
+               `$ gcloud run services add-iam-policy-binding SERVICE_NAME --region=REGION --member="serviceAccount:CONNECTION_SERVICE_ACCOUNT_ID" --role="roles/run.invoker"`.
 
         Args:
             input_types (type or sequence(type), Optional):
@@ -1864,7 +1879,7 @@ class Session(
             bigquery_connection (str, Optional):
                 Name of the BigQuery connection. You should either have the
                 connection already created in the `location` you have chosen, or
-                you should have the Project IAM Admin role to enable the service
+                you should have the BigQuery Connection Admin role to enable the service
                 to create the connection for you if you need it. If this parameter is
                 not provided then the BigQuery connection from the session is used.
             reuse (bool, Optional):

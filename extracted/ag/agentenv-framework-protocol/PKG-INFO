@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: agentenv-framework-protocol
-Version: 0.1.702
+Version: 0.1.704
 Summary: Open data-plane protocol and server SDK for agent environments.
 Project-URL: Homepage, https://www.agentenvframework.com
 Project-URL: Documentation, https://www.agentenvframework.com/docs
@@ -34,6 +34,9 @@ Requires-Dist: mcp<2,>=1.25; extra == 'agent'
 Requires-Dist: python-multipart>=0.0.13; extra == 'agent'
 Requires-Dist: regex>=2023.12.25; extra == 'agent'
 Requires-Dist: uvicorn>=0.30; extra == 'agent'
+Provides-Extra: android
+Requires-Dist: grpcio>=1.76; extra == 'android'
+Requires-Dist: protobuf>=6.31.1; extra == 'android'
 Provides-Extra: app
 Requires-Dist: brotli>=1.2; extra == 'app'
 Requires-Dist: mcp<2,>=1.25; extra == 'app'
@@ -51,8 +54,10 @@ Requires-Dist: a2a-sdk[http-server]<0.4,>=0.3.26; extra == 'dev'
 Requires-Dist: av>=17; extra == 'dev'
 Requires-Dist: brotli>=1.2; extra == 'dev'
 Requires-Dist: fastmcp<4,>=3.4; extra == 'dev'
+Requires-Dist: grpcio>=1.76; extra == 'dev'
 Requires-Dist: mcp<2,>=1.25; extra == 'dev'
 Requires-Dist: pillow>=10.4; extra == 'dev'
+Requires-Dist: protobuf>=6.31.1; extra == 'dev'
 Requires-Dist: pytest-asyncio>=0.23.0; extra == 'dev'
 Requires-Dist: pytest>=9.0; extra == 'dev'
 Requires-Dist: python-multipart>=0.0.13; extra == 'dev'

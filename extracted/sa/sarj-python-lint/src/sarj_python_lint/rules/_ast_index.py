@@ -185,7 +185,7 @@ class NodeIndex:
                 bucket.append(current)
             flat += children(current)
             ends.append(len(flat))
-        self._buckets: dict[type[ast.AST], list[ast.AST]] = buckets
+        self._buckets: Mapping[type[ast.AST], list[ast.AST]] = buckets
         self._flat: list[ast.AST] = flat
         self._ends = ends
         self._parents: Mapping[ast.AST, ast.AST] | None = None
@@ -218,7 +218,7 @@ class NodeIndex:
         found = lists.get(node)
         return found if found is not None else children(node)
 
-    def query(self, types: tuple[type[ast.AST], ...]) -> list[ast.AST]:
+    def query(self, types: tuple[type[ast.AST], ...]) -> Sequence[ast.AST]:
         if (hit := self._queries.get(types)) is not None:
             return hit
         matched = frozenset(cls for cls in self._buckets if issubclass(cls, types))

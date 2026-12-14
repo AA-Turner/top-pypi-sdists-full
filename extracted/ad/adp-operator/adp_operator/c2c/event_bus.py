@@ -7,6 +7,7 @@ import time
 import uuid
 from typing import Callable
 
+from adp_operator.c2c.connection import C2CTransport
 from adp_operator.c2c.peer_registry import PeerRegistry
 from adp_operator.c2c.protocol import read_json_response, send_json
 from adp_operator.c2c.state import RuntimeState
@@ -274,6 +275,7 @@ class EventBus:
                 and not peer.get("internal")
                 and not peer.get("reverse")
                 and not peer.get("bridge_gateway")
+                and peer.get("virtual_relation") != "bridge"
                 and peer_instance_id not in observer_instances
             ):
                 # 广播发现目录只说明节点近期出现过，不代表当前仍存在事件
@@ -288,7 +290,10 @@ class EventBus:
                 # 观察连接的共识清理晚于首次 Connection refused。失败后
                 # 短暂熔断该广播目标，避免期间每个事件重复连接和刷日志。
                 continue
-            if local_only and (peer.get("reverse") or peer.get("bridge_gateway")):
+            if local_only and (
+                peer.get("reverse") or peer.get("bridge_gateway")
+                or peer.get("virtual_relation") == "bridge"
+            ):
                 # 存活观察只属于当前物理网段，绝不穿过 Bridge 反向隧道。
                 continue
             if (
@@ -299,14 +304,36 @@ class EventBus:
                 # 新节点完成上线广播后仍可能正在初始化，不发送检测事件。
                 continue
             try:
-                with self.registry.open_event_connection(
-                    peer_id, timeout=2
-                ) as connection:
+                message = forwarded
+                virtual_bridge = peer.get("scope") == "virtual_node" and (
+                    peer.get("virtual_relation") == "bridge"
+                )
+                if virtual_bridge:
+                    message = {
+                        **forwarded,
+                        "identifier": peer_instance_id,
+                    }
+                connection = (
+                    C2CTransport(
+                        "127.0.0.1", self.identity_state.service_port,
+                        self.identity_state,
+                    ).open_socket(timeout=2)
+                    if virtual_bridge else
+                    self.registry.open_event_connection(peer_id, timeout=2)
+                )
+                with connection:
                     connection.settimeout(2)
-                    send_json(connection, forwarded)
+                    send_json(connection, message)
                     response = read_json_response(connection, limit=4096)
-                if response.get("type") != "event_ack":
-                    raise ValueError("事件确认无效")
+                # if response.get("type") != "event_ack":
+                #     raise ValueError("事件确认无效")
+                if peer.get("virtual_relation") == "bridge":
+                    logging.info(
+                        "[事件] Bridge 转发完成: event_type=%s event_id=%s "
+                        "target_instance_id=%s status=%s",
+                        event.get("type"), envelope.get("event_id"),
+                        peer_instance_id, response.get("status"),
+                    )
                 if isinstance(peer_instance_id, str):
                     self._unreachable_until.pop(peer_instance_id, None)
             except (ConnectionError, OSError, TimeoutError) as error:

@@ -1082,6 +1082,36 @@ def test_Netcdf4Dimid(write_backend, read_backend, tmp_backend_netcdf):
         assert dim_ids == {0, 1, 2}
 
 
+@requires_h5py
+@requires_netCDF4
+def test_netcdf4_dimid_only_on_dimension_scales(tmp_local_netcdf):
+    import h5py
+    import netCDF4
+
+    with h5netcdf.File(tmp_local_netcdf, "w") as f:
+        f.dimensions["x"] = 3
+        f.dimensions["time"] = None
+
+        ordinary = f.create_variable("ordinary", ("x",), dtype="i4")
+        unlimited = f.create_variable("unlimited", ("time",), dtype="i4")
+
+        ordinary[:] = [1, 2, 3]
+        f.resize_dimension("time", 1)
+        unlimited[:] = [4]
+
+    with h5py.File(tmp_local_netcdf, "r") as f:
+        assert "_Netcdf4Dimid" in f["x"].attrs
+        assert "_Netcdf4Dimid" in f["time"].attrs
+        assert "_Netcdf4Dimid" not in f["ordinary"].attrs
+        assert "_Netcdf4Dimid" not in f["unlimited"].attrs
+
+    with netCDF4.Dataset(tmp_local_netcdf) as f:
+        assert len(f.dimensions["x"]) == 3
+        assert f.dimensions["time"].isunlimited()
+        np.testing.assert_array_equal(f.variables["ordinary"][:], [1, 2, 3])
+        np.testing.assert_array_equal(f.variables["unlimited"][:], [4])
+
+
 @requires_netCDF4
 def test_reading_str_array_from_netCDF4(
     tmp_local_netcdf, local_backend, decode_vlen_strings
@@ -1946,6 +1976,8 @@ def test_expanded_variables_netcdf4(tmp_local_netcdf, netcdf_write_module):
         dummy4 = f.createVariable("dummy4", float, ("x", "y"))
 
         dummy1[:] = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+        # integer index with a keepdims-shaped value
+        dummy1[:, 0] = [[1], [4], [7]]
         dummy2[1, :] = [4, 5, 6]
         dummy3[0:2, :] = [[1, 2, 3], [4, 5, 6]]
 
@@ -2066,6 +2098,73 @@ def test_negative_indexing_of_padded_variables(tmp_local_netcdf, api, key):
         np.testing.assert_array_equal(ds["sensor"][key], expected)
 
 
+@pytest.mark.parametrize(
+    "key, expected",
+    [
+        (-1, [1, 2, 3, -1, 9]),
+        (-2, [1, 2, 3, 9, -1]),
+        (slice(-3, -1), [1, 2, 9, 9, -1]),
+        (np.int64(-1), [1, 2, 3, -1, 9]),
+    ],
+)
+def test_negative_index_write_unlimited(
+    tmp_local_netcdf, netcdf_write_module, key, expected
+):
+    """Negative write indices count from the end of the shared dimension."""
+    with netcdf_write_module.Dataset(tmp_local_netcdf, "w") as ds:
+        ds.createDimension("time", None)
+        ds.createVariable("time", "i4", ("time",))[:5] = np.arange(5)
+        variable = ds.createVariable("sensor", "i4", ("time",), fill_value=-1)
+        variable[:3] = [1, 2, 3]
+        variable[key] = 9 if isinstance(key, slice) else [9]
+        with pytest.raises(IndexError):
+            variable[-6] = 9
+        if netcdf_write_module.__name__ == "netCDF4":
+            variable.set_auto_mask(False)
+        np.testing.assert_array_equal(variable[:], expected)
+
+
+@pytest.mark.parametrize("value", [9, [9]])
+def test_negative_index_write_empty_unlimited_dimension(
+    tmp_local_netcdf, netcdf_write_module, value
+):
+    with netcdf_write_module.Dataset(tmp_local_netcdf, "w") as ds:
+        ds.createDimension("time", None)
+        variable = ds.createVariable("sensor", "i4", ("time",), fill_value=-1)
+        with pytest.raises(IndexError):
+            variable[-1] = value
+        assert variable.shape == (0,)
+
+
+def test_negative_slice_write_does_not_resize_unlimited_dimension(
+    tmp_local_netcdf, netcdf_write_module
+):
+    with netcdf_write_module.Dataset(tmp_local_netcdf, "w") as ds:
+        ds.createDimension("time", None)
+        variable = ds.createVariable("sensor", "i4", ("time",), fill_value=-1)
+        variable[:] = [0, 1]
+        with pytest.raises(IndexError):
+            variable[-3:] = [9, 8, 7]
+        assert variable.shape == (2,)
+        np.testing.assert_array_equal(variable[:], [0, 1])
+
+
+@requires_h5py
+def test_legacy_scalar_write_indexing(tmp_local_netcdf):
+    with legacyapi.Dataset(tmp_local_netcdf, "w", backend="h5py") as ds:
+        scalar = ds.createVariable("scalar", "i4", ())
+        for key, value in [((), 1), (Ellipsis, 2), (slice(None), 3)]:
+            scalar[key] = value
+            assert scalar[()] == value
+
+        for key in (-1, 0, 2000, np.int64(0), (0,), [0], np.array([0])):
+            with pytest.raises(IndexError):
+                scalar[key] = 9
+
+    with legacyapi.Dataset(tmp_local_netcdf, "r", backend="h5py") as ds:
+        assert ds["scalar"][()] == 3
+
+
 # https://github.com/h5netcdf/h5netcdf/issues/136
 @requires_h5py_ge_3_7_0
 @requires_netCDF4
@@ -2165,6 +2264,69 @@ def test_group_names(tmp_local_netcdf, local_backend):
         for i in range(10):
             name = "/".join([name, f"group{i:02d}"])
             assert ds[name].name == name
+
+
+@requires_netCDF4
+def test_legacyapi_nested_group_dimensions_and_variables(
+    tmp_local_netcdf, local_backend
+):
+    import netCDF4
+
+    # legacyapi Group.name is the short name, it must not be used as HDF5 path
+    with netCDF4.Dataset(tmp_local_netcdf, mode="w") as ds:
+        ds.createDimension("t", 2)
+        grp = ds.createGroup("a").createGroup("b")
+        grp.createDimension("x", 3)
+        v = grp.createVariable("v", "i4", ("t", "x"))
+        v[:] = np.arange(6).reshape(2, 3)
+
+    with netCDF4.Dataset(tmp_local_netcdf, "r") as ds:
+        grp = ds["a"]["b"]
+        assert grp.name == "b"
+        assert len(grp.dimensions["x"]) == 3
+        assert grp.variables["v"].dimensions == ("t", "x")
+        np.testing.assert_array_equal(grp.variables["v"][:], np.arange(6).reshape(2, 3))
+        assert grp.variables["v"].name == "v"
+        assert grp.dimensions["x"].name == "x"
+
+    with legacyapi.Dataset(tmp_local_netcdf, "r", backend=local_backend) as ds:
+        grp = ds["a"]["b"]
+        assert grp.name == "b"
+        assert len(grp.dimensions["x"]) == 3
+        assert grp.variables["v"].dimensions == ("t", "x")
+        np.testing.assert_array_equal(grp.variables["v"][:], np.arange(6).reshape(2, 3))
+        assert grp.variables["v"].name == "v"
+        assert grp.dimensions["x"].name == "x"
+
+    with legacyapi.Dataset(tmp_local_netcdf, "w") as ds:
+        ds.createDimension("t", 2)
+        grp = ds.createGroup("a").createGroup("b")
+        grp.createDimension("x", 3)
+        v = grp.createVariable("v", "i4", ("t", "x"))
+        v[:] = np.arange(6).reshape(2, 3)
+
+    with netCDF4.Dataset(tmp_local_netcdf, "r") as ds:
+        grp = ds["a"]["b"]
+        assert grp.name == "b"
+        v = ds["a/b/v"]
+        assert v.dimensions == ("t", "x")
+        np.testing.assert_array_equal(v[:], np.arange(6).reshape(2, 3))
+        assert grp.variables["v"].name == "v"
+        assert grp.dimensions["x"].name == "x"
+
+    # a top-level group with the same name must not be used instead
+    with netCDF4.Dataset(tmp_local_netcdf, mode="w") as ds:
+        ds.createGroup("b").createVariable("v", "i4", ())[...] = 111
+        ds.createGroup("a").createGroup("b").createVariable("v", "i4", ())[...] = 222
+
+    with legacyapi.Dataset(tmp_local_netcdf, "a") as ds:
+        v = ds["a"]["b"].variables["v"]
+        assert v[...] == 222
+        v[...] = 999
+
+    with netCDF4.Dataset(tmp_local_netcdf, "r") as ds:
+        assert ds["b/v"][...] == 111
+        assert ds["a/b/v"][...] == 999
 
 
 @pytest.mark.parametrize("datatype", [">i2", "<i2", ">f4", "<f4", ">f8", "<f8"])
@@ -3458,3 +3620,60 @@ def test_group_dimensions_classic(tmp_local_netcdf):
         with raises(CompatibilityError, match=r"Only one unlimited dimension allowed"):
             group.dimensions["z1"] = None
         assert list(group.dimensions) == ["y", "x", "z"]
+
+
+@requires_h5py
+@requires_netCDF4
+@pytest.mark.parametrize("value", ["", b"", np.array([], dtype="S1")])
+def test_empty_string_attribute_classic(tmp_local_netcdf, value):
+    import h5py
+    import netCDF4
+
+    with h5netcdf.File(tmp_local_netcdf, mode="w", format="NETCDF4_CLASSIC") as f:
+        f.attrs["empty"] = value
+        f.dimensions = {"x": 1}
+        v = f.create_variable("v", ("x",), "f4")
+        v.attrs["empty"] = value
+
+    with h5netcdf.File(tmp_local_netcdf, "r") as f:
+        assert f.attrs["empty"] == b""
+        assert f["v"].attrs["empty"] == b""
+        # same layout as netCDF-C: scalar, size-1, null-terminated string
+        attr = f.attrs._h5attrs.get_id("empty")
+        assert attr.get_type().get_size() == 1
+        assert attr.get_type().get_strpad() == h5py.h5t.STR_NULLTERM
+        assert attr.get_space().get_simple_extent_type() == h5py.h5s.SCALAR
+
+    with netCDF4.Dataset(tmp_local_netcdf, "r") as ds:
+        assert ds.getncattr("empty") == ""
+        assert ds["v"].getncattr("empty") == ""
+
+
+@requires_h5py
+@requires_netCDF4
+def test_empty_string_attribute_classic_write_module(
+    tmp_local_netcdf, netcdf_write_module
+):
+    import h5py
+    import netCDF4
+
+    with netcdf_write_module.Dataset(
+        tmp_local_netcdf, "w", format="NETCDF4_CLASSIC"
+    ) as ds:
+        ds.setncattr("empty", "")
+        ds.createDimension("x", 1)
+        v = ds.createVariable("v", "f4", ("x",))
+        v.setncattr("empty", "")
+
+    with h5netcdf.File(tmp_local_netcdf, "r") as f:
+        assert f.attrs["empty"] == b""
+        assert f["v"].attrs["empty"] == b""
+        # netCDF4 and h5netcdf.legacyapi write the same layout
+        attr = f.attrs._h5attrs.get_id("empty")
+        assert attr.get_type().get_size() == 1
+        assert attr.get_type().get_strpad() == h5py.h5t.STR_NULLTERM
+        assert attr.get_space().get_simple_extent_type() == h5py.h5s.SCALAR
+
+    with netCDF4.Dataset(tmp_local_netcdf, "r") as ds:
+        assert ds.getncattr("empty") == ""
+        assert ds["v"].getncattr("empty") == ""

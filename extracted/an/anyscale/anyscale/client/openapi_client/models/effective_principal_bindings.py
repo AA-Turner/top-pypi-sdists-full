@@ -39,7 +39,8 @@ class EffectivePrincipalBindings(object):
         'name': 'str',
         'email': 'str',
         'joined_at': 'datetime',
-        'role_bindings': 'list[EffectiveRoleBinding]'
+        'role_bindings': 'list[EffectiveRoleBinding]',
+        'role_binding_count': 'int'
     }
 
     attribute_map = {
@@ -49,10 +50,11 @@ class EffectivePrincipalBindings(object):
         'name': 'name',
         'email': 'email',
         'joined_at': 'joined_at',
-        'role_bindings': 'role_bindings'
+        'role_bindings': 'role_bindings',
+        'role_binding_count': 'role_binding_count'
     }
 
-    def __init__(self, principal_type=None, principal_sub_type=None, principal_id=None, name=None, email=None, joined_at=None, role_bindings=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, principal_type=None, principal_sub_type=None, principal_id=None, name=None, email=None, joined_at=None, role_bindings=None, role_binding_count=0, local_vars_configuration=None):  # noqa: E501
         """EffectivePrincipalBindings - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -65,6 +67,7 @@ class EffectivePrincipalBindings(object):
         self._email = None
         self._joined_at = None
         self._role_bindings = None
+        self._role_binding_count = None
         self.discriminator = None
 
         self.principal_type = principal_type
@@ -78,6 +81,8 @@ class EffectivePrincipalBindings(object):
             self.joined_at = joined_at
         if role_bindings is not None:
             self.role_bindings = role_bindings
+        if role_binding_count is not None:
+            self.role_binding_count = role_binding_count
 
     @property
     def principal_type(self):
@@ -239,6 +244,29 @@ class EffectivePrincipalBindings(object):
         """
 
         self._role_bindings = role_bindings
+
+    @property
+    def role_binding_count(self):
+        """Gets the role_binding_count of this EffectivePrincipalBindings.  # noqa: E501
+
+        How many role bindings this read found for it in all. With role_binding_limit, role_bindings lists only the first that many, oldest first, so a larger count means the list is not complete.  # noqa: E501
+
+        :return: The role_binding_count of this EffectivePrincipalBindings.  # noqa: E501
+        :rtype: int
+        """
+        return self._role_binding_count
+
+    @role_binding_count.setter
+    def role_binding_count(self, role_binding_count):
+        """Sets the role_binding_count of this EffectivePrincipalBindings.
+
+        How many role bindings this read found for it in all. With role_binding_limit, role_bindings lists only the first that many, oldest first, so a larger count means the list is not complete.  # noqa: E501
+
+        :param role_binding_count: The role_binding_count of this EffectivePrincipalBindings.  # noqa: E501
+        :type: int
+        """
+
+        self._role_binding_count = role_binding_count
 
     def to_dict(self):
         """Returns the model properties as a dict"""

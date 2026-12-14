@@ -1,14 +1,15 @@
 """The working account the tracebloc CLI chose, read from its config file.
 
 ``tracebloc account use`` stores the account a person works in on the CLI's
-per-stage profile in ``~/.tracebloc/config.json`` (schema version 2): the
-backend account's id under ``account_id``. The SDK sends the same account, so a
-notebook or script on that machine works where the CLI does, and, as the CLI
-does, only while the profile's ``organisations_enabled`` is true. Anything this
-module cannot read with certainty is "no choice", never an error: the person's
-default account then applies. The file also holds the CLI's tokens; only
-``version``, ``profiles`` and a profile's ``email``, ``organisations_enabled``
-and ``account_id`` are ever looked at, and nothing read from the file is logged.
+per-stage profile in ``~/.tracebloc/config.json`` (schema version 2): its key
+under ``account_key`` and its id under ``account_id``, which is all an older CLI saves
+(backend#11137). The SDK sends the key, else the id, as the CLI's
+``AccountRef`` does, so a notebook or script on that machine works where the
+CLI does. Anything this module cannot read with certainty is "no choice", never
+an error: the person's default account then applies. The file also holds the
+CLI's tokens; only ``version``, ``profiles`` and a profile's ``email``,
+``account_key`` and ``account_id`` are ever looked at, and nothing read from
+the file is logged.
 tests/auth/test_cli_profile_contract.py holds these names to the CLI's writer.
 """
 
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any, cast
 
@@ -30,10 +32,14 @@ VERSION_FIELD = "version"
 PROFILES_FIELD = "profiles"
 #: Who the CLI is signed in as on a profile.
 EMAIL_FIELD = "email"
-#: The profile field ``tracebloc account use`` writes (backend#10017).
+#: The profile fields ``tracebloc account use`` writes: the account's key
+#: (backend#11137), and its id, the only one an older CLI writes (backend#10017).
+ACCOUNT_KEY_FIELD = "account_key"
 ACCOUNT_FIELD = "account_id"
-#: The CLI's own gate: it sends its choice only while this is true.
-ORGANISATIONS_FIELD = "organisations_enabled"
+#: An account key as the backend issues it, the CLI's ``accountkey.Valid``:
+#: twelve URL-safe characters, never all digits (that would read as an id).
+_ACCOUNT_KEY = re.compile(r"[A-Za-z0-9_-]{12}")
+_DIGITS = "0123456789"
 
 
 def account_id_or_none(value: Any) -> str | None:
@@ -43,6 +49,18 @@ def account_id_or_none(value: Any) -> str | None:
     if isinstance(value, str) and value.isascii() and value.isdigit() and value[0] != "0":
         return value
     return None
+
+
+def account_key_or_none(value: Any) -> str | None:
+    """``value`` as an account key, or ``None`` when it has not the key's shape."""
+    if isinstance(value, str) and _ACCOUNT_KEY.fullmatch(value) and value.strip(_DIGITS):
+        return value
+    return None
+
+
+def account_ref_or_none(value: Any) -> str | None:
+    """``value`` as a way to name an account: a key, else an id, else ``None``."""
+    return account_key_or_none(value) or account_id_or_none(value)
 
 
 def _config_path() -> Path | None:
@@ -75,12 +93,11 @@ def _profile_for(profiles: dict[str, Any], stage: str) -> dict[str, Any] | None:
 
 
 def cli_account_choice(api_base_url: str, email: str | None) -> str | None:
-    """The account id the CLI chose for the stage ``api_base_url`` serves.
+    """The account the CLI chose for the stage ``api_base_url`` serves: its
+    key, else its id when the profile holds no key of the key's shape.
 
     It applies only to the person the CLI is signed in as: ``email`` (who
-    this SDK session logged in as) must match the profile's ``email``. As the
-    CLI's ``WorkingAccount`` does, it applies only while the profile's
-    ``organisations_enabled`` is true. A URL
+    this SDK session logged in as) must match the profile's ``email``. A URL
     no stage serves, an unknown login, or a missing, unreadable or unknown
     config gives ``None``.
     """
@@ -104,6 +121,6 @@ def cli_account_choice(api_base_url: str, email: str | None) -> str | None:
     signed_in_as: Any = profile.get(EMAIL_FIELD)
     if not isinstance(signed_in_as, str) or not _same_email(signed_in_as, email):
         return None
-    if profile.get(ORGANISATIONS_FIELD) is not True:
-        return None
-    return account_id_or_none(profile.get(ACCOUNT_FIELD))
+    return account_key_or_none(profile.get(ACCOUNT_KEY_FIELD)) or account_id_or_none(
+        profile.get(ACCOUNT_FIELD)
+    )

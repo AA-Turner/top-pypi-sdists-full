@@ -9,8 +9,12 @@ encoding them again. A Session whose saved Turn still runs reads its whole histo
 
 import json
 import mmap
+import os
 import re
+import sys
 import threading
+import time
+from collections import OrderedDict
 from collections.abc import Iterable
 from pathlib import Path
 from typing import IO
@@ -39,6 +43,20 @@ _ENTRY_HEAD = re.compile(rb'\{"id":(' + JSON_STRING_PATTERN + rb'),"index":(\d+)
 _ID_VALUE = re.compile(rb":(" + JSON_STRING_PATTERN + rb")")
 _INDEX_VALUE = re.compile(rb":(\d+)(?=[,}])")
 _COPY_CHUNK = 1 << 20
+
+type _Spans = tuple[int, int, tuple[tuple[int, int], ...]]
+type _FileVersion = tuple[int, int, int, int, int]
+
+# How long after a change a read model file's version may still be shared by a newer save: on a
+# coarse clock, a newer save may look the same.
+SETTLE_NS = 2_000_000_000
+# The index of each read model's history that a read made, by the version of the file it
+# indexes, so the reads of one open (the app server's summary read and the reopen itself) scan
+# the file once. It holds one pair of offsets per history entry (about 0.3 MiB for a 94 MB file,
+# 0.5 MiB for a 146 MB one), never the file.
+_INDEX_CACHE_SIZE = 2
+_index_cache: OrderedDict[_FileVersion, _Spans] = OrderedDict()
+_index_cache_lock = threading.Lock()
 
 
 class ColdHistoryUnreadableError(OSError):
@@ -198,7 +216,7 @@ def load_resident_snapshot[SnapshotT: BaseModel](
         path.open("rb") as handle,
         mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data,
     ):
-        found = _history_spans(data)
+        found = _indexed_history(os.fstat(handle.fileno()), data)
         if found is None:
             return None
         start, end, spans = found
@@ -234,7 +252,37 @@ def load_resident_snapshot[SnapshotT: BaseModel](
     if state.history.items[0].id != ids[keep]:
         logger.warning("cold_history_resident_start_mismatch", path=str(path))
         return None
-    return snapshot, ColdHistory(path, spans[:keep], ids[:keep], indexes[:keep])
+    return snapshot, ColdHistory(path, list(spans[:keep]), ids[:keep], indexes[:keep])
+
+
+def _indexed_history(stat: os.stat_result, data: mmap.mmap) -> _Spans | None:
+    """``_history_spans`` of ``data``, the file ``stat`` describes, scanned once per version of
+    that file. A file with no inode number (some filesystems assign none) has no version, as in
+    ``load_fresh_summary``."""
+    version = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+    # Where the change time is the creation time (Windows), a rewrite in place does not move it.
+    settled = (
+        sys.platform != "win32"
+        and stat.st_ino != 0
+        and time.time_ns() - stat.st_mtime_ns >= SETTLE_NS
+    )
+    if settled:
+        with _index_cache_lock:
+            cached = _index_cache.get(version)
+            if cached is not None:
+                _index_cache.move_to_end(version)
+                return cached
+    found = _history_spans(data)
+    if found is None:
+        return None
+    start, end, spans = found
+    indexed = (start, end, tuple(spans))
+    if settled:
+        with _index_cache_lock:
+            _index_cache[version] = indexed
+            while len(_index_cache) > _INDEX_CACHE_SIZE:
+                _index_cache.popitem(last=False)
+    return indexed
 
 
 def _entry_identity(data: bytes | mmap.mmap, begin: int, end: int) -> tuple[str, int] | None:

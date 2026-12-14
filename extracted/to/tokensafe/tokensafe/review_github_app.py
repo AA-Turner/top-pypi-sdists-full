@@ -21,6 +21,7 @@ import json
 import os
 import queue
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -1145,9 +1146,13 @@ class _WebhookHandler(BaseHTTPRequestHandler):
             self._send_json(500, {"error": "GITHUB_WEBHOOK_SECRET is not configured"})
             return
 
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            self._send_json(400, {"error": "invalid Content-Length"})
+            return
         if length <= 0 or length > 5 * 1024 * 1024:
-            self._send_json(400, {"error": "invalid payload length"})
+            self._send_json(413 if length > 5 * 1024 * 1024 else 400, {"error": "invalid payload length"})
             return
         raw_body = self.rfile.read(length)
         sig = self.headers.get("X-Hub-Signature-256", "")
@@ -1177,8 +1182,8 @@ class _WebhookHandler(BaseHTTPRequestHandler):
         if _inline_mode():
             try:
                 res = dispatch_webhook_event(event, payload)
-            except Exception as exc:
-                self._send_json(500, {"error": str(exc)})
+            except Exception:
+                self._send_json(500, {"error": "internal webhook error"})
                 return
             self._send_json(200, res)
             return
@@ -1191,6 +1196,14 @@ class _WebhookHandler(BaseHTTPRequestHandler):
         self._send_json(202, {"queued": True, "event": event, "delivery": delivery})
 
 
+def _drain_timeout_seconds() -> float:
+    raw = str(os.environ.get("TOKENSAFE_WEBHOOK_DRAIN_SECONDS") or "").strip()
+    try:
+        return max(0.0, float(raw)) if raw else 10.0
+    except ValueError:
+        return 10.0
+
+
 def serve_github_app(host: str = "127.0.0.1", port: int = 8080) -> None:
     """Start the standalone GitHub App webhook HTTP server."""
     server = ThreadingHTTPServer((host, int(port)), _WebhookHandler)
@@ -1201,6 +1214,14 @@ def serve_github_app(host: str = "127.0.0.1", port: int = 8080) -> None:
     ]
     for worker in workers:
         worker.start()
+    prev_sigterm = None
+    if threading.current_thread() is threading.main_thread():
+        def _handle_sigterm(_signum: int, _frame: Any) -> None:
+            threading.Thread(target=server.shutdown, daemon=True).start()
+        try:
+            prev_sigterm = signal.signal(signal.SIGTERM, _handle_sigterm)
+        except (ValueError, OSError):
+            prev_sigterm = None
     actual_host, actual_port = server.server_address[:2]
     print(f"TokenSafe GitHub App listening on http://{actual_host}:{actual_port}/webhook/github")
     try:
@@ -1208,6 +1229,14 @@ def serve_github_app(host: str = "127.0.0.1", port: int = 8080) -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        if prev_sigterm is not None:
+            try:
+                signal.signal(signal.SIGTERM, prev_sigterm)
+            except (ValueError, OSError):
+                pass
+        deadline = time.monotonic() + _drain_timeout_seconds()
+        while _WEBHOOK_QUEUE.unfinished_tasks > 0 and time.monotonic() < deadline:
+            time.sleep(0.05)
         stop_event.set()
         for worker in workers:
             worker.join(timeout=2.0)

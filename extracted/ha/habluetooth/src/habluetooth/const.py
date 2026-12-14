@@ -105,6 +105,9 @@ SCANNER_WATCHDOG_INTERVAL: Final = timedelta(seconds=30)
 # recently seen is dropped first.
 MAX_MERGED_MANUFACTURER_IDS: Final = 16
 
+# See BaseHaScanner._async_rotate_merged_advertisement_data.
+MERGED_ADVERTISEMENT_DATA_ROTATE_SECONDS: Final = 1800
+
 # Bound for disconnecting a removed scanner's clients; a proxy that is gone
 # may never answer, and a pending task would strongly reference the client.
 CLIENT_DISCONNECT_TIMEOUT: Final = 10.0
@@ -219,6 +222,12 @@ MEDIUM_MIN_CONN_INTERVAL: Final = 0x07  # 7 * 1.25ms = 8.75ms
 MEDIUM_MAX_CONN_INTERVAL: Final = 0x09  # 9 * 1.25ms = 11.25ms
 MEDIUM_CONN_LATENCY: Final = 0  # No latency
 MEDIUM_CONN_TIMEOUT: Final = 800  # 800 * 10ms = 8s
+
+# FLAGS AD values a passive scan matches. Passive scanning, over BlueZ D-Bus
+# or a mgmt advertisement monitor, only reports advertisements matching a
+# pattern, and a monitor holds at most 16. Values seen in the wild:
+# Bluetooth-Devices/habluetooth#31 (0x02) and #615.
+PASSIVE_SCAN_FLAGS: Final = (0x02, 0x04, 0x05, 0x06, 0x18, 0x1A)
 
 # Bluetooth address types
 BDADDR_BREDR: Final = 0x00

@@ -53,6 +53,7 @@ from torch._inductor.runtime.runtime_utils import next_power_of_2
 
 from ... import exc
 from ..._compat import shape_env_size_hint
+from ...autotuner.logger import HINT_BUCKET_REFUSAL
 from ...language import memory_ops
 from ...language._tracing_ops import _host_tensor
 from ...language.atomic_ops import ATOMIC_OPS
@@ -63,6 +64,7 @@ from ..ast_extension import statement_from_string
 from ..compile_environment import CompileEnvironment
 from ..device_function import find_block_size_symbols
 from ..host_function import HostFunction
+from ..indexing_strategy import is_block_size_index
 from ..matmul_utils import kernel_has_half_precision_matmul
 from ..matmul_utils import matmul_contraction_block_ids
 from ..reduction_strategy import BlockReductionEmitter
@@ -90,6 +92,7 @@ from .analysis.broadcast_axis import explicitly_replicated_axis
 from .argreduce import codegen_packed_reduction
 from .device_state import CuteVloopWrapperFact
 from .execution_plans import VloopSinkLayoutRefused
+from .fold_lane_reductions import fold_site_identity
 from .fold_lane_reductions import fold_site_key
 from .integer_loop_reduction import defer_collective
 from .iota_utils import cute_arange_index_source
@@ -254,10 +257,10 @@ def _cute_blocks_share_a_value(
                 for size in idx.shape:
                     found |= blocks_of(size)
             elif isinstance(idx, torch.SymInt):
-                # A tile's block; a point index (``tile.begin``, an int)
-                # spans none.
+                # A tile's block; a point index (``tile.begin``, a grid
+                # index, an int) spans none (``block_scalar_origin``).
                 block_id = env.get_block_id(idx)
-                if block_id is not None:
+                if block_id is not None and is_block_size_index(idx):
                     found.add(block_id)
             dim += 1
         return found
@@ -508,7 +511,15 @@ class CuteReductionEmitter(ReductionEmitter[S]):
         the lanes are elements of the reduced block.  A vector width on the tile
         of ``s[tile] = x[tile, :].sum(-1)`` gives each lane its own row, so those
         lanes must each reduce on their own and feed one element of the vector
-        store.
+        store.  So must the lanes of a full-slice dim the reduction keeps,
+        ``out[tile, :] = x[tile, :, :].sum(-1)`` with the kept row on fewer
+        threads than it has elements: that dim's persistent or looped reduction
+        strategy walks it in a V-loop of its own (``synthetic_lane_N``,
+        ``reduction_vec_lane_N``).
+
+        Every strategy that walks a block in a lane loop registers the loop
+        under its block id (``DeviceFunction.lane_contexts``): the per-thread
+        tile strategies and those two reduction strategies.
         """
         strategy = self.strategy
         env = CompileEnvironment.current()
@@ -520,19 +531,13 @@ class CuteReductionEmitter(ReductionEmitter[S]):
             active_block_ids.update(codegen.current_grid_state.block_ids)
         reduced = env.canonical_block_id(strategy.block_index)
         unfoldable = state.device_function.cute_state.lanes.unfoldable_vec_lanes
-        for tile_strategy in state.device_function.tile_strategy.strategies:
-            if not isinstance(
-                tile_strategy, (PerThreadNDTileStrategy, PerThreadFlattenedTileStrategy)
+        for other, context in state.device_function.lane_contexts.items():
+            if (
+                context.vec_lane_var is not None
+                and other in active_block_ids
+                and env.canonical_block_id(other) != reduced
             ):
-                continue
-            for other in tile_strategy.block_ids:
-                vec_lane_var = tile_strategy.lane_context(other).vec_lane_var
-                if (
-                    vec_lane_var is not None
-                    and other in active_block_ids
-                    and env.canonical_block_id(other) != reduced
-                ):
-                    unfoldable.add(vec_lane_var)
+                unfoldable.add(context.vec_lane_var)
 
     def _vector_lane_loop_var(self) -> str | None:
         """The lane variable of the VECTORIZED device lane loop that
@@ -571,8 +576,13 @@ class CuteReductionEmitter(ReductionEmitter[S]):
         lane_var = self._vector_lane_loop_var()
         if lane_var is None:
             return
-        sites = strategy.fn.cute_state.lanes.lane_fold_reduce_sites
-        sites.setdefault(lane_var, set()).add(fold_site_key(call_text))
+        lanes = strategy.fn.cute_state.lanes
+        lanes.lane_fold_reduce_sites.setdefault(lane_var, set()).add(
+            fold_site_key(call_text)
+        )
+        lanes.lane_fold_site_identities.setdefault(lane_var, set()).add(
+            fold_site_identity(call_text)
+        )
 
     def _lane_reduce_cluster_n(self) -> int:
         """Thread-block-cluster width of the lane-looped lane_strategy that
@@ -1790,8 +1800,7 @@ class CutePersistentReductionEmitter(
             # leave the rest of the dim uncovered.
             message = (
                 f"CuTe kernel compiled for {expr_str} in the "
-                f"power-of-2 bucket {bucket}: a config compiled at "
-                "one size cannot run a larger bucket; call the "
+                f"power-of-2 bucket {bucket}: {HINT_BUCKET_REFUSAL}; call the "
                 "Kernel itself (not the compiled config) so it "
                 "rebinds"
             )

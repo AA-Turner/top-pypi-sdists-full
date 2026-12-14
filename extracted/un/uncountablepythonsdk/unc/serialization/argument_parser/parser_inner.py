@@ -14,8 +14,8 @@ from enum import Enum
 import dateutil.parser
 import msgspec
 
-from ..missing_sentry import MISSING_SENTRY, MissingSentryType
-from ..object_reflection import (
+from unc.serialization.missing_sentry import MISSING_SENTRY, MissingSentryType
+from unc.serialization.object_reflection import (
     DefaultFactory,
     DefaultValue,
     NoDefault,
@@ -24,10 +24,14 @@ from ..object_reflection import (
     is_object_instance,
     is_object_type,
 )
-from ..opaque_key import OpaqueKey
-from ..serial_class import SerialClassDataInspector, get_serial_class_data
-from ..serial_union import get_serial_union_data
-from ..unknown import UnknownBrand
+from unc.serialization.opaque_key import OpaqueKey
+from unc.serialization.serial_class import (
+    SerialClassDataInspector,
+    get_serial_class_data,
+)
+from unc.serialization.serial_union import get_serial_union_data
+from unc.serialization.unknown import UnknownBrand
+
 from .case_convert import camel_to_snake_case, snake_to_camel_case
 from .field_name_resolution import resolve_serialized_field_name
 from .parse_fallback import ObjectParseFallback, parse_fallback_legacy_type
@@ -211,11 +215,12 @@ def _invoke_fallback_parsers[T](
     exceptions = []
 
     for parser in arg_parsers:
+        if parser is NONE_IDENTITY_PARSER and value is not None:
+            continue
         try:
             return parser(value)
         except Exception as e:
-            if parser is not NONE_IDENTITY_PARSER:
-                exceptions.append(e)
+            exceptions.append(e)
             continue
     raise ParserError(
         f"Unhandled value {value} cannot be cast to a member of {original_type}",

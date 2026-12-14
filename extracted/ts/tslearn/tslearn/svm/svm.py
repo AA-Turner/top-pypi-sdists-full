@@ -7,7 +7,6 @@ from sklearn.base import ClassifierMixin, RegressorMixin, BaseEstimator
 from sklearn.utils.validation import check_is_fitted
 import numpy
 
-from tslearn.bases.bases import ALLOW_VARIABLE_LENGTH
 from ..metrics import _cdist_gak, gamma_soft_dtw, VARIABLE_LENGTH_METRICS
 from ..utils import to_time_series_dataset, check_array, check_dims, check_X_y, to_sklearn_dataset
 from ..bases import TimeSeriesMixin
@@ -53,7 +52,7 @@ class TimeSeriesSVMMixin(TimeSeriesMixin):
 
         if fit_time:
             self._X_fit = X
-            if self.gamma == "auto":
+            if self.gamma == "auto" and self.kernel == "gak":
                 self.gamma_ = gamma_soft_dtw(X, random_state=self.random_state)
             else:
                 self.gamma_ = self.gamma
@@ -88,22 +87,10 @@ class TimeSeriesSVMMixin(TimeSeriesMixin):
 
         return sklearn_X, y, nb_features
 
-    def _more_tags(self):
-        tags = super()._more_tags()
-        sample_weight_failure_msg = "zero sample_weight is not equivalent to removing samples"
-        tags.update({
-            "allow_nan": False,
-            ALLOW_VARIABLE_LENGTH: True,
-        })
-        tags["_xfail_checks"].update({
-            "check_sample_weights_invariance": sample_weight_failure_msg,
-        })
-        return tags
-
     def __sklearn_tags__(self):
         tags = super().__sklearn_tags__()
-        tags.input_tags.allow_nan = False
-        tags.allow_variable_length = True
+        tags.input_tags.allow_nan = self.kernel == "gak"
+        tags.allow_variable_length = self.kernel == "gak"
         return tags
 
 
@@ -142,7 +129,7 @@ class TimeSeriesSVC(TimeSeriesSVMMixin, ClassifierMixin, BaseEstimator):
           A `RuntimeError` is raised at fit time when computed value is
           close to 0 and therefore not compatible with 'gak' kernel.
 
-        - for other kernels (eg. 'rbf'), 1/n_features will be used.
+        - for other kernels (eg. 'rbf'), defaults to scikit-learn behavior.
 
     coef0 : float, optional (default=0.0)
         Independent term in kernel function.
@@ -157,6 +144,12 @@ class TimeSeriesSVC(TimeSeriesSVMMixin, ClassifierMixin, BaseEstimator):
         Also, probability estimates are not guaranteed to match predict output.
         See our :ref:`dedicated user guide section <kernels-ml>`
         for more details.
+
+        .. deprecated:: 0.11.0
+            Underlying `scikit-learn` `SVC` estimator deprecated the  `probability`
+            parameter in 1.9.
+            See https://scikit-learn.org/stable/modules/generated/sklearn.svm.SVC.html#sklearn.svm.SVC for
+            alternatives.
 
     tol : float, optional (default=1e-3)
         Tolerance for stopping criterion.
@@ -176,7 +169,7 @@ class TimeSeriesSVC(TimeSeriesSVMMixin, ClassifierMixin, BaseEstimator):
         The number of jobs to run in parallel for GAK cross-similarity matrix
         computations.
         ``None`` means 1 unless in a :obj:`joblib.parallel_backend` context.
-        ``-1`` means using all processors. See scikit-learns'
+        ``-1`` means using all processors. See scikit-learn's
         `Glossary <https://scikit-learn.org/stable/glossary.html#term-n_jobs>`_
         for more details.
 
@@ -205,9 +198,6 @@ class TimeSeriesSVC(TimeSeriesSVMMixin, ClassifierMixin, BaseEstimator):
     ----------
     support_ : array-like, shape = [n_SV]
         Indices of support vectors.
-
-    n_support_ : array-like, dtype=int32, shape = [n_class]
-        Number of support vectors for each class.
 
     support_vectors_ : list of arrays of shape [n_SV, sz, d]
         List of support vectors in tslearn dataset format, one array per class
@@ -260,7 +250,7 @@ class TimeSeriesSVC(TimeSeriesSVMMixin, ClassifierMixin, BaseEstimator):
     ICML 2011.
     """
     def __init__(self, C=1.0, kernel="gak", degree=3, gamma="auto", coef0=0.0,
-                 shrinking=True, probability=False, tol=0.001, cache_size=200,
+                 shrinking=True, probability="deprecated", tol=0.001, cache_size=200,
                  class_weight=None, n_jobs=None, verbose=0, max_iter=-1,
                  decision_function_shape="ovr", random_state=None):
         self.C = C
@@ -320,14 +310,14 @@ class TimeSeriesSVC(TimeSeriesSVMMixin, ClassifierMixin, BaseEstimator):
                 "cannot be used with gak kernel."
                 .format(" auto computed" if self.gamma == "auto" else ""))
 
+        probability = {"probability": self.probability} if self.probability != "deprecated" else {}
         self.svm_estimator_ = SVC(
             C=self.C, kernel=self.estimator_kernel_, degree=self.degree,
             gamma=self.gamma_, coef0=self.coef0, shrinking=self.shrinking,
-            probability=self.probability, tol=self.tol,
-            cache_size=self.cache_size, class_weight=self.class_weight,
+            tol=self.tol, cache_size=self.cache_size, class_weight=self.class_weight,
             verbose=self.verbose, max_iter=self.max_iter,
             decision_function_shape=self.decision_function_shape,
-            random_state=self.random_state
+            random_state=self.random_state, **probability
         )
         self.svm_estimator_.fit(sklearn_X, y, sample_weight=sample_weight)
         self.n_features_in_ = nb_features
@@ -343,15 +333,11 @@ class TimeSeriesSVC(TimeSeriesSVMMixin, ClassifierMixin, BaseEstimator):
 
         Returns
         -------
-        array of shape=(n_ts, ) or (n_ts, n_classes), depending on the shape
-        of the label vector provided at training time.
-            Index of the cluster each sample belongs to or class probability
-            matrix, depending on what was provided at training time.
+        array of shape=(n_ts, )
+            Array of predicted class labels
         """
-        sklearn_X, y, nb_features = self._preprocess_sklearn(X, fit_time=False)
-        estimator = self.svm_estimator_.predict(sklearn_X)
-        self.n_features_in_ = nb_features
-        return estimator
+        sklearn_X, *_ = self._preprocess_sklearn(X, fit_time=False)
+        return self.svm_estimator_.predict(sklearn_X)
 
     def decision_function(self, X):
         """Evaluates the decision function for the samples in X.
@@ -424,7 +410,7 @@ class TimeSeriesSVR(TimeSeriesSVMMixin, RegressorMixin, BaseEstimator):
 
     kernel : string, optional (default='gak')
          Specifies the kernel type to be used in the algorithm.
-         It must be one of 'gak' or a kernel accepted by ``sklearn.svm.SVC``.
+         It must be one of 'gak' or a kernel accepted by ``sklearn.svm.SVR``.
          If none is given, 'gak' will be used. If a callable is given it is
          used to pre-compute the kernel matrix from data matrices; that matrix
          should be an array of shape ``(n_samples, n_samples)``.
@@ -449,7 +435,7 @@ class TimeSeriesSVR(TimeSeriesSVMMixin, RegressorMixin, BaseEstimator):
           A `RuntimeError` is raised at fit time when computed value is
           close to 0 and therefore not compatible with 'gak' kernel.
 
-        - for other kernels (eg. 'rbf'), 1/n_features will be used.
+        - for other kernels (eg. 'rbf'), defaults to scikit-learn behavior.
 
     coef0 : float, optional (default=0.0)
         Independent term in kernel function.
@@ -474,7 +460,7 @@ class TimeSeriesSVR(TimeSeriesSVMMixin, RegressorMixin, BaseEstimator):
         The number of jobs to run in parallel for GAK cross-similarity matrix
         computations.
         ``None`` means 1 unless in a :obj:`joblib.parallel_backend` context.
-        ``-1`` means using all processors. See scikit-learns'
+        ``-1`` means using all processors. See scikit-learn's
         `Glossary <https://scikit-learn.org/stable/glossary.html#term-n_jobs>`_
         for more details.
 
@@ -601,7 +587,7 @@ class TimeSeriesSVR(TimeSeriesSVMMixin, RegressorMixin, BaseEstimator):
         return self
 
     def predict(self, X):
-        """Predict class for a given set of time series.
+        """Predict the target for a given set of time series.
 
         Parameters
         ----------

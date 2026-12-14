@@ -420,7 +420,14 @@ def resolve_annotations(raw_annotations: Dict[str, Type[Any]], module_name: Opti
             else:
                 value = ForwardRef(value, is_argument=False)
         try:
-            value = _eval_type(value, base_globals, None)
+            if sys.version_info >= (3, 13):
+                # ANYSCALE-PATCH(eval-type): 3.13 added `type_params` and 3.15 made
+                # it required; pydantic 1.x does not support PEP 695, so pass an
+                # empty tuple to avoid, on >=3.15:
+                # TypeError: _eval_type() missing 1 required positional argument: 'type_params'
+                value = _eval_type(value, base_globals, None, type_params=())
+            else:
+                value = _eval_type(value, base_globals, None)
         except NameError:
             # this is ok, it can be fixed with update_forward_refs
             pass

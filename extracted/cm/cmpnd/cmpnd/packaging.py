@@ -334,17 +334,18 @@ def _is_literal_constant(value: Any) -> bool:
     return False
 
 
-def _signature_to_string(sig: dspy.Signature) -> str:
+def _signature_to_string(sig: type[dspy.Signature]) -> str:
     """Reconstruct the short string form of a Signature."""
     inputs = list(sig.input_fields.keys())
     outputs = list(sig.output_fields.keys())
     return ", ".join(inputs) + " -> " + ", ".join(outputs)
 
 
-def _get_module_signature(module: dspy.Module) -> dspy.Signature | None:
+def _get_module_signature(module: dspy.Module) -> type[dspy.Signature] | None:
     """Get the signature from any built-in dspy module."""
     if hasattr(module, "signature"):
-        return module.signature
+        # DSPy annotates this as an instance but stores the signature class.
+        return typing.cast("type[dspy.Signature] | None", module.signature)
     if hasattr(module, "predict") and hasattr(module.predict, "signature"):  # pyright: ignore[reportAttributeAccessIssue]
         return module.predict.signature  # pyright: ignore[reportAttributeAccessIssue]
     return None
@@ -367,7 +368,7 @@ def _is_user_type(cls: type) -> bool:
 _STDLIB_BASES: tuple[type, ...] = (dict, list, tuple, set, frozenset, str, int, float, bytes)
 
 
-def _collect_annotation_types(sig: dspy.Signature) -> list[type]:
+def _collect_annotation_types(sig: type[dspy.Signature]) -> list[type]:
     """Walk a signature's field annotations and return the user-defined types
     the generated source has to carry, each one listed after everything its own
     definition names.
@@ -539,7 +540,7 @@ def _collect_inlined_base_imports(
             imports.add(ImportEntry(base_module, name, None if name == root else root))
 
 
-def _has_rich_metadata(sig: dspy.Signature) -> bool:
+def _has_rich_metadata(sig: type[dspy.Signature]) -> bool:
     """True if the signature has metadata worth preserving as a class.
 
     Returns True when the signature has output metadata, a user-written docstring or any
@@ -629,7 +630,7 @@ def _render_annotation(ann: typing.Any, imports: set[ImportEntry]) -> str:
     return text
 
 
-def _collect_annotation_imports(sig: dspy.Signature, source: str, imports: set[ImportEntry]) -> None:
+def _collect_annotation_imports(sig: type[dspy.Signature], source: str, imports: set[ImportEntry]) -> None:
     """Record the imports every field annotation needs. Used for the
     inspect.getsource() path, where we keep the user's class text verbatim
     but still have to supply the typing imports it references."""
@@ -639,8 +640,8 @@ def _collect_annotation_imports(sig: dspy.Signature, source: str, imports: set[I
     # Pydantic strips Annotated from field.annotation. The copied text still
     # names its metadata, possibly through a module alias such as pd.Field.
     scope = vars(sys.modules[sig.__module__]) if sig.__module__ in sys.modules else {}
-    modules = {"typing", "typing_extensions", "cmpnd", "pydantic"}
-    symbols = {"Annotated": "typing", "Durable": "cmpnd", "Field": "pydantic"}
+    modules = {"typing", "typing_extensions", "cmpnd", "cmpnd.preview", "pydantic"}
+    symbols = {"Annotated": "typing", "Durable": "cmpnd.preview", "Field": "pydantic"}
     for node in ast.walk(ast.parse(source)):
         if not isinstance(node, ast.Name) or not isinstance(node.ctx, ast.Load):
             continue
@@ -655,7 +656,7 @@ def _collect_annotation_imports(sig: dspy.Signature, source: str, imports: set[I
                 imports.add(ImportEntry(symbols[name], name, node.id if node.id != name else None))
 
 
-def _generate_signature_class(sig: dspy.Signature, module_class_name: str, imports: set[ImportEntry]) -> str:
+def _generate_signature_class(sig: type[dspy.Signature], module_class_name: str, imports: set[ImportEntry]) -> str:
     """Generate a class-based Signature definition from field metadata.
 
     Used when the original user-defined Signature class is not recoverable
@@ -683,8 +684,8 @@ def _generate_signature_class(sig: dspy.Signature, module_class_name: str, impor
             imports.add(ImportEntry("typing", "Annotated"))
             parts = [ann_name]
             if metadata.get("x-cmpnd-durable"):
-                imports.add(ImportEntry("cmpnd"))
-                parts.append("cmpnd.Durable")
+                imports.add(ImportEntry("cmpnd.preview"))
+                parts.append("cmpnd.preview.Durable")
             if "contentMediaType" in metadata:
                 imports.add(ImportEntry("pydantic", "Field"))
                 parts.append(f"Field(json_schema_extra={{'contentMediaType': {metadata['contentMediaType']!r}}})")
@@ -1094,6 +1095,17 @@ def generate_program_files(module: dspy.Module) -> ProgramFiles:
     entry_names: list[str] = []
 
     sig = _get_module_signature(module)
+    if is_user_module:
+        import dspy
+
+        # A return annotation does not appear in forward's bytecode. Package
+        # the explicit outer signature before the class that refers to it.
+        try:
+            returned = typing.get_type_hints(getattr(cls, "forward", None)).get("return")
+        except (NameError, TypeError, AttributeError):
+            returned = None
+        if isinstance(returned, type) and issubclass(returned, dspy.Signature):
+            sig = returned
     # Imports needed by the signature's field annotations (typing.*).
     sig_imports: set[ImportEntry] = set()
     type_replacements: dict[str, str] = {}
@@ -1118,14 +1130,12 @@ def generate_program_files(module: dspy.Module) -> ProgramFiles:
             inlined_as_source.add(id(ann_type))
             _collect_inlined_base_imports(ann_type, type_source, inlined_as_source, sig_imports)
 
-    sig_is_user_defined = (
-        sig is not None
-        and isinstance(sig, type)
-        and ((sig.__module__ or "") == "__main__" or not (sig.__module__ or "").startswith(("dspy", "builtins")))
+    sig_is_user_defined = sig is not None and (
+        (sig.__module__ or "") == "__main__" or not (sig.__module__ or "").startswith(("dspy", "builtins"))
     )
     if sig_is_user_defined and sig is not None:
         try:
-            sig_source = textwrap.dedent(inspect.getsource(sig)).rstrip()  # pyright: ignore[reportArgumentType]
+            sig_source = textwrap.dedent(inspect.getsource(sig)).rstrip()
             for old_name, new_name in type_replacements.items():
                 sig_source = sig_source.replace(f": {old_name}", f": {new_name}")
             lines.append(sig_source)
@@ -1161,6 +1171,8 @@ def generate_program_files(module: dspy.Module) -> ProgramFiles:
     # what a user-defined Module's methods reference, such as a nested Module class.
     dep_imports: list[ImportEntry] = []
     emitted_sources: set[str] = {cls.__name__} if is_user_module else set()
+    if sig_is_user_defined and sig is not None:
+        emitted_sources.add(sig.__name__)
 
     def _extract_method_dependencies(owner: type) -> None:
         for method_name in ("__init__", "forward"):
@@ -1204,7 +1216,7 @@ def generate_program_files(module: dspy.Module) -> ProgramFiles:
                 # A class the program builds, such as a nested module or a signature:
                 # what its own methods call, and the imports its annotations name.
                 if issubclass(current, dspy.Signature):
-                    _collect_annotation_imports(current, result.source, sig_imports)  # pyright: ignore[reportArgumentType]  # a Signature class is what the annotation reader takes
+                    _collect_annotation_imports(current, result.source, sig_imports)
                 _extract_method_dependencies(current)
 
     # For user-defined Module subclasses, scan methods for functions
@@ -1520,6 +1532,7 @@ def prepare_module(
     module: dspy.Module,
     metric: typing.Callable[..., Any] | None = None,
     *,
+    routes: list[dict[str, Any]] | None = None,
     api_key: str | None = None,
     endpoint: str | None = None,
 ) -> authored.PreparedSource:
@@ -1544,6 +1557,8 @@ def prepare_module(
     # The manifest states which member is the version's state, so serve answers the state
     # it records for the version under that name and entrypoint.py loads it.
     manifest: dict[str, typing.Any] = {"state": STATE_MEMBER}
+    if routes:
+        manifest["routes"] = routes
     if metric is not None:
         metric_source = _generate_metric_source(metric)
         if metric_source is not None:

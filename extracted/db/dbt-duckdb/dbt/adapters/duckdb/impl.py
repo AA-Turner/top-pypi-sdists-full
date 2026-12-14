@@ -1,8 +1,10 @@
 import os
+import re
 import threading
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
+from datetime import timezone
 from functools import cached_property
 from typing import Any
 from typing import List
@@ -11,14 +13,17 @@ from typing import Sequence
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+from dbt_common.behavior_flags import BehaviorFlag
 from dbt_common.contracts.constraints import ColumnLevelConstraint
 from dbt_common.contracts.constraints import ConstraintType
 from dbt_common.contracts.constraints import ModelLevelConstraint
 from dbt_common.dataclass_schema import dbtClassMixin
 from dbt_common.dataclass_schema import ValidationError
+from dbt_common.exceptions import CompilationError
 from dbt_common.exceptions import DbtDatabaseError
 from dbt_common.exceptions import DbtRuntimeError
 from dbt_common.utils import encoding as dbt_encoding
+from dbt_common.utils import filter_null_values
 from packaging.version import Version
 
 from .constants import DEFAULT_TEMP_SCHEMA_NAME
@@ -38,10 +43,15 @@ from dbt.adapters.capability import CapabilityDict
 from dbt.adapters.capability import CapabilitySupport
 from dbt.adapters.capability import Support
 from dbt.adapters.contracts.connection import AdapterResponse
+from dbt.adapters.contracts.relation import ComponentName
 from dbt.adapters.contracts.relation import Path
 from dbt.adapters.contracts.relation import RelationType
 from dbt.adapters.duckdb.column import DuckDBColumn
 from dbt.adapters.duckdb.connections import DuckDBConnectionManager
+from dbt.adapters.duckdb.credentials import CatalogCapabilities
+from dbt.adapters.duckdb.credentials import DEFAULT_CATALOG_CAPABILITIES
+from dbt.adapters.duckdb.credentials import resolve_catalog_capabilities
+from dbt.adapters.duckdb.credentials import ResolvedCatalogCapabilities
 from dbt.adapters.duckdb.relation import DuckDBRelation
 from dbt.adapters.duckdb.utils import escape_sql_string
 from dbt.adapters.duckdb.utils import TargetConfig
@@ -68,7 +78,7 @@ class DuckDBIndexConfig(dbtClassMixin):
         # the index will only be created on every other run. See
         # https://github.com/dbt-labs/dbt-core/issues/1945#issuecomment-576714925
         # for an explanation.
-        now = datetime.utcnow().isoformat()
+        now = datetime.now(timezone.utc).isoformat()
         inputs = self.columns + [
             relation.render(),
             str(self.unique),
@@ -102,7 +112,11 @@ class DuckDBAdapter(SQLAdapter):
 
     def __init__(self, config: Any, mp_context: Any) -> None:
         super().__init__(config, mp_context)
-        self._key_constraints_by_schema: dict[tuple[str, str], dict[str, set[ConstraintType]]] = {}
+        self._existing_key_constraints: Optional[
+            dict[tuple[str, str, str], set[ConstraintType]]
+        ] = None
+        self._foreign_key_references: Optional[dict[tuple[str, str], dict[str, set[str]]]] = None
+        self._foreign_key_table_names: dict[tuple[str, str], dict[str, str]] = defaultdict(dict)
         self._catalog_types: Optional[dict[str, str]] = None
         self._key_constraint_cache_lock = threading.RLock()
 
@@ -123,6 +137,27 @@ class DuckDBAdapter(SQLAdapter):
         ConstraintType.foreign_key: ConstraintSupport.ENFORCED,
     }
 
+    @property
+    def _behavior_flags(self) -> List[BehaviorFlag]:
+        return [
+            {
+                "name": "duckdb_float_as_double",
+                "default": False,
+                "source": "dbt-duckdb",
+                "description": (
+                    "DuckDB's FLOAT is a 4-byte single-precision type, while Postgres, "
+                    "Snowflake and BigQuery treat `float` as 8-byte double precision. With "
+                    "`duckdb_float_as_double` turned off, `dbt.type_float()` and seed "
+                    "`column_types` declared as `float` create 4-byte FLOAT columns, which "
+                    "lose precision (19.99 is stored as 19.989999771118164). With the flag "
+                    "on they create DOUBLE columns, and existing FLOAT columns change on "
+                    "their next full rebuild. Model contracts that declare `data_type: float` "
+                    "for such a column need `data_type: double` once the flag is on."
+                ),
+                "docs_url": "https://github.com/duckdb/dbt-duckdb#behavior-flags",
+            }
+        ]
+
     # can be overridden via the model config metadata
     _temp_schema_name = DEFAULT_TEMP_SCHEMA_NAME
     _temp_schema_model_uuid: dict[str, str] = defaultdict(lambda: str(uuid4()).split("-")[-1])
@@ -133,7 +168,7 @@ class DuckDBAdapter(SQLAdapter):
 
     @classmethod
     def is_cancelable(cls) -> bool:
-        return cls.ConnectionManager.env().is_cancelable()
+        return DuckDBConnectionManager.env().is_cancelable()
 
     def debug_query(self):
         self.execute("select 1 as id")
@@ -145,6 +180,39 @@ class DuckDBAdapter(SQLAdapter):
         # be extremely slow against attached catalogs (e.g. DuckLake on Postgres) where
         # an unfiltered information_schema.columns scan triggers a full metastore load.
         return
+
+    def _make_match_kwargs(self, database: str, schema: str, identifier: str) -> dict[str, str]:
+        # The base implementation lower-cases the parts that are not quoted, as Postgres
+        # folds unquoted names to lower case. DuckDB keeps the case of unquoted names
+        # (`create table MODEL` creates "MODEL"), so folding them here makes the next
+        # run's lookup of a mixed-case model, schema or database fail with an
+        # approximate-match error against the relation it created.
+        return filter_null_values(
+            {"database": database, "schema": schema, "identifier": identifier}
+        )
+
+    def _make_match(
+        self,
+        relations_list: List[BaseRelation],
+        database: str,
+        schema: str,
+        identifier: str,
+    ) -> List[BaseRelation]:
+        # DuckDB resolves an unquoted name whatever its case, and a schema or table that
+        # already exists keeps the case it was created with, so an unquoted part matches
+        # a listed relation whatever its case. Quoted parts are compared as dbt does.
+        search = self._make_match_kwargs(database, schema, identifier)
+        unquoted = [part for part in search if self.config.quoting.get(part) is False]
+        matches = []
+        for relation in relations_list:
+            relation_search = dict(search)
+            for part in unquoted:
+                stored = relation.path.get_part(ComponentName(part))
+                if stored is not None and stored.lower() == search[part].lower():
+                    relation_search[part] = stored
+            if relation.matches(**relation_search):
+                matches.append(relation)
+        return matches
 
     def get_columns_in_relation(self, relation: BaseRelation) -> List[BaseColumn]:
         # DESCRIBE (see issue #762) raises on a missing relation; preserve the old
@@ -197,7 +265,15 @@ class DuckDBAdapter(SQLAdapter):
         if not relation or not relation.database:
             return False
 
-        return relation.database in self.config.credentials._ducklake_dbs
+        return relation.database.casefold() in self.config.credentials._ducklake_dbs
+
+    @available
+    def catalog_supports_native_partitioned_by(self, relation: DuckDBRelation) -> bool:
+        """Whether this relation's catalog opted in to native PARTITIONED BY."""
+        if not relation or not relation.database or self.is_ducklake(relation):
+            return False
+
+        return self._resolve_catalog_capabilities(relation.database).native_partitioned_by
 
     @available
     def use_ducklake_table_workarounds(self, relation: DuckDBRelation) -> bool:
@@ -207,12 +283,43 @@ class DuckDBAdapter(SQLAdapter):
         )
 
     @available
+    def catalog_supports_rename(self, relation: DuckDBRelation) -> bool:
+        """Whether tables in the relation's catalog can be renamed into place during
+        a rebuild; catalogs that cannot are rebuilt in place instead."""
+        return self._resolve_catalog_capabilities(
+            relation.database if relation else None
+        ).supports_rename
+
+    @available
+    def catalog_supports_drop_cascade(self, relation: DuckDBRelation) -> bool:
+        """Whether DROP ... CASCADE is accepted by the relation's catalog."""
+        return self._resolve_catalog_capabilities(
+            relation.database if relation else None
+        ).supports_drop_cascade
+
+    @available
+    def catalog_supports_transactions(self, relation: DuckDBRelation) -> bool:
+        """Whether DDL in the relation's catalog can run inside explicit transactions."""
+        return self._resolve_catalog_capabilities(
+            relation.database if relation else None
+        ).supports_transactions
+
+    @available
+    def catalog_rebuilds_indexes_on_alter(self, relation: DuckDBRelation) -> bool:
+        """Whether indexes must be dropped and recreated around ALTER TABLE column
+        changes in the relation's catalog."""
+        return self._resolve_catalog_capabilities(
+            relation.database if relation else None
+        ).rebuild_indexes_on_alter
+
+    @available
     def convert_datetimes_to_strs(self, table: "agate.Table") -> "agate.Table":
         import agate
 
-        for column in table.columns:
+        result: Any = table
+        for column in result.columns:
             if isinstance(column.data_type, agate.DateTime):
-                table = table.compute(
+                result = result.compute(
                     [
                         (
                             column.name,
@@ -221,7 +328,7 @@ class DuckDBAdapter(SQLAdapter):
                     ],
                     replace=True,
                 )
-        return table
+        return result
 
     @available
     def get_seed_file_path(self, model) -> str:
@@ -231,7 +338,7 @@ class DuckDBAdapter(SQLAdapter):
     def location_exists(self, location: str) -> bool:
         try:
             self.execute(
-                f"select 1 from '{location}' where 1=0",
+                f"select 1 from '{escape_sql_string(location)}' where 1=0",
                 auto_begin=False,
                 fetch=False,
             )
@@ -248,12 +355,14 @@ class DuckDBAdapter(SQLAdapter):
         path: str,
         format: str,
         config: Any,
+        wrote_sentinel: bool = False,
     ) -> None:
         target_config = TargetConfig(
             relation=relation,
             column_list=column_list,
             config=config,
             location=TargetLocation(path=path, format=format),
+            wrote_sentinel=wrote_sentinel,
         )
         DuckDBConnectionManager.env().store_relation(plugin_name, target_config)
 
@@ -265,13 +374,35 @@ class DuckDBAdapter(SQLAdapter):
     def get_binding_char(self):
         return DuckDBConnectionManager.env().get_binding_char()
 
+    # The extension DuckDB appends to each CSV or JSON file it writes with this
+    # compression; Parquet files compress internally and keep their extension
+    _compression_extensions = {"gzip": ".gz", "zstd": ".zst"}
+    _extension_compressions = {ext: name for name, ext in _compression_extensions.items()}
+
     @available
     def external_write_options(self, write_location: str, rendered_options: dict) -> str:
+        # DuckDB's COPY options are case-insensitive, so normalize the keys in place
+        # for the checks below and for the callers that read the options afterwards
+        normalized: dict[str, Any] = {}
+        original_keys: dict[str, str] = {}
+        for k, v in rendered_options.items():
+            key = k.lower()
+            if key in normalized:
+                # e.g. options={'FORMAT': 'parquet'} with the top-level format='csv'
+                raise CompilationError(
+                    f"The write options '{original_keys[key]}' and '{k}' set the same "
+                    "DuckDB option, which is case-insensitive; set it only once"
+                )
+            normalized[key] = v
+            original_keys[key] = k
+        rendered_options.clear()
+        rendered_options.update(normalized)
+
         if "format" not in rendered_options:
             root, ext = os.path.splitext(write_location)
             # DuckDB infers the compression from a trailing .gz/.zst, so the
             # format comes from the extension before it (e.g. "data.csv.gz")
-            compression = {".gz": "gzip", ".zst": "zstd"}.get(ext.lower())
+            compression = self._extension_compressions.get(ext.lower())
             if compression:
                 ext = os.path.splitext(root)[1]
             ext = ext.lower()
@@ -297,26 +428,128 @@ class DuckDBAdapter(SQLAdapter):
 
         ret = []
         for k, v in rendered_options.items():
-            if k.lower() in {
+            # string values are quoted here unless given already quoted, as in
+            # options={"null": "'NA'"}; a lone "'" is a value, not a quoted string
+            if k in {
                 "delimiter",
                 "quote",
                 "escape",
                 "null",
-            } and not v.startswith("'"):
-                ret.append(f"{k} '{v}'")
+            } and not (len(v) >= 2 and v[0] == v[-1] == "'"):
+                ret.append(f"{k} '{escape_sql_string(v)}'")
             else:
                 ret.append(f"{k} {v}")
         return ", ".join(ret)
 
     @available
+    def external_csv_read_defaults(self, write_options: dict, read_options: dict) -> dict:
+        """Reuse CSV write options when the reader does not override them."""
+        write_options = {key.lower(): value for key, value in write_options.items()}
+        read_keys = {key.lower() for key in read_options}
+        defaults = {}
+        for read_key, aliases in (
+            ("delim", ("delimiter", "delim", "sep")),
+            ("dateformat", ("dateformat", "date_format")),
+            ("timestampformat", ("timestampformat", "timestamp_format")),
+            ("quote", ("quote",)),
+            ("escape", ("escape",)),
+        ):
+            if read_keys.intersection(aliases):
+                continue
+            value = next((write_options[key] for key in aliases if key in write_options), None)
+            if value is None:
+                continue
+            # COPY options may already be quoted SQL literals.
+            value = str(value)
+            if len(value) >= 2 and value[0] == value[-1] == "'":
+                value = value[1:-1].replace("''", "'")
+            defaults[read_key] = escape_sql_string(value)
+        return defaults
+
+    @available
+    def external_csv_null_string(self, rendered_options: dict) -> Optional[str]:
+        """The string a CSV external model's NULLs were written as, from its `null`
+        (or `nullstr`) write option, or None when they were written as empty fields.
+
+        The CSV sniffer cannot detect this string, so without it the files are read
+        back with the string itself in place of each NULL.
+        """
+        rendered_options = {k.lower(): v for k, v in rendered_options.items()}
+        value = rendered_options.get("nullstr", rendered_options.get("null"))
+        if value is None:
+            return None
+        value = str(value)
+        # a value given already quoted, as in options={"null": "'NA'"}
+        if len(value) >= 2 and value[0] == value[-1] == "'":
+            value = value[1:-1].replace("''", "'")
+        return value or None
+
+    @available
     def external_read_location(self, write_location: str, rendered_options: dict) -> str:
-        if rendered_options.get("partition_by") or rendered_options.get("per_thread_output"):
+        rendered_options = {k.lower(): v for k, v in rendered_options.items()}
+        if rendered_options.get("partition_by") or self._external_per_thread_output(
+            rendered_options
+        ):
             globs = [write_location, "*"]
             if rendered_options.get("partition_by"):
                 partition_by = str(rendered_options.get("partition_by"))
                 globs.extend(["*"] * len(partition_by.split(",")))
-            return ".".join(["/".join(globs), str(rendered_options.get("format", "parquet"))])
+            return "/".join(globs) + self._external_file_extension(rendered_options)
         return write_location
+
+    @available
+    def external_csv_read_names(
+        self, rendered_options: dict, column_names: Sequence[str]
+    ) -> Optional[List[str]]:
+        """The column names to read a CSV external model back under when its files
+        were written without a header row, or None when they have one.
+
+        Without a header the CSV sniffer names the columns column0, column1, ...
+        or, when every column is text, takes the first row as the header. The
+        partition columns are not in the files (DuckDB adds them from the hive
+        paths), so they are left out of the names.
+        """
+        rendered_options = {k.lower(): v for k, v in rendered_options.items()}
+        header = str(rendered_options.get("header", True)).strip("'\" ").lower()
+        if header not in {"false", "0", "f", "no", "n"}:
+            return None
+        partition_by = str(rendered_options.get("partition_by") or "").strip("() ")
+        partition_columns = {
+            c.strip().strip('"').lower() for c in partition_by.split(",") if c.strip()
+        }
+        return [c for c in column_names if c.lower() not in partition_columns]
+
+    @staticmethod
+    def _external_per_thread_output(rendered_options: dict) -> bool:
+        """Whether a model that sets per_thread_output is written as a directory of
+        files, to be read back through a glob, and not as one file at its location.
+
+        The option's value arrives rendered, as a string, so a false value is
+        "False", "false" or "0", none of which is falsy. False is DuckDB's default:
+        it writes one file, unless file_size_bytes or row_groups_per_file splits
+        the output into a directory of files anyway.
+        """
+        value = rendered_options.get("per_thread_output")
+        if not value:
+            return False
+        if str(value).strip("'\" ").lower() in {"false", "0", "f", "no", "n"}:
+            return bool(
+                rendered_options.get("file_size_bytes")
+                or rendered_options.get("row_groups_per_file")
+            )
+        return True
+
+    @classmethod
+    def _external_file_extension(cls, rendered_options: dict) -> str:
+        """The extension of the files a partitioned or per-thread COPY writes."""
+        file_format = str(rendered_options.get("format", "parquet")).lower()
+        extension = str(rendered_options.get("file_extension") or file_format).lstrip(".")
+        if file_format in {"csv", "json"}:
+            compression = str(rendered_options.get("compression", "")).strip("'\"").lower()
+            suffix = cls._compression_extensions.get(compression, "")
+            if suffix and not extension.endswith(suffix):
+                extension += suffix
+        return "." + extension
 
     @available
     def warn_once(self, msg: str):
@@ -487,7 +720,9 @@ class DuckDBAdapter(SQLAdapter):
         return constraint_to
 
     def _clean_up_temp_relation_for_incremental(self, config):
-        if self.is_motherduck() and hasattr(config, "model"):
+        if hasattr(config, "model") and self._catalog_uses_remote_temp_schema(
+            config.model.database
+        ):
             if "incremental" == config.model.get_materialization():
                 # Microbatch gives each batch its own temp table; derive the same
                 # batch_id here so this matches the table that was actually created
@@ -505,7 +740,7 @@ class DuckDBAdapter(SQLAdapter):
     # declare a foreign key, or that a foreign key currently references, take this
     # lock for the whole materialization.
     _foreign_key_lock = threading.Lock()
-    _foreign_key_catalog_types = {"duckdb", "motherduck"}
+    _non_table_resource_types = {"test", "unit_test"}
 
     @staticmethod
     def _key_constraint_types(model: Any) -> set:
@@ -535,9 +770,6 @@ class DuckDBAdapter(SQLAdapter):
         return str(database), str(schema), str(identifier)
 
     def _catalog_type(self, database: str) -> Optional[str]:
-        if self.config.credentials.remote:
-            # Buena Vista does not expose DuckDB catalog metadata through its cursor.
-            return "remote"
         with self._key_constraint_cache_lock:
             if self._catalog_types is None:
                 _, table = self.execute(
@@ -549,60 +781,237 @@ class DuckDBAdapter(SQLAdapter):
                 }
             return self._catalog_types.get(database.casefold())
 
+    def _catalog_kind(self, database: str) -> Optional[str]:
+        # The profile's DuckLake detection wins over the live type: MotherDuck-managed
+        # DuckLake catalogs report as "motherduck" in duckdb_databases().
+        if database.casefold() in self.config.credentials._ducklake_dbs:
+            return "ducklake"
+        return self._catalog_type(database)
+
+    def _resolve_catalog_capabilities(
+        self, database: Optional[str]
+    ) -> ResolvedCatalogCapabilities:
+        if not database:
+            return DEFAULT_CATALOG_CAPABILITIES
+        configured: Optional[CatalogCapabilities] = (
+            self.config.credentials._catalog_capabilities.get(database.casefold())
+        )
+        return resolve_catalog_capabilities(self._catalog_kind(database), configured)
+
     def _catalog_supports_foreign_keys(self, database: str) -> bool:
-        return self._catalog_type(database) in self._foreign_key_catalog_types
+        return self._resolve_catalog_capabilities(database).supports_foreign_keys
 
     @available
     def catalog_supports_foreign_keys(self, database: str) -> bool:
         return self._catalog_supports_foreign_keys(database)
 
-    def _is_foreign_key_target(self, model: Any) -> bool:
-        # Foreign keys cannot cross schemas in DuckDB, so only this schema can hold one
-        database, schema, identifier = self._relation_components(model)
-        _, table = self.execute(
-            f"""
-            select 1 from duckdb_constraints()
-            where constraint_type = 'FOREIGN KEY'
-              and lower(database_name) = lower('{escape_sql_string(database)}')
-              and lower(schema_name) = lower('{escape_sql_string(schema)}')
-              and lower(referenced_table) = lower('{escape_sql_string(identifier)}')
-              and lower(table_name) <> lower(referenced_table)
-            limit 1
-            """,
-            fetch=True,
-        )
-        return len(table) > 0
+    def _catalog_uses_remote_temp_schema(self, database: str) -> bool:
+        if not database:
+            return False
+        credentials = self.config.credentials
+        configured = credentials.configured_uses_remote_temp_schema(database)
+        if configured is not None:
+            return configured
+        # MotherDuck-ness is a profile fact, and it wins over the ducklake
+        # kind default for MotherDuck-managed DuckLake catalogs.
+        if credentials.is_motherduck_catalog(database):
+            return True
+        # The catalog-type default queries duckdb_databases(), which needs a
+        # live connection; without one (e.g. at compile time, or on a stale
+        # closed connection) the profile-based answer above is the best
+        # available, so fall back to it instead of failing.
+        if self.connections.get_if_exists() is None:
+            return False
+        try:
+            return self._resolve_catalog_capabilities(database).uses_remote_temp_schema
+        except DbtRuntimeError:
+            return False
 
-    def _existing_key_constraint_types(self, relation: Any) -> set:
+    @available
+    def uses_remote_temp_schema(self, relation: DuckDBRelation) -> bool:
+        """Whether incremental staging for this relation must use a remote
+        temporary schema instead of a local temporary table.
+
+        Remote catalogs that enforce single-catalog writes (MotherDuck by
+        default; other catalogs can opt in with the uses_remote_temp_schema
+        capability) cannot INSERT or DELETE into a remote table by reading
+        from a local temporary table, so their staging tables are created
+        as regular tables in a temporary schema inside the target catalog
+        and dropped after the run.
+        """
+        if not relation or not relation.database:
+            return False
+        return self._catalog_uses_remote_temp_schema(relation.database)
+
+    @staticmethod
+    def _unquote_identifier(raw: str) -> str:
+        raw = raw.strip()
+        if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
+            return raw[1:-1].replace('""', '"')
+        return raw
+
+    @classmethod
+    def _extract_referenced_table(cls, constraint: Any) -> Optional[str]:
+        target = getattr(constraint, "to", None)
+        if not isinstance(target, str) or not target.strip():
+            expression = getattr(constraint, "expression", None)
+            if not isinstance(expression, str) or not expression.strip():
+                return None
+            expr = expression.strip()
+            match = re.search(r"\breferences\s+(.+)", expr, flags=re.IGNORECASE)
+            if match:
+                expr = match.group(1).strip()
+            target = expr.split("(", 1)[0].strip()
+        if not target:
+            return None
+        parts = re.findall(r'"(?:[^"]|"")*"|[^.\s]+', target.strip())
+        if not parts:
+            return None
+        return cls._unquote_identifier(parts[-1])
+
+    @classmethod
+    def _declared_foreign_key_targets(cls, model: Any) -> set[str]:
+        contract = getattr(model, "contract", None)
+        if not (contract and contract.enforced):
+            return set()
+        constraints = list(getattr(model, "constraints", None) or [])
+        for column in (getattr(model, "columns", None) or {}).values():
+            constraints.extend(column.constraints or [])
+        targets: set[str] = set()
+        for constraint in constraints:
+            if constraint.type == ConstraintType.foreign_key:
+                target = cls._extract_referenced_table(constraint)
+                if target:
+                    targets.add(target)
+        return targets
+
+    def _load_key_constraints(self) -> None:
+        if self._existing_key_constraints is not None:
+            return
         by_name = {
             "PRIMARY KEY": ConstraintType.primary_key,
             "UNIQUE": ConstraintType.unique,
             "FOREIGN KEY": ConstraintType.foreign_key,
         }
+        # duckdb_constraints() walks every attached catalog regardless of WHERE
+        # filters, so snapshot all key constraints and FK references once before
+        # models run rather than re-scanning mid-run. Constraints added during this
+        # run are tracked from each model's declared contract.
+        _, table = self.execute(
+            """
+            select database_name, schema_name, table_name, constraint_type, referenced_table
+            from duckdb_constraints()
+            where constraint_type in ('PRIMARY KEY', 'UNIQUE', 'FOREIGN KEY')
+            """,
+            fetch=True,
+        )
+        constraints_by_relation: dict[tuple[str, str, str], set[ConstraintType]] = defaultdict(set)
+        fk_refs: dict[tuple[str, str], dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+        table_names: dict[tuple[str, str], dict[str, str]] = defaultdict(dict)
+        for row in table:
+            db_key = str(row[0]).casefold()
+            schema_key = str(row[1]).casefold()
+            table_name = str(row[2])
+            table_key = table_name.casefold()
+            constraint_type = by_name[row[3]]
+            constraints_by_relation[(db_key, schema_key, table_key)].add(constraint_type)
+            if constraint_type == ConstraintType.foreign_key and len(row) > 4 and row[4]:
+                ref_name = str(row[4])
+                ref_key = ref_name.casefold()
+                if table_key != ref_key:
+                    fk_refs[(db_key, schema_key)][table_key].add(ref_key)
+                    table_names[(db_key, schema_key)][table_key] = table_name
+                    table_names[(db_key, schema_key)].setdefault(ref_key, ref_name)
+        self._existing_key_constraints = constraints_by_relation
+        self._foreign_key_references = fk_refs
+        self._foreign_key_table_names = table_names
+
+    def _record_declared_foreign_keys(self, model: Any) -> None:
+        targets = self._declared_foreign_key_targets(model)
+        if not targets:
+            return
+        database, schema, identifier = self._relation_components(model)
+        schema_key = (database.casefold(), schema.casefold())
+        table_key = identifier.casefold()
+        with self._key_constraint_cache_lock:
+            self._load_key_constraints()
+            assert self._foreign_key_references is not None
+            schema_fks = self._foreign_key_references.setdefault(schema_key, defaultdict(set))
+            names = self._foreign_key_table_names[schema_key]
+            for target_name in targets:
+                target_key = target_name.casefold()
+                if table_key != target_key:
+                    schema_fks[table_key].add(target_key)
+                    names[table_key] = identifier
+                    names.setdefault(target_key, target_name)
+
+    def _is_foreign_key_target(self, model: Any) -> bool:
+        # Foreign keys cannot cross schemas in DuckDB, so only this schema can hold one
+        database, schema, identifier = self._relation_components(model)
+        if not self._catalog_supports_foreign_keys(database):
+            return False
+        schema_key = (database.casefold(), schema.casefold())
+        target_key = identifier.casefold()
+        with self._key_constraint_cache_lock:
+            self._load_key_constraints()
+            assert self._foreign_key_references is not None
+            fks = self._foreign_key_references.get(schema_key, {})
+            return any(target_key in refs for refs in fks.values())
+
+    @available
+    def foreign_key_dependents(self, relation: Any) -> list[tuple[str, int, str]]:
+        """Return (table_name, depth, referenced_table) rows for all tables that
+        directly or transitively reference `relation` via a foreign key, deepest first."""
+        database, schema, identifier = self._relation_components(relation)
+        if not self._catalog_supports_foreign_keys(database):
+            return []
+        schema_key = (database.casefold(), schema.casefold())
+        target_key = identifier.casefold()
+        with self._key_constraint_cache_lock:
+            self._load_key_constraints()
+            assert self._foreign_key_references is not None
+            fks = self._foreign_key_references.get(schema_key, {})
+            if not fks:
+                return []
+            names = self._foreign_key_table_names.get(schema_key, {})
+            referenced_by: dict[str, set[str]] = defaultdict(set)
+            for table_key, refs in fks.items():
+                for ref_key in refs:
+                    referenced_by[ref_key].add(table_key)
+            depths: dict[str, int] = {}
+            stack: list[tuple[str, int, frozenset[str]]] = [
+                (dep, 1, frozenset({target_key, dep}))
+                for dep in referenced_by.get(target_key, set())
+            ]
+            while stack:
+                table_key, depth, visited = stack.pop()
+                if depth <= depths.get(table_key, 0):
+                    continue
+                depths[table_key] = depth
+                for dep in referenced_by.get(table_key, set()):
+                    if dep not in visited:
+                        stack.append((dep, depth + 1, visited | {dep}))
+            rows = [
+                (
+                    names.get(table_key, table_key),
+                    depth,
+                    names.get(ref_key, ref_key),
+                )
+                for table_key, depth in depths.items()
+                for ref_key in fks.get(table_key, set())
+            ]
+            rows.sort(key=lambda row: (-row[1], row[0], row[2]))
+            return rows
+
+    def _existing_key_constraint_types(self, relation: Any) -> set:
         database, schema, identifier = self._relation_components(relation)
         if not self._catalog_supports_foreign_keys(database):
             return set()
-        schema_key = (database.casefold(), schema.casefold())
+        relation_key = (database.casefold(), schema.casefold(), identifier.casefold())
         with self._key_constraint_cache_lock:
-            if schema_key not in self._key_constraints_by_schema:
-                # Snapshot the schema before its first model runs. Constraints added
-                # during this run are already present in each model's current config.
-                _, table = self.execute(
-                    f"""
-                    select table_name, constraint_type from duckdb_constraints()
-                    where lower(database_name) = lower('{escape_sql_string(database)}')
-                      and lower(schema_name) = lower('{escape_sql_string(schema)}')
-                      and constraint_type in ('PRIMARY KEY', 'UNIQUE', 'FOREIGN KEY')
-                    """,
-                    fetch=True,
-                )
-                constraints_by_table: dict[str, set[ConstraintType]] = defaultdict(set)
-                for row in table:
-                    constraints_by_table[str(row[0]).casefold()].add(by_name[row[1]])
-                self._key_constraints_by_schema[schema_key] = constraints_by_table
-            return set(
-                self._key_constraints_by_schema[schema_key].get(identifier.casefold(), set())
-            )
+            self._load_key_constraints()
+            assert self._existing_key_constraints is not None
+            return set(self._existing_key_constraints.get(relation_key, set()))
 
     @available
     def existing_key_constraint_types(self, relation: Any) -> list[str]:
@@ -610,6 +1019,8 @@ class DuckDBAdapter(SQLAdapter):
 
     def _acquire_foreign_key_lock(self, model: Any) -> bool:
         """Take the foreign key lock if this model needs it, returning whether it does."""
+        if getattr(model, "resource_type", None) in self._non_table_resource_types:
+            return False
         database, _, _ = self._relation_components(model)
         if not self._catalog_supports_foreign_keys(database):
             # Other catalogs keep their constraints as declared, without our handling
@@ -621,10 +1032,10 @@ class DuckDBAdapter(SQLAdapter):
                 return False
         self._foreign_key_lock.acquire()
         # Check for references only while holding the lock: a foreign key model being
-        # built in another thread can hide its references from duckdb_constraints()
-        # until it commits.
+        # built in another thread records its references while holding the lock.
         try:
             types |= self._existing_key_constraint_types(model)
+            self._record_declared_foreign_keys(model)
             if ConstraintType.foreign_key in types or self._is_foreign_key_target(model):
                 return True
         except BaseException:
@@ -635,8 +1046,9 @@ class DuckDBAdapter(SQLAdapter):
 
     def pre_model_hook(self, config: Any) -> Any:
         """A hook for getting the temp schema name from the model config.
-        Cleans up the remote temporary table on MotherDuck before running
-        an incremental model, and serializes models in foreign key relationships.
+        Cleans up the remote temporary table (on catalogs that stage through
+        a remote temporary schema) before running an incremental model, and
+        serializes models in foreign key relationships.
         """
         holds_foreign_key_lock = False
         if hasattr(config, "model"):
@@ -676,9 +1088,11 @@ class DuckDBAdapter(SQLAdapter):
 
     @available
     def get_temp_relation_path(self, model: Any, batch_id: str = ""):
-        """This is a workaround to enable incremental models on MotherDuck because it
-        currently doesn't support remote temporary tables. Instead we use a regular
-        table that is dropped at the end of the incremental macro or post-model hook.
+        """This is a workaround to enable incremental models on remote catalogs
+        (MotherDuck by default) that cannot read from local temporary tables
+        when writing. Instead we use a regular table in a temporary schema
+        inside the target catalog, dropped at the end of the incremental
+        macro or post-model hook.
 
         For microbatch with concurrent batches, each batch needs its own temp table.
         The batch_id parameter (derived from batch timestamps) ensures uniqueness.
@@ -695,8 +1109,9 @@ class DuckDBAdapter(SQLAdapter):
         )
 
     def post_model_hook(self, config: Any, context: Any) -> None:
-        """A hook for cleaning up the remote temporary table on MotherDuck if the
-        incremental model materialization fails to do so.
+        """A hook for cleaning up the remote temporary table (on catalogs that
+        stage through a remote temporary schema) if the incremental model
+        materialization fails to do so.
         """
         try:
             self._clean_up_temp_relation_for_incremental(config)

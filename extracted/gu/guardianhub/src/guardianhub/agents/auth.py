@@ -192,6 +192,14 @@ async def authorize_request(request: Request, x_tenant_id: Optional[str]) -> Opt
     return None
 
 
+async def _fetch_subscribed_tenants(key: str) -> List[str]:
+    """The tenant service's answer for this agent; raises when it cannot be read."""
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.get(f"{tenant_service_url()}/v1/agent-auth/tenants", headers={AGENT_KEY_HEADER: key})
+    resp.raise_for_status()
+    return [t["tenant_id"] for t in resp.json()]
+
+
 async def get_subscribed_tenants(fallback: Optional[List[str]] = None) -> List[str]:
     """
     Tenant ids subscribed to THIS agent, for starting one Temporal worker per tenant at startup:
@@ -209,10 +217,7 @@ async def get_subscribed_tenants(fallback: Optional[List[str]] = None) -> List[s
         logger.warning(f"⚠️ No AGENT_API_KEY; using fallback tenants {fallback}")
         return fallback
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(f"{tenant_service_url()}/v1/agent-auth/tenants", headers={AGENT_KEY_HEADER: key})
-        resp.raise_for_status()
-        tenants = [t["tenant_id"] for t in resp.json()]
+        tenants = await _fetch_subscribed_tenants(key)
         logger.info(f"🏢 Subscribed tenants for {settings.specialist.agent_name}: {tenants}")
         return tenants
     except Exception as e:
@@ -247,11 +252,12 @@ async def resolve_worker_tenants(default: Sequence[str] = ("testing3",)) -> List
         active_tenants = await resolve_worker_tenants(default=["testing3"])
 
     1. AGENT_TENANTS, when set: exactly these (a developer pinning `dev`, or an operator overriding).
-    2. The tenants subscribed to this agent in the tenant service, when the agent has a key
-       (GH_CREDENTIALS__AGENT_API_KEY) and the call answers with at least one.
-    3. AGENT_FALLBACK_TENANTS, when set.
-    4. `default`: the list the agent served before subscriptions, so nothing stops being served while agents
-       are given keys and subscriptions.
+    2. With a key (GH_CREDENTIALS__AGENT_API_KEY): exactly what the tenant service answers, which follows the
+       agent's tier (system: every active tenant; operator: the operator tenant; product: its subscriptions).
+       An empty answer means no workers: an agent nobody uses serves nobody.
+    3. AGENT_FALLBACK_TENANTS, when set: only for an agent without a key, or when the tenant service cannot be
+       read (logged as an outage).
+    4. `default`: the list the agent served before subscriptions.
     """
     pinned = explicit_tenants()
     if pinned:
@@ -259,13 +265,21 @@ async def resolve_worker_tenants(default: Sequence[str] = ("testing3",)) -> List
         return pinned
     fallback = _tenant_list(os.getenv("AGENT_FALLBACK_TENANTS", ""), "AGENT_FALLBACK_TENANTS") or _tenant_list(
         ",".join(default), "default tenants")
-    if agent_api_key():
-        subscribed = [t for t in await get_subscribed_tenants(fallback=[]) if _TENANT_ID.fullmatch(str(t))]
+    key = agent_api_key()
+    if key:
+        try:
+            answer = await _fetch_subscribed_tenants(key)
+        except Exception as e:
+            logger.error(f"❌ [OUTAGE] Tenant service unreadable for {settings.specialist.agent_name} ({e}); "
+                         f"serving fallback {fallback} until it answers")
+            return fallback
+        subscribed = [t for t in answer if _TENANT_ID.fullmatch(str(t))]
         if subscribed:
             logger.info(f"🏢 Worker tenants {subscribed} (subscriptions)")
-            return subscribed
-        logger.warning(f"⚠️ No subscribed tenants readable for {settings.specialist.agent_name}; "
-                       f"using fallback {fallback}")
+        else:
+            logger.warning(f"⚠️ {settings.specialist.agent_name} serves no tenant (no subscription, and its tier "
+                           f"gives it none): starting no workers")
+        return subscribed
     else:
         logger.info(f"🏢 Worker tenants {fallback} (fallback: no agent key, so no subscriptions)")
     return fallback

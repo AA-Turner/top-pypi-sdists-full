@@ -73,6 +73,11 @@ class OrderConfig:
             charged); a guest basket refuses such a trial (422). ⚖️ 2026-11-20 (NOCARD, DAY-0508): no hosting plan sets it
             any more. Developer Hosting's trial starts with no card (migration `billing/0131`); its page still sends the
             visitor to the app's trial start to pick a stack (sign up, start), with no card step. Default: False.
+        hosting_discount_percent (int | Unset): the percent ALREADY taken off every `terms` amount because the signed-in
+            buyer's org holds a live plan on another line (hosting, SEO Autopilot). Set only on a paid Zinn® Social plan on
+            the signed-in route; `0` everywhere else (anonymous, other lines, free plans). The `terms` figures use the
+            cart's own integer arithmetic (amount - amount x bps // 10000), so the checkout prints what the order charges.
+            Default: 0.
     """
 
     plan_code: str
@@ -95,6 +100,7 @@ class OrderConfig:
     addons: list[OrderAddon]
     prepaid_terms: list[OrderPrepaidTerm]
     trial_requires_card: bool | Unset = False
+    hosting_discount_percent: int | Unset = 0
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -157,6 +163,8 @@ class OrderConfig:
 
         trial_requires_card = self.trial_requires_card
 
+        hosting_discount_percent = self.hosting_discount_percent
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -184,6 +192,8 @@ class OrderConfig:
         )
         if trial_requires_card is not UNSET:
             field_dict["trial_requires_card"] = trial_requires_card
+        if hosting_discount_percent is not UNSET:
+            field_dict["hosting_discount_percent"] = hosting_discount_percent
 
         return field_dict
 
@@ -271,6 +281,8 @@ class OrderConfig:
 
         trial_requires_card = d.pop("trial_requires_card", UNSET)
 
+        hosting_discount_percent = d.pop("hosting_discount_percent", UNSET)
+
         order_config = cls(
             plan_code=plan_code,
             plan_name=plan_name,
@@ -292,6 +304,7 @@ class OrderConfig:
             addons=addons,
             prepaid_terms=prepaid_terms,
             trial_requires_card=trial_requires_card,
+            hosting_discount_percent=hosting_discount_percent,
         )
 
         order_config.additional_properties = d

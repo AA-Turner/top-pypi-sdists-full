@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.guest_post_site_placement import GuestPostSitePlacement
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -31,6 +32,8 @@ class GuestPostSite:
             revealed (bool):
             currency (str):
             offers (list[GuestPostSiteOffersItem]):
+            placement (GuestPostSitePlacement | Unset): What is sold. `press_release_syndication` is a press release
+                syndicated onto a section of a news or finance site (not an editorial guest post); every surface labels it so.
             domain (None | str | Unset):
             domain_ascii (None | str | Unset):
             name (None | str | Unset):
@@ -58,6 +61,7 @@ class GuestPostSite:
     revealed: bool
     currency: str
     offers: list[GuestPostSiteOffersItem]
+    placement: GuestPostSitePlacement | Unset = UNSET
     domain: None | str | Unset = UNSET
     domain_ascii: None | str | Unset = UNSET
     name: None | str | Unset = UNSET
@@ -93,6 +97,10 @@ class GuestPostSite:
         for offers_item_data in self.offers:
             offers_item = offers_item_data.to_dict()
             offers.append(offers_item)
+
+        placement: str | Unset = UNSET
+        if not isinstance(self.placement, Unset):
+            placement = self.placement.value
 
         domain: None | str | Unset
         if isinstance(self.domain, Unset):
@@ -222,6 +230,8 @@ class GuestPostSite:
                 "offers": offers,
             }
         )
+        if placement is not UNSET:
+            field_dict["placement"] = placement
         if domain is not UNSET:
             field_dict["domain"] = domain
         if domain_ascii is not UNSET:
@@ -287,6 +297,13 @@ class GuestPostSite:
             offers_item = GuestPostSiteOffersItem.from_dict(offers_item_data)
 
             offers.append(offers_item)
+
+        _placement = d.pop("placement", UNSET)
+        placement: GuestPostSitePlacement | Unset
+        if isinstance(_placement, Unset):
+            placement = UNSET
+        else:
+            placement = GuestPostSitePlacement(_placement)
 
         def _parse_domain(data: object) -> None | str | Unset:
             if data is None:
@@ -471,6 +488,7 @@ class GuestPostSite:
             revealed=revealed,
             currency=currency,
             offers=offers,
+            placement=placement,
             domain=domain,
             domain_ascii=domain_ascii,
             name=name,

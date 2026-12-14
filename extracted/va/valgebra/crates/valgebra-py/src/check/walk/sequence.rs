@@ -22,7 +22,7 @@ use valgebra_core::{
 
 #[cfg(PyPy)]
 use super::reads_its_length;
-use super::record::{RecordReading, check_attr_record, check_keyed_map};
+use super::record::{RecordReading, attr_record_holds, check_keyed_map};
 use super::scalar::{
     FloatRange, Scalar, admitted_quietly, check_refine, constraints_hold, exact_of, exact_text,
     exact_text_length, float_range, homogeneous_scalar_union, json_leaf_admits, leaf_admits,
@@ -31,12 +31,12 @@ use super::scalar::{
 };
 use super::tree::tree_list_read;
 use super::{
-    Base, Frame, Scan, child_stops, class_at, held_iter, homogeneous_scalar, is_exactly_a,
-    is_fatal, member, mutated, reads_its_elements, record_fatal, record_if_fatal, scalar_admits,
-    scalar_of, stop,
+    Base, Frame, Scan, check_union, child_stops, class_at, held_iter, homogeneous_scalar,
+    is_exactly_a, is_fatal, member, mutated, reads_its_elements, record_fatal, record_if_fatal,
+    scalar_admits, scalar_of, stop, tagged_branch,
 };
-use crate::check::ctx::{Ctx, MAX_WALK_DEPTH};
-use crate::check::index::{Exact, LeafPlan, Regex};
+use crate::check::ctx::{Ctx, MAX_WALK_DEPTH, WalkMode};
+use crate::check::index::{Exact, LeafPlan, ListPlan, Regex, Tagged};
 use crate::check::violation::{summarize_value, type_fail};
 use crate::codes::{
     Code, FROZEN_SET_TYPE, LIST_LENGTH, LIST_TYPE, SET_TYPE, TUPLE_LENGTH, TUPLE_TYPE,
@@ -318,9 +318,10 @@ fn tree_leaf_array_read(
 
 /// Membership for a parsed array whose every element is a union of scalar
 /// kinds, a test a branch, where the levels their tests need are free, and
-/// `None` elsewhere or for an element that is not such a union. Out of line,
-/// and taking the element's schema, for the reason [`record_array_matches`]
-/// is.
+/// `None` elsewhere or for an element that is not such a union. A union of
+/// literals is [`literal_array_matches`] and one of tagged records
+/// [`tagged_array_matches`]. Out of line, and taking the element's schema, for
+/// the reason [`record_array_matches`] is.
 #[inline(never)]
 fn union_array_matches(
     element: &Schema,
@@ -331,12 +332,114 @@ fn union_array_matches(
     let Schema::Union(members) = element else {
         return None;
     };
-    let members = homogeneous_scalar_union(&[], members, frame.ctx)?;
+    let Some(scalars) = homogeneous_scalar_union(&[], members, frame.ctx) else {
+        if matches!(members.first(), Some(Schema::Literal(_))) {
+            return literal_array_matches(element, members, py, items, frame);
+        }
+        return tagged_array_matches(members, py, items, frame);
+    };
     Some(
         items
             .iter()
-            .all(|item| scalar_union_admits(members, &Value::Json(py, item))),
+            .all(|item| scalar_union_admits(scalars, &Value::Json(py, item))),
     )
+}
+
+/// Membership for a parsed array whose every element is a union of literals,
+/// read by the union's table where it has one, the walk is the deciding one and
+/// the union's level and its branch's are free under the array
+/// ([`Ctx::room_for_a_union`]), and `None` elsewhere.
+///
+/// Each string or machine integer is the table's answer
+/// ([`UnionPlan::decide_parsed`](crate::check::index::UnionPlan::decide_parsed)),
+/// as [`literal_list_matches`] reads a list's elements, found once for the
+/// array: the general loop paid a call into [`member`], a level, the union's
+/// dispatch and a lookup of the table around each answer, 170 instructions an
+/// element on the profile-guided build against the 141 its parse costs. An
+/// item the table does not decide is the union's walk. A walk that settles a
+/// complement's inner walk declines, since the union reads its branches by
+/// mode there and asks no table, as [`check_union`] does.
+#[inline(never)]
+fn literal_array_matches(
+    union: &Schema,
+    members: &[Schema],
+    py: Python<'_>,
+    items: &[JsonValue<'_>],
+    frame: &mut Frame<'_, '_>,
+) -> Option<bool> {
+    let ctx = frame.ctx;
+    if ctx.mode != WalkMode::Fast || !ctx.room_for_a_union() {
+        return None;
+    }
+    let plan = ctx.index.unions.get(&(members.as_ptr() as usize))?;
+    #[cfg(test)]
+    super::taken::note(super::taken::Reading::ParsedLiteralArray);
+    let mut ok = true;
+    for item in items {
+        let held = match plan.decide_parsed(item) {
+            Some(answer) => {
+                #[cfg(test)]
+                super::taken::note(super::taken::Reading::ParsedLiteral);
+                answer
+            }
+            None => member(union, &Value::Json(py, item), frame),
+        };
+        if child_stops(held, &mut ok, frame) {
+            return Some(false);
+        }
+    }
+    Some(ok)
+}
+
+/// Membership for a parsed array whose every element is a union of records
+/// one key tags ([`TaggedPlan`](crate::check::index::TaggedPlan)), where a
+/// level is free under the array, and `None` elsewhere.
+///
+/// Each object is read off its tag
+/// ([`TaggedPlan::parsed_branch`](crate::check::index::TaggedPlan::parsed_branch))
+/// and walked against the one record it names, as
+/// [`tagged_member`](super::tagged_member) reads a dict; an item the plan
+/// cannot say for is the union's own check. The level [`member`] opens for an
+/// element is held across the array and the fatal-signal flag read at every
+/// element, as [`record_array_matches`] holds them. Here rather than beside the
+/// dict's reading in [`check_union`], which every walk inlines: a test of the
+/// value's kind there costs every Python record a tagged union reads five
+/// instructions on the profile-guided build, and a parsed object reaches a
+/// tagged union through a document's array.
+#[inline(never)]
+fn tagged_array_matches(
+    members: &[Schema],
+    py: Python<'_>,
+    items: &[JsonValue<'_>],
+    frame: &mut Frame<'_, '_>,
+) -> Option<bool> {
+    let ctx = frame.ctx;
+    let plan = ctx.index.tagged.get(&(members.as_ptr() as usize))?;
+    let _element = ctx.descend()?;
+    let mut ok = true;
+    for item in items {
+        let value = Value::Json(py, item);
+        let tagged = match item {
+            JsonValue::Object(entries) => plan.parsed_branch(entries),
+            _ => None,
+        };
+        #[cfg(test)]
+        if tagged.is_some() {
+            super::taken::note(super::taken::Reading::ParsedTag);
+        }
+        let held = !ctx.state.signals.fatal_seen.get()
+            && match tagged {
+                Some(Tagged::Branch(position)) => members
+                    .get(position)
+                    .is_some_and(|record| member(record, &value, frame)),
+                Some(Tagged::Nothing) => false,
+                None => check_union(members, &value, frame),
+            };
+        if child_stops(held, &mut ok, frame) {
+            return Some(false);
+        }
+    }
+    Some(ok)
 }
 
 /// Membership for a parsed array whose every element is a keyed map, read as
@@ -365,7 +468,7 @@ pub(super) fn record_array_matches(
     let mut ok = true;
     for item in items {
         let held = !ctx.state.signals.fatal_seen.get()
-            && check_keyed_map(&reading, &Value::Json(py, item), frame);
+            && check_keyed_map(&reading, &Value::Json(py, item), frame, None);
         if child_stops(held, &mut ok, frame) {
             return Some(false);
         }
@@ -909,19 +1012,10 @@ pub(super) fn element_list_matches(
     }
 }
 
-/// Membership for a list whose every element is an instance of one class --
-/// `list[datetime.date]`, a list of one enumeration -- where a level is free
-/// under the list, and `None` elsewhere.
-///
-/// An element whose type is the class is an instance of it, read off the type
-/// pointer as [`check_instance`](super::check_instance) reads it; any other is
-/// walked, which asks `isinstance` and may run the class's
-/// `__instancecheck__`. The general loop paid a call and a dispatch around the
-/// pointer test, 130 instructions an element. A list is read in place unless a
-/// snapshot whose every element is exactly the class settles it.
 /// [`element_list_matches`] for a union or a meet, where the index holds a
 /// reading: the reader of a union of scalars or of a named tuple, and the
-/// element read as a leaf where that one declines.
+/// element read as a leaf, or a union of records by its tag, where that one
+/// declines ([`leaf_list_read`]).
 #[inline(never)]
 fn read_or_leaf(
     list: &Bound<'_, PyList>,
@@ -1063,7 +1157,19 @@ pub(super) fn leaf_list_read(
     #[cfg(test)]
     super::taken::note(super::taken::Reading::LeafList);
     let ctx = frame.ctx;
-    let plan = ctx.index.leaf(element)?;
+    let plan = match ctx.index.list_plan(element)? {
+        ListPlan::Leaf(plan) => plan,
+        // Tested here, the explaining walk declines it before a call.
+        ListPlan::Tagged => {
+            let Schema::Union(members) = element else {
+                return None;
+            };
+            if ctx.mode != WalkMode::Fast {
+                return None;
+            }
+            return tagged_list_matches(list, prefix, element, members, value, frame);
+        }
+    };
     // An element's walk opens its level below the list's, and the plan's
     // levels below that: free, the walk can stop on no element the plan
     // decides.
@@ -1156,6 +1262,84 @@ fn leaves_listed(
     }
 }
 
+/// Membership for a list whose every element is a union of records one key tags
+/// ([`TaggedPlan`](crate::check::index::TaggedPlan)) -- `list[Cat | Dog]` of
+/// `TypedDict`s each pinning `kind` to constants of its own -- where the union's
+/// level is free under the list, and `None` elsewhere. Reached from
+/// [`leaf_list_read`] in the deciding walk alone.
+///
+/// Each element is read off its tag and walked against the one record the tag
+/// names, at the level [`member`] opens for the union, where the general loop
+/// walked each element to the union, which looked its plan up again. A tag
+/// naming no record refuses, as the union's walk refuses it; an element the
+/// plan cannot say for -- no exact dict, a lookup that raised -- is walked to
+/// the union, which reads it by its scan. A record past the bound is refused
+/// by its own walk, as the scan refuses it. The explaining walk reads the
+/// union by a deciding pass of the named record, which it keeps for the
+/// report ([`named_record_decided`](super::named_record_decided)): read here,
+/// a record that refuses would be decided a second time, and a predicate it
+/// reads would run a third.
+///
+/// The fatal-signal flag is read at every element, as [`member`] reads it at
+/// the union this walks past: a signal an earlier element's walk recorded
+/// refuses every element after it.
+#[inline(never)]
+pub(super) fn tagged_list_matches(
+    list: &Bound<'_, PyList>,
+    prefix: &[Schema],
+    element: &Schema,
+    members: &[Schema],
+    value: &Value<'_, '_>,
+    frame: &mut Frame<'_, '_>,
+) -> Option<bool> {
+    let ctx = frame.ctx;
+    if !prefix.is_empty() || !ctx.room_to_descend() {
+        return None;
+    }
+    let plan = ctx.index.tagged.get(&(members.as_ptr() as usize))?;
+    let mut ok = true;
+    let scan = scan_list(list, |_, item| {
+        let item = Value::Py(item);
+        let held = !ctx.state.signals.fatal_seen.get() && {
+            let tagged = tagged_branch(plan, &item, ctx);
+            #[cfg(test)]
+            if tagged.is_some() {
+                super::taken::note(super::taken::Reading::ListTag);
+            }
+            match tagged {
+                Some(Tagged::Branch(position)) => {
+                    let _union = ctx.descend();
+                    members
+                        .get(position)
+                        .is_some_and(|record| member(record, &item, frame))
+                }
+                Some(Tagged::Nothing) => false,
+                None => member(element, &item, frame),
+            }
+        };
+        if child_stops(held, &mut ok, frame) {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    });
+    Some(match scan {
+        Scan::Complete => ok,
+        Scan::Stopped => false,
+        Scan::Unreadable => mutated(value, frame),
+    })
+}
+
+/// Membership for a list whose every element is an instance of one class --
+/// `list[datetime.date]`, a list of one enumeration -- where a level is free
+/// under the list, and `None` elsewhere.
+///
+/// An element whose type is the class is an instance of it, read off the type
+/// pointer as [`check_instance`](super::check_instance) reads it; any other is
+/// walked, which asks `isinstance` and may run the class's
+/// `__instancecheck__`. The general loop paid a call and a dispatch around the
+/// pointer test, 130 instructions an element. A list is read in place unless a
+/// snapshot whose every element is exactly the class settles it.
 pub(super) fn instance_list_matches(
     list: &Bound<'_, PyList>,
     prefix: &[Schema],
@@ -1654,8 +1838,10 @@ fn refined_element_refused(
 /// fatal-signal flag is read at every element, as [`member`] reads it, since a
 /// record that declares no field reads nothing that would refuse on it. What the
 /// node says of every element -- its plan, what its clauses admit -- is read once
-/// ([`RecordReading`]). An explaining walk names each element at its index, as
-/// the walk does.
+/// ([`RecordReading`]). An explaining walk names an element at its index, as
+/// the walk does, where the record's deciding pass refuses it: that pass writes
+/// and reads no location, so the index is put on the location for the
+/// explaining pass alone ([`check_keyed_map`]).
 #[inline(never)]
 fn record_list_matches(
     list: &Bound<'_, PyList>,
@@ -1670,18 +1856,11 @@ fn record_list_matches(
         return None;
     }
     let _element = ctx.descend()?;
-    let explains = ctx.mode.explains();
     let reading = RecordReading::of(fields, defaults, &frame.ctx);
     let mut ok = true;
     let scan = scan_list(list, |at, item| {
-        if explains {
-            frame.path.push(PathSegment::Index(at));
-        }
         let held = !ctx.state.signals.fatal_seen.get()
-            && check_keyed_map(&reading, &Value::Py(item), frame);
-        if explains {
-            frame.path.pop();
-        }
+            && check_keyed_map(&reading, &Value::Py(item), frame, Some(at));
         if child_stops(held, &mut ok, frame) {
             ControlFlow::Break(())
         } else {
@@ -1723,19 +1902,47 @@ pub(super) fn tuple_list_matches(
 ) -> Option<bool> {
     let ctx = frame.ctx;
     let positions = scalar_tuple_positions(prefix, shape, ctx)?;
-    let fits = |item: &Value<'_, '_>| {
-        matches!(item, Value::Py(obj) if obj.cast_exact::<PyTuple>().is_ok_and(|tuple| {
-            tuple.len() == positions.len()
-                && tuple.iter_borrowed().zip(positions).all(|(item, position)| {
-                    scalar_of(position).is_some_and(|kind| scalar_admits(kind, &Value::Py(&item)))
-                })
-        }))
-    };
-    if ctx.mode.explains() {
-        return Some(list_explained(list, element, fits, value, frame));
+    Some(match pair_kinds(positions) {
+        Some(kinds) => tuples_listed(list, element, value, frame, |item| {
+            matches!(item, Value::Py(obj) if obj.cast_exact::<PyTuple>()
+                .is_ok_and(|tuple| pair_holds(tuple, kinds)))
+        }),
+        None => tuples_listed(list, element, value, frame, |item| {
+            matches!(item, Value::Py(obj) if obj.cast_exact::<PyTuple>()
+                .is_ok_and(|tuple| positions_hold(tuple, positions)))
+        }),
+    })
+}
+
+/// The loop of a reader of a list of tuples of scalar positions, each element
+/// asked of `fits` and walked where it does not fit: explained through
+/// [`list_explained`], settled by a snapshot every element of which fits, or
+/// read in place.
+///
+/// Inlined, each reader lays out a loop of its own for a pair, whose kinds are
+/// read once for the list ([`pair_holds`]), and one for any other arity
+/// ([`positions_hold`]): with both tests in one loop, chosen at each element,
+/// the general one's registers were saved around the pair's, and a list of
+/// `tuple[int, str]` read 80 instructions an element on the build without a
+/// profile, against 70 in a loop of its own; a call to the general test, out
+/// of line, cost a list of triples 3.4%.
+#[expect(
+    clippy::inline_always,
+    reason = "measured: a loop for each test, as the doc comment says"
+)]
+#[inline(always)]
+fn tuples_listed(
+    list: &Bound<'_, PyList>,
+    element: &Schema,
+    value: &Value<'_, '_>,
+    frame: &mut Frame<'_, '_>,
+    fits: impl Fn(&Value<'_, '_>) -> bool,
+) -> bool {
+    if frame.ctx.mode.explains() {
+        return list_explained(list, element, fits, value, frame);
     }
     if let Some(answer) = admitted_through_snapshot(list, &fits, value, frame) {
-        return Some(answer);
+        return answer;
     }
     let mut ok = true;
     let scan = scan_list(list, |_, item| {
@@ -1747,11 +1954,54 @@ pub(super) fn tuple_list_matches(
             ControlFlow::Continue(())
         }
     });
-    Some(match scan {
+    match scan {
         Scan::Complete => ok,
         Scan::Stopped => false,
         Scan::Unreadable => mutated(value, frame),
-    })
+    }
+}
+
+/// The kinds of a pair's two scalar positions, read once for a list of pairs
+/// ([`pair_holds`]), and `None` for a tuple of another arity.
+fn pair_kinds(positions: &[Schema]) -> Option<[Scalar; 2]> {
+    let [first, second] = positions else {
+        return None;
+    };
+    Some([scalar_of(first)?, scalar_of(second)?])
+}
+
+/// Whether `tuple` is a pair holding a value of each of `kinds`, in order: the
+/// kinds read once for its list ([`pair_kinds`]), where [`positions_hold`]
+/// reads each position's schema again at every tuple and steps two iterators
+/// at each position.
+#[inline]
+fn pair_holds(tuple: &Bound<'_, PyTuple>, [first, second]: [Scalar; 2]) -> bool {
+    #[cfg(test)]
+    super::taken::note(super::taken::Reading::PairKinds);
+    tuple.len() == 2 && {
+        let mut items = tuple.iter_borrowed();
+        items
+            .next()
+            .is_some_and(|item| scalar_admits(first, &Value::Py(&item)))
+            && items
+                .next()
+                .is_some_and(|item| scalar_admits(second, &Value::Py(&item)))
+    }
+}
+
+/// Whether `tuple` holds, in order, one value of each scalar kind `positions`
+/// name, each read again at each tuple.
+#[inline]
+fn positions_hold(tuple: &Bound<'_, PyTuple>, positions: &[Schema]) -> bool {
+    #[cfg(test)]
+    super::taken::note(super::taken::Reading::PositionKinds);
+    tuple.len() == positions.len()
+        && tuple
+            .iter_borrowed()
+            .zip(positions)
+            .all(|(item, position)| {
+                scalar_of(position).is_some_and(|kind| scalar_admits(kind, &Value::Py(&item)))
+            })
 }
 
 /// The positions of the fixed tuple of scalars every element of a list is, and
@@ -1790,8 +2040,10 @@ fn scalar_tuple_positions<'s>(
 /// signal is recorded -- is walked whole, which asks `isinstance` and refuses
 /// where the walk refuses. The general loop paid a call into `member` for the
 /// meet, one for the class and one for the record around the same walk of the
-/// fields. The list is read in place: reading an attribute may run Python,
-/// which may move the list.
+/// fields. The record's interned names are found once for the list, where each
+/// record's walk looked them up in the index ([`attr_record_holds`]). The list
+/// is read in place: reading an attribute may run Python, which may move the
+/// list.
 #[inline(never)]
 pub(super) fn class_record_list_matches(
     list: &Bound<'_, PyList>,
@@ -1807,6 +2059,8 @@ pub(super) fn class_record_list_matches(
         return None;
     }
     let class = class_at(ctx, index, value.py())?;
+    let names = ctx.index.attrs.get(&(fields.as_ptr() as usize));
+    let names = names.map(|plan| plan.names.as_slice());
     let mut ok = true;
     let scan = scan_list(list, |at, item| {
         if ctx.mode.explains() {
@@ -1818,7 +2072,7 @@ pub(super) fn class_record_list_matches(
             && let Some(_meet) = ctx.descend()
             && let Some(_record) = ctx.descend()
         {
-            check_attr_record(fields, &item, frame)
+            attr_record_holds(fields, names, &item, frame)
         } else {
             member(element, &item, frame)
         };
@@ -1882,36 +2136,15 @@ pub(super) fn named_tuple_list_matches(
         scalar_tuple_positions(prefix, shape, ctx)?
     };
     let class = class_at(ctx, *index, value.py())?;
-    let fits = |item: &Value<'_, '_>| {
-        matches!(item, Value::Py(obj) if is_exactly_a(obj, class)
-        && obj.cast::<PyTuple>().is_ok_and(|tuple| {
-            tuple.len() == positions.len()
-                && tuple.iter_borrowed().zip(positions).all(|(item, position)| {
-                    scalar_of(position)
-                        .is_some_and(|kind| scalar_admits(kind, &Value::Py(&item)))
-                })
-        }))
-    };
-    if ctx.mode.explains() {
-        return Some(list_explained(list, element, fits, value, frame));
-    }
-    if let Some(answer) = admitted_through_snapshot(list, &fits, value, frame) {
-        return Some(answer);
-    }
-    let mut ok = true;
-    let scan = scan_list(list, |_, item| {
-        let item = Value::Py(item);
-        let held = fits(&item) || member(element, &item, frame);
-        if child_stops(held, &mut ok, frame) {
-            ControlFlow::Break(())
-        } else {
-            ControlFlow::Continue(())
-        }
-    });
-    Some(match scan {
-        Scan::Complete => ok,
-        Scan::Stopped => false,
-        Scan::Unreadable => mutated(value, frame),
+    Some(match pair_kinds(positions) {
+        Some(kinds) => tuples_listed(list, element, value, frame, |item| {
+            matches!(item, Value::Py(obj) if is_exactly_a(obj, class)
+                && obj.cast::<PyTuple>().is_ok_and(|tuple| pair_holds(tuple, kinds)))
+        }),
+        None => tuples_listed(list, element, value, frame, |item| {
+            matches!(item, Value::Py(obj) if is_exactly_a(obj, class)
+                && obj.cast::<PyTuple>().is_ok_and(|tuple| positions_hold(tuple, positions)))
+        }),
     })
 }
 
@@ -1924,9 +2157,10 @@ pub(super) fn named_tuple_list_matches(
 /// dispatch and a lookup of the table around an answer the table gives alone,
 /// 208 instructions an element against 30 for a `list[str]`. The table answers
 /// exactly what the union's walk answers, wherever it answers -- an exact
-/// `int` or `str` -- and needs the level the walk would take for the union;
-/// an element it does not decide is walked, which may run Python, so a list
-/// is read in place unless a snapshot the table admits entirely settles it.
+/// `int` or `str` -- and needs the two levels the walk would take, the union's
+/// and its branch's ([`Ctx::room_for_a_union`]); an element it does not decide
+/// is walked, which may run Python, so a list is read in place unless a
+/// snapshot the table admits entirely settles it.
 pub(super) fn literal_list_matches(
     list: &Bound<'_, PyList>,
     prefix: &[Schema],
@@ -1936,7 +2170,7 @@ pub(super) fn literal_list_matches(
     frame: &mut Frame<'_, '_>,
 ) -> Option<bool> {
     let ctx = frame.ctx;
-    if !prefix.is_empty() || !ctx.room_to_descend() {
+    if !prefix.is_empty() || !ctx.room_for_a_union() {
         return None;
     }
     if !matches!(members.first(), Some(Schema::Literal(_))) {
@@ -1952,10 +2186,9 @@ pub(super) fn literal_list_matches(
     }
     let mut ok = true;
     let scan = scan_list(list, |_, item| {
-        let item = Value::Py(item);
-        let held = match plan.decide(&item) {
+        let held = match plan.decide_object(item) {
             Some(answer) => answer,
-            None => member(union, &item, frame),
+            None => member(union, &Value::Py(item), frame),
         };
         if child_stops(held, &mut ok, frame) {
             ControlFlow::Break(())

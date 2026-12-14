@@ -244,7 +244,14 @@ class _SubmitCommand(AnyscaleCommand):
     short_help="Submit a job.",
     cls=_SubmitCommand,
 )
-@click.option("-n", "--name", required=False, default=None, help="Name of the job.")
+@click.option(
+    "-n",
+    "--name",
+    required=False,
+    default=None,
+    help="Name of the job. In Anyscale on Azure, job names must be unique within a project, "
+    "and a finished or archived job keeps its name until it is deleted.",
+)
 @click.option(
     "-w",
     "--wait",

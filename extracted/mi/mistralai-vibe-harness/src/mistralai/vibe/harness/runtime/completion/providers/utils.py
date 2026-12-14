@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import cache
 from http import HTTPStatus
-from typing import Any, NoReturn
+from typing import Any, Literal, NoReturn
 
 import httpx
 from pydantic import JsonValue
@@ -1053,15 +1053,22 @@ def _recording_close_stream_cls(base_stream: type[Any]) -> type[Any]:
                 async for chunk in self._stream:
                     yield chunk
             except (Exception, asyncio.CancelledError) as error:
-                if (primary := _masked_stream_error(error, is_httpx2=is_httpx2)) is not None:
-                    if (
-                        isinstance(error, asyncio.CancelledError)
-                        and not isinstance(primary, asyncio.CancelledError)
-                        and _cancelling_count() > cancelling_before
-                    ):
-                        raise
+                primary = _masked_stream_error(error, is_httpx2=is_httpx2)
+                if primary is not None and not (
+                    isinstance(error, asyncio.CancelledError)
+                    and not isinstance(primary, asyncio.CancelledError)
+                    and _cancelling_count() > cancelling_before
+                ):
                     self._recorded.error = self._recorded.error or error
+                    if isinstance(primary, asyncio.CancelledError):
+                        self._recorded.cancelling_before = max(
+                            self._recorded.cancelling_before, _cancelling_count()
+                        )
                     raise primary from primary.__cause__
+                if isinstance(error, asyncio.CancelledError):
+                    self._recorded.cancelling_before = max(
+                        self._recorded.cancelling_before, _cancelling_count()
+                    )
                 raise
 
         async def aclose(self) -> None:
@@ -1082,6 +1089,47 @@ def record_response_close_error(response: object) -> RecordedResponseClose:
             )
             break
     return recorded
+
+
+type CloseFailureScope = Literal["provider_response", "model_stream"]
+
+_CLOSE_FAILURE_MESSAGES: dict[tuple[CloseFailureScope, bool], str] = {
+    ("provider_response", True): (
+        "Provider response failed to close after the stream ended with an error"
+    ),
+    ("provider_response", False): (
+        "Provider response failed to close after a completed stream; keeping the result"
+    ),
+    ("model_stream", True): (
+        "Harness model stream failed to close after the attempt ended with an error"
+    ),
+    ("model_stream", False): (
+        "Harness model stream failed to close after a completed call; the call keeps its result"
+    ),
+}
+
+# Close failures (scope, whether an active error was kept, error type) already logged as a warning
+# for the whole process, as for sinks: a provider whose close always fails would otherwise warn on
+# every call.
+_warned_close_failures: set[tuple[CloseFailureScope, bool, str]] = set()
+
+
+def _log_close_failure(
+    error: BaseException,
+    *,
+    scope: CloseFailureScope,
+    keep_active_error: bool,
+    deduplicate: bool,
+    target_logger: Any = logger,
+) -> None:
+    error_type = type(error).__name__
+    log = target_logger.warning
+    if deduplicate:
+        failure = (scope, keep_active_error, error_type)
+        log = target_logger.debug if failure in _warned_close_failures else target_logger.warning
+        _warned_close_failures.add(failure)
+    # Leave out error text and traceback: transport and provider errors can quote content.
+    log(_CLOSE_FAILURE_MESSAGES[(scope, keep_active_error)], error_type=error_type)
 
 
 async def close_response_after_stream(
@@ -1105,13 +1153,12 @@ async def close_response_after_stream(
     has_active_error = active_error is not None and not isinstance(active_error, GeneratorExit)
     if not completed and not has_active_error:
         raise state.error
-    # Leave out error text and traceback: transport errors can quote prompt or response text.
-    message = (
-        "Provider response failed to close after the stream ended with an error"
-        if has_active_error
-        else "Provider response failed to close after a completed stream; keeping the result"
+    _log_close_failure(
+        state.error,
+        scope="provider_response",
+        keep_active_error=has_active_error,
+        deduplicate=True,
     )
-    logger.warning(message, error_type=type(state.error).__name__)
 
 
 @asynccontextmanager

@@ -15,6 +15,8 @@
 #include "_razor_solve_core.h"
 #include "_near_interface_eval.h"
 
+#include <chrono>
+#include <mutex>
 #include <optional>
 
 // The binding half of `_razor_solve_core.cpp`: `RazorSolveContext`, a Python
@@ -982,7 +984,7 @@ std::string bspline_crossing_cheb(py::array Z, darr seg_l, darr seg_r, darr h_pe
                                   double ground_z, double omega, double mu, double eps, iarr a_idx, iarr b_idx,
                                   double a_wire, double a_above, double a_below, std::vector<double> wire_radius,
                                   std::vector<uintptr_t> blas, bool cross_keyed, bool factored_columns,
-                                  uintptr_t cancel_flag, py::object z_rows) {
+                                  uintptr_t cancel_flag, py::object z_rows, bool detached, py::object near_factor) {
     if (degree < 1 || supp_seg.ndim() != 2 || supp_seg.shape(1) != degree + 1 || polys.ndim() != 3 ||
         polys.shape(0) != supp_seg.shape(0) || polys.shape(1) != degree + 1 || polys.shape(2) != degree + 1)
         return "basis";
@@ -1033,6 +1035,13 @@ std::string bspline_crossing_cheb(py::array Z, darr seg_l, darr seg_r, darr h_pe
     g.seg_r.assign(seg_r.data(), seg_r.data() + seg_r.size());
     g.h_per_seg.assign(h_per_seg.data(), h_per_seg.data() + h_per_seg.size());
     g.tangents.assign(tangents.data(), tangents.data() + tangents.size());
+    if (!near_factor.is_none()) {
+        const iarr nf = py::cast<iarr>(near_factor);
+        if (nf.ndim() != 1 || nf.shape(0) != n_seg) return "geometry";
+        g.near_factor.assign(nf.data(), nf.data() + n_seg);
+        for (int64_t f : g.near_factor)
+            if (f < 1 || f > 16) return "geometry";
+    }
     mw::bspline::Basis b;
     b.degree = degree;
     b.n_basis = n;
@@ -1077,7 +1086,7 @@ std::string bspline_crossing_cheb(py::array Z, darr seg_l, darr seg_r, darr h_pe
                                                       np, nullptr, a_above, a_below,
                                                       wire_radius.empty() ? nullptr : &wire_radius, cancel_flag,
                                                       &small, zrow.empty() ? nullptr : &keep,
-                                                      zrow.empty() ? nullptr : zrow.data());
+                                                      zrow.empty() ? nullptr : zrow.data(), detached);
         } catch (const ni_core::Aborted &) {
             aborted = true;  // the table's twin calls saw the cancel flag
         } catch (const mw::bspline::FrontNotPorted &e) {
@@ -1137,15 +1146,66 @@ py::dict crossing_cheb_counts(bool reset) {
     d["table_rows"] = c.table_rows;
     d["exact_rows"] = c.exact_rows;
     d["small"] = c.small;
+    d["depth_hits"] = c.depth_hits;
+    d["depth_misses"] = c.depth_misses;
     d["check_points"] = c.check_points;
     d["check_over_1e8"] = c.check_over_1e8;
     d["check_worst"] = c.check_worst;
     return d;
 }
 
+// The process's below/below table for the front route's buried fill
+// (momwire#2344): `fill_source`'s in-process memo of exact and blended
+// grids, the executable's table with no store, installed while any front
+// route call needs it. Counted, so two Python threads on this route never
+// take it away from each other; a caller that already installed one (a
+// test bridge) keeps its own.
+class FrontBelowSource {
+  public:
+    FrontBelowSource() {
+        std::lock_guard<std::mutex> lock(mu());
+        if (users()++ == 0) {
+            if (somm_below::source() == nullptr) {
+                somm_below::set_source(memo());
+                mine() = true;
+            }
+        }
+    }
+    ~FrontBelowSource() {
+        std::lock_guard<std::mutex> lock(mu());
+        if (--users() == 0 && mine()) {
+            somm_below::set_source(nullptr);
+            mine() = false;
+        }
+    }
+    FrontBelowSource(const FrontBelowSource &) = delete;
+    FrontBelowSource &operator=(const FrontBelowSource &) = delete;
+
+  private:
+    static std::mutex &mu() {
+        static std::mutex m;
+        return m;
+    }
+    static int &users() {
+        static int u = 0;
+        return u;
+    }
+    static bool &mine() {
+        static bool b = false;
+        return b;
+    }
+    static const std::shared_ptr<somm_below::Source> &memo() {
+        static const std::shared_ptr<somm_below::Source> s = somm_below::fill_source();
+        return s;
+    }
+};
+
 py::dict front_port_solution(mw::razor::SolveContext &ctx, py::dict kw, int64_t chunk_elems,
                              uintptr_t cancel_flag, bool want_z, bool want_front) {
     py::dict out;
+    // Before the build: `Front::build` declines a buried deck while no
+    // below table has a source (BURIED_FILL_PENDING).
+    FrontBelowSource below;
     auto built = build_front(kw, chunk_elems);
     if (!built.first.empty()) {
         out["decline"] = built.first;
@@ -1156,12 +1216,25 @@ py::dict front_port_solution(mw::razor::SolveContext &ctx, py::dict kw, int64_t 
     const mw::razor::Lapack &lp = scipy_lapack();  // with the GIL: it may import
     py::array_t<cd, py::array::f_style> X({n, m});
     int info = 0;
+    const bool buried = f.buried != mw::razor::Buried::none;
     {
         cd *x = X.mutable_data();
         py::gil_scoped_release release;
         for (ptrdiff_t j = 0; j < m; j++)
             for (ptrdiff_t i = 0; i < n; i++) x[j * n + i] = cd(f.cols[i * m + j], 0.0);
-        mw::razor::fill_front(f, ctx, cancel_flag);
+        if (buried) {
+            // `solve_ports`' buried branch (the executable's): the buried
+            // fill, its loading included, moved into the context for the LU.
+            const auto t0 = std::chrono::steady_clock::now();
+            std::vector<cd> z;
+            const std::string why = mw::razor::fill_buried(f, z, nullptr, cancel_flag);
+            if (!why.empty()) throw std::runtime_error("the buried fill stopped at " + why);
+            ctx.take_z(std::move(z), n);
+            ctx.counters.fill_seconds +=
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        } else {
+            mw::razor::fill_front(f, ctx, cancel_flag);
+        }
     }
     if (want_z) {
         py::array_t<cd, py::array::f_style> Zc({n, n});
@@ -1174,6 +1247,10 @@ py::dict front_port_solution(mw::razor::SolveContext &ctx, py::dict kw, int64_t 
         info = ctx.lu_solve(lp, x, static_cast<int>(m));
     }
     out["decline"] = py::none();
+    out["buried"] = buried ? py::object(py::str(f.buried == mw::razor::Buried::crossing   ? "crossing"
+                                                : f.buried == mw::razor::Buried::detached ? "detached"
+                                                                                           : "below_plane"))
+                           : py::none();
     out["X"] = X;
     out["info"] = info;
     out["cols"] = np2(f.cols, n, m);
@@ -2020,10 +2097,11 @@ py::list bspline_buried_stages(py::bytes latin1, std::vector<uintptr_t> blas, bo
         fp.k = fr.k;
         fp.degree = fr.basis.degree;
         // `BURIED_N_QP_PAIR` / `BURIED_PAIR_ORDER_LADDER` (momwire#1752 S2)
-        fp.n_qp_pair = 128;
-        fp.ladder = {{0.1, 32}, {1.5, 16}, {2.0, 8}, {4.0, 4}};
+        fp.n_qp_pair = 8;
+        fp.ladder = {{4.0, 4}};
         fp.n_qp_same_edge = 4;
         fp.extended_kernel = fr.extended_kernel;
+        fp.close_pairs_exact = fr.exact_kernel;
         // `pair_reuse` as the printout's buried fill takes it
         // (`_nec5_bspline_printout_core.cpp`): the same-edge Toeplitz form,
         // and the crossing serve's keyed cross family (momwire#2237 step 6)
@@ -2241,7 +2319,10 @@ void register_razor_solve(py::module_ &m) {
              "a dict: 'decline' names what the front half does not cover (and "
              "nothing else is set), else X (n_basis, n_ports) column-major, "
              "info (> 0: U(info, info) exactly zero), cols, geom "
-             "(`_build_geometry`'s dict), ties, and Z / front on request.");
+             "(`_build_geometry`'s dict), ties, buried (None, or the buried deck's "
+             "kind -- 'crossing', 'detached', 'below_plane' -- filled by the buried "
+             "fill over the in-process below table, momwire#2344), and Z / front "
+             "on request.");
 
     // crossing_anchors for the Python route (`_razor_crossing_core.h`).
     m.attr("crossing_anchors_1117") = true;
@@ -2367,6 +2448,13 @@ void register_razor_solve(py::module_ &m) {
     m.attr("razor_reuse_key_bits") = mw::razor::reuse::KEY_BITS;
 
     m.attr("razor_front_proto") = true;
+    m.def("bessel_ive01", [](py::array_t<std::complex<double>, py::array::c_style | py::array::forcecast> z) {
+        py::array_t<std::complex<double>> a0(z.request().shape), a1(z.request().shape);
+        mw::razor::bessel_ive01(z.data(), a0.mutable_data(), a1.mutable_data(), static_cast<std::size_t>(z.size()));
+        return py::make_tuple(a0, a1);
+    }, py::arg("z"),
+          "scipy.special.ive(0, z), ive(1, z) elementwise (xsf's cyl_bessel_ie, scipy's own code); "
+          "`_wire_loading.wire_internal_impedance` reads them here to keep scipy.special unimported.");
     m.def("near_interface_eval_cone_table", &near_interface_eval_cone_table, py::arg("k_p"), py::arg("k_m"),
           py::arg("d"), py::arg("zf"), py::arg("beta"), py::arg("a"), py::arg("zs"), py::arg("p"),
           py::arg("u_max"), "TEST-ONLY (momwire#1595): one C++ cone surface's (u edges, values).");
@@ -2391,16 +2479,21 @@ void register_razor_solve(py::module_ &m) {
     m.attr("razor_crossing_cheb_rows_noreplay") = true;
     m.def("crossing_cheb_counts", &crossing_cheb_counts, py::arg("reset") = false,
           "TEST HOOK (crossing_cheb): what the crossing tables did, per process.");
+    m.def("crossing_cheb_set_depth_cache", &ni_eval::crossing_cheb_set_depth_cache, py::arg("on"),
+          "TEST HOOK (crossing_cheb): False contracts every table row whole, the reference the per-thread "
+          "depth-sum cache is held to bit for bit. Returns the previous setting.");
     m.def("bspline_crossing_cheb", &bspline_crossing_cheb, py::arg("Z"), py::arg("seg_l"), py::arg("seg_r"),
           py::arg("h_per_seg"), py::arg("tangents"), py::arg("seg_offsets"), py::arg("supp_seg"), py::arg("polys"),
           py::arg("degree"), py::arg("medium"), py::arg("ground_z"), py::arg("omega"), py::arg("mu"), py::arg("eps"),
           py::arg("a_idx"), py::arg("b_idx"), py::arg("a_wire"), py::arg("a_above") = 0.0, py::arg("a_below") = 0.0,
           py::arg("wire_radius") = std::vector<double>(), py::arg("blas") = std::vector<uintptr_t>(),
           py::arg("cross_keyed") = false, py::arg("factored_columns") = false, py::arg("cancel_flag") = 0,
-          py::arg("z_rows") = py::none(),
+          py::arg("z_rows") = py::none(), py::arg("detached") = false, py::arg("near_factor") = py::none(),
           "The opt-in crossing_cheb on bs2: the whole crossing serve by the C++ table route, folded into Z in "
           "place; '' when served, else why not. z_rows: a restricted fill's row map (basis row -> its row of Z, "
-          "-1 off the kept rows).");
+          "-1 off the kept rows). detached: a deck with no crossing node (momwire#2354), whose above wires "
+          "off a_above are filled one radius group at a time. near_factor: per segment, the factor on the axes' "
+          "plain Gauss order (CrossingContext.near_factor, momwire#2354 follow-up), or None.");
     m.def("bspline_crossing_cheb_in_scope", &bspline_crossing_cheb_in_scope, py::arg("seg_l"), py::arg("seg_r"),
           py::arg("h_per_seg"), py::arg("a_idx"), py::arg("b_idx"), py::arg("ground_z"), py::arg("a_wire"),
           "Whether bs2's crossing serve over these segments is inside crossing_cheb's size scope; counted "

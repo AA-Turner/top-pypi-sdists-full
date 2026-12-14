@@ -16,7 +16,7 @@ class Provider(BaseProvider):
     """Provider class for DNSPark"""
 
     @staticmethod
-    def get_nameservers() -> list[str]:
+    def get_ns_domains() -> list[str]:
         return ["dnspark.com"]
 
     @staticmethod
@@ -85,7 +85,7 @@ class Provider(BaseProvider):
 
     # Create or update a record.
     def update_record(self, identifier, rtype=None, name=None, content=None):
-        data = {"ttl": self._get_lexicon_option("ttl")}
+        data = {"ttl": self._get_lexicon_ttl()}
         if rtype:
             data["rtype"] = rtype
         if name:

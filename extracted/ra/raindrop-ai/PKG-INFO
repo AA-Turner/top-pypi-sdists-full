@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: raindrop-ai
-Version: 2.0.8
+Version: 2.0.9
 Summary: Raindrop AI (Python SDK)
 License: MIT
 Author: Raindrop AI
@@ -14,14 +14,16 @@ Classifier: Programming Language :: Python :: 3.12
 Provides-Extra: portable
 Provides-Extra: pytest
 Requires-Dist: httpx (>=0.24,<1)
-Requires-Dist: opentelemetry-sdk (>=1.36.0,<1.46)
+Requires-Dist: opentelemetry-sdk (>=1.36.0) ; python_version >= "3.11"
+Requires-Dist: opentelemetry-sdk (>=1.36.0,<1.46) ; python_version < "3.11"
 Requires-Dist: protobuf (>=5.29.6,<7)
 Requires-Dist: pydantic (>=2.09,<3)
 Requires-Dist: pytest (>=7.4,<10) ; extra == "pytest"
 Requires-Dist: quickjs (>=1.19.4,<2) ; extra == "portable"
 Requires-Dist: requests (>=2.32.3,<3.0.0)
 Requires-Dist: rfc8785 (>=0.1.4,<1)
-Requires-Dist: traceloop-sdk (>=0.46.0)
+Requires-Dist: traceloop-sdk (>=0.46.0) ; python_version < "3.11"
+Requires-Dist: traceloop-sdk (>=0.64.1) ; python_version >= "3.11"
 Description-Content-Type: text/markdown
 
 # Raindrop Python SDK

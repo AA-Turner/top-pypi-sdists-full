@@ -13,6 +13,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.aged_domain import AgedDomain
     from ..models.aged_domain_detail_price_local_type_0 import AgedDomainDetailPriceLocalType0
+    from ..models.aged_domain_detail_transfer_fee_type_0 import AgedDomainDetailTransferFeeType0
     from ..models.aged_domain_live_check import AgedDomainLiveCheck
 
 
@@ -54,6 +55,9 @@ class AgedDomainDetail:
             outside 1985..this year: the V1 feed's legacy column held a count, which is dropped.
         has_wiki (bool | Unset):
         has_gnews (bool | Unset):
+        transfer_fee (AgedDomainDetailTransferFeeType0 | None | Unset): AGEDORDER r6: the transfer-in fee line "move it
+            into my Zinn® account" adds at checkout (our standard transfer-in price for the TLD, cart currency). Null: the
+            TLD has no transfer price, so the domain can only be delivered by transfer code.
     """
 
     id: UUID
@@ -84,10 +88,12 @@ class AgedDomainDetail:
     added_year: int | None | Unset = UNSET
     has_wiki: bool | Unset = UNSET
     has_gnews: bool | Unset = UNSET
+    transfer_fee: AgedDomainDetailTransferFeeType0 | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.aged_domain_detail_price_local_type_0 import AgedDomainDetailPriceLocalType0  # noqa: PLC0415
+        from ..models.aged_domain_detail_transfer_fee_type_0 import AgedDomainDetailTransferFeeType0  # noqa: PLC0415
 
         id = str(self.id)
 
@@ -184,6 +190,14 @@ class AgedDomainDetail:
 
         has_gnews = self.has_gnews
 
+        transfer_fee: dict[str, Any] | None | Unset
+        if isinstance(self.transfer_fee, Unset):
+            transfer_fee = UNSET
+        elif isinstance(self.transfer_fee, AgedDomainDetailTransferFeeType0):
+            transfer_fee = self.transfer_fee.to_dict()
+        else:
+            transfer_fee = self.transfer_fee
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -231,6 +245,8 @@ class AgedDomainDetail:
             field_dict["has_wiki"] = has_wiki
         if has_gnews is not UNSET:
             field_dict["has_gnews"] = has_gnews
+        if transfer_fee is not UNSET:
+            field_dict["transfer_fee"] = transfer_fee
 
         return field_dict
 
@@ -238,6 +254,7 @@ class AgedDomainDetail:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.aged_domain import AgedDomain  # noqa: PLC0415
         from ..models.aged_domain_detail_price_local_type_0 import AgedDomainDetailPriceLocalType0  # noqa: PLC0415
+        from ..models.aged_domain_detail_transfer_fee_type_0 import AgedDomainDetailTransferFeeType0  # noqa: PLC0415
         from ..models.aged_domain_live_check import AgedDomainLiveCheck  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -377,6 +394,23 @@ class AgedDomainDetail:
 
         has_gnews = d.pop("has_gnews", UNSET)
 
+        def _parse_transfer_fee(data: object) -> AgedDomainDetailTransferFeeType0 | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                transfer_fee_type_0 = AgedDomainDetailTransferFeeType0.from_dict(data)
+
+                return transfer_fee_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(AgedDomainDetailTransferFeeType0 | None | Unset, data)
+
+        transfer_fee = _parse_transfer_fee(d.pop("transfer_fee", UNSET))
+
         aged_domain_detail = cls(
             id=id,
             domain=domain,
@@ -406,6 +440,7 @@ class AgedDomainDetail:
             added_year=added_year,
             has_wiki=has_wiki,
             has_gnews=has_gnews,
+            transfer_fee=transfer_fee,
         )
 
         aged_domain_detail.additional_properties = d

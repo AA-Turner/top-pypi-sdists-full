@@ -1,7 +1,7 @@
 [project]
 name = "htpy"
 description = "htpy - HTML in Python"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dynamic = ["version"]
 dependencies = [
     "markupsafe>=2.0.0",
@@ -32,8 +32,8 @@ dev = [
     { include-group = "tests" },
 ]
 docs = [
-    "mkdocs-material==9.5.12",
-    "mkdocs-redirects==1.2.2",
+    "mkdocs-material==9.8.2",
+    "mkdocs-redirects==1.2.3",
 ]
 mypy = ["mypy"]
 pyright = ["pyright"]
@@ -42,7 +42,7 @@ tests = [
     "black",
     "django",
     "django-stubs",
-    "httpx",
+    "httpx2",
     "jinja2",
     "markdown",
     "pytest",
@@ -105,11 +105,11 @@ ignore = ["B904"]
 
 [tool.tox]
 env_list = [
-    "3.10",
     "3.11",
     "3.12",
     "3.13",
     "3.14",
+    "3.15",
     "docs",
     "mypy",
     "pyright",
@@ -133,7 +133,7 @@ commands = [
 
 [tool.tox.env.docs]
 dependency_groups = ["docs"]
-commands = [["mkdocs", "build", "--site-dir={envtmpdir}"]]
+commands = [["properdocs", "build", "--site-dir={envtmpdir}"]]
 
 [tool.tox.env.mypy]
 dependency_groups = ["tests", "mypy"]

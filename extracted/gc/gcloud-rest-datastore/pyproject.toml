@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "gcloud-rest-datastore"
-version = "9.3.0"
+version = "9.4.0"
 description = "Python Client for Google Cloud Datastore"
 readme = "README.rst"
 
@@ -28,7 +28,7 @@ gcloud-rest-auth = ">= 3.1.0, < 6.0.0"
 gcloud-rest-auth = { path = "../auth" }
 gcloud-rest-storage = { path = "../storage" }
 pytest = "9.1.1"
-# pytest-asyncio = "1.4.1.post1"
+# pytest-asyncio = "1.5.0"
 pytest-mock = "3.17.0"
 
 [[tool.poetry.source]]

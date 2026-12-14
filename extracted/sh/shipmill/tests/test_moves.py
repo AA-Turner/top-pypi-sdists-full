@@ -15,6 +15,8 @@ from shipmill import answer, moves
 from shipmill.answer import Comment, Item
 from shipmill.cli import main
 from shipmill.errors import ReleaseError
+from shipmill.model import Holder, Labels
+from shipmill.model import Kind as ItemKind
 from shipmill.moves import Head, Projects, Request, Verb
 
 from .test_answer import QUESTION, at, host
@@ -37,11 +39,12 @@ def issue(
     pull: bool = False,
     title: str = "Ship the plan page",
 ) -> Item:
-    return Item(7, pull, open_, frozenset(labels), "", at(0), tuple(comments), title)
+    kind = ItemKind.PULL if pull else ItemKind.ISSUE
+    return Item(7, kind, open_, Labels.of(labels), "", at(0), tuple(comments), title)
 
 
 def heads(state: str = "PROJECT_ACTIVE", check_issue: int | None = 50, **slots: int) -> Projects:
-    found = {7: Head(7, state, check_issue)}
+    found = {7: Head(7, state, check_issue, Holder.AGENT)}
     if not slots:
         return Projects(found)
     return Projects(found, slots["limit"], slots["active"], slots["room"])
@@ -71,9 +74,9 @@ class FakeHub:
 
     def item(self, number: int) -> Item:
         if number == 51:  # a closed check issue
-            return Item(51, False, False, frozenset(), "", at(0), ())
+            return Item(51, ItemKind.ISSUE, False, Labels(), "", at(0), ())
         if number == 50:  # an open check issue
-            return Item(50, False, True, frozenset(), "", at(0), ())
+            return Item(50, ItemKind.ISSUE, True, Labels(), "", at(0), ())
         assert number == self.found.number
         return self.found
 
@@ -234,12 +237,12 @@ def test_the_heads_are_read_from_intake_states_json_lines() -> None:
         [
             json.dumps({"autonomy": "propose", "projects": {"limit": 2, "active": 2, "room": 0}}),
             json.dumps({"kind": "opportunity", "number": 3}),
-            json.dumps({"kind": "project", "number": 7, "state": "PROJECT_HELD", "check": None}),
-            json.dumps({"kind": "project", "number": 8, "state": "PROJECT_ACTIVE", "check": 50}),
+            json.dumps({"kind": "project", "number": 7, "state": "PROJECT_HELD", "check": None, "holder": "start"}),
+            json.dumps({"kind": "project", "number": 8, "state": "PROJECT_ACTIVE", "check": 50, "holder": "agents"}),
         ]
     )
     assert moves.read_projects(out) == Projects(
-        {7: Head(7, "PROJECT_HELD", None), 8: Head(8, "PROJECT_ACTIVE", 50)}, 2, 2, 0
+        {7: Head(7, "PROJECT_HELD", None, Holder.POSTPONED), 8: Head(8, "PROJECT_ACTIVE", 50, Holder.AGENT)}, 2, 2, 0
     )
     assert moves.read_projects(json.dumps({"autonomy": "propose"})) == Projects({})
     with pytest.raises(ReleaseError, match="isn't JSON"):
@@ -300,7 +303,7 @@ class FakeGh:
 def intake(state_: str = "PROJECT_ACTIVE", check_issue: int | None = 50) -> Any:
     def run_(cmd: list[str]) -> subprocess.CompletedProcess[str]:
         assert "--projects" in cmd and cmd[cmd.index("--bot-login") + 1] == BOT
-        row = {"kind": "project", "number": 7, "state": state_, "check": check_issue}
+        row = {"kind": "project", "number": 7, "state": state_, "check": check_issue, "holder": "agents"}
         return subprocess.CompletedProcess(cmd, 0, json.dumps({"autonomy": "propose"}) + "\n" + json.dumps(row), "")
 
     return run_
@@ -498,7 +501,7 @@ class FakeCheckHub(FakeHub):
     def item(self, number: int) -> Item:
         if number == self.found.number:
             return self.found
-        return Item(number, False, number in self.open_checks, frozenset(), "", at(0), ())
+        return Item(number, ItemKind.ISSUE, number in self.open_checks, Labels(), "", at(0), ())
 
     def create(self, title: str, body: str) -> str:
         self.written.append(("create", f"{title}\n{body}"))
@@ -630,7 +633,7 @@ GOALS = frozenset({"G-2"})
 def opportunity_issue(
     labels: Sequence[str] = ("opportunity",), comments: Sequence[Comment] = (), open_: bool = True
 ) -> Item:
-    return Item(7, False, open_, frozenset(labels), "Serves: G-2\n", at(0), tuple(comments), "Plans page")
+    return Item(7, ItemKind.ISSUE, open_, Labels.of(labels), "Serves: G-2\n", at(0), tuple(comments), "Plans page")
 
 
 def run_opportunity(hub: FakeHub, verb: str, by: str = "amy", **flags: Any) -> list[str]:
@@ -651,7 +654,7 @@ def posted_node(found: Item, body: str, closed: bool = False) -> dict[str, Any]:
         node |= {"state": "CLOSED", "stateReason": "NOT_PLANNED", "closedAt": at(31)}
     else:
         node |= {"state": "OPEN", "stateReason": None, "closedAt": None}
-    names = found.labels | ({"planned"} if not closed else set())
+    names = [*found.labels.names, *([] if closed else ["planned"])]
     node["labels"] = {"pageInfo": {"hasNextPage": False}, "nodes": [{"name": n} for n in names]}
     return node
 

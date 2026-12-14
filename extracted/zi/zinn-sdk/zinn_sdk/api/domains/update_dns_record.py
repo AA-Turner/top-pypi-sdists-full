@@ -121,7 +121,9 @@ def sync_detailed(
 
      Replaces the record `recordId` in the domain's hosted zone. Requires `domains.dns.manage`. A record
     hidden from the caller's product line (an A/AAAA on the Footprint-Free line) is indistinguishable
-    from an absent one — a 404 — so it cannot be probed by id (register #93).
+    from an absent one — a 404 — so it cannot be probed by id (register #93). Editing a record into a
+    `CNAME` at the zone apex is refused with a 422 (`refusal.dns.apexAliasNotSupported`) unless the
+    record list's `apex_alias` is `true` for this zone's network (P6e-023).
 
     **Repointing a live apex `MX` is refused** `409 MAIL_CHANGE_REFUSED` unless
     `confirm_mail_change=true` — it silently stops the customer's email reaching the mailboxes it
@@ -174,7 +176,9 @@ def sync(
 
      Replaces the record `recordId` in the domain's hosted zone. Requires `domains.dns.manage`. A record
     hidden from the caller's product line (an A/AAAA on the Footprint-Free line) is indistinguishable
-    from an absent one — a 404 — so it cannot be probed by id (register #93).
+    from an absent one — a 404 — so it cannot be probed by id (register #93). Editing a record into a
+    `CNAME` at the zone apex is refused with a 422 (`refusal.dns.apexAliasNotSupported`) unless the
+    record list's `apex_alias` is `true` for this zone's network (P6e-023).
 
     **Repointing a live apex `MX` is refused** `409 MAIL_CHANGE_REFUSED` unless
     `confirm_mail_change=true` — it silently stops the customer's email reaching the mailboxes it
@@ -222,7 +226,9 @@ async def asyncio_detailed(
 
      Replaces the record `recordId` in the domain's hosted zone. Requires `domains.dns.manage`. A record
     hidden from the caller's product line (an A/AAAA on the Footprint-Free line) is indistinguishable
-    from an absent one — a 404 — so it cannot be probed by id (register #93).
+    from an absent one — a 404 — so it cannot be probed by id (register #93). Editing a record into a
+    `CNAME` at the zone apex is refused with a 422 (`refusal.dns.apexAliasNotSupported`) unless the
+    record list's `apex_alias` is `true` for this zone's network (P6e-023).
 
     **Repointing a live apex `MX` is refused** `409 MAIL_CHANGE_REFUSED` unless
     `confirm_mail_change=true` — it silently stops the customer's email reaching the mailboxes it
@@ -273,7 +279,9 @@ async def asyncio(
 
      Replaces the record `recordId` in the domain's hosted zone. Requires `domains.dns.manage`. A record
     hidden from the caller's product line (an A/AAAA on the Footprint-Free line) is indistinguishable
-    from an absent one — a 404 — so it cannot be probed by id (register #93).
+    from an absent one — a 404 — so it cannot be probed by id (register #93). Editing a record into a
+    `CNAME` at the zone apex is refused with a 422 (`refusal.dns.apexAliasNotSupported`) unless the
+    record list's `apex_alias` is `true` for this zone's network (P6e-023).
 
     **Repointing a live apex `MX` is refused** `409 MAIL_CHANGE_REFUSED` unless
     `confirm_mail_change=true` — it silently stops the customer's email reaching the mailboxes it

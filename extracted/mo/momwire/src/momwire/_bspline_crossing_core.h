@@ -31,14 +31,17 @@ struct CrossingStages {
 // radius (the axes'). `a_idx` / `b_idx` the above / below segments.
 // `wire_radius` (the per-wire radii, two-radius nodes only) is
 // `CrossingContext.wire_radius`: a below wire whose radius is not `a_below`
-// keeps it for its line tests (momwire#2192, `below_line_groups`). Throws
+// keeps it for its line tests (momwire#2192, `below_line_groups`). `detached`
+// (`CrossingContext.detached`, momwire#2354): the deck has no crossing node,
+// so an above wire whose radius is not `a_above` keeps it too
+// (`above_line_groups`); at a node every above row takes `a_above`. Throws
 // FrontNotPorted for what is not ported (a far block the split factors by ACA).
 void crossing_serve(std::vector<cdouble> &Z, const Geometry &g, const Basis &b, double a_wire,
                     const BuriedMedium &bm, double ground_z, double omega, double mu, double eps,
                     const std::vector<int64_t> &a_idx, const std::vector<int64_t> &b_idx,
                     const nec5::NumpyLinalg &np, CrossingStages *stages = nullptr,
                     double a_above = 0.0, double a_below = 0.0,
-                    const std::vector<double> *wire_radius = nullptr);
+                    const std::vector<double> *wire_radius = nullptr, bool detached = false);
 
 // The opt-in feature `crossing_cheb` (`ni_eval::Features::crossing_cheb`):
 // `crossing_serve` whose memos take every fresh row from one crossing table
@@ -67,15 +70,23 @@ bool crossing_serve_cheb(cdouble *Z, int64_t ds0, int64_t ds1, const Geometry &g
                          const std::vector<int64_t> &a_idx, const std::vector<int64_t> &b_idx,
                          const nec5::NumpyLinalg &np, CrossingStages *stages, double a_above, double a_below,
                          const std::vector<double> *wire_radius, uintptr_t cancel_flag, bool *small = nullptr,
-                         const std::vector<char> *keep = nullptr, const int64_t *zrow = nullptr);
+                         const std::vector<char> *keep = nullptr, const int64_t *zrow = nullptr,
+                         bool detached = false);
 
 // `crossing_cheb`'s size measure for bs2's serve: the quadrature nodes
 // `axis_of` lays on the above segments and on the below segments
 // (`_crossing_fill.axis_data(ctx, a_idx)` and `(ctx, b_idx)` in Python),
 // and those of each on segments with an end on the plane, counted without
-// building either axis.
+// building either axis. Counted at the axes' own orders, without
+// `Geometry::near_factor`'s raise (momwire#2354 follow-up), so the raise
+// moves no deck between the table and the shipped route.
 ni_eval::ChebSize cheb_size(const Geometry &g, const std::vector<int64_t> &a_idx, const std::vector<int64_t> &b_idx,
                             double ground_z, double a_wire);
+
+// `_crossing_fill.near_plane_factor` over the geometry's segments, `below`
+// per segment: the value for `Geometry::near_factor` (momwire#2354
+// follow-up) on a deck with no crossing node; empty when nothing is raised.
+std::vector<int64_t> near_plane_factor(const Geometry &g, const std::vector<char> &below, double ground_z);
 
 // momwire#2237 step 1b: the two-radius pairs whose above block took the
 // below block's main sandwich (one radius, every below wire at it), those

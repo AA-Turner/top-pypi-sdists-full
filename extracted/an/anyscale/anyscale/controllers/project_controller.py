@@ -245,7 +245,7 @@ class ProjectController(BaseController):
         return [
             project.name,
             project.id,
-            f"{shared_anyscale_conf.ANYSCALE_HOST}/projects/{project.id}",
+            f"{shared_anyscale_conf.get_host()}/projects/{project.id}",
             project.description,
         ]
 

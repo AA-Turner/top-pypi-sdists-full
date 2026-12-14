@@ -338,7 +338,7 @@ def state_source(session_id: str, sessions: "Path | None" = None) -> str:
     try:
         raw = path.read_text(encoding="utf-8").strip()
         claimed = path.stat().st_mtime
-    except OSError:
+    except (OSError, ValueError):  # unreadable or not text: never called a default
         return SOURCE_EXPLICIT
     if raw != SOURCE_DEFAULT:
         return SOURCE_EXPLICIT
@@ -349,9 +349,9 @@ def state_source(session_id: str, sessions: "Path | None" = None) -> str:
     return SOURCE_EXPLICIT if moved > claimed + _SOURCE_SLACK_S else SOURCE_DEFAULT
 
 
-def _claim_default_source(session_id: str) -> bool:
-    """The seed claims `default` BEFORE it publishes the state, and only when no
-    source exists yet: an explicit writer that got there first keeps its claim."""
+def _claim_source(session_id: str, source: str) -> bool:
+    """Write `source` only when no source exists yet, so a writer that got there first keeps its claim:
+    the seed's `default`, claimed BEFORE it publishes the state, and `repair_switch`'s `explicit`."""
     path = state_source_path(session_id)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -360,7 +360,7 @@ def _claim_default_source(session_id: str) -> bool:
         return False
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as fh:
-            fh.write(SOURCE_DEFAULT + "\n")
+            fh.write(source + "\n")
         return True
     except OSError:
         return False

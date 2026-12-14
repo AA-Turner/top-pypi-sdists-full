@@ -219,7 +219,7 @@ class DBusMockObject(dbus.service.Object):  # pylint: disable=too-many-instance-
         self._template_parameters: Optional[PropsType] = None
 
         # pylint: disable=consider-using-with
-        self.logfile = open(logfile, "wb") if logfile else None  # ruff: ignore[open-file-with-context-handler]
+        self.logfile = open(logfile, "wb") if logfile else None  # ruff: ignore[open-file-without-context-manager]
         self.is_logfile_owner = True
         self.call_log: List[CallLogType] = []
         self.mock_data = mock_data
@@ -302,6 +302,7 @@ class DBusMockObject(dbus.service.Object):  # pylint: disable=too-many-instance-
                 "no such property " + property_name, name=self.interface + ".UnknownProperty"
             )
 
+        value = _unwrap_variant(value)
         iface_props[property_name] = value
 
         self.EmitSignal(
@@ -325,8 +326,6 @@ class DBusMockObject(dbus.service.Object):  # pylint: disable=too-many-instance-
         :param methods: An array of 4-tuples (name, in_sig, out_sig, code) describing
                  methods to add to "interface"; see AddMethod() for details of
                  the tuple values
-
-        Keyword Arguments:
         :param mock_class: A DBusMockObject derived class name (this is only possible
               when the method is not called via dbus)
         :param mock_data: Additional data which will be passed to the DBusMockObject
@@ -440,8 +439,8 @@ class DBusMockObject(dbus.service.Object):  # pylint: disable=too-many-instance-
                           interface (as specified on construction).
         :param name: Name of the method
         :param in_sig: Signature of input arguments; for example "ias" for a method
-                       that takes an int32 and a string array as arguments; see
-                       `the DBus spec <http://dbus.freedesktop.org/doc/dbus-specification.html#message-protocol-signatures>`_.
+                       that takes an int32 and a string array as arguments; see `the DBus spec
+                       <http://dbus.freedesktop.org/doc/dbus-specification.html#message-protocol-signatures>`_.
         :param out_sig: Signature of output arguments; for example "s" for a method
                        that returns a string; use '' for methods that do not return
                        anything.
@@ -458,7 +457,8 @@ class DBusMockObject(dbus.service.Object):  # pylint: disable=too-many-instance-
                      "ret = self.my_state".
 
                      Methods can raise exceptions in the usual way, in particular
-                     `dbus.exceptions.DBusException <https://dbus.freedesktop.org/doc/dbus-python/dbus.html#dbus.DBusException>`_.
+                     `dbus.exceptions.DBusException
+                     <https://dbus.freedesktop.org/doc/dbus-python/dbus.html#dbus.DBusException>`_.
 
                      When specifying '', the method will not do anything (except
                      logging) and return None.
@@ -582,7 +582,7 @@ class DBusMockObject(dbus.service.Object):  # pylint: disable=too-many-instance-
         properties for the tests, and not the skeleton of common properties,
         interfaces, and methods.
 
-        :param template: Name of the template to load or the full path to a *.py file
+        :param template: Name of the template to load or the full path to a ``*.py`` file
                          for custom templates. See "pydoc dbusmock.templates" for a
                          list of available templates from python-dbusmock package, and
                          "pydoc dbusmock.templates.NAME" for documentation about

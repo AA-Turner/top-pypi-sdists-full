@@ -1342,8 +1342,10 @@ struct TqFinal {
     int lse_stride_n;
     const int4* plan;   // nullptr: num_splits CTAs per sequence
     int plan_rows;      // batch x KV heads the split sizing fills for (0, unplanned: the grid's)
-    int* plan_counter;  // a planned one-split launch merges in its last CTA; nullptr: the planned reduce
+    int* plan_counter;  // a planned or unplanned in-kernel merge counter; nullptr: host reduce
     int o_float;        // the stream-K body: `o` is fp32, holding bf16-rounded values
+    const TqIoDtype* out_gate;  // nullptr: no output sigmoid gate; else [B, Hq*D]
+    int out_gate_stride;        // stride between batch rows in elements
 };
 
 // Cooperative centroid-table load into smem. Every thread in the CTA

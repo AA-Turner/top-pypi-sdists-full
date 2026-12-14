@@ -350,6 +350,11 @@ impl<'a> RecordReading<'a> {
 /// instructions on the profiled 3.14 wheel, and a record the walk reaches
 /// alone 2.9% more.
 ///
+/// The deciding pass reads no location either, so a list's reader hands over
+/// the element's index as `at`, and the index is put on the location for the
+/// explaining pass alone: an element that belongs is read with no location
+/// written and dropped ([`record_list_matches`](super::sequence)).
+///
 /// Inlined into the reader of a list of records, which asks it of every
 /// element: called there, a list of two hundred records of three fields reads
 /// 6.5% to 7% more instructions on the profiled 3.12 and 3.14 wheels.
@@ -364,6 +369,7 @@ pub(super) fn check_keyed_map(
     reading: &RecordReading<'_>,
     value: &Value<'_, '_>,
     frame: &mut Frame<'_, '_>,
+    at: Option<usize>,
 ) -> bool {
     let ctx = frame.ctx;
     // What the deciding pass reached, which only an explaining walk reads.
@@ -382,6 +388,9 @@ pub(super) fn check_keyed_map(
         "a fast walk writes neither buffer of the frame it reads in"
     );
     if !ok && let Some(decided) = &decided {
+        if let Some(at) = at {
+            frame.path.push(PathSegment::Index(at));
+        }
         let before = frame.out.len();
         keyed_map_explain(reading.fields, reading.defaults, value, frame, decided);
         if frame.out.len() == before {
@@ -389,6 +398,9 @@ pub(super) fn check_keyed_map(
             // stay still between them: report that rather than a failure with
             // nothing behind it.
             mutated(value, frame);
+        }
+        if at.is_some() {
+            frame.path.pop();
         }
     }
     ok
@@ -412,7 +424,7 @@ pub(super) fn check_keyed_map_apart(
     frame: &mut Frame<'_, '_>,
 ) -> bool {
     let reading = RecordReading::of(fields, defaults, &frame.ctx);
-    check_keyed_map(&reading, value, frame)
+    check_keyed_map(&reading, value, frame, None)
 }
 
 /// Membership for a keyed map: named fields, then a default clause for every
@@ -764,7 +776,11 @@ fn keyed_map_asks_for_its_keys(
         let admitted = |position: usize| {
             position + plan.early.iter().filter(|&&early| early > position).count()
         };
-        let mut present = 0usize;
+        // The declared keys the value does not carry, of the fields read so far:
+        // the fields found before `position` are `position - absent`. Counted
+        // where a key is missing rather than where one is found, the count is
+        // no value the loop carries across the lookup of every field.
+        let mut absent = 0usize;
         // Field and key together, of one length by the test above. Looked up by
         // position, a key is a bound check and an `Option` built and read back: a
         // fifty-field record reads 8% more instructions on the profiled 3.15
@@ -772,18 +788,17 @@ fn keyed_map_asks_for_its_keys(
         for (position, (field, key)) in fields.iter().zip(&plan.keys).enumerate() {
             match dict.get_item(key.bind(dict.py())) {
                 Ok(Some(value)) => {
-                    present += 1;
                     if !field_holds(&field.schema, &Value::Py(&value), room, &mut sub) {
                         let inside = !decided_by_its_value(&field.schema);
-                        stopped(admitted(position), position, present - 1, inside);
+                        stopped(admitted(position), position, position - absent, inside);
                         return Some(false);
                     }
                 }
                 // A key the value does not carry: the record still matches when
                 // the field is optional.
-                Ok(None) if !field.required => {}
+                Ok(None) if !field.required => absent += 1,
                 Ok(None) => {
-                    stopped(admitted(position), position, present, false);
+                    stopped(admitted(position), position, position - absent, false);
                     return Some(false);
                 }
                 // A failed probe is not an answer -- an unhashable key cannot be
@@ -801,6 +816,7 @@ fn keyed_map_asks_for_its_keys(
         // the count of declared keys found equals the count it holds; there is
         // then nothing for a clause to govern, whatever the clause. A record
         // admitted keeps no progress, since only a refusal is explained.
+        let present = fields.len() - absent;
         let moved = dict.len() != entries;
         if !moved && present == entries {
             return Some(true);
@@ -975,6 +991,11 @@ fn keyed_map_matches_py(
         {
             return answered;
         }
+        if decided.is_none()
+            && let Some(answered) = str_keyed_dict_read(defaults, dict, frame)
+        {
+            return answered;
+        }
     }
     if let Some(plan) = plan {
         if let Some(answered) =
@@ -1066,6 +1087,7 @@ pub(super) fn scalar_map_matches(
             super::taken::note(super::taken::Reading::StrIntMap);
             scalar_map_loop(dict, state, |key| key.is_str(), |value| value.is_int())
         }
+        (Scalar::Str, Scalar::Str) => text_map_loop(dict, state),
         _ => scalar_map_loop(
             dict,
             state,
@@ -1121,6 +1143,53 @@ pub(super) fn leaf_dict_read(
                 .and_then(|exact| tree_leaf_admits(plan, item, exact))
                 .unwrap_or_else(|| member(schema, &Value::Py(item), frame));
         if admitted {
+            ControlFlow::Continue(())
+        } else {
+            ControlFlow::Break(())
+        }
+    });
+    Some(read_whole(&scan, ctx))
+}
+
+/// A mapping of `str` keys to a value no leaf reads -- `dict[str, list[int]]`,
+/// `dict[str, Movie]` -- each key an instance of `str` and each value walked
+/// from the mapping's level, or `None` where the mapping has another clause,
+/// its value is a reference, which [`tree_dict_read`] reads, no level is free
+/// under it, or the walk explains.
+///
+/// The scan asks each entry through [`covered`]: the clause count, the level,
+/// and each half as a field ([`field_holds`]), the key's kind matched to reach
+/// its type test and the value's matched to find it is no scalar, around the
+/// walk of the value, which is all here. The answers are the scan's: a key that
+/// is no `str` stops it, as a value the walk refuses does, and a value's walk
+/// that records a signal refuses its entry. With no level free the scan walks
+/// the key through [`member`] to refuse it at the bound and record why, which
+/// this declines to. A union's deciding pass in a walk that explains keeps how
+/// many entries the scan admitted, to rank its refused branches by, and is
+/// read by the scan: its caller asks this only where nothing is kept.
+#[inline(never)]
+pub(super) fn str_keyed_dict_read(
+    defaults: &[MapClause],
+    dict: &Bound<'_, PyDict>,
+    frame: &mut Frame<'_, '_>,
+) -> Option<bool> {
+    let ctx = frame.ctx;
+    let [
+        MapClause {
+            key: Schema::Str,
+            value: schema,
+        },
+    ] = defaults
+    else {
+        return None;
+    };
+    if matches!(schema, Schema::Ref(_)) || ctx.mode.explains() || !ctx.room_to_descend() {
+        return None;
+    }
+    #[cfg(test)]
+    super::taken::note(super::taken::Reading::StrKeyedMap);
+    let scan = scan_dict(dict, ctx.state, |key, item| {
+        if key.is_instance_of::<PyString>() && member(schema, &Value::Py(item), frame) {
             ControlFlow::Continue(())
         } else {
             ControlFlow::Break(())
@@ -1265,13 +1334,39 @@ fn scalar_clauses_match(
     Some(read_whole(&scan, ctx))
 }
 
+/// [`scalar_map_loop`] over a mapping of `str` keys to `str` values: two type
+/// tests an entry, where the loop over any two kinds dispatches each test on
+/// its kind, two jump tables an entry. A hundred-entry `dict[str, str]` costs
+/// `is_valid` 14.72% fewer instructions so on the profiled 3.15 wheel.
+///
+/// **Out of line, and untrained.** [`scalar_map_matches`] is inlined into the
+/// check each dict of a list takes, records among them, and a loop inlined
+/// there moves how that check is laid out. Inlined and untrained, it moved
+/// `is_valid` over a list of literals 1.89% more instructions on the profiled
+/// 3.15 wheel; inlined and trained, every list of records 0.10% to 0.20% more.
+/// Out of line, the call the match adds reads two instructions a dict, 0.70%
+/// over a list of two-entry `dict[str, int]`s, and no other shape moves.
+#[expect(
+    clippy::redundant_closure_for_method_calls,
+    reason = "the loop takes a test over a `Value` of any lifetime, and the \
+              method path names one lifetime; each closure is the method, \
+              generic over the lifetime the loop hands it"
+)]
+#[inline(never)]
+fn text_map_loop(dict: &Bound<'_, PyDict>, state: &WalkState) -> (usize, Scan) {
+    #[cfg(test)]
+    super::taken::note(super::taken::Reading::StrStrMap);
+    scalar_map_loop(dict, state, |key| key.is_str(), |value| value.is_str())
+}
+
 /// The scan [`scalar_map_matches`] reads a mapping with, asking `key_admits`
 /// and `value_admits` of each entry: how many entries both admitted, and how
 /// the scan ended.
 ///
-/// Generic over the two tests, so the pair the instruction gate counts -- a
-/// `str` key with an `int` value -- is a loop of its own with each test written
-/// where it is asked, as a list of one kind is
+/// Generic over the two tests, so the two pairs the instruction gate counts --
+/// a `str` key with an `int` value, and with a `str` value
+/// ([`text_map_loop`]) -- are loops of their own with each test written where
+/// it is asked, as a list of one kind is
 /// ([`scalar_list_matches`](super::sequence)). Asked through [`scalar_admits`],
 /// each half of every entry dispatches on its kind: four or five instructions
 /// an entry more on the profiled 3.12 and 3.14 wheels.
@@ -1428,21 +1523,8 @@ pub(super) fn keyed_map_matches_json(
                 on_heap = vec![None; fields.len()];
                 &mut on_heap
             };
-        for (key, value) in entries {
-            match plan.by_name.get(key.as_ref()) {
-                Some(&at) => match found.get_mut(at) {
-                    Some(slot) => *slot = Some(value),
-                    // The plan and the field list disagree about a position,
-                    // which the filter above rules out; answer conservatively
-                    // rather than indexing.
-                    None => return false,
-                },
-                // A closed record has no clause to cover an undeclared key; an
-                // open one's top clause covers it by definition, and a clause
-                // that reads keys is asked below.
-                None if undeclared == Undeclared::Refused => return false,
-                None => {}
-            }
+        if !found_by_name(plan, fields, entries, found, undeclared) {
+            return false;
         }
         // The early fields first, as the object path reads them.
         for &position in &plan.early {
@@ -1476,19 +1558,29 @@ pub(super) fn keyed_map_matches_json(
         // memory and copies the whole context in at every node -- a nested list
         // on the profiled wheel reads 2.2% dearer by count.
         if undeclared == Undeclared::Read {
-            return undeclared_covered(defaults, py, entries, sub.ctx, |name| {
-                plan.by_name.contains_key(name)
-            });
+            let declares = |name: &str| plan.by_name.contains_key(name);
+            let named = named_entries(entries, &declares);
+            return undeclared_covered(defaults, py, entries, sub.ctx, named, declares);
         }
         return true;
     }
+    // Where each field's entry lies, kept for an object narrow enough that its
+    // undeclared entries are covered where they lie ([`undeclared_covered`]):
+    // the search has found the entries the fields declare, so no key is
+    // compared with the names a second time.
+    let narrow = entries.len() <= SMALL_OBJECT;
+    let mut named = 0;
     for field in fields {
         match entries
             .iter()
+            .enumerate()
             .rev()
-            .find(|(key, _)| &*field.name == key.as_ref())
+            .find(|(_, (key, _))| &*field.name == key.as_ref())
         {
-            Some((_, val)) => {
+            Some((position, (_, val))) => {
+                if narrow {
+                    named |= 1 << position;
+                }
                 if !field_holds(&field.schema, &Value::Json(py, val), room, &mut sub) {
                     return false;
                 }
@@ -1500,21 +1592,78 @@ pub(super) fn keyed_map_matches_json(
     // Every key that is not a declared field must be covered by a default clause,
     // testing each key's last value (json.loads semantics).
     //
-    // Whether a key is a declared field is a question about the *schema*, so it
-    // is answered from the record plan built once per validator rather than from
-    // a name set rebuilt per object. A schema absent from the plan falls back to
-    // scanning the field list, so correctness never depends on the plan being
-    // complete.
-    let declares = |name: &str| match plan {
-        Some(plan) => plan.by_name.contains_key(name),
-        None => fields.iter().any(|f| &*f.name == name),
-    };
+    // Where the object is wider than `SMALL_OBJECT`, or the record closed,
+    // whether a key is a declared field is asked of the field list. A record is
+    // read here only where the plan does not resolve it: one the index holds no
+    // plan for, or one at most `SMALL_OBJECT` wide whose clause reads keys
+    // ([`resolves_through_the_plan`]), a record declaring no name twice. Over so
+    // few names the comparison, which reads a key's length before its bytes,
+    // costs less than the plan's map, which hashes every byte and probes.
+    let declares = |name: &str| fields.iter().any(|f| same_name(&f.name, name));
     // A closed record has no clause to cover an undeclared key with, so the first
     // one decides and there is nothing to collapse.
     if defaults.is_empty() {
         return entries.iter().all(|(key, _)| declares(key.as_ref()));
     }
-    undeclared_covered(defaults, py, entries, ctx, declares)
+    undeclared_covered(defaults, py, entries, ctx, named, declares)
+}
+
+/// Gather into `found` the document's value for each of `fields`, the last of a
+/// repeated key's winning as `json.loads` keeps it, and whether no key the
+/// record refuses is among `entries`: a closed record refuses an undeclared
+/// key, and an open one leaves it to its clause.
+///
+/// A key is found among a record at most `SMALL_OBJECT` wide by comparing it
+/// with each name ([`same_name`]), and among a wider one's through the plan's
+/// map: over so few names the comparisons, which read a key's length before its
+/// bytes, cost less than the map's hash of every byte and its probe. The names
+/// are distinct, so the name a key equals is the position the map holds for
+/// it. Out of line, called once an object: [`member`] inlines the record's
+/// reading, and the loop inlined there moved the register allocation of a list
+/// of literals on the profile-guided build, an instruction an element.
+#[inline(never)]
+fn found_by_name<'a, 's>(
+    plan: &RecordPlan,
+    fields: &[Field],
+    entries: &'a [(Cow<'s, str>, JsonValue<'s>)],
+    found: &mut [Option<&'a JsonValue<'s>>],
+    undeclared: Undeclared,
+) -> bool {
+    let small = fields.len() <= SMALL_OBJECT;
+    #[cfg(test)]
+    if small {
+        super::taken::note(super::taken::Reading::NamesScanned);
+    }
+    for (key, value) in entries {
+        let at = if small {
+            fields.iter().position(|field| same_name(&field.name, key))
+        } else {
+            plan.by_name.get(key.as_ref()).copied()
+        };
+        match at {
+            Some(at) => match found.get_mut(at) {
+                Some(slot) => *slot = Some(value),
+                // The plan and the field list disagree about a position, which
+                // the filter in [`keyed_map_matches_json`] rules out; answer
+                // conservatively rather than indexing.
+                None => return false,
+            },
+            // A closed record has no clause to cover an undeclared key; an open
+            // one's top clause covers it by definition, and a clause that reads
+            // keys is asked once the fields are read.
+            None if undeclared == Undeclared::Refused => return false,
+            None => {}
+        }
+    }
+    true
+}
+
+/// Whether a key is a field's name, read as the loop the equality is rather than
+/// through `str`'s, which hands the bytes to the C library's `memcmp`: a name is
+/// a few bytes, and the call costs more than reading them.
+#[inline]
+fn same_name(name: &str, key: &str) -> bool {
+    name.len() == key.len() && name.bytes().zip(key.bytes()).all(|(x, y)| x == y)
 }
 
 /// Whether a parsed object meets a record of `fields` declared fields through
@@ -1528,19 +1677,76 @@ pub(super) fn resolves_through_the_plan(undeclared: Undeclared, fields: usize) -
     undeclared != Undeclared::Read || fields > SMALL_OBJECT
 }
 
+/// Whether every entry of an object at most [`SMALL_OBJECT`] wide that the
+/// document means, and that no field declares, `covers`: an entry is the one the
+/// document means by its key exactly when no entry after it repeats the key, and
+/// `named` holds the entries a field declares, bit `i` for entry `i`
+/// ([`undeclared_covered`]). One body, laid out once for each reading of the
+/// value it is given: inline for a scalar's test, and out of line for the walk
+/// ([`walked_covered`]).
+#[inline]
+fn narrow_covered(
+    entries: &[(Cow<'_, str>, JsonValue<'_>)],
+    named: u32,
+    mut covers: impl FnMut(&str, &JsonValue<'_>) -> bool,
+) -> bool {
+    for (position, (key, val)) in entries.iter().enumerate() {
+        if named & (1 << position) != 0
+            || entries
+                .iter()
+                .skip(position + 1)
+                .any(|(later, _)| later.as_ref() == key.as_ref())
+        {
+            continue;
+        }
+        if !covers(key.as_ref(), val) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether every value of an object at most [`SMALL_OBJECT`] wide that the
+/// document means, and that no field declares, belongs to `schema`, a value
+/// schema that is no scalar, as the walk in `sub` answers ([`narrow_covered`]).
+///
+/// Out of line, so the loop of a scalar's test keeps the registers and the
+/// layout it has where this one is not beside it.
+#[inline(never)]
+fn walked_covered(
+    schema: &Schema,
+    py: Python<'_>,
+    entries: &[(Cow<'_, str>, JsonValue<'_>)],
+    named: u32,
+    sub: &mut Frame<'_, '_>,
+) -> bool {
+    narrow_covered(entries, named, |_, val| {
+        member(schema, &Value::Json(py, val), sub)
+    })
+}
+
 /// Whether every key of a parsed object that no field declares is covered by a
 /// default clause, testing each key's last value (`json.loads` semantics).
 ///
 /// Split from [`keyed_map_matches_json`] because it is the half with two
 /// readings of its own -- which clause question to ask, and where to answer the
 /// duplicate-key question -- and the caller is the field walk.
+///
+/// Which entries a field declares is the record's reading's to say. In an object
+/// at most [`SMALL_OBJECT`] wide, `named` holds them, bit `i` for entry `i`,
+/// as that reading found them: a record that searches its names marks the entry
+/// each field's value is read from, the last of a repeated name, and an earlier
+/// one is a repeat the look forward passes over anyway. A wider object's
+/// entries are asked of `declares` one at a time.
 fn undeclared_covered(
     defaults: &[MapClause],
     py: Python<'_>,
     entries: &[(Cow<'_, str>, JsonValue<'_>)],
     ctx: Ctx<'_>,
+    named: u32,
     declares: impl Fn(&str) -> bool,
 ) -> bool {
+    const _: () = assert!(SMALL_OBJECT <= u32::BITS as usize);
     // A parsed object's keys are strings by construction, so a lone clause whose
     // key schema admits every string governs every undeclared key by its value
     // alone: the key half of the coverage question is already answered, and
@@ -1553,9 +1759,13 @@ fn undeclared_covered(
     };
     let mut unwritten = Unwritten::default();
     let mut sub = unwritten.frame(ctx);
+    // Whether a level is free under the map, which no value's walk moves: a
+    // value is a field's question, so a scalar is its type test
+    // ([`field_holds`]), as each half of a clause is in [`covered`].
+    let room = sub.ctx.room_to_descend();
     let mut covers = |key: &str, val: &JsonValue<'_>| {
         if let Some(schema) = value_only {
-            return member(schema, &Value::Json(py, val), &mut sub);
+            return field_holds(schema, &Value::Json(py, val), room, &mut sub);
         }
         let key_value = JsonValue::Str(Cow::Borrowed(key));
         covered(
@@ -1571,21 +1781,35 @@ fn undeclared_covered(
     // object. The map below answers the same question by allocating a table and
     // hashing every key into it, and a mapping of one or two keys pays that in
     // full: the free-form section of a record is written `dict[str, V]` and
-    // usually carries a handful.
+    // usually carries a handful. An entry a field declares is read off
+    // `named`, where the record's reading left it. A value schema that is no
+    // scalar takes a loop of its own, out of line, which walks each value and
+    // asks no test first: the test declines it, and inlined beside the look
+    // forward it held the registers the walk's call keeps across it.
     if entries.len() <= SMALL_OBJECT {
-        for (position, (key, val)) in entries.iter().enumerate() {
-            if declares(key.as_ref())
-                || entries
-                    .iter()
-                    .skip(position + 1)
-                    .any(|(later, _)| later.as_ref() == key.as_ref())
-            {
-                continue;
-            }
-            if !covers(key.as_ref(), val) {
-                return false;
-            }
+        if let Some(schema) = value_only
+            && scalar_of(schema).is_none()
+        {
+            #[cfg(test)]
+            super::taken::note(super::taken::Reading::WalkedEntries);
+            return walked_covered(schema, py, entries, named, &mut sub);
         }
+        return narrow_covered(entries, named, covers);
+    }
+    // A scalar's test runs no code, so asking it of every undeclared entry, a
+    // repeated key's earlier ones too, is unseen, and where every one holds,
+    // the entries the document means -- among them -- hold. The table below
+    // is then built only for a refusal, which it reads as before, so a crafted
+    // document pays one pass more and never a quadratic one. A value schema
+    // that is no scalar (`scalar_of`), which could run a predicate, is never
+    // asked of an entry the document replaces, and a map at the walk's bound,
+    // or after a fatal signal, is the procedure's, as `field_holds` leaves a
+    // scalar there to `member`.
+    if let Some(kind) = value_only.and_then(scalar_of)
+        && room
+        && !ctx.state.signals.fatal_seen.get()
+        && scalar_entries_hold(kind, py, entries, &declares)
+    {
         return true;
     }
     // Which entries the document means, found in one pass, so a document with
@@ -1617,6 +1841,42 @@ fn undeclared_covered(
         .iter()
         .zip(&skipped)
         .all(|((key, val), &skipped)| skipped || covers(key.as_ref(), val))
+}
+
+/// Whether every entry of `entries` that `declares` does not name holds the
+/// scalar `kind`, each asked by its test alone ([`undeclared_covered`]).
+fn scalar_entries_hold(
+    kind: Scalar,
+    py: Python<'_>,
+    entries: &[(Cow<'_, str>, JsonValue<'_>)],
+    declares: &impl Fn(&str) -> bool,
+) -> bool {
+    let hold = entries
+        .iter()
+        .all(|(key, val)| declares(key.as_ref()) || scalar_admits(kind, &Value::Json(py, val)));
+    #[cfg(test)]
+    if hold {
+        super::taken::note(super::taken::Reading::ScalarEntries);
+    }
+    hold
+}
+
+/// The entries among the first [`SMALL_OBJECT`] of a parsed object whose key
+/// `declares` names, bit `i` for entry `i`: for a record resolved through its
+/// plan, which finds a field's value by its key rather than a key by its
+/// field. The first `SMALL_OBJECT` are every entry of an object narrow enough
+/// for the mask to be read ([`undeclared_covered`]).
+fn named_entries(
+    entries: &[(Cow<'_, str>, JsonValue<'_>)],
+    declares: &impl Fn(&str) -> bool,
+) -> u32 {
+    let mut named = 0;
+    for (position, (key, _)) in entries.iter().enumerate().take(SMALL_OBJECT) {
+        if declares(key.as_ref()) {
+            named |= 1 << position;
+        }
+    }
+    named
 }
 
 /// How many entries an object may carry and still be covered where it lies.
@@ -1909,8 +2169,31 @@ fn undeclared_explained(
     }
 }
 
+/// Whether `value` carries every attribute `fields` names, each a member of its
+/// field's schema: [`attr_record_holds`] with the names the index holds.
 pub(super) fn check_attr_record(
     fields: &[Attribute],
+    value: &Value<'_, '_>,
+    frame: &mut Frame<'_, '_>,
+) -> bool {
+    let names = frame.ctx.index.attrs.get(&(fields.as_ptr() as usize));
+    attr_record_holds(
+        fields,
+        names.map(|plan| plan.names.as_slice()),
+        value,
+        frame,
+    )
+}
+
+/// [`check_attr_record`] reading the attributes by `names`, the interned names
+/// the index holds for `fields` in field order: a reader of many records of one
+/// class finds them once rather than at every record. A record absent from
+/// the index -- an incomplete build traversal -- has none, and its fields are
+/// read by their own text, so correctness never depends on the plan being
+/// complete.
+pub(super) fn attr_record_holds(
+    fields: &[Attribute],
+    names: Option<&[Py<PyString>]>,
     value: &Value<'_, '_>,
     frame: &mut Frame<'_, '_>,
 ) -> bool {
@@ -1933,16 +2216,14 @@ pub(super) fn check_attr_record(
             }
         },
     };
-    // The interned names, in field order. A schema absent from the index (an
-    // incomplete build traversal) falls back to the field's own text, so
-    // correctness never depends on the plan being complete.
-    let interned = ctx.index.attrs.get(&(fields.as_ptr() as usize));
     // Whether a level is free under the record, which no field's walk moves.
     let room = ctx.room_to_descend();
     let mut ok = true;
-    for (position, field) in fields.iter().enumerate() {
-        let name = interned.and_then(|plan| plan.names.get(position));
-        let attribute = match name {
+    // The names in field order, one a field, and none where the index holds
+    // none, which reads each field by its own text.
+    let mut names = names.unwrap_or_default().iter();
+    for field in fields {
+        let attribute = match names.next() {
             Some(interned) => obj.getattr(interned.bind(value.py())),
             None => obj.getattr(&*field.name),
         };

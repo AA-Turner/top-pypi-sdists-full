@@ -16,7 +16,7 @@ from googleapiclient.errors import HttpError
 
 from anyscale.cli_logger import CloudSetupLogger
 from anyscale.client.openapi_client.models import CloudAnalyticsEventCloudResource
-from anyscale.shared_anyscale_utils.conf import ANYSCALE_CORS_ORIGIN
+import anyscale.shared_anyscale_utils.conf as shared_anyscale_conf
 from anyscale.utils.cloud_utils import CloudSetupError
 from anyscale.utils.gcp_managed_setup_utils import enable_project_apis
 from anyscale.utils.gcp_utils import (
@@ -60,9 +60,10 @@ def check_gcp_cors_rules(cors_rules: List[dict]) -> Tuple[bool, str]:
     if not cors_rules:
         return False, "No CORS configuration exists"
 
+    cors_origin = shared_anyscale_conf.get_cors_origin()
     for cors_config in cors_rules:
         if (
-            ANYSCALE_CORS_ORIGIN in cors_config.get("origin", [])
+            cors_origin in cors_config.get("origin", [])
             and "*" in cors_config.get("responseHeader", [])
             and "GET" in cors_config.get("method", [])
         ):

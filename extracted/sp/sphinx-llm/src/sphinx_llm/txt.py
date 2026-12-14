@@ -19,9 +19,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from importlib.metadata import PackageNotFoundError, metadata
 from pathlib import Path, PurePosixPath
@@ -30,24 +30,40 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 import docutils.nodes
 from sphinx.application import Sphinx
+from sphinx.environment import BuildEnvironment
 from sphinx.errors import ExtensionError
 from sphinx.util import logging
 from sphinx.util.matching import patmatch
 from sphinx.util.osutil import relative_uri
 
-from .extract_prose import extract_prose
+from .config_tools import (
+    CONFIG_SNAPSHOT_PRIORITY,
+    PRIMARY_CONFIG_ENV,
+    apply_primary_config,
+    snapshot_env_config,
+    write_primary_config,
+)
+from .extract_prose import extract_prose, markdown_lines_to_plain_text
 from .markdown_builder import (
     LINK_TARGETS_FILENAME,
     LINK_TOKEN_PREFIX,
+    PRESERVE_UNKNOWN_NODES_CONFIG,
     SUPPRESS_UNKNOWN_NODE_WARNINGS_CONFIG,
     LinkTarget,
     SphinxLlmMarkdownBuilder,
     validate_suppress_unknown_node_warnings,
 )
-from .summary import DEFAULT_API_KEY_ENV
+from .summary import (
+    DEFAULT_API_KEY_ENV,
+    DEFAULT_EXTRA_BODY,
+    DEFAULT_REASONING_EFFORT,
+)
 from .version import __version__
 
 logger = logging.getLogger(__name__)
+
+EXTRA_BODY_CONFIG = "llms_txt_summary_extra_body"
+EXTRA_BODY_ENV = "SPHINX_LLM_SUMMARY_EXTRA_BODY"
 LINK_TOKEN_PATTERN = re.compile(rf"{re.escape(LINK_TOKEN_PREFIX)}[0-9a-f]{{32}}")
 UNKNOWN_NODE_WARNING_PATTERN = re.compile(
     r"^(?:(?P<source>.+?):(?:(?P<line>[0-9]+):|:)\s+)?WARNING:\s+"
@@ -67,6 +83,28 @@ SITEMAP_TEXT_TRANSLATION = str.maketrans(
         "_": "&#95;",
     }
 )
+
+
+def _findall(node: docutils.nodes.Node, condition):
+    """Find matching nodes using the API available in this docutils version."""
+    findall = getattr(node, "findall", None)
+    if findall is not None:
+        return findall(condition)
+    return node.traverse(condition)
+
+
+def _add_audience_tags(app: Sphinx) -> None:
+    """Let Sphinx's native ``only`` directive select the build's audience."""
+    is_agent = app.builder.name == SphinxLlmMarkdownBuilder.name
+    # Audience tags describe the output, not author-supplied overrides. Normalize
+    # CLI/conf.py tags so exactly one audience is selected for every builder.
+    app.tags.remove("human" if is_agent else "agent")
+    app.tags.add("agent" if is_agent else "human")
+    # Sphinx 9.1 caches evaluated conditions without invalidating them on tag
+    # changes. Discard results computed by conf.py before normalization. Older
+    # Sphinx versions have no condition cache. Keep the Tags object itself so
+    # builders and extensions holding references see the same normalized tags.
+    getattr(app.tags, "_condition_cache", {}).clear()
 
 
 def _serialize_sitemap_text(value: str) -> str:
@@ -195,22 +233,39 @@ def _validated_exclude_patterns(app: Sphinx) -> list[str]:
     return patterns
 
 
-def get_llms_txt_index_path(app: Sphinx, docname: str) -> PurePosixPath:
-    """Return the most-specific generated ``llms.txt`` covering a document.
+def _get_llms_txt_index_paths(app: Sphinx) -> set[PurePosixPath]:
+    """Return all nested ``llms.txt`` indexes of the published documents.
 
-    The path is POSIX and relative to the HTML build root so discovery metadata
-    can render it relative to the current page. The root index is the fallback.
+    They depend on every published document, so callers that need them for
+    many documents should compute them once. They are only generated if
+    ``llms_txt_nested_enabled`` is set, which callers have to check.
     """
-    if not getattr(app.config, "llms_txt_nested_enabled", True):
-        return PurePosixPath("llms.txt")
-
     exclude_patterns = _validated_exclude_patterns(app)
     included_docnames = (
         candidate
         for candidate in app.env.found_docs
         if not any(patmatch(candidate, pattern) for pattern in exclude_patterns)
     )
-    index_paths = _nested_index_paths(app, included_docnames)
+    return _nested_index_paths(app, included_docnames)
+
+
+def get_llms_txt_index_path(
+    app: Sphinx,
+    docname: str,
+    index_paths: Iterable[PurePosixPath] | None = None,
+) -> PurePosixPath:
+    """Return the most-specific generated ``llms.txt`` covering a document.
+
+    The path is POSIX and relative to the HTML build root so discovery metadata
+    can render it relative to the current page. The root index is the fallback.
+    ``index_paths`` are the result of ``_get_llms_txt_index_paths``, which is
+    called if they are not given.
+    """
+    if not getattr(app.config, "llms_txt_nested_enabled", True):
+        return PurePosixPath("llms.txt")
+
+    if index_paths is None:
+        index_paths = _get_llms_txt_index_paths(app)
     return _most_specific_index_path(_published_html_path(app, docname), index_paths)
 
 
@@ -227,6 +282,7 @@ class SummaryOptions:
     max_input_chars: int
     timeout: int
     cache_path: str
+    extra_body: dict[str, Any] = field(default_factory=lambda: dict(DEFAULT_EXTRA_BODY))
 
 
 class MarkdownLayout(str, Enum):
@@ -330,13 +386,35 @@ class MarkdownGenerator:
         self.md_build_process = None
         self.md_build_logfile = None
         self.parallel = None
+        self._config_after_init: dict[str, Any] = {}
+        self._primary_config_path: Path | None = None
         self._summary_cache: dict[str, dict[str, str]] | None = None
         self._loaded_summary_cache_path: Path | None = None
         self._generated_llms_full_path: Path | None = None
+        # nested llms.txt indexes, computed once per build for the discovery
+        # metadata of all pages
+        self._llms_txt_index_paths: set[PurePosixPath] | None = None
 
     def setup(self):
         """Set up the extension."""
+        tags = getattr(self.app, "tags", None)
+        if tags is None or not tags.has("sphinx_llm_markdown"):
+            self.app.connect(
+                "config-inited",
+                self._snapshot_env_config,
+                priority=CONFIG_SNAPSHOT_PRIORITY,
+            )
         self.app.connect("builder-inited", self.build_llms_txt)
+
+    def _snapshot_env_config(self, app: Sphinx, config) -> None:
+        """Record env-rebuild config values as loaded from conf.py."""
+        self._config_after_init = snapshot_env_config(config)
+
+    def _write_primary_config(self) -> Path | None:
+        """Write changed env-rebuild values for a doctree-sharing sub-build."""
+        return write_primary_config(
+            self.app.config, self._config_after_init, self.md_build_dir
+        )
 
     def add_discovery_metadata(
         self,
@@ -359,7 +437,13 @@ class MarkdownGenerator:
             ),
             quote=True,
         )
-        llms_txt_path = get_llms_txt_index_path(app, pagename)
+        if self._llms_txt_index_paths is None and getattr(
+            app.config, "llms_txt_nested_enabled", True
+        ):
+            self._llms_txt_index_paths = _get_llms_txt_index_paths(app)
+        llms_txt_path = get_llms_txt_index_path(
+            app, pagename, self._llms_txt_index_paths
+        )
         llms_txt_href = html.escape(
             relative_uri(page_uri, llms_txt_path.as_posix()), quote=True
         )
@@ -368,6 +452,10 @@ class MarkdownGenerator:
             f'href="{markdown_href}">'
             f'\n<link rel="describedby" href="{llms_txt_href}">'
         )
+
+    def _reset_llms_txt_index_paths(self, app: Sphinx, env: BuildEnvironment) -> None:
+        """Recompute the nested indexes once the documents of a build are known."""
+        self._llms_txt_index_paths = None
 
     def build_llms_txt(self, app: Sphinx):
         """Generate markdown files using sphinx_markdown_builder and concatenate them into llms.txt."""
@@ -380,6 +468,9 @@ class MarkdownGenerator:
         self.outdir = Path(app.builder.outdir)
         self.md_build_dir = self.outdir / "_markdown_build"
         self.parallel = getattr(self.app.config, "llms_txt_build_parallel", True)
+        self.markdown_docinfo = getattr(
+            self.app.config, "llms_txt_markdown_docinfo", False
+        )
         configured_suffix_mode = getattr(
             self.app.config, "llms_txt_suffix_mode", "auto"
         )
@@ -400,6 +491,7 @@ class MarkdownGenerator:
             )
             return
 
+        self.app.connect("env-updated", self._reset_llms_txt_index_paths)
         self.app.connect("html-page-context", self.add_discovery_metadata)
 
         # Start the markdown builder subproces in the background
@@ -440,6 +532,8 @@ class MarkdownGenerator:
             logger.warning(
                 "Markdown build process not found, skipping build output combination"
             )
+            if self.md_build_dir and self.md_build_dir.exists():
+                shutil.rmtree(self.md_build_dir)
             return
 
         if self.md_build_process.poll() is None:
@@ -557,28 +651,73 @@ class MarkdownGenerator:
                 str(self.md_build_dir),
             ]
 
-            # Propagate the tags of the primary build so that conditional
-            # content (e.g. ".. only::" directives) renders the same in the
-            # markdown output. This intentionally includes the dynamic tags
-            # derived from the primary builder (e.g. "html", "format_html"):
-            # the markdown output this way stays faithful to the HTML pages it
-            # complements.
+            # Forward custom tags, but let the Markdown builder set its own
+            # builder, format, and audience tags. Forwarding HTML's dynamic
+            # tags would select human-only content in the Markdown build.
+            builder_tags = {
+                self.app.builder.name,
+                self.app.builder.format,
+                f"builder_{self.app.builder.name}",
+                f"format_{self.app.builder.format}",
+            }
             for tag in self.app.tags:
-                sphinx_build_cmd += ["-t", tag]
+                if tag not in builder_tags and tag not in {"human", "agent"}:
+                    sphinx_build_cmd += ["-t", tag]
 
             # Preserve command-line configuration overrides from the primary
             # build. Without forwarding these, the markdown sub-build reloads
             # conf.py defaults and can behave differently from the HTML build.
             for name, value in self.app.config.overrides.items():
+                if name == EXTRA_BODY_CONFIG:
+                    # Forwarded below as the resolved value.
+                    continue
                 if isinstance(value, bool):
                     value = "1" if value else "0"
                 sphinx_build_cmd += ["-D", f"{name}={value}"]
 
-            # When building sequentially we can reuse the doctree directory from the primary build
-            # but in parallel builds these may clobber each other so we need to use a separate one
-            if not self.parallel:
+            # Sphinx consumes the extensions override before storing the other
+            # overrides. Forward the effective list explicitly so extensions
+            # enabled with -D are also available to the Markdown subprocess.
+            sphinx_build_cmd += [
+                "-D",
+                f"extensions={','.join(self.app.config.extensions)}",
+            ]
+
+            # Include project/version metadata only when explicitly enabled.
+            sphinx_build_cmd += [
+                "-D",
+                f"markdown_docinfo={'1' if getattr(self, 'markdown_docinfo', False) else '0'}",
+            ]
+
+            # Sequential builds can reuse the primary doctrees unless disabled
+            # for builder-specific read transforms. Parallel builds must always
+            # use Sphinx's default cache under the temporary Markdown output.
+            self._primary_config_path = None
+            if not self.parallel and getattr(
+                self.app.config, "llms_txt_reuse_doctrees", True
+            ):
                 sphinx_build_cmd.append("-d")
                 sphinx_build_cmd.append(str(self.app.doctreedir))
+                try:
+                    self._primary_config_path = self._write_primary_config()
+                except Exception as exc:
+                    # The sub-build still works; it may just re-read sources.
+                    # Under fail-fast warningiserror (Sphinx 5-7), emitting a
+                    # warning directly would abort before launching the sub-build.
+                    skip_warningiserror = getattr(logging, "skip_warningiserror", None)
+                    warningiserror = getattr(self.app, "warningiserror", False)
+                    warning_context = (
+                        skip_warningiserror()
+                        if skip_warningiserror and warningiserror
+                        else nullcontext()
+                    )
+                    with warning_context:
+                        logger.warning(
+                            "Could not pass primary build config to the markdown build: %s",
+                            exc,
+                        )
+                    if skip_warningiserror and warningiserror:
+                        self.app.statuscode = 1
 
             logger.info(
                 f"Spawning additional sphinx subprocess to build markdown files for llms.txt: {' '.join(sphinx_build_cmd)}"
@@ -593,11 +732,16 @@ class MarkdownGenerator:
                         sphinx_build_cmd,
                         stdout=self.md_build_logfile,
                         stderr=self.md_build_logfile,
+                        env=self._markdown_build_environment(),
                     )
             except Exception as exc:
                 logger.error(f"Failed to run sphinx-build subprocess: {exc}")
+                if self.md_build_dir and self.md_build_dir.exists():
+                    shutil.rmtree(self.md_build_dir)
         except Exception as e:
             logger.error(f"Failed to generate markdown files: {e}")
+            if self.md_build_dir and self.md_build_dir.exists():
+                shutil.rmtree(self.md_build_dir)
 
     def _get_target_paths(
         self, md_file: Path
@@ -687,10 +831,9 @@ class MarkdownGenerator:
         )
 
     def _markdown_http_base(self) -> str:
-        return (
-            self.app.config._raw_config.get("markdown_http_base")
-            or getattr(self.app.config, "markdown_http_base", "")
-        ).rstrip("/")
+        # setup() registers markdown_http_base when sphinx_markdown_builder is
+        # not loaded, so the effective value includes command-line overrides.
+        return (getattr(self.app.config, "markdown_http_base", "") or "").rstrip("/")
 
     def _materialize_links(
         self,
@@ -744,14 +887,7 @@ class MarkdownGenerator:
         llms_txt_path = self.outdir / "llms-full.txt"
         with open(llms_txt_path, "w", encoding="utf-8") as llms_txt:
             # Sort files to ensure index.html.md comes first
-            sorted_files = sorted(
-                self.generated_markdown_files,
-                key=lambda path: (
-                    path.relative_to(self.outdir).as_posix()
-                    not in {"index.html.md", "index.md"},
-                    path.relative_to(self.outdir).as_posix(),
-                ),
-            )
+            sorted_files = self._sorted_sitemap_files(self.generated_markdown_files)
 
             for md_file in sorted_files:
                 docname = self._docname_by_output_file[md_file]
@@ -826,7 +962,9 @@ class MarkdownGenerator:
             return self.app.config.llms_txt_description
 
         try:
-            meta_description = metadata(project_title).get("Description")
+            # pyproject.toml's description is the Summary field. The Description
+            # field is the long description, usually the whole README.
+            meta_description = metadata(project_title).get("Summary")
             if meta_description:
                 return meta_description
         except PackageNotFoundError:
@@ -886,7 +1024,11 @@ class MarkdownGenerator:
 
             for line in self.get_project_description().strip().split("\n"):
                 sitemap.write(f"> {line}\n")
-            sitemap.write("\n\n")
+            sitemap.write("\n")
+
+            details = getattr(self.app.config, "llms_txt_details", "").strip()
+            if details:
+                sitemap.write(f"{details}\n\n")
 
             if hasattr(self.app.config, "copyright") and self.app.config.copyright:
                 sitemap.write(f"{self.app.config.copyright}\n\n")
@@ -1002,7 +1144,10 @@ class MarkdownGenerator:
         if docname:
             try:
                 doctree = self.app.env.get_doctree(docname)
-                for node in doctree.traverse(docutils.nodes.meta):
+                meta_type = getattr(
+                    docutils.nodes, "meta", lambda node: node.tagname == "meta"
+                )
+                for node in _findall(doctree, meta_type):
                     content = node.get("content")
                     if (
                         node.get("name") == "description"
@@ -1057,6 +1202,55 @@ class MarkdownGenerator:
         if parsed <= 0:
             raise ExtensionError(f"{env_name} must be a positive integer")
         return parsed
+
+    @staticmethod
+    def _parse_summary_extra_body(value: Any, env_name: str) -> dict[str, Any]:
+        """Parse a JSON object of request-body fields for the provider."""
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                value = None
+        if not isinstance(value, Mapping):
+            raise ExtensionError(f"{env_name} must be a JSON object")
+        try:
+            # Round-trip to reject values the request cannot serialize.
+            return json.loads(json.dumps(dict(value), sort_keys=True))
+        except (TypeError, ValueError):
+            raise ExtensionError(f"{env_name} must be a JSON object") from None
+
+    def _markdown_build_environment(self) -> dict[str, str]:
+        """Return the Markdown subprocess environment.
+
+        Sphinx folds ``-D name.key=value`` dictionary overrides into the
+        configuration instead of keeping them as overrides, so they cannot be
+        forwarded with ``-D``. Pass the resolved request body through the
+        environment variable, which the subprocess resolves before conf.py.
+        This also applies with generation disabled, because docref still looks
+        up and prunes cached summaries keyed on the request body.
+        """
+        environment = os.environ.copy()
+        environment.pop(PRIMARY_CONFIG_ENV, None)
+        if self._primary_config_path is not None:
+            environment[PRIMARY_CONFIG_ENV] = str(self._primary_config_path)
+        try:
+            extra_body = self._get_summary_extra_body()
+        except ExtensionError:
+            # Leave invalid values for the subprocess to report when used.
+            return environment
+        environment[EXTRA_BODY_ENV] = json.dumps(extra_body, sort_keys=True)
+        return environment
+
+    def _get_summary_extra_body(self) -> dict[str, Any]:
+        """Resolve the request-body fields; a blank value counts as unset."""
+        value = self._configured_summary_value(
+            EXTRA_BODY_CONFIG, EXTRA_BODY_ENV, DEFAULT_EXTRA_BODY
+        )
+        if isinstance(value, str) and not value.strip():
+            value = getattr(self.app.config, EXTRA_BODY_CONFIG, DEFAULT_EXTRA_BODY)
+        if isinstance(value, str) and not value.strip():
+            value = DEFAULT_EXTRA_BODY
+        return self._parse_summary_extra_body(value, EXTRA_BODY_ENV)
 
     def _summary_enabled(self) -> bool:
         """Return whether page summaries are explicitly enabled."""
@@ -1126,6 +1320,7 @@ class MarkdownGenerator:
                 "",
             )
         ).strip()
+        extra_body = self._get_summary_extra_body()
         return SummaryOptions(
             enabled=self._summary_enabled(),
             provider=provider,
@@ -1136,6 +1331,7 @@ class MarkdownGenerator:
             max_input_chars=max_input_chars,
             timeout=timeout,
             cache_path=cache_path,
+            extra_body=extra_body,
         )
 
     @property
@@ -1212,7 +1408,6 @@ class MarkdownGenerator:
         markdown: str,
         options: SummaryOptions,
         prompt_version: int,
-        reasoning_effort: str,
     ) -> str:
         """Hash complete Markdown and all non-secret generation parameters."""
         settings = {
@@ -1222,9 +1417,13 @@ class MarkdownGenerator:
             "model": options.model,
             "prompt_version": prompt_version,
             "provider": options.provider,
-            "reasoning_effort": reasoning_effort,
             "timeout": options.timeout,
         }
+        if options.extra_body == DEFAULT_EXTRA_BODY:
+            # Keep fingerprints from before extra_body was configurable valid.
+            settings["reasoning_effort"] = DEFAULT_REASONING_EFFORT
+        else:
+            settings["extra_body"] = options.extra_body
         fingerprint_input = json.dumps(settings, sort_keys=True) + "\0" + markdown
         return hashlib.sha256(fingerprint_input.encode()).hexdigest()
 
@@ -1240,7 +1439,6 @@ class MarkdownGenerator:
         # These helpers do not import the optional OpenAI dependency. Importing
         # them only after opt-in keeps normal builds isolated from provider code.
         from .summary import (
-            DEFAULT_REASONING_EFFORT,
             SUMMARY_PROMPT_VERSION,
             InsecureEndpointError,
             MalformedSummaryResponseError,
@@ -1252,7 +1450,6 @@ class MarkdownGenerator:
             markdown,
             options,
             SUMMARY_PROMPT_VERSION,
-            DEFAULT_REASONING_EFFORT,
         )
         cache = self._load_summary_cache()
         record = cache.get(docname)
@@ -1289,10 +1486,12 @@ class MarkdownGenerator:
                     options.model,
                     base_url=options.base_url,
                     api_key_env=options.api_key_env,
-                    reasoning_effort=DEFAULT_REASONING_EFFORT,
+                    # Every request-body setting comes from extra_body.
+                    reasoning_effort="",
                     timeout=options.timeout,
                     use_environment_defaults=False,
                     allow_insecure_auth=options.allow_insecure_auth,
+                    extra_body=options.extra_body,
                 ).split()
             )
         except ImportError:
@@ -1353,12 +1552,13 @@ class MarkdownGenerator:
         """
         try:
             with open(md_file, encoding="utf-8") as f:
-                content = extract_prose(f.read())
+                content = extract_prose(f.read(), ignore_code_blocks=True)
                 lines = content.split("\n")
+                plain_text_lines = markdown_lines_to_plain_text(lines)
                 anchor = re.compile(r"^<a\b[^>]*>\s*</a>$", re.IGNORECASE)
 
                 # Skip HTML comments and look for the first meaningful paragraph
-                for line in lines:
+                for line, plain_text in zip(lines, plain_text_lines):
                     line = line.strip()
                     # Skip empty lines, headings, anchors, and HTML comments
                     if (
@@ -1367,10 +1567,15 @@ class MarkdownGenerator:
                         and not line.startswith("<!--")
                         and not line.startswith("-->")
                         and not line.startswith("..")
+                        and not line.lower().startswith("<meta ")
                         and not anchor.match(line)
-                        and len(line) > 10
                     ):  # Ensure it's substantial content
-                        return line[:100] + "..." if len(line) > 100 else line
+                        if len(plain_text) > 10:
+                            return (
+                                plain_text[:100] + "..."
+                                if len(plain_text) > 100
+                                else plain_text
+                            )
 
                 # Fallback descriptions based on filename
                 base_name = md_file.stem.replace(".html", "")
@@ -1397,9 +1602,17 @@ def setup(app: Sphinx) -> dict[str, Any]:
     if app.tags.has("sphinx_llm_markdown"):
         app.setup_extension("sphinx_markdown_builder")
         app.add_builder(SphinxLlmMarkdownBuilder)
+        app.connect(
+            "config-inited",
+            apply_primary_config,
+            priority=CONFIG_SNAPSHOT_PRIORITY,
+        )
     app.add_config_value("llms_txt_enabled", True, "")
     app.add_config_value("llms_txt_description", "", "env")
+    app.add_config_value("llms_txt_details", "", "env")
     app.add_config_value("llms_txt_build_parallel", True, "env")
+    app.add_config_value("llms_txt_reuse_doctrees", True, "env")
+    app.add_config_value("llms_txt_markdown_docinfo", False, "env")
     app.add_config_value("llms_txt_suffix_mode", "auto", "env")
     app.add_config_value("llms_txt_full_build", False, "env")
     app.add_config_value("llms_txt_nested_enabled", True, "env")
@@ -1411,7 +1624,9 @@ def setup(app: Sphinx) -> dict[str, Any]:
         "env",
         types=(bool, list, tuple),
     )
+    app.add_config_value(PRESERVE_UNKNOWN_NODES_CONFIG, True, "env", types=(bool,))
     app.connect("config-inited", validate_suppress_unknown_node_warnings)
+    app.connect("builder-inited", _add_audience_tags)
     if "markdown_http_base" not in app.config.values:
         app.add_config_value("markdown_http_base", "", "env")
     generator = MarkdownGenerator(app)

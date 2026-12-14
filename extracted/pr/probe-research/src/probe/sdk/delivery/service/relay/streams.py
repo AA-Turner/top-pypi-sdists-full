@@ -19,7 +19,7 @@ from dataclasses import dataclass
 
 from probe.foundation.service_api.vocabularies import RelayFailure
 
-from .request import ApiCall
+from .request import ApiCall, get_fenced_headers
 from .targets import AllowedTargets
 from .upstream import DECODED_DROPS, INLINE_BYTES, get_failure_kind, get_timeout_parts, make_client
 
@@ -141,12 +141,19 @@ class HeldStreams:
             return _STOPPING
         if call.expires_at is not None and time.monotonic() >= call.expires_at:
             return {"failed": RelayFailure.EXPIRED, "message": "the caller's deadline passed while it waited"}
+        if call.is_fenced:
+            call.headers = get_fenced_headers(call.headers)
         if not self.targets.is_allowed(call.url, is_fenced=call.is_fenced):
             with self._lock:
                 self.refused_target += 1
             self.log(f"warning: relay: a sandboxed caller's stream refused (pid {call.caller_pid}): not the API")
             return {"failed": RelayFailure.REFUSED,
                     "message": "a caller in a sandbox reaches only the Probe API and the storage it hands out"}
+        refusal = self.targets.check_key(call.url, call.headers, is_fenced=call.is_fenced)
+        if refusal is not None:
+            with self._lock:
+                self.refused_target += 1
+            return {"failed": RelayFailure.REFUSED, "message": refusal}
         return None
 
     def _forward_body(self, held: _Held, answer: concurrent.futures.Future) -> None:

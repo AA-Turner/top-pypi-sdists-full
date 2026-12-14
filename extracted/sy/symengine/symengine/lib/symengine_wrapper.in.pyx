@@ -836,6 +836,79 @@ def load_basic(bytes s):
 
 repr_latex=[False]
 
+def _replace(expr, query, value, map, simultaneous, exact):
+    if not isinstance(query, type) and not callable(query):
+        _query = _sympify(query, False)
+        if _query is not None:
+            query = _query
+    if not isinstance(value, type) and not callable(value):
+        _value = _sympify(value, False)
+        if _value is not None:
+            value = _value
+
+    if isinstance(query, type):
+        _query = lambda e: isinstance(e, query)
+        if callable(value):
+            _value = lambda e, result: value(*e.args)
+        else:
+            raise TypeError(
+                "given a type, replace() expects another type or a callable")
+    elif isinstance(query, Basic):
+        # Without Wild support, a pattern matches only itself and the
+        # match dictionary is always empty.
+        _query = lambda e: {} if e == query else None
+        if isinstance(value, Basic):
+            _value = lambda e, result: value
+        elif callable(value):
+            _value = lambda e, result: value(**result)
+        else:
+            raise TypeError(
+                "given an expression, replace() expects another expression "
+                "or a callable")
+    elif callable(query):
+        _query = query
+        if callable(value):
+            _value = lambda e, result: value(e)
+        else:
+            raise TypeError(
+                "given a callable, replace() expects another callable")
+    else:
+        raise TypeError(
+            "first argument to replace() must be a type, an expression or "
+            "a callable")
+
+    mapping = {}
+
+    def rec_replace(e):
+        result = _query(e)
+        if result or result == {}:
+            v = _value(e, result)
+            if v is not None:
+                v = _sympify(v)
+                if v != e:
+                    if map:
+                        mapping[e] = v
+                    e = v
+        return e
+
+    def walk(rv):
+        args = rv.args
+        if args:
+            newargs = tuple([walk(a) for a in args])
+            if args != newargs:
+                rv = rv.func(*newargs)
+                if simultaneous:
+                    # if rv is something that was already matched (and
+                    # changed) then skip applying rec_replace again
+                    for i, a in enumerate(args):
+                        if rv == a and a != newargs[i]:
+                            return rv
+        return rec_replace(rv)
+
+    rv = walk(_sympify(expr))
+    return (rv, mapping) if map else rv
+
+
 cdef class Basic(object):
 
     def __str__(self):
@@ -1013,7 +1086,36 @@ cdef class Basic(object):
         cdef _DictBasic D = get_dict(*args)
         return c2py(symengine.xreplace(self.thisptr, D.c))
 
-    replace = xreplace
+    def replace(self, query, value, map=False, simultaneous=True, exact=None):
+        """
+        Replace matching subexpressions of ``self`` with ``value``.
+
+        Follows the semantics of SymPy's ``Basic.replace``:
+
+        1. ``query`` is a type and ``value`` is a type or a callable:
+           every instance of ``query`` is replaced by ``value(*expr.args)``.
+        2. ``query`` is an expression and ``value`` is an expression or a
+           callable: every subexpression equal to ``query`` is replaced by
+           ``value`` (or ``value()``). Wild patterns are not supported.
+        3. ``query`` and ``value`` are callables: every subexpression for
+           which ``query(expr)`` is true is replaced by ``value(expr)``.
+
+        The traversal is bottom-up. If ``map`` is True, also returns a
+        dictionary mapping each replaced subexpression to its replacement.
+        If ``simultaneous`` is False, replacements are allowed to be
+        matched again by ``query`` after their arguments change.
+
+        Examples
+        ========
+
+        >>> from symengine import symbols, sin, cos, Function
+        >>> x, y = symbols("x y")
+        >>> (sin(x) + cos(x)).replace(sin, cos)
+        2*cos(x)
+        >>> (x**2 + sin(x)).replace(lambda e: e.is_Pow, lambda e: e.args[0])
+        x + sin(x)
+        """
+        return _replace(self, query, value, map, simultaneous, exact)
 
     def msubs(Basic self not None, *args):
         cdef _DictBasic D = get_dict(*args)
@@ -1114,6 +1216,10 @@ cdef class Basic(object):
 
     @property
     def is_Relational(self):
+        return False
+
+    @property
+    def is_Piecewise(self):
         return False
 
     @property
@@ -1508,6 +1614,10 @@ eulergamma = EulerGamma()
 
 cdef class Boolean(Expr):
 
+    @property
+    def func(self):
+        return self.__class__
+
     def logical_not(self):
         return c2py(<rcp_const_basic>(deref(symengine.rcp_static_cast_Boolean(self.thisptr)).logical_not()))
 
@@ -1608,10 +1718,26 @@ class Xor(Boolean):
 
 
 class Relational(Boolean):
+    """A relation ``lhs rel_op rhs``.
+
+    ``lhs`` and ``rhs`` are the sides as stored, which can differ from the
+    order they were given in: the sides of an ``Equality`` or ``Unequality``
+    are kept in a canonical order, and there are no ``GreaterThan`` and
+    ``StrictGreaterThan`` classes, so ``Ge(a, b)`` is ``LessThan(b, a)`` and
+    ``Gt(a, b)`` is ``StrictLessThan(b, a)``, whose ``lhs`` is ``b``.
+    """
 
     @property
     def is_Relational(self):
         return True
+
+    @property
+    def lhs(self):
+        return self.args[0]
+
+    @property
+    def rhs(self):
+        return self.args[1]
 
     def __bool__(self):
         raise TypeError("cannot determine truth value of Relational")
@@ -1621,6 +1747,8 @@ Rel = Relational
 
 
 class Equality(Relational):
+
+    rel_op = "=="
 
     def __new__(cls, *args):
         return eq(*args)
@@ -1639,15 +1767,13 @@ class Equality(Relational):
     def is_Equality(self):
         return True
 
-    @property
-    def func(self):
-        return self.__class__
-
 
 Eq = Equality
 
 
 class Unequality(Relational):
+
+    rel_op = "!="
 
     def __new__(cls, *args):
         return ne(*args)
@@ -1662,15 +1788,13 @@ class Unequality(Relational):
         s = self.args_as_sage()
         return sage.ne(*s)
 
-    @property
-    def func(self):
-        return self.__class__
-
 
 Ne = Unequality
 
 
 class LessThan(Relational):
+
+    rel_op = "<="
 
     def __new__(cls, *args):
         return le(*args)
@@ -1690,6 +1814,8 @@ Le = LessThan
 
 
 class StrictLessThan(Relational):
+
+    rel_op = "<"
 
     def __new__(cls, *args):
         return lt(*args)
@@ -1756,6 +1882,22 @@ cdef class Number(Expr):
     @property
     def imag(self):
         return S.Zero
+
+    def round(self, n=None):
+        """Round to the nearest Integer, ties to even, or, if ``n`` is given,
+        to ``n`` decimal places, keeping the kind of number (an exact Rational
+        stays exact). Like SymPy's ``Number.round``.
+
+        A complex number is rounded in its real and imaginary parts; infinities
+        and nan are returned unchanged.
+        """
+        cdef RCP[const symengine.Number] x = symengine.rcp_static_cast_Number(self.thisptr)
+        if n is None:
+            return c2py(<rcp_const_basic>(symengine.number_round(deref(x))))
+        return c2py(<rcp_const_basic>(symengine.number_round(deref(x), int(n))))
+
+    def __round__(self, ndigits=None):
+        return self.round(ndigits)
 
 
 class Rational(Number):
@@ -2443,9 +2585,9 @@ class Function(Expr):
     def is_Function(self):
         return True
 
-    def func(self, *values):
-        import sys
-        return getattr(sys.modules[__name__], self.__class__.__name__.lower())(*values)
+    @property
+    def func(self):
+        return self.__class__
 
 
 class OneArgFunction(Function):
@@ -2849,7 +2991,7 @@ class Abs(OneArgFunction):
     def func(self):
         return self.__class__
 
-class FunctionSymbol(Function):
+class AppliedUndef(Function):
 
     def get_name(Basic self):
         cdef RCP[const symengine.FunctionSymbol] X = \
@@ -2871,17 +3013,34 @@ class FunctionSymbol(Function):
         name = self.get_name()
         return sage.function(name)(*self.args_as_sage())
 
-    def func(self, *values):
-        name = self.get_name()
-        return function_symbol(name, *values)
+    @property
+    def func(self):
+        # Like SymPy's, the undefined function itself: f(x).func is f.
+        return UndefFunction(self.get_name())
+
+
+FunctionSymbol = AppliedUndef  # an alias
 
 
 class UndefFunction(object):
     def __init__(self, name):
         self.name = name
 
+    @property
+    def __name__(self):
+        return self.name
+
     def __call__(self, *values):
         return function_symbol(self.name, *values)
+
+    def __eq__(self, other):
+        return isinstance(other, UndefFunction) and self.name == other.name
+
+    def __hash__(self):
+        return hash((UndefFunction, self.name))
+
+    def __repr__(self):
+        return self.name
 
 
 cdef rcp_const_basic pynumber_to_symengine(PyObject* o1):
@@ -2900,8 +3059,13 @@ cdef PyObject* symengine_to_sympy(rcp_const_basic o1):
     return <PyObject*>(t)
 
 cdef RCP[const symengine.Number] sympy_eval(PyObject* o1, long bits):
+    cdef Basic X
     prec = max(1, int(round(bits/3.3219280948873626)-1))
-    cdef Number X = sympify((<object>o1).n(prec))
+    result = (<object>o1).n(prec)
+    X = sympify(result)
+    if not symengine.is_a_Number(deref(X.thisptr)):
+        raise NotImplementedError(
+            "expression cannot be evaluated to a number: %r" % (result,))
     return symengine.rcp_static_cast_Number(X.thisptr)
 
 cdef RCP[const symengine.Number] sage_eval(PyObject* o1, long bits):
@@ -2952,6 +3116,14 @@ cdef class PyNumber(Number):
     def pyobject(self):
         return <object>deref(symengine.rcp_static_cast_PyNumber(self.thisptr)).get_py_object()
 
+    def round(self, n=None):
+        # SymEngine's round only knows its own number types, so round the
+        # wrapped object with its own __round__.
+        obj = self.pyobject()
+        if n is None:
+            return sympify(round(obj))
+        return sympify(round(obj, int(n)))
+
 
 class PyFunction(FunctionSymbol):
 
@@ -2972,8 +3144,41 @@ class PyFunction(FunctionSymbol):
         import sage.all as sage
         return sage.SR(self.pyobject())
 
+    @property
+    def func(self):
+        """Rebuilds the wrapped object with new arguments through its own
+        ``func``, so the result is again a PyFunction of the same class."""
+        pyfunc = getattr(self.pyobject(), "func", None)
+        if pyfunc is None:
+            return UndefFunction(self.get_name())
+        return _PyFunctionFunc(pyfunc)
+
     def pyobject(Basic self):
         return <object>deref(symengine.rcp_static_cast_PyFunction(self.thisptr)).get_py_object()
+
+class _PyFunctionFunc(object):
+    """``func`` of a PyFunction: its wrapped (SymPy) class, applied to
+    SymEngine arguments and converted back."""
+
+    def __init__(self, pyfunc):
+        self.pyfunc = pyfunc
+
+    @property
+    def __name__(self):
+        return self.pyfunc.__name__
+
+    def __call__(self, *values):
+        return sympify(self.pyfunc(*[_sympify(v)._sympy_() for v in values]))
+
+    def __eq__(self, other):
+        return isinstance(other, _PyFunctionFunc) and self.pyfunc == other.pyfunc
+
+    def __hash__(self):
+        return hash((_PyFunctionFunc, self.pyfunc))
+
+    def __repr__(self):
+        return repr(self.pyfunc)
+
 
 cdef class PyFunctionClass(object):
 
@@ -3124,8 +3329,23 @@ class Subs(Expr):
 
 class Piecewise(Function):
 
-    def __new__(self, *args):
+    def __new__(cls, *args):
+        # Also accept the flattened form of ``args`` (expr1, cond1, expr2,
+        # cond2, ...), so that ``p.func(*p.args) == p``.
+        if args and not isinstance(args[0], collections.abc.Iterable):
+            if len(args) % 2:
+                raise TypeError("Piecewise takes (expr, cond) pairs or an even "
+                                "number of arguments alternating expr and cond")
+            args = zip(args[0::2], args[1::2])
         return piecewise(*args)
+
+    @property
+    def func(self):
+        return self.__class__
+
+    @property
+    def is_Piecewise(self):
+        return True
 
     def _sympy_(self):
         import sympy
@@ -3963,6 +4183,10 @@ cdef class DenseMatrixBase(MatrixBase):
     def diff(self, *args):
         return _diff(self, *args)
 
+    def evalf(self, unsigned long prec=53, real=None):
+        """Evaluate each entry using the scalar evalf precision and domain."""
+        return self.applyfunc(lambda x: x.evalf(prec, real))
+
     #TODO: implement this in C++
     def subs(self, *args):
         cdef _DictBasic D = get_dict(*args)
@@ -3972,7 +4196,10 @@ cdef class DenseMatrixBase(MatrixBase):
         cdef _DictBasic D = get_dict(*args)
         return self.applyfunc(lambda x: x.xreplace(D))
 
-    replace = xreplace
+    def replace(self, query, value, map=False, simultaneous=True, exact=None):
+        return self.applyfunc(
+            lambda x: x.replace(query, value, map=map,
+                                simultaneous=simultaneous, exact=exact))
 
     @property
     def free_symbols(self):

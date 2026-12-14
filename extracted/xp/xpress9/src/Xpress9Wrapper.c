@@ -27,6 +27,7 @@ XPRESS9DLL_API XPRESS9_CONTEXT* Initialize() {
     }
     context->decoder = NULL;
     context->encoder = NULL;
+    context->optimizationLevel = 0;
 
     // Create a decoder and store it in the context
     context->decoder = Xpress9DecoderCreate(&status, NULL, XpressAllocMemoryCb, 
@@ -110,8 +111,14 @@ XPRESS9DLL_API UINT Decompress(XPRESS9_CONTEXT* context, BYTE *compressed, INT c
 exit:
     if (detach) {
         Xpress9DecoderDetach(&status, context->decoder, compressed, compressedSize);
+        if (status.m_uStatus != Xpress9Status_OK || originalSize == 0) {
+            // A failed decode leaves the decoder mid-stream and still attached to the
+            // caller's buffer, so Detach refuses and every later Attach would fail.
+            // Force a fresh session so the context stays usable.
+            Xpress9DecoderStartSession(&status, context->decoder, 1);
+        }
     }
-    
+
     return originalSize;
 }
 
@@ -143,7 +150,7 @@ XPRESS9DLL_API UINT Compress(XPRESS9_CONTEXT* context, BYTE *original, INT origi
         int compressionLevel = 9;
         params.m_uMtfEntryCount = 4;  // Use Move-To-Front with 4 entries
         params.m_uLookupDepth = compressionLevel;
-        params.m_uOptimizationLevel = 0;
+        params.m_uOptimizationLevel = context->optimizationLevel;
         params.m_uPtrMinMatchLength = 4;
         params.m_uMtfMinMatchLength = 2;
         // Calculate window size: for example, min(16 + (compressionLevel-6)*2, XPRESS9_WINDOW_SIZE_LOG2_MAX)

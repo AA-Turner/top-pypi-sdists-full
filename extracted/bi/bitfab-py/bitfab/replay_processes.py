@@ -129,6 +129,68 @@ def _progress_item(server_item: dict[str, Any], attempt: int) -> dict[str, Any]:
     }
 
 
+class ReplayItemReporter:
+    def __init__(
+        self,
+        carried_over_items: Sequence[ReplayItem],
+        *,
+        total: int,
+        experiment_id: str | None,
+        on_item_start: Callable[[ReplayItemStartProgress], None] | None,
+        on_item_finish: Callable[[ReplayItemFinishProgress], None] | None,
+    ) -> None:
+        self._lock = threading.Lock()
+        self._counts = carried_over_progress_counts(list(carried_over_items))
+        self._total = total
+        self._experiment_id = experiment_id
+        self._on_item_start = on_item_start
+        self._on_item_finish = on_item_finish
+
+    def started(self, server_item: dict[str, Any], attempt: int) -> None:
+        with self._lock:
+            self._counts["started"] += 1
+            snapshot = dict(self._counts)
+        if self._on_item_start is None:
+            return
+        with contextlib.suppress(Exception):
+            self._on_item_start(
+                ReplayItemStartProgress(
+                    type="started",
+                    experiment_id=self._experiment_id,
+                    test_run_id=self._experiment_id,
+                    started=snapshot["started"],
+                    completed=snapshot["completed"],
+                    total=self._total,
+                    succeeded=snapshot["succeeded"],
+                    errored=snapshot["errored"],
+                    item=_progress_item(server_item, attempt),
+                )
+            )
+
+    def finished(self, item: ReplayItem) -> None:
+        with self._lock:
+            self._counts["completed"] += 1
+            if item["error"] is None:
+                self._counts["succeeded"] += 1
+            else:
+                self._counts["errored"] += 1
+            snapshot = dict(self._counts)
+        if self._on_item_finish is None:
+            return
+        with contextlib.suppress(Exception):
+            self._on_item_finish(
+                ReplayItemFinishProgress(
+                    completed=snapshot["completed"],
+                    total=self._total,
+                    succeeded=snapshot["succeeded"],
+                    errored=snapshot["errored"],
+                    experiment_id=self._experiment_id,
+                    test_run_id=self._experiment_id,
+                    item=item,
+                )
+            )
+
+
 def build_process_launcher(
     *,
     registry_path: str,
@@ -163,7 +225,13 @@ def build_process_launcher(
         workdir = Path(tempfile.mkdtemp(prefix="bitfab-replay-work-"))
         cancel = threading.Event()
         lock = threading.Lock()
-        counts = carried_over_progress_counts(list(carried_over_items))
+        progress = ReplayItemReporter(
+            carried_over_items,
+            total=total,
+            experiment_id=experiment_id,
+            on_item_start=on_item_start,
+            on_item_finish=on_item_finish,
+        )
         results: dict[int, ReplayItem] = {}
         throttle = (
             ReplayMemoryThrottle()
@@ -187,57 +255,13 @@ def build_process_launcher(
                 file=stderr,
             )
 
-        def report_start(server_item: dict[str, Any], attempt: int) -> None:
-            with lock:
-                counts["started"] += 1
-                snapshot = dict(counts)
-            if on_item_start is None:
-                return
-            with contextlib.suppress(Exception):
-                on_item_start(
-                    ReplayItemStartProgress(
-                        type="started",
-                        experiment_id=experiment_id,
-                        test_run_id=experiment_id,
-                        started=snapshot["started"],
-                        completed=snapshot["completed"],
-                        total=total,
-                        succeeded=snapshot["succeeded"],
-                        errored=snapshot["errored"],
-                        item=_progress_item(server_item, attempt),
-                    )
-                )
-
-        def report_finish(item: ReplayItem) -> None:
-            with lock:
-                counts["completed"] += 1
-                if item["error"] is None:
-                    counts["succeeded"] += 1
-                else:
-                    counts["errored"] += 1
-                snapshot = dict(counts)
-            if on_item_finish is None:
-                return
-            with contextlib.suppress(Exception):
-                on_item_finish(
-                    ReplayItemFinishProgress(
-                        completed=snapshot["completed"],
-                        total=total,
-                        succeeded=snapshot["succeeded"],
-                        errored=snapshot["errored"],
-                        experiment_id=experiment_id,
-                        test_run_id=experiment_id,
-                        item=item,
-                    )
-                )
-
         def run_one(index: int) -> ReplayItem:
             server_item, attempt = work_items[index]
             if throttle is not None:
                 report_held_back(index, throttle.admit(index, cancel))
                 if cancel.is_set():
                     raise ReplayChildCancelled()
-            report_start(server_item, attempt)
+            progress.started(server_item, attempt)
             assignment_path = workdir / f"assignment-{index}.json"
             result_path = workdir / f"result-{index}.json"
             hook_error_path = workdir / f"hook-error-{index}.txt"
@@ -308,7 +332,7 @@ def build_process_launcher(
             finally:
                 if throttle is not None:
                     throttle.release(index)
-            report_finish(item)
+            progress.finished(item)
             return item
 
         try:

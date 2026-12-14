@@ -17,6 +17,14 @@ from probe.foundation.service_api.wire import invalid_params
 METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"})
 #: Headers a hop does not pass on (RFC 9110 7.6.1): the relay's own connection says them.
 HOP_HEADERS = frozenset({"connection", "keep-alive", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade"})
+#: Headers a fenced caller never sets (N1): the Host comes from the checked URL (no other virtual host behind
+#: the API's address), and proxies are this service's own.
+FENCED_DROPS = frozenset({"host", "proxy-authorization"})
+
+
+def get_fenced_headers(headers: list) -> list:
+    """A fenced caller's headers, less FENCED_DROPS."""
+    return [(name, value) for name, value in headers if name.lower() not in FENCED_DROPS]
 MAX_HEADERS = 128
 MAX_URL = 16 * 1024
 #: Each timeout part, at most (seconds).
@@ -102,6 +110,9 @@ def _parse(parameters: dict, fds: list[int]) -> ApiCall:
         for h in headers
     ):
         raise invalid_params(f"headers must be a list of at most {MAX_HEADERS} [name, value] strings")
+    if "body_file" in parameters or "body_sink_file" in parameters:
+        # Body files cross only the drop folder, whose door passes them on as fds (N1-3): never sent empty here.
+        raise invalid_params("body_file and body_sink_file are read only through the drop folder")
     call = ApiCall(method=method, url=url, headers=[(n, v) for n, v in headers if n.lower() not in HOP_HEADERS])
     call.fds = list(fds)
     stream = parameters.get("stream")

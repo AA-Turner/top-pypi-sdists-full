@@ -3,7 +3,13 @@
 from .middleware import (
     ErrorMiddleware,
     install_parent_url_tracking,
+    _find_building,
     _inject_into_scraper,
 )
 
-__all__ = ["ErrorMiddleware", "install_parent_url_tracking", "_inject_into_scraper"]
+__all__ = [
+    "ErrorMiddleware",
+    "install_parent_url_tracking",
+    "_inject_into_scraper",
+    "_find_building",
+]

@@ -14,6 +14,7 @@ from myst_parser.config.main import MdParserConfig
 from myst_parser.parsers.mdit import create_md_parser
 from sybil import Document, Example, Lexeme, Region
 from sybil.typing import Evaluator
+from unopt import unwrap
 
 from sybil_extras.parsers._line_offsets import line_offsets
 from sybil_extras.parsers.myst_parser._directive import parse_directive
@@ -38,11 +39,6 @@ class CodeBlockParser:
 
     This parser uses the myst-parser library, which extends
     markdown-it-py with MyST-specific syntax support.
-
-    Args:
-        language: The language that this parser should look for.
-        evaluator: The evaluator to use for evaluating code blocks in the
-            specified language.
     """
 
     def __init__(
@@ -51,11 +47,17 @@ class CodeBlockParser:
         language: str | None = None,
         evaluator: Evaluator | None = None,
     ) -> None:
-        """Initialize the parser."""
+        """Initialize the parser.
+
+        Args:
+            language: The language that this parser should look for.
+            evaluator: The evaluator to use for evaluating code blocks in the
+                specified language.
+        """
         self._language = language
         self._evaluator = evaluator
 
-    def evaluate(self, example: Example) -> None:
+    def evaluate(self, example: Example, /) -> None:
         """Evaluate method used when no evaluator is provided.
 
         This matches the behavior of Sybil's AbstractCodeBlockParser.
@@ -63,7 +65,7 @@ class CodeBlockParser:
         """
         raise NotImplementedError
 
-    def __call__(self, document: Document) -> Iterable[Region]:
+    def __call__(self, document: Document, /) -> Iterable[Region]:
         """Parse the document and yield regions for each fenced code
         block.
         """
@@ -106,8 +108,7 @@ class CodeBlockParser:
         # The built-in fence rule sets map. Upstream proposes a token class
         # with a required map:
         # https://github.com/executablebooks/markdown-it-py/pull/431
-        if token.map is None:  # pragma: no cover
-            raise ValueError(token)
+        start_line, end_line = unwrap(obj=token.map)
 
         # Extract just the language from the info string. The info string
         # can contain extra metadata (e.g., "python title=..."). MyST
@@ -128,7 +129,6 @@ class CodeBlockParser:
         if self._language is not None and block_language != self._language:
             return None
 
-        start_line, end_line = token.map
         region_start = offsets[start_line]
         if end_line < len(offsets):
             region_end = offsets[end_line] - 1
@@ -138,9 +138,9 @@ class CodeBlockParser:
         source_text = token.content
         body_offset = 0
         if is_directive:
-            _, source_text, body_offset = parse_directive(
-                content=token.content,
-            )
+            directive = parse_directive(content=token.content)
+            source_text = directive.body
+            body_offset = directive.body_offset
 
         source_start_line = start_line + 1 + body_offset
         if source_start_line < len(offsets):
@@ -182,8 +182,7 @@ class CodeBlockParser:
         # The built-in HTML block rule sets map. Upstream proposes a token
         # class with a required map:
         # https://github.com/executablebooks/markdown-it-py/pull/431
-        if token.map is None:  # pragma: no cover
-            raise ValueError(token)
+        start_line, end_line = unwrap(obj=token.map)
         content = token.content
         match = _INVISIBLE_CODE_BLOCK_PATTERN.match(string=content)
         if match is None:
@@ -198,7 +197,6 @@ class CodeBlockParser:
         if end_match is None:
             return None
 
-        start_line, end_line = token.map
         region_start = offsets[start_line]
         if end_line < len(offsets):
             region_end = offsets[end_line]

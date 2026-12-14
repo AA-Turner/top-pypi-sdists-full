@@ -1233,6 +1233,87 @@ def cloud_resource_delete(
 
 
 @command_metadata(
+    status=ReleaseStatus.BETA,
+    since="0.0.0",
+    output_formats=[OutputFormat.TEXT],
+    examples=[
+        CommandExample(
+            description="Stop new clusters from starting on a cloud resource.",
+            command="anyscale cloud resource cordon --cloud my-cloud --resource my-resource",
+            output_raw=command_examples.CLOUD_RESOURCE_CORDON_EXAMPLE,
+        ),
+    ],
+)
+@cloud_resource_group.command(
+    name="cordon",
+    short_help="Stop new clusters from starting on a cloud resource.",
+    help=(
+        "Stop new clusters from starting on a cloud resource. Clusters already running on "
+        "it keep running. Starts that would bring up a new cluster on it are refused, "
+        "including those whose compute config lists it as a fallback. Cordoning the cloud's "
+        "default resource also refuses compute configs that name no cloud resource. "
+        "Machine pools and KubeRay cloud resources can not be cordoned."
+    ),
+    cls=AnyscaleCommand,
+    is_beta=True,
+)
+@click.option(
+    "--cloud",
+    help="The name of the cloud the resource belongs to.",
+    type=str,
+    required=True,
+)
+@click.option(
+    "--resource",
+    help="The name of the cloud resource to cordon.",
+    type=str,
+    required=True,
+)
+@click.option("--yes", "-y", is_flag=True, default=False, help="Skip asking for confirmation.")
+def cloud_resource_cordon(cloud: str, resource: str, yes: bool) -> None:
+    CloudController().set_cloud_resource_cordoned(cloud, resource, cordoned=True, yes=yes)
+
+
+@command_metadata(
+    status=ReleaseStatus.BETA,
+    since="0.0.0",
+    output_formats=[OutputFormat.TEXT],
+    examples=[
+        CommandExample(
+            description="Start new clusters on a cordoned cloud resource again.",
+            command="anyscale cloud resource uncordon --cloud my-cloud --resource my-resource",
+            output_raw=command_examples.CLOUD_RESOURCE_UNCORDON_EXAMPLE,
+        ),
+    ],
+)
+@cloud_resource_group.command(
+    name="uncordon",
+    short_help="Reopen a cordoned cloud resource to new clusters.",
+    help=(
+        "Reopen a cordoned cloud resource to new clusters. Starts refused while it was "
+        "cordoned can be retried."
+    ),
+    cls=AnyscaleCommand,
+    is_beta=True,
+)
+@click.option(
+    "--cloud",
+    help="The name of the cloud the resource belongs to.",
+    type=str,
+    required=True,
+)
+@click.option(
+    "--resource",
+    help="The name of the cloud resource to uncordon.",
+    type=str,
+    required=True,
+)
+@click.option("--yes", "-y", is_flag=True, default=False, help="Skip asking for confirmation.")
+def cloud_resource_uncordon(cloud: str, resource: str, yes: bool) -> None:
+    CloudController().set_cloud_resource_cordoned(cloud, resource, cordoned=False, yes=yes)
+
+
+@command_metadata(
     status=ReleaseStatus.GA,
     since="0.0.0",
     output_formats=[OutputFormat.TEXT],
@@ -1280,7 +1361,7 @@ def cloud_resource_delete(
 @click.option(
     "--resources-file",
     "-f",
-    help="Path to a YAML file defining a single cloud resource or a list of cloud resources. Only applicable for customer-managed resources.",
+    help="Path to a YAML file listing every cloud resource in the cloud, as a list of cloud resources or the output of `anyscale cloud get`. Only applicable for customer-managed resources.",
     required=False,
 )
 @click.option(
@@ -2743,7 +2824,7 @@ def _get_cloud_info(
     :param cloud_id: The ID of the cloud to retrieve.
     :param name: The name of the cloud to retrieve.
     :param output: Optional file path to write output to.
-    :param include_status: If True, include status fields (created_at, is_default,
+    :param include_status: If True, include status fields (created_at, is_default, cordoned_at,
         operator/connector status and details). If False, these fields are hidden.
     :param output_format: Structured output format for stdout; ignored when
         writing to a file.
@@ -2769,6 +2850,7 @@ def _get_cloud_info(
             status_fields_to_hide = {
                 "created_at",
                 "is_default",
+                "cordoned_at",
                 "operator_status",
                 "operator_status_details",
                 "connector_status",

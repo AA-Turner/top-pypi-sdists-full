@@ -15,7 +15,7 @@ from anyscale.commands.doc_metadata import (
 from anyscale.commands.output_format import OutputFormat
 from anyscale.commands.util import AnyscaleCommand
 from anyscale.controllers.auth_controller import AuthController
-from anyscale.shared_anyscale_utils.conf import ANYSCALE_HOST
+import anyscale.shared_anyscale_utils.conf as shared_anyscale_conf
 from anyscale.utils.extra_headers_util import apply_extra_headers, get_extra_headers
 from anyscale.utils.proxy_util import get_proxy_config
 from anyscale.utils.rate_limit_retry_util import build_rate_limit_retry
@@ -26,7 +26,7 @@ log = BlockLogger()
 
 
 def get_unauthenticated_openapi_client():
-    conf = openapi_client.Configuration(host=ANYSCALE_HOST)
+    conf = openapi_client.Configuration(host=shared_anyscale_conf.get_host())
     conf.proxy, conf.proxy_headers = get_proxy_config(conf.host)
     conf.ssl_ca_cert = get_ssl_ca_cert_from_env()
     conf.connection_pool_maxsize = 100
@@ -57,13 +57,13 @@ def get_unauthenticated_openapi_client():
     "--no-expire",
     is_flag=True,
     default=False,
-    help="Do not expire the token.",
+    help="Request a key that doesn't expire. Your organization's maximum API key expiration still applies.",
 )
 @click.option(
     "--expire-in-days",
     type=int,
     default=7,
-    help="Expire the token after this many days.",
+    help="Number of days until the key expires. Your organization's maximum API key expiration can shorten it.",
 )
 @click.option(
     "--no-browser",
@@ -121,9 +121,11 @@ def anyscale_login(no_expire: bool, expire_in_days: int, no_browser: bool) -> No
         ).result
         if check_result.valid:
             AuthController().set(check_result.server_session_id)
+            log.info(
+                "The authentication will expire based on your organization's API key settings. "
+                "See https://docs.anyscale.com/auth/api-keys#max-expiration"
+            )
             log.info("Successfully logged in to Anyscale.")
-            if duration_seconds > 0:
-                log.info(f"The authentication will expire in {expire_in_days} days.")
             return
         time.sleep(3)
 

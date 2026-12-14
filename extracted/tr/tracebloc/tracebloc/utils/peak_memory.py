@@ -18,7 +18,10 @@ estimate rather than a guess):
                  ``17·s·h + 2.5·a·s²`` elements per layer per sample, at
                  ``DTYPE_BYTES``. Images: ``IMAGE_ACTIVATION_FACTOR`` times
                  the input tensor (a ResNet-50 at 224 px keeps ~100x its
-                 input). Other categories: none counted.
+                 input); keypoint detection ``KEYPOINT_ACTIVATION_FACTOR``
+                 times, as its models keep full-resolution feature maps
+                 (the zoo's HRNet Heatmap holds ~40 MB per sample at 64 px).
+                 Other categories: none counted.
 ``logits``       the language-model head's ``batch × seq × vocab`` tensor,
                  ``LOGITS_COPIES`` (4) times: the logits, the shifted copy
                  the causal loss makes, log-softmax, and its gradient.
@@ -62,6 +65,12 @@ DTYPE_BYTES = 4
 LOGITS_COPIES = 4
 SAVE_COPIES = 1
 IMAGE_ACTIVATION_FACTOR = 100
+#: Keypoint models keep stride-1 feature maps up to 512 channels, not the
+#: down-sampling stack the factor above was measured on. Measured (tracebloc/
+#: tracebloc-py-package#1727): the zoo's HRNet Heatmap at 64 px held ~2.4 GiB
+#: at batch 32 and ran out of memory at batch 128 on 6.9 GB. Set a little
+#: above the ~800x that measurement gives, conservative like the rest.
+KEYPOINT_ACTIVATION_FACTOR = 1000
 
 #: When the model does not say: GPT-2 / BERT-base sizes, a head of 64.
 DEFAULT_HIDDEN = 768
@@ -244,7 +253,12 @@ def estimate_peak_memory(
         if category in _TEXT_CATEGORIES_WITH_LM_HEAD:
             logits = batch * seq * vocab * DTYPE_BYTES * LOGITS_COPIES
     elif category in _IMAGE_CATEGORIES and size:
-        activations = batch * 3 * size * size * DTYPE_BYTES * IMAGE_ACTIVATION_FACTOR
+        factor = (
+            KEYPOINT_ACTIVATION_FACTOR
+            if category == KEYPOINT_DETECTION
+            else IMAGE_ACTIVATION_FACTOR
+        )
+        activations = batch * 3 * size * size * DTYPE_BYTES * factor
 
     terms = {
         "runtime": RUNTIME_BYTES,

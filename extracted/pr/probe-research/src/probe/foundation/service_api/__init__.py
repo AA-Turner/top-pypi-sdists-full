@@ -62,6 +62,7 @@ _HOMES = {
     "Any": "probe.foundation.service_api.wire",
     "ERROR_MESSAGES": "probe.foundation.service_api.wire",
     "ErrorCode": "probe.foundation.service_api.wire",
+    "HELLO_FIELDS": "probe.foundation.service_api.wire",
     "JSONRPC": "probe.foundation.service_api.wire",
     "MAX_LINE_BYTES": "probe.foundation.service_api.wire",
     "MAX_WAIT_S": "probe.foundation.service_api.wire",

@@ -8,11 +8,9 @@ from tomlrt._array import AoT
 from tomlrt._container import Table
 
 if TYPE_CHECKING:
-    from collections.abc import Container
     from typing import Protocol
 
     from tomlrt._errors import TOMLParseError
-    from tomlrt._slots import AoTEntry
 
     class ErrorBuilder(Protocol):
         """Build a parse error at a known source offset."""
@@ -23,9 +21,9 @@ if TYPE_CHECKING:
 def check_header(
     current: object,
     path: tuple[str, ...],
-    entry: AoTEntry | None,
-    error: ErrorBuilder,
     *,
+    is_aot: bool,
+    error: ErrorBuilder,
     at: int,
 ) -> None:
     if isinstance(current, AoT):
@@ -35,16 +33,16 @@ def check_header(
     elif current._header is not None:  # noqa: SLF001
         joined = ".".join(path)
         msg = (
-            f"redefinition of table {joined!r}"
-            if entry is None
-            else f"cannot redefine table {joined!r} as an array-of-tables"
+            f"cannot redefine table {joined!r} as an array-of-tables"
+            if is_aot
+            else f"redefinition of table {joined!r}"
         )
-    # During parsing a headerless table can acquire body slots only
+    # During parsing a headerless table can acquire dotted KVs only
     # through a dotted declaration, which seals it against its own header.
-    elif current._body_tail is not None:  # noqa: SLF001
+    elif current._dotted_kvs:  # noqa: SLF001
         joined = ".".join(path)
         msg = f"cannot define {joined!r} as a table: already created via dotted keys"
-    elif entry is not None:
+    elif is_aot:
         msg = (
             f"cannot define {'.'.join(path)!r} as an array-of-tables: "
             "already used as an implicit table"
@@ -96,34 +94,26 @@ def dotted_conflict(
     return error(f"cannot extend {what} {joined!r} via dotted keys", at=at)
 
 
-def check_inline_key_conflict(
+def inline_key_conflict(
+    current: object,
     path: tuple[str, ...],
-    seen_values: Container[tuple[str, ...]],
-    seen_prefixes: set[tuple[str, ...]],
     error: ErrorBuilder,
     *,
     at: int,
-) -> None:
-    if path in seen_values:
-        msg = f"duplicate key {'.'.join(path)!r} in inline table"
-        raise error(msg, at=at)
-    if path in seen_prefixes:
+) -> TOMLParseError:
+    if isinstance(current, Table) and current._value is None:  # noqa: SLF001
         msg = (
             f"key {'.'.join(path)!r} in inline table conflicts with "
             "an existing dotted-key prefix"
         )
-        raise error(msg, at=at)
-    for i in range(1, len(path)):
-        sub = path[:i]
-        if sub in seen_values:
-            msg = f"inline-table key {'.'.join(sub)!r} already defined as a value"
-            raise error(msg, at=at)
-        seen_prefixes.add(sub)
+    else:
+        msg = f"duplicate key {'.'.join(path)!r} in inline table"
+    return error(msg, at=at)
 
 
 __all__ = [
     "check_header",
-    "check_inline_key_conflict",
     "dotted_conflict",
+    "inline_key_conflict",
     "key_conflict",
 ]

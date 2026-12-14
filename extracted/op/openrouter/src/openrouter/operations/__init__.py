@@ -159,6 +159,12 @@ if TYPE_CHECKING:
         CreateCapacityPolicyRequest,
         CreateCapacityPolicyRequestTypedDict,
     )
+    from .createdecisions import (
+        CreateDecisionsGlobals,
+        CreateDecisionsGlobalsTypedDict,
+        CreateDecisionsRequest,
+        CreateDecisionsRequestTypedDict,
+    )
     from .createembeddings import (
         Content,
         ContentImageURL,
@@ -668,6 +674,16 @@ if TYPE_CHECKING:
         GetFileMetadataGlobalsTypedDict,
         GetFileMetadataRequest,
         GetFileMetadataRequestTypedDict,
+    )
+    from .getfilesusage import (
+        GetFilesUsageGlobals,
+        GetFilesUsageGlobalsTypedDict,
+        GetFilesUsageRequest,
+        GetFilesUsageRequestTypedDict,
+        GetFilesUsageResponse,
+        GetFilesUsageResponseTypedDict,
+        Workspace,
+        WorkspaceTypedDict,
     )
     from .getgeneration import (
         GetGenerationGlobals,
@@ -1600,6 +1616,10 @@ __all__ = [
     "CreateCapacityPolicyGlobalsTypedDict",
     "CreateCapacityPolicyRequest",
     "CreateCapacityPolicyRequestTypedDict",
+    "CreateDecisionsGlobals",
+    "CreateDecisionsGlobalsTypedDict",
+    "CreateDecisionsRequest",
+    "CreateDecisionsRequestTypedDict",
     "CreateEmbeddingsData",
     "CreateEmbeddingsDataTypedDict",
     "CreateEmbeddingsGlobals",
@@ -1946,6 +1966,12 @@ __all__ = [
     "GetFileMetadataGlobalsTypedDict",
     "GetFileMetadataRequest",
     "GetFileMetadataRequestTypedDict",
+    "GetFilesUsageGlobals",
+    "GetFilesUsageGlobalsTypedDict",
+    "GetFilesUsageRequest",
+    "GetFilesUsageRequestTypedDict",
+    "GetFilesUsageResponse",
+    "GetFilesUsageResponseTypedDict",
     "GetGenerationGlobals",
     "GetGenerationGlobalsTypedDict",
     "GetGenerationRequest",
@@ -2558,6 +2584,8 @@ __all__ = [
     "ValidatePrivateEndpointRequest",
     "ValidatePrivateEndpointRequestTypedDict",
     "Window",
+    "Workspace",
+    "WorkspaceTypedDict",
     "Zdr",
 ]
 
@@ -2670,6 +2698,10 @@ _dynamic_imports: dict[str, str] = {
     "CreateCapacityPolicyGlobalsTypedDict": ".createcapacitypolicy",
     "CreateCapacityPolicyRequest": ".createcapacitypolicy",
     "CreateCapacityPolicyRequestTypedDict": ".createcapacitypolicy",
+    "CreateDecisionsGlobals": ".createdecisions",
+    "CreateDecisionsGlobalsTypedDict": ".createdecisions",
+    "CreateDecisionsRequest": ".createdecisions",
+    "CreateDecisionsRequestTypedDict": ".createdecisions",
     "Content": ".createembeddings",
     "ContentImageURL": ".createembeddings",
     "ContentImageURLTypedDict": ".createembeddings",
@@ -3050,6 +3082,14 @@ _dynamic_imports: dict[str, str] = {
     "GetFileMetadataGlobalsTypedDict": ".getfilemetadata",
     "GetFileMetadataRequest": ".getfilemetadata",
     "GetFileMetadataRequestTypedDict": ".getfilemetadata",
+    "GetFilesUsageGlobals": ".getfilesusage",
+    "GetFilesUsageGlobalsTypedDict": ".getfilesusage",
+    "GetFilesUsageRequest": ".getfilesusage",
+    "GetFilesUsageRequestTypedDict": ".getfilesusage",
+    "GetFilesUsageResponse": ".getfilesusage",
+    "GetFilesUsageResponseTypedDict": ".getfilesusage",
+    "Workspace": ".getfilesusage",
+    "WorkspaceTypedDict": ".getfilesusage",
     "GetGenerationGlobals": ".getgeneration",
     "GetGenerationGlobalsTypedDict": ".getgeneration",
     "GetGenerationRequest": ".getgeneration",

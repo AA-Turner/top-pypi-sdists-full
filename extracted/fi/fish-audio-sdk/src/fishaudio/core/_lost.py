@@ -55,6 +55,9 @@ LOST: Mapping[tuple[str, str], Lost] = {
     ("POST", "/v1/tts"): billed("audio"),
     ("POST", "/v1/tts/stream/with-timestamp"): billed("audio"),
     ("POST", "/v1/asr"): billed("transcript"),
+    # A token minted again is a second token; one whose answer was lost is
+    # never seen and expires unused, but it cannot be listed to check.
+    ("POST", "/v1/auth/tokens"): OTHER,
     # Voices.
     ("POST", "/model"): create("voice", "voices"),
     ("PATCH", "/model/{voice_id}"): UPDATE,
@@ -108,6 +111,10 @@ LOST: Mapping[tuple[str, str], Lost] = {
         "background sound", "background sounds"
     ),
     ("DELETE", "/v1/agent/background-sounds/{asset_id}"): DELETE,
+    ("POST", "/v1/agent/disclosure-clips"): create(
+        "disclosure clip", "disclosure clips"
+    ),
+    ("DELETE", "/v1/agent/disclosure-clips/{asset_id}"): DELETE,
     ("POST", "/v1/agent/integration-connections"): OTHER,
     ("PATCH", "/v1/agent/integration-connections/{connection_id}"): OTHER,
     ("DELETE", "/v1/agent/integration-connections/{connection_id}"): OTHER,

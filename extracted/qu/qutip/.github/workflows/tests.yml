@@ -1,0 +1,397 @@
+# The name is short because we mostly care how it appears in the pull request
+# "checks" dialogue box - it looks like
+#     Tests / ubuntu-latest, python-3.9, defaults
+# or similar.
+name: Tests
+permissions:
+  contents: read
+
+on:
+    [push, pull_request]
+concurrency:
+    group: test_${{ github.ref }}
+    cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+defaults:
+  run:
+    # The slightly odd shell call is to force bash to read .bashrc, which is
+    # necessary for having conda behave sensibly.  We use bash as the shell even
+    # on Windows, since we don't run anything much complicated, and it makes
+    # things much simpler.
+    shell: bash -l -e {0}
+
+jobs:
+  cases:
+    name: ${{ matrix.os }}, python${{ matrix.python-version }}, ${{ matrix.case-name }}
+    runs-on: ${{ matrix.os }}
+    env:
+      MPLBACKEND: Agg  # Explicitly define matplotlib backend for Windows tests
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        # Test other versions of Python in special cases to avoid exploding the
+        # matrix size; make sure to test all supported versions in some form.
+        python-version: ["3.15"]
+        case-name: ["Latest"]
+        numpy-build: [""]
+        scipy-build: [""]
+        cython-build: [""]
+        numpy-run: [""]
+        scipy-run: [""]
+        # Skip semidefinite: CVXOPT fail to converge, reason unknown...
+        qutip-optional: ["[graphics,runtime_compilation,ipython,extras,mkl]"]
+        pytest-extra-options: ["-W ignore:Matrix:scipy.linalg._misc.LinAlgWarning"]
+        # coveralls: [1]  # Why didn't we try to upload them all?
+
+        # Extra special cases.  In these, the new variable defined should always
+        # be a truth-y value (for example, 'pypi: 1'), because
+        # the lack of a variable is _always_ false-y, and the defaults lack all
+        # the special cases.
+        include:
+          - case-name: MPI, version-1
+            os: ubuntu-latest
+            python-version: "3.13"
+            numpy-run: "==2.4.*"
+            scipy-run: "==1.17.*"
+            pypi: 1
+            mpi: 1
+
+            qutip-optional: "[full]"
+            # Install mpi4py to test mpi_pmap
+            # Should be enough to include this in one of the runs
+            # Both mpich and openmpi version 4 have caused problems in the past
+            # so we use openmpi version 5. Openmpi 5 and python 3.13-compatible
+            # version of mpi4py are currently only available on conda-forge:
+            conda-extra-pkgs: '"openmpi>=5.0" mpi4py pytest-mpi'
+
+          - case-name: no conda, version-2
+            os: ubuntu-latest
+            python-version: "3.14"
+            numpy-run: "==2.3.*"
+            scipy-run: "==1.16.*"
+            qutip-optional: "[full]"
+            no-conda: 1
+            pypi: 1
+
+          - case-name: version-3
+            os: ubuntu-24.04-arm
+            python-version: "3.13"
+            numpy-run: "==2.2.*"
+            scipy-run: "==1.15.*"
+            qutip-optional: "[graphics]"
+            pypi: 1
+
+          - case-name: version-4
+            os: ubuntu-latest
+            python-version: "3.13"
+            numpy-run: "==2.1.*"
+            scipy-run: "==1.14.*"
+            qutip-optional: "[graphics,mkl]"
+
+          - case-name: numpy fallback, nomkl
+            os: ubuntu-latest
+            python-version: "3.12"
+            numpy-run: "==1.26.*"
+            scipy-run: "==1.13.*"
+            qutip-optional: "[runtime_compilation,ipython,extras,mkl]"
+            pypi-extra-pkgs: "matplotlib==3.10.*"
+
+          - case-name: Oldest officially supported
+            os: ubuntu-latest
+            python-version: "3.12"
+            numpy-build: "==2.0.*"
+            scipy-build: "==1.13.*"
+            cython-build: "==3.0.*"
+            numpy-run: "==1.26.*"
+            scipy-run: "==1.13.*"
+            qutip-optional: ""
+            pypi-extra-pkgs: "cython==0.29.37 setuptools filelock platformdirs matplotlib==3.9.*"
+            pypi: 1
+            pytest-extra-options: "-W ignore:dep_util:DeprecationWarning -W ignore:matplotlib:UserWarning -W ignore::DeprecationWarning:Cython.Tempita -W ignore::pyparsing.warnings.PyparsingDeprecationWarning"
+
+          # Mac
+          # MKL on Intel macOS requires conda-forge packaging.
+          - case-name: macos - latest
+            os: macos-latest
+            python-version: "3.15"
+            nomkl: 1
+            qutip-optional: "[graphics,runtime_compilation,ipython,extras]"
+            pytest-extra-options: "-W ignore:Matrix:scipy.linalg._misc.LinAlgWarning"
+
+          - case-name: macos - Python 3.14
+            os: macos-latest
+            python-version: "3.14"
+            qutip-optional: "[graphics,runtime_compilation,ipython,extras,semidefinite]"
+            pytest-extra-options: "-W ignore:Matrix:scipy.linalg._misc.LinAlgWarning"
+
+          - case-name: macos - old setup
+            os: macos-15-intel  # Test on intel cpus
+            conda-extra-pkgs: '"pydiso>=0.3.1"'
+            python-version: "3.12"
+            numpy-build: "==2.0.*"
+            numpy-run: "==1.26.*"
+            scipy-run: "==1.16.*"
+            qutip-optional: "[ipython,extras]"
+            pytest-extra-options: "-W ignore:Matrix:scipy.linalg._misc.LinAlgWarning -W ignore::pyparsing.warnings.PyparsingDeprecationWarning"
+            pypi-extra-pkgs: "matplotlib==3.9.*"
+
+          # Windows
+          # x64 pip environment with runtime compilation dependencies
+          - case-name: Windows - latest - runtime compilation
+            os: windows-latest
+            python-version: "3.15"
+            qutip-optional: "[runtime_compilation]"
+            no-conda: 1
+            pypi: 1
+            # matplotlib not installed
+            pytest-extra-options: "-W ignore:Matrix:scipy.linalg._misc.LinAlgWarning -W ignore:matplotlib:UserWarning"
+
+          # ARM pip environment
+          - case-name: Windows ARM - latest - minimal install
+            os: windows-11-arm
+            python-version: "3.15"
+            no-conda: 1
+            pypi: 1
+            qutip-optional: ""
+            # matplotlib not installed
+            pytest-extra-options: "-W ignore:Matrix:scipy.linalg._misc.LinAlgWarning -W ignore:matplotlib:UserWarning"
+
+          # Conda: build against NumPy 2 and test against NumPy 1.26
+          - case-name: Windows - numpy fallback
+            os: windows-latest
+            python-version: "3.12"
+            numpy-build: "==2.0.*"
+            numpy-run: "==1.26.*"
+            scipy-run: "==1.17.*"
+            qutip-optional: "[ipython,extras]"
+            conda-extra-pkgs: '"pydiso>=0.3.1" "libblas=*=*mkl"'
+            pypi-extra-pkgs: "matplotlib==3.9.*"
+            pytest-extra-options: "-W ignore:dep_util:DeprecationWarning -W ignore::pyparsing.warnings.PyparsingDeprecationWarning -W \"ignore:The 'renderer' parameter of do_3d_projection\""
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: conda-incubator/setup-miniconda@v4
+        if: ${{ !matrix.no-conda }}
+        # Currently miniconda doesn't support Windows 11 ARM
+        with:
+          auto-update-conda: true
+          python-version: ${{ matrix.python-version }}
+          channels: conda-forge
+
+      - name: Install pip
+        if: ${{ !matrix.no-conda }}
+        shell: bash -l {0}
+        run: conda install pip -y -n test
+
+      # Miniconda/Miniforge do not yet provide a native Windows ARM installer.
+      - uses: actions/setup-python@v7
+        if: matrix.no-conda
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      # Meson, unlike setuptools/distutils, does not locate and activate the
+      # MSVC toolchain itself: it simply looks for cl.exe and link.exe in PATH.
+      # This writes the result to GITHUB_ENV, so every later step inherits it.
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: ${{ matrix.os == 'windows-11-arm' && 'arm64' || 'x64' }}
+
+      # Git for Windows ships a coreutils /usr/bin/link.exe,
+      # and bash puts that directory ahead of the MSVC toolchain in PATH.
+      # Deleting it same as what numpy, scipy do.
+      - name: Remove GNU link.exe (shadows MSVC link.exe under bash)
+        if: runner.os == 'Windows'
+        run: rm -f /usr/bin/link.exe /usr/bin/link
+
+      - name: Environment information
+        run: |
+          uname -a
+          if [[ "ubuntu-latest" == "${{ matrix.os }}" ]]; then
+              hostnamectl
+              lscpu
+              free -h
+          fi
+
+      - name: Build QuTiP wheel
+        run: |
+          cd ..  # Meson complain when the venv is in QuTiP's directory
+          python -m venv build_env
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            source ./build_env/Scripts/activate
+          else
+            source ./build_env/bin/activate
+          fi
+          cd qutip
+          python -m pip install meson-python meson ninja # build
+          python -m pip install "cython${{ matrix.cython-build }}"
+          python -m pip install "numpy${{ matrix.numpy-build }}"
+          python -m pip install "scipy${{ matrix.scipy-build }}"
+          python -m pip wheel . --no-build-isolation --no-deps
+          echo "Build environment:"
+          pip list
+
+      - name: Install QuTiP and dependencies
+        env: # Use env var to avoid issue with embedded quotes
+          CONDA_EXTRA_PKGS: ${{ matrix.conda-extra-pkgs }}
+        run: |
+          # Install the extra requirement
+          python -m pip install pytest pytest-rerunfailures
+          python -m pip install pytest-cov coveralls pytest-fail-slow
+          python -m pip install coverage[toml] chardet
+
+          # CORE_DEP installed here, but add it at each step to force pip to
+          # not update the versions at a later step.
+          # ps. conda install after a pip install of the same version will
+          # priorize the conda build. pip after the conda install will detect
+          # it as already installed.
+
+          CORE_DEP="numpy${{ matrix.numpy-run }} scipy${{ matrix.scipy-run }}"
+          if [[ "${{ matrix.pypi }}" ]]; then
+            pip install $CORE_DEP
+          else
+            conda install $CORE_DEP
+          fi
+
+          WHEEL=$( echo qutip*.whl )
+          echo $WHEEL
+
+          python -m pip install "$WHEEL${{ matrix.qutip-optional }}" $CORE_DEP -v
+
+          if [[ -n "${{ matrix.pypi-extra-pkgs }}" ]]; then
+            python -m pip install ${{ matrix.pypi-extra-pkgs }} $CORE_DEP
+          fi
+
+          if [[ -n "$CONDA_EXTRA_PKGS" ]]; then
+            conda install ${{ matrix.conda-extra-pkgs }} $CORE_DEP
+          fi
+
+      - name: Package information
+        run: |
+          if [[ "${{ matrix.no-conda }}" ]]; then
+            pip list
+          else
+            conda list
+          fi
+          python -c "import qutip; qutip.about()"
+
+      - name: Run tests
+        # If our tests are running for longer than an hour, _something_ is wrong
+        # somewhere.  The GitHub default is 6 hours, which is a bit long to wait
+        # to see if something hung.
+        timeout-minutes: 60
+        run: |
+          if [[ -n "${{ matrix.openmp }}" ]]; then
+            # Force OpenMP runs to use more threads, even if there aren't
+            # actually that many CPUs.  We have to check any dispatch code is
+            # truly being executed.
+            export QUTIP_NUM_PROCESSES=2
+          fi
+
+          PYTEST_OPTIONS="-Werror --strict-config --strict-markers --fail-slow=300 --durations=0 --durations-min=1.0 --verbosity=1 --cov=qutip --cov-report= --color=yes"
+
+          echo "PYTEST_OPTIONS=$PYTEST_OPTIONS" >> "$GITHUB_ENV"
+
+          pytest $PYTEST_OPTIONS ${{ matrix.pytest-extra-options }} tests
+          # Above flags are:
+          #  -Werror
+          #     treat warnings as errors
+          #  --strict-config
+          #     error out if the configuration file is not parseable
+          #  --strict-markers
+          #     error out if a marker is used but not defined in the
+          #     configuration file
+          #  --fail-slow=300
+          #     fail tests whose completed duration exceeds 300 seconds
+          #  --durations=0 --durations-min=1.0
+          #     at the end, show a list of all the tests that took longer than a
+          #     second to run
+          #  --verbosity=1
+          #     turn the verbosity up so pytest prints the names of the tests
+          #     it's currently working on
+          #  --cov=qutip
+          #     limit coverage reporting to code that's within the qutip package
+          #  --cov-report=
+          #     don't print the coverage report to the terminal---it just adds
+          #     cruft, and we're going to upload the .coverage file to Coveralls
+          #  --color=yes
+          #     force coloured output in the terminal
+
+      - name: Run MPI tests
+        if: matrix.mpi
+        timeout-minutes: 5
+        env:
+          # By default, the max. number of allowed worker processes in openmpi is
+          # (number of physical cpu cores) - 1.
+          # We only have 2 physical cores, but we want to test mpi_pmap with 2 workers.
+          PRTE_MCA_rmaps_default_mapping_policy: :oversubscribe
+        run: |
+          python tools/mpi_info.py
+          which mpirun && mpirun --version
+          mpirun -n 2 pytest $PYTEST_OPTIONS ${{ matrix.pytest-extra-options }} tests --with-mpi -m mpi --cov-append
+
+      - name: Upload to Coveralls
+        env:
+          GITHUB_TOKEN: ${{ secrets.github_token }}
+          COVERALLS_FLAG_NAME: ${{ matrix.os }}-${{ matrix.python-version }}-${{ matrix.case-name }}
+          COVERALLS_PARALLEL: true
+        run: coveralls --service=github
+
+  pyodide:
+    name: Pyodide, ${{ matrix.build }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [cp313, cp314]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pypa/cibuildwheel@v4.3.5
+        env:
+          CIBW_PLATFORM: pyodide
+          CIBW_BUILD: ${{ matrix.build }}-*
+          CIBW_TEST_GROUPS: tests
+          CIBW_TEST_SOURCES: tests pyproject.toml
+          CIBW_TEST_COMMAND: python -m pytest --color=yes tests
+
+  towncrier-check:
+    name: Verify Towncrier entry added
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install Towncrier
+        run: |
+          python -m venv towncrier_check
+          source towncrier_check/bin/activate
+          python -m pip install towncrier
+
+      - name: Verify Towncrier entry added
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_BRANCH: ${{ github.base_ref }}
+        run: |
+          # Fetch the pull request' base branch so towncrier will be able to
+          # compare the current branch with the base branch.
+          # Source: https://github.com/actions/checkout/#fetch-all-branches.
+          git fetch --no-tags origin +refs/heads/${BASE_BRANCH}:refs/remotes/origin/${BASE_BRANCH}
+          source towncrier_check/bin/activate
+          towncrier check --compare-with origin/${BASE_BRANCH}
+          towncrier build --version "$(cat VERSION)" --draft
+
+  finalise:
+    name: Finalise coverage reporting
+    needs: cases
+    runs-on: ubuntu-latest
+    container: python:3-slim
+    steps:
+      - name: Finalise coverage reporting
+        env:
+          GITHUB_TOKEN: ${{ secrets.github_token }}
+        run: |
+          python -m pip install coveralls
+          coveralls --service=github --finish

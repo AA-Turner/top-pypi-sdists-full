@@ -1,11 +1,55 @@
 import errno
+from collections import Counter
 import logging
 import os
+import resource
 import socket
 import threading
 import time
 import uuid
 from typing import Optional
+
+
+def _fd_diagnostics() -> dict:
+    """Best-effort, payload-free snapshot of this process's open descriptors."""
+    soft_limit, hard_limit = resource.getrlimit(resource.RLIMIT_NOFILE)
+    result = {"pid": os.getpid(), "soft_limit": soft_limit, "hard_limit": hard_limit}
+    try:
+        fd_directory = "/proc/self/fd" if os.path.isdir("/proc/self/fd") else "/dev/fd"
+        descriptors = os.listdir(fd_directory)
+        kinds = Counter()
+        socket_inodes = set()
+        for descriptor in descriptors:
+            try:
+                target = os.readlink(f"{fd_directory}/{descriptor}")
+            except OSError:
+                continue
+            kind = (
+                "socket" if target.startswith("socket:") else
+                "pipe" if target.startswith("pipe:") else
+                "anon_inode" if target.startswith("anon_inode:") else
+                "file"
+            )
+            kinds[kind] += 1
+            if kind == "socket":
+                socket_inodes.add(target[8:-1])
+        result.update(fd_count=len(descriptors), fd_kinds=dict(kinds))
+        tcp_ports = Counter()
+        for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+            try:
+                with open(table, encoding="ascii") as handle:
+                    next(handle)
+                    for line in handle:
+                        fields = line.split()
+                        if len(fields) > 9 and fields[9] in socket_inodes:
+                            port = int(fields[1].rsplit(":", 1)[1], 16)
+                            tcp_ports[f"{port}/{fields[3]}"] += 1
+            except OSError:
+                continue
+        result["tcp_local_port_state"] = dict(tcp_ports.most_common(10))
+    except OSError as error:
+        result["fd_error"] = str(error)
+    return result
 
 from adp_operator.c2c.handlers.data import handle_data
 from adp_operator.c2c.handlers.control import handle_kill
@@ -110,7 +154,29 @@ def start_tcp_server(
     liveness_monitor,
 ) -> None:
     server.settimeout(1.0)
+    last_fd_sample = 0.0
+    last_fd_snapshot = None
+    last_fd_warning = 0.0
     while not stop_event.is_set():
+        now = time.monotonic()
+        if now - last_fd_sample >= 10:
+            last_fd_sample = now
+            last_fd_snapshot = _fd_diagnostics()
+            fd_count = last_fd_snapshot.get("fd_count")
+            soft_limit = last_fd_snapshot["soft_limit"]
+            if (
+                isinstance(fd_count, int)
+                and soft_limit > 0
+                and fd_count >= soft_limit * 0.7
+                and now - last_fd_warning >= 30
+            ):
+                last_fd_warning = now
+                logging.warning(
+                    "[服务] FD 接近上限: node_id=%s instance_id=%s "
+                    "port=%s active_connections=%s client_threads=%s fd=%s",
+                    node_id, instance_id, server.getsockname()[1],
+                    len(connections), len(client_threads), last_fd_snapshot,
+                )
         try:
             connection, address = server.accept()
         except socket.timeout:
@@ -119,7 +185,15 @@ def start_tcp_server(
             if stop_event.is_set():
                 break
             if error.errno in {errno.EMFILE, errno.ENFILE, errno.ENOBUFS, errno.ENOMEM}:
-                logging.error("[服务] accept 资源不足，1 秒后重试: %s", error)
+                logging.error(
+                    "[服务] accept 资源不足，1 秒后重试: "
+                    "node_id=%s instance_id=%s port=%s "
+                    "active_connections=%s client_threads=%s "
+                    "fd_now=%s fd_last=%s error=%s",
+                    node_id, instance_id, server.getsockname()[1],
+                    len(connections), len(client_threads),
+                    _fd_diagnostics(), last_fd_snapshot, error,
+                )
                 stop_event.wait(1)
                 continue
             raise
@@ -341,9 +415,9 @@ def handle_tcp_client(
                 error,
             )
     except Exception as error:
-        logging.info(
+        logging.exception(
             "[服务] 请求处理失败: remote=%s:%s peer_node_id=%s "
-            "peer_instance_id=%s message_type=%s request_id=%s error=%s",
+            "peer_instance_id=%s message_type=%s request_id=%s error=%s fd=%s",
             address[0],
             address[1],
             (peer or {}).get("node_id"),
@@ -351,6 +425,7 @@ def handle_tcp_client(
             (message or {}).get("type"),
             (message or {}).get("request_id"),
             error,
+            _fd_diagnostics() if "filedescriptor out of range" in str(error) else None,
         )
     finally:
         if business_attachment:

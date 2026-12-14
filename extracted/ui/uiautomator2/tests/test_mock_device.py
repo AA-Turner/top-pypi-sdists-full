@@ -12,6 +12,7 @@ value it got back.
 from __future__ import absolute_import
 
 import base64
+import logging
 import time
 
 import pytest
@@ -213,6 +214,42 @@ def test_element_click_and_long_click(d, fake):
     d(text="Settings").long_click(duration=0.4)
     assert fake.last_rpc("click") == [540.0, 360.0, 400]
 
+    d(text="Settings").long_click(duration=0.4, use_swipe=True)
+    assert fake.last_rpc("swipe") == [540.0, 360.0, 540.0, 360.0, 120]
+
+
+def test_long_click_swipe_rejects_overlong_duration(d, fake):
+    """The swipe form must not silently truncate into a JSON-RPC timeout retry."""
+    with pytest.raises(ValueError, match="safe maximum"):
+        d.long_click(100, 200, duration=u2._LONG_CLICK_MAX_DURATION + 1, use_swipe=True)
+    assert fake.rpc_calls_of("swipe") == []
+
+    d.long_click(100, 200, duration=u2._LONG_CLICK_MAX_DURATION, use_swipe=True)
+    steps = fake.last_rpc("swipe")[-1]
+    assert steps == round(
+        u2._LONG_CLICK_MAX_DURATION / u2._LONG_CLICK_SWIPE_STEP_SECONDS
+        * u2._LONG_CLICK_SWIPE_PRESS_RATIO
+    )
+    assert steps * u2._LONG_CLICK_SWIPE_STEP_SECONDS <= (
+        u2.HTTP_TIMEOUT - u2._LONG_CLICK_TIMEOUT_MARGIN
+    )
+
+
+def test_long_click_swipe_holds_past_long_press_threshold(d, fake):
+    """duration is a lower bound: keep the AndroidX 1.5x long-press margin."""
+    for duration in (0.2, 0.4, 0.5):
+        d.long_click(100, 200, duration=duration, use_swipe=True)
+        steps = fake.last_rpc("swipe")[-1]
+        pressed = steps * u2._LONG_CLICK_SWIPE_STEP_SECONDS
+        assert pressed == pytest.approx(
+            duration * u2._LONG_CLICK_SWIPE_PRESS_RATIO,
+            abs=u2._LONG_CLICK_SWIPE_STEP_SECONDS,
+        )
+
+    d.long_click(100, 200, use_swipe=True)  # default duration 0.5s
+    steps = fake.last_rpc("swipe")[-1]
+    assert steps * u2._LONG_CLICK_SWIPE_STEP_SECONDS > 0.5
+
 
 def test_click_exists(d, fake):
     assert d(text="Settings").click_exists() is True
@@ -257,6 +294,14 @@ def test_swipe_ext(d, fake):
 
     d.swipe_ext("up", box=(0, 0, 1000, 1000))
     assert fake.last_rpc("swipe") == [500, 500, 500, 49, 55]
+
+    d.swipe_ext("down")
+    assert fake.last_rpc("swipe") == [540, 960, 540, 1825, 55]
+
+
+def test_swipe_ext_unknown_direction(d, fake):
+    with pytest.raises(ValueError, match=r"^Unknown direction: 'bottom'$"):
+        d.swipe_ext("bottom")
 
 
 def test_press_and_keyevent(d, fake):
@@ -386,7 +431,33 @@ def test_app_lifecycle(d, fake):
 
 def test_app_auto_grant_permissions(d, fake):
     d.app_auto_grant_permissions(PACKAGE)
-    assert ["pm", "grant", PACKAGE, "android.permission.CAMERA"] in fake.shell_calls
+    grants = [call[3] for call in fake.shell_calls if call[:3] == ["pm", "grant", PACKAGE]]
+    # the whole permission name, also when it does not start with "android."
+    assert grants == ["android.permission.CAMERA", "com.android.voicemail.permission.ADD_VOICEMAIL"]
+
+
+def test_app_auto_grant_permissions_warns_when_pm_rejects(d, fake, monkeypatch, caplog):
+    from uiautomator2.abstract import ShellResponse
+
+    rejected = "com.android.voicemail.permission.ADD_VOICEMAIL"
+    shell = d.shell
+
+    def shell_with_rejected_grant(cmdargs, *args, **kwargs):
+        ret = shell(cmdargs, *args, **kwargs)
+        if cmdargs == ["pm", "grant", PACKAGE, rejected]:
+            return ShellResponse("", 255)
+        return ret
+
+    monkeypatch.setattr(d, "shell", shell_with_rejected_grant)
+    with caplog.at_level(logging.INFO, logger="uiautomator2"):
+        d.app_auto_grant_permissions(PACKAGE)
+
+    # a rejected grant is not logged as granted, and the next permission is still tried
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    infos = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
+    assert "fail to auto grant permission %s (exit code 255, output: '')" % rejected in warnings
+    assert "auto grant permission android.permission.CAMERA" in infos
+    assert "auto grant permission %s" % rejected not in infos
 
 
 def test_session(d):
@@ -475,6 +546,9 @@ def test_coordinate_operations_default_display_compatibility(d, fake):
         d.long_click(100, 200, duration=0.4, **display_kwargs)
         assert fake.last_rpc("click") == [100, 200, 400]
 
+        d.long_click(100, 200, duration=0.4, use_swipe=True, **display_kwargs)
+        assert fake.last_rpc("swipe") == [100, 200, 100, 200, 120]
+
         before_len = len(fake.rpc_calls)
         d.double_click(120, 240, duration=0.01, **display_kwargs)
         assert fake.rpc_calls[before_len:] == [
@@ -508,6 +582,9 @@ def test_coordinate_operations_secondary_display_propagation(d, fake):
 
     d.long_click(100, 200, duration=0.4, display_id=2)
     assert fake.last_rpc("click") == [100, 200, 400, 2]
+
+    d.long_click(100, 200, duration=0.4, display_id=2, use_swipe=True)
+    assert fake.last_rpc("swipe") == [100, 200, 100, 200, 120, 2]
 
     before_len = len(fake.rpc_calls)
     d.double_click(0.25, 0.25, duration=0.01, display_id=3)
@@ -639,6 +716,9 @@ def test_display_selector_actions_inject_on_target_display(d, fake):
 
     el.long_click(duration=0.4)
     assert fake.last_rpc("click") == [360, 150, 400, 5]
+
+    el.long_click(duration=0.4, use_swipe=True)
+    assert fake.last_rpc("swipe") == [360, 150, 360, 150, 120, 5]
 
     el.swipe("left", steps=5)
     assert fake.last_rpc("swipe") == [360, 150, 40, 150, 5, 5]

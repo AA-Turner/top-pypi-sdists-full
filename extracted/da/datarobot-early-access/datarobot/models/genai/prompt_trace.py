@@ -94,16 +94,19 @@ class PromptTrace(APIObject):
     llm_settings : dict or None
         The LLM settings for the LLM blueprint. The specific keys allowed and the
         constraints on the values are defined in the response from `LLMDefinition.list`,
-        but this typically has dict fields. Either:
-        - ``system_prompt``: The system prompt that influences the LLM responses.
-        - ``max_completion_length``: The maximum number of tokens in the completion.
-        - ``temperature``: Controls the variability in the LLM response.
-        - ``top_p``: Sets whether the model considers next tokens with ``top_p`` probability mass.
-        Or
-        - ``system_prompt``: The system prompt that influences the LLM responses.
-        - ``validation_id``: The ID of the external model LLM validation.
-        - ``external_llm_context_size``: The context size of the external LLM, in tokens,
-        for external model-based LLM blueprints.
+        but this typically has dict fields.
+
+        Either:
+            * ``system_prompt``: The system prompt that influences the LLM responses.
+            * ``max_completion_length``: The maximum number of tokens in the completion.
+            * ``temperature``: Controls the variability in the LLM response.
+            * ``top_p``: Sets whether the model considers next tokens with ``top_p`` probability mass.
+
+        Or:
+            * ``system_prompt``: The system prompt that influences the LLM responses.
+            * ``validation_id``: The ID of the external model LLM validation.
+            * ``external_llm_context_size``: The context size of the external LLM, in tokens, for external model-based LLM blueprints.
+
     chat_name: str or None
         The name of the chat associated with the Trace.
     chat_id: str or None
@@ -128,7 +131,7 @@ class PromptTrace(APIObject):
         The ID of the evaluation dataset configuration associated with the trace.
     warning: str or None
         Any warnings associated with the trace.
-    """
+    """  # noqa: E501
 
     _path = "api/v2/genai/playgrounds/{}/trace/"
     _export_path = "api/v2/genai/playgrounds/{}/traceDatasets/"

@@ -14,7 +14,7 @@ if typing.TYPE_CHECKING:
         UpdateIssueRequestBodyType,
         UpdateIssuesRequestTagsApplyMode,
     )
-    from . import followers, messages, survey_responses, threads, voice_calls
+    from . import followers, messages, slas, survey_responses, threads, voice_calls
 _dynamic_imports: typing.Dict[str, str] = {
     "CreateIssueRequestPriority": ".types",
     "CreateIssueRequestType": ".types",
@@ -24,6 +24,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "UpdateIssuesRequestTagsApplyMode": ".types",
     "followers": ".followers",
     "messages": ".messages",
+    "slas": ".slas",
     "survey_responses": ".survey_responses",
     "threads": ".threads",
     "voice_calls": ".voice_calls",
@@ -60,6 +61,7 @@ __all__ = [
     "UpdateIssuesRequestTagsApplyMode",
     "followers",
     "messages",
+    "slas",
     "survey_responses",
     "threads",
     "voice_calls",

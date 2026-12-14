@@ -56,6 +56,21 @@ class LivenessMonitor:
                 self._refresh_outbound_connections()
                 self._connect_missing_neighbors(desired)
                 self._promote_stable_neighbors(desired)
+                with self._lock:
+                    relationships = sorted(self._relationship_instances_locked())
+                    inbound = sorted(self._observers)
+                    outbound = dict(sorted(self._connection_instances.items()))
+                if len(relationships) > STABLE_OBSERVER_COUNT:
+                    logging.info(
+                        "[存活] 观察选边超额: own=%s direct=%s desired=%s "
+                        "relationships=%s inbound=%s outbound=%s",
+                        self.state.identity()[1],
+                        sorted((peer_id, peer.get("instance_id")) for peer_id, peer
+                               in self.registry.direct_peers().items()),
+                        sorted((peer_id, peer["instance_id"]) for peer_id, peer
+                               in desired.items()),
+                        relationships, inbound, outbound,
+                    )
                 self._close_obsolete_connections(desired)
                 self._update_registry_neighbors()
                 self._update_topology_stability(desired)
@@ -100,7 +115,20 @@ class LivenessMonitor:
                 or instance_id in self._connection_instances.values()
                 or len(relationships) >= MAX_OBSERVER_CONNECTIONS
             ):
+                logging.info(
+                    "[存活] 拒绝入站观察: own=%s peer=%s desired=%s "
+                    "relationships=%s",
+                    own_instance_id, instance_id, sorted(desired),
+                    sorted(relationships),
+                )
                 return None
+            if previous is None and len(relationships) >= STABLE_OBSERVER_COUNT:
+                logging.info(
+                    "[存活] 接纳第三条入站观察: own=%s peer=%s desired=%s "
+                    "relationships=%s",
+                    own_instance_id, instance_id, sorted(desired),
+                    sorted(relationships),
+                )
             self._promote_stable_locked(desired)
             if (
                 previous is not None
@@ -373,10 +401,14 @@ class LivenessMonitor:
         for instance_id in sorted(selected_instances):
             logging.info(
                 "[存活] 观察关系超过 %s 条，随机关闭连接: "
-                "instance_id=%s direction=%s",
+                "own=%s instance_id=%s direction=%s desired=%s "
+                "relationships=%s obsolete=%s",
                 STABLE_OBSERVER_COUNT,
+                self.state.identity()[1],
                 instance_id,
                 "+".join(sorted(directions[instance_id])) or "unknown",
+                sorted(desired_instances), sorted(relationships),
+                obsolete_instances,
             )
 
     def _drop_outbound(self, peer_id: str) -> None:
@@ -392,6 +424,10 @@ class LivenessMonitor:
         connection = self._connections.get(peer_id)
         try:
             if connection is None:
+                logging.info(
+                    "[存活] 发起出站观察: own=%s peer_node=%s peer_instance=%s",
+                    self.state.identity()[1], peer_id, peer.get("instance_id"),
+                )
                 connection = self.registry.open_connection(peer_id, timeout=5)
                 self._connections[peer_id] = connection
                 with self._lock:
@@ -411,9 +447,11 @@ class LivenessMonitor:
                 and response.get("status") == "rejected"
             ):
                 self._drop_outbound(peer_id)
-                logging.debug(
-                    "[存活] %s 拒绝观察连接: %s",
-                    peer_id, response.get("reason", "rejected"),
+                logging.info(
+                    "[存活] 出站观察被拒绝: own=%s peer_node=%s "
+                    "peer_instance=%s reason=%s",
+                    self.state.identity()[1], peer_id,
+                    peer.get("instance_id"), response.get("reason", "rejected"),
                 )
                 return
             if response.get("type") != "observe_ack" or response.get("status") != "ok":

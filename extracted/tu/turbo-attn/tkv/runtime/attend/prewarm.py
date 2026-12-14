@@ -74,7 +74,7 @@ def _codec_probe_tensors(
     k_pd = (head_dim * k_bit_width + 7) // 8
     v_pd = (head_dim * v_bit_width + 7) // 8
     layout = fused_cs_layout(
-        num_kv_heads=num_kv_heads, k_packed_dim=k_pd, v_packed_dim=v_pd, page_size=1
+        num_kv_heads=num_kv_heads, k_packed_dim=k_pd, v_packed_dim=v_pd, page_size=page_size
     )
     total_bytes = int(layout["total_bytes"])
 

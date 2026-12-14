@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tradingeconomics
-Version: 4.5.12
+Version: 4.6.0
 Summary: PyPI client for the Trading Economics economic and financial data API.
 Home-page: https://github.com/tradingeconomics/tradingeconomics-python
 Download-URL: https://github.com/tradingeconomics/tradingeconomics-python/tree/main/dist
@@ -24,6 +24,7 @@ Requires-Python: >=3.8
 Description-Content-Type: text/x-rst
 License-File: LICENSE
 Requires-Dist: pandas<4,>=2.0
+Requires-Dist: python-dateutil>=2.8.2
 Requires-Dist: websocket-client>=1.0
 Dynamic: author
 Dynamic: author-email

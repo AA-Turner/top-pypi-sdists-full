@@ -11,6 +11,7 @@ from attrs import field as _attrs_field
 if TYPE_CHECKING:
     from ..models.seo_autopilot_address import SeoAutopilotAddress
     from ..models.seo_autopilot_business_line import SeoAutopilotBusinessLine
+    from ..models.seo_autopilot_starting_audit import SeoAutopilotStartingAudit
 
 
 T = TypeVar("T", bound="SeoAutopilotBrand")
@@ -35,6 +36,9 @@ class SeoAutopilotBrand:
         business_line (None | SeoAutopilotBusinessLine): The business line rented for the brand, or null while it has
             none. Rented when the brand is created or its plan starts, in the UK, US, Canada, the Netherlands and Australia;
             calls to it ring `forwards_to` and the texts directories send it are read for their codes.
+        starting_audit (None | SeoAutopilotStartingAudit): The starting on-page audit the SEO Autopilot pack includes
+            (G1), or null before it has run. Started once per brand website when the brand is added or a pack is bound,
+            never charged; read the findings at `/v1/visibility/audits/{id}`.
         updated_at (datetime.datetime | None):
     """
 
@@ -51,11 +55,13 @@ class SeoAutopilotBrand:
     niches: list[str]
     listings_email: str
     business_line: None | SeoAutopilotBusinessLine
+    starting_audit: None | SeoAutopilotStartingAudit
     updated_at: datetime.datetime | None
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.seo_autopilot_business_line import SeoAutopilotBusinessLine  # noqa: PLC0415
+        from ..models.seo_autopilot_starting_audit import SeoAutopilotStartingAudit  # noqa: PLC0415
 
         id = str(self.id)
 
@@ -87,6 +93,12 @@ class SeoAutopilotBrand:
         else:
             business_line = self.business_line
 
+        starting_audit: dict[str, Any] | None
+        if isinstance(self.starting_audit, SeoAutopilotStartingAudit):
+            starting_audit = self.starting_audit.to_dict()
+        else:
+            starting_audit = self.starting_audit
+
         updated_at: None | str
         if isinstance(self.updated_at, datetime.datetime):
             updated_at = self.updated_at.isoformat()
@@ -110,6 +122,7 @@ class SeoAutopilotBrand:
                 "niches": niches,
                 "listings_email": listings_email,
                 "business_line": business_line,
+                "starting_audit": starting_audit,
                 "updated_at": updated_at,
             }
         )
@@ -120,6 +133,7 @@ class SeoAutopilotBrand:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.seo_autopilot_address import SeoAutopilotAddress  # noqa: PLC0415
         from ..models.seo_autopilot_business_line import SeoAutopilotBusinessLine  # noqa: PLC0415
+        from ..models.seo_autopilot_starting_audit import SeoAutopilotStartingAudit  # noqa: PLC0415
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))
@@ -161,6 +175,21 @@ class SeoAutopilotBrand:
 
         business_line = _parse_business_line(d.pop("business_line"))
 
+        def _parse_starting_audit(data: object) -> None | SeoAutopilotStartingAudit:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                starting_audit_type_1 = SeoAutopilotStartingAudit.from_dict(data)
+
+                return starting_audit_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SeoAutopilotStartingAudit, data)
+
+        starting_audit = _parse_starting_audit(d.pop("starting_audit"))
+
         def _parse_updated_at(data: object) -> datetime.datetime | None:
             if data is None:
                 return data
@@ -190,6 +219,7 @@ class SeoAutopilotBrand:
             niches=niches,
             listings_email=listings_email,
             business_line=business_line,
+            starting_audit=starting_audit,
             updated_at=updated_at,
         )
 

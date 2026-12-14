@@ -39,7 +39,9 @@ class PhysicalResources(object):
         'tpu': 'int',
         'accelerator': 'str',
         'anyscale_tpu_hosts': 'int',
-        'cpu_architecture': 'str'
+        'cpu_architecture': 'str',
+        'max_cpu': 'int',
+        'max_memory': 'int'
     }
 
     attribute_map = {
@@ -49,10 +51,12 @@ class PhysicalResources(object):
         'tpu': 'tpu',
         'accelerator': 'accelerator',
         'anyscale_tpu_hosts': 'anyscale/tpu_hosts',
-        'cpu_architecture': 'cpu_architecture'
+        'cpu_architecture': 'cpu_architecture',
+        'max_cpu': 'max_cpu',
+        'max_memory': 'max_memory'
     }
 
-    def __init__(self, cpu=None, gpu=None, memory=None, tpu=None, accelerator=None, anyscale_tpu_hosts=None, cpu_architecture=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, cpu=None, gpu=None, memory=None, tpu=None, accelerator=None, anyscale_tpu_hosts=None, cpu_architecture=None, max_cpu=None, max_memory=None, local_vars_configuration=None):  # noqa: E501
         """PhysicalResources - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -65,6 +69,8 @@ class PhysicalResources(object):
         self._accelerator = None
         self._anyscale_tpu_hosts = None
         self._cpu_architecture = None
+        self._max_cpu = None
+        self._max_memory = None
         self.discriminator = None
 
         if cpu is not None:
@@ -81,6 +87,10 @@ class PhysicalResources(object):
             self.anyscale_tpu_hosts = anyscale_tpu_hosts
         if cpu_architecture is not None:
             self.cpu_architecture = cpu_architecture
+        if max_cpu is not None:
+            self.max_cpu = max_cpu
+        if max_memory is not None:
+            self.max_memory = max_memory
 
     @property
     def cpu(self):
@@ -242,6 +252,52 @@ class PhysicalResources(object):
         """
 
         self._cpu_architecture = cpu_architecture
+
+    @property
+    def max_cpu(self):
+        """Gets the max_cpu of this PhysicalResources.  # noqa: E501
+
+        The most CPUs a host may have, inclusive. At least CPU and at most 4 times it. When unset, a host has fewer than twice CPU.  # noqa: E501
+
+        :return: The max_cpu of this PhysicalResources.  # noqa: E501
+        :rtype: int
+        """
+        return self._max_cpu
+
+    @max_cpu.setter
+    def max_cpu(self, max_cpu):
+        """Sets the max_cpu of this PhysicalResources.
+
+        The most CPUs a host may have, inclusive. At least CPU and at most 4 times it. When unset, a host has fewer than twice CPU.  # noqa: E501
+
+        :param max_cpu: The max_cpu of this PhysicalResources.  # noqa: E501
+        :type: int
+        """
+
+        self._max_cpu = max_cpu
+
+    @property
+    def max_memory(self):
+        """Gets the max_memory of this PhysicalResources.  # noqa: E501
+
+        The most memory in bytes a host may have, inclusive, compared in whole GiB. At least memory and at most 4 times it. When unset, a host has less than twice memory.  # noqa: E501
+
+        :return: The max_memory of this PhysicalResources.  # noqa: E501
+        :rtype: int
+        """
+        return self._max_memory
+
+    @max_memory.setter
+    def max_memory(self, max_memory):
+        """Sets the max_memory of this PhysicalResources.
+
+        The most memory in bytes a host may have, inclusive, compared in whole GiB. At least memory and at most 4 times it. When unset, a host has less than twice memory.  # noqa: E501
+
+        :param max_memory: The max_memory of this PhysicalResources.  # noqa: E501
+        :type: int
+        """
+
+        self._max_memory = max_memory
 
     def to_dict(self):
         """Returns the model properties as a dict"""

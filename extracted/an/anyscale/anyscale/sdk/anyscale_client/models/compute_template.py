@@ -44,7 +44,8 @@ class ComputeTemplate(object):
         'archived_at': 'datetime',
         'config': 'ComputeTemplateConfig',
         'version': 'int',
-        'anonymous': 'bool'
+        'anonymous': 'bool',
+        'free_pod_shape_previews': 'list[FreePodShapePreview]'
     }
 
     attribute_map = {
@@ -59,10 +60,11 @@ class ComputeTemplate(object):
         'archived_at': 'archived_at',
         'config': 'config',
         'version': 'version',
-        'anonymous': 'anonymous'
+        'anonymous': 'anonymous',
+        'free_pod_shape_previews': 'free_pod_shape_previews'
     }
 
-    def __init__(self, id=None, name=None, creator_id=None, organization_id=None, project_id=None, created_at=None, last_modified_at=None, deleted_at=None, archived_at=None, config=None, version=None, anonymous=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, id=None, name=None, creator_id=None, organization_id=None, project_id=None, created_at=None, last_modified_at=None, deleted_at=None, archived_at=None, config=None, version=None, anonymous=None, free_pod_shape_previews=None, local_vars_configuration=None):  # noqa: E501
         """ComputeTemplate - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -80,6 +82,7 @@ class ComputeTemplate(object):
         self._config = None
         self._version = None
         self._anonymous = None
+        self._free_pod_shape_previews = None
         self.discriminator = None
 
         self.id = id
@@ -97,6 +100,8 @@ class ComputeTemplate(object):
         self.config = config
         self.version = version
         self.anonymous = anonymous
+        if free_pod_shape_previews is not None:
+            self.free_pod_shape_previews = free_pod_shape_previews
 
     @property
     def id(self):
@@ -367,6 +372,29 @@ class ComputeTemplate(object):
             raise ValueError("Invalid value for `anonymous`, must not be `None`")  # noqa: E501
 
         self._anonymous = anonymous
+
+    @property
+    def free_pod_shape_previews(self):
+        """Gets the free_pod_shape_previews of this ComputeTemplate.  # noqa: E501
+
+        The instance types each free pod shape instance group matched when this config was created, per cloud resource. Set only on the response that creates or finds the config, and only when the cluster manager returned a preview.  # noqa: E501
+
+        :return: The free_pod_shape_previews of this ComputeTemplate.  # noqa: E501
+        :rtype: list[FreePodShapePreview]
+        """
+        return self._free_pod_shape_previews
+
+    @free_pod_shape_previews.setter
+    def free_pod_shape_previews(self, free_pod_shape_previews):
+        """Sets the free_pod_shape_previews of this ComputeTemplate.
+
+        The instance types each free pod shape instance group matched when this config was created, per cloud resource. Set only on the response that creates or finds the config, and only when the cluster manager returned a preview.  # noqa: E501
+
+        :param free_pod_shape_previews: The free_pod_shape_previews of this ComputeTemplate.  # noqa: E501
+        :type: list[FreePodShapePreview]
+        """
+
+        self._free_pod_shape_previews = free_pod_shape_previews
 
     def to_dict(self):
         """Returns the model properties as a dict"""

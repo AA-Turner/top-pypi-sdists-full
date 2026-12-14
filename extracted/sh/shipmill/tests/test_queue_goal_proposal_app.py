@@ -11,8 +11,8 @@ from typing import Any
 
 import pytest
 
-from shipmill import queue as queue_mod
-from shipmill.model import Holder
+from shipmill import item_records
+from shipmill.model import Holder, ItemRef
 from shipmill.status import Facts, Issue, Row
 
 from .test_status_item import NONE
@@ -59,7 +59,7 @@ def both_reads(ws: ModuleType, ts: ModuleType, opener: str, association: str, *l
     opportunity, under the proposal, and of the proposal as triage_state.py reads one opener's"""
     _, note = read_proposal(ts, proposed_goal(opener, association))
     issues = [
-        Issue(OPPORTUNITY, "TRIAGED", verdict="opportunity", proposal=True, parent=f"{REPO}#{PROPOSAL}"),
+        Issue(OPPORTUNITY, "TRIAGED", verdict="opportunity", proposal=True, parent=ItemRef(REPO, PROPOSAL)),
         Issue(PROPOSAL, "TRIAGED", note=note),
     ]
     text = intake_lines(*lines)
@@ -75,7 +75,7 @@ def both_reads(ws: ModuleType, ts: ModuleType, opener: str, association: str, *l
 def record(found: Facts) -> dict[str, object]:
     """The record of the opportunity: queue's, and status --item --json's placing (cli.py builds
     it with the same queue.items), with its conditions"""
-    got = queue_mod.items(found, lambda _: NONE, None, [OPPORTUNITY])[OPPORTUNITY]
+    got = item_records.items(found, lambda _: NONE, None, [OPPORTUNITY])[OPPORTUNITY]
     return {**got.placing(), "conditions": [c.record() for c in got.conditions]}
 
 

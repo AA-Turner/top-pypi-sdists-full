@@ -17,6 +17,24 @@ async function runTask({
   signal?.throwIfAborted();
   if (!model || !model.includes("/"))
     throw new Error("An agent model in provider/model format is required");
+  const config = JSON.parse(env.OPENCODE_CONFIG_CONTENT || "{}");
+  const url = env.OPENAI_COMPATIBLE_BASE_URL;
+  const compatible = url && model.startsWith("openai-compatible/");
+  if (compatible) {
+    // As in runtime.py, isolate the local endpoint from OpenAI credentials.
+    const id = model.slice("openai-compatible/".length);
+    // Keep session titles on the same server as the prompt.
+    config.small_model = model;
+    const options = { baseURL: url.replace(/\/+$/, "") };
+    if (env.OPENAI_COMPATIBLE_API_KEY)
+      options.apiKey = "{env:OPENAI_COMPATIBLE_API_KEY}";
+    config.provider ??= {};
+    config.provider["openai-compatible"] = {
+      npm: "@ai-sdk/openai-compatible",
+      options,
+      models: { [id]: { name: id } },
+    };
+  }
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "abx-opencode-"));
   const toolsDir = path.join(workspace, ".opencode", "tools");
   fs.mkdirSync(toolsDir, { recursive: true });
@@ -24,7 +42,6 @@ async function runTask({
     path.join(__dirname, "done.js"),
     path.join(toolsDir, "done.js"),
   );
-  const config = JSON.parse(env.OPENCODE_CONFIG_CONTENT || "{}");
   Object.assign(config, {
     snapshot: false,
     instructions: [],
@@ -40,7 +57,9 @@ async function runTask({
   // without it. Keep the shared web server's execution settings unchanged.
   const childEnv = {
     ...env,
-    BUN_JSC_useJIT: "false",
+    // Loading the compatible provider in interpreter-only mode can exhaust
+    // the whole task deadline before the first tool call.
+    ...(compatible ? {} : { BUN_JSC_useJIT: "false" }),
     BUN_OPTIONS: [env.BUN_OPTIONS, "--smol"].filter(Boolean).join(" "),
     OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
   };

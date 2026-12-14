@@ -45,10 +45,11 @@ class DiscoverySource(BaseModel):
     last_successful_run_at: Optional[datetime] = None
     consecutive_failures: StrictInt = Field(description="How many scheduled runs have failed back to back.")
     is_enabled: StrictBool = Field(description="Whether scheduled runs may be dispatched against this source. A disabled source keeps its configs and its records - it is paused rather than removed, so re-enabling it resumes collection instead of starting a new source.")
+    discovery_connection_id: Optional[StrictStr] = None
     is_deleted: StrictBool = Field(description="Whether the source has been deleted. Deleted sources are retained so records already collected keep resolving, and so their evidence can be marked as originating from a deleted source.")
     deleted_at: Optional[datetime] = None
     last_updated_by_user: Optional[User] = None
-    __properties: ClassVar[List[str]] = ["created_at", "updated_at", "id", "organization_id", "name", "vendor", "source_class", "fields", "health", "health_details", "last_successful_run_at", "consecutive_failures", "is_enabled", "is_deleted", "deleted_at", "last_updated_by_user"]
+    __properties: ClassVar[List[str]] = ["created_at", "updated_at", "id", "organization_id", "name", "vendor", "source_class", "fields", "health", "health_details", "last_successful_run_at", "consecutive_failures", "is_enabled", "discovery_connection_id", "is_deleted", "deleted_at", "last_updated_by_user"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -109,6 +110,11 @@ class DiscoverySource(BaseModel):
         if self.last_successful_run_at is None and "last_successful_run_at" in self.model_fields_set:
             _dict['last_successful_run_at'] = None
 
+        # set to None if discovery_connection_id (nullable) is None
+        # and model_fields_set contains the field
+        if self.discovery_connection_id is None and "discovery_connection_id" in self.model_fields_set:
+            _dict['discovery_connection_id'] = None
+
         # set to None if deleted_at (nullable) is None
         # and model_fields_set contains the field
         if self.deleted_at is None and "deleted_at" in self.model_fields_set:
@@ -144,6 +150,7 @@ class DiscoverySource(BaseModel):
             "last_successful_run_at": obj.get("last_successful_run_at"),
             "consecutive_failures": obj.get("consecutive_failures"),
             "is_enabled": obj.get("is_enabled"),
+            "discovery_connection_id": obj.get("discovery_connection_id"),
             "is_deleted": obj.get("is_deleted"),
             "deleted_at": obj.get("deleted_at"),
             "last_updated_by_user": User.from_dict(obj["last_updated_by_user"]) if obj.get("last_updated_by_user") is not None else None

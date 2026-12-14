@@ -910,11 +910,14 @@ def get_every_page_deny(session_id: "str | None") -> str:
 
 #: What the papers hook answers a paper-type web search it holds (`papers_hook.py`):
 #: at most once per `PAPER_FIND_WINDOW_S`, and never after `probe paper find` ran
-#: inside it. Richard approved the wording 2026-10-12.
+#: inside it. Richard approved the wording 2026-10-12. Its last sentence (C1): a sandbox
+#: that may not write the drop folder gets exit 69 from every `probe`; Probe's hosted MCP
+#: needs no local service, and a held search runs when asked again (the hold stamp).
 PAPER_SEARCH_HOLD = (
     "Probe searches research papers, so this web search was held. Run "
     '`probe paper find "<the question as a sentence>"` first. After that, web searches run '
-    f"normally for {PAPER_FIND_WINDOW_S // 60} minutes."
+    f"normally for {PAPER_FIND_WINDOW_S // 60} minutes. If your sandbox stops `probe paper find` "
+    "(exit 69), use the `find_papers` tool of Probe's MCP server if you have it, else run this web search again."
 )
 
 
@@ -1499,14 +1502,6 @@ def _plain_dry_run(args: "list[str]") -> bool:
     return False
 
 
-def _is_agent_recorded(session_id: str, state: str) -> bool:
-    """Is this chat inline: the agent records Probe itself (`on` in the agent profile, `/probe inline`
-    in the daemon profile)?"""
-    if state != STATE_FULL:
-        return False
-    return session_profile(session_id) != RECORDER_DAEMON or is_inline(session_id, state)
-
-
 def compute_refusal(args: "list[str]", session_id: "str | None" = None,
                     state: "str | None" = None) -> "str | None":
     """`COMPUTE_DIRECTED_DENY` for a `COMPUTE_CHANGES` command run without `--directed` outside an inline
@@ -1517,7 +1512,7 @@ def compute_refusal(args: "list[str]", session_id: "str | None" = None,
     if key is None or not changes or carries_directed(args) or not session_id:
         return None
     state = state if state is not None else session_state(session_id)
-    if state is None or _is_agent_recorded(session_id, state):
+    if state is None or (state == STATE_FULL and get_agent_access(session_id, state).is_recording):
         return None
     return COMPUTE_DIRECTED_DENY.format(matched="probe " + key)
 
@@ -1575,7 +1570,7 @@ def switch_refusal(args: "list[str]", deny: str = INLINE_SWITCH_DENY,
 
     `session state <target> --directed` runs (the person asked); without the
     flag it is refused with `deny`, unless `session_id` is in auto
-    (`is_auto_chat`: the agent sets it by the work); `session state` alone only
+    (`get_agent_access`: the agent sets it by the work); `session state` alone only
     prints it. `toggle`, `track` and `untrack` flip it, so they never run from an agent.
     """
     matched = moves_switch(args)
@@ -1585,7 +1580,7 @@ def switch_refusal(args: "list[str]", deny: str = INLINE_SWITCH_DENY,
         return SWITCH_FLIP_DENY.format(matched=matched)
     if get_switch_target(args) is None or carries_directed(args):
         return None
-    if session_id and is_auto_chat(session_id):
+    if session_id and get_agent_access(session_id).can_move_switch:
         return None
     return deny.format(matched=matched)
 
@@ -1744,7 +1739,7 @@ DENY_REASON_OFF = (
 #: The two above in an auto chat (`is_auto_chat`), where the agent sets the state itself (probe auto mode).
 DENY_REASON_AUTO_OFF = (
     "Probe is off for this chat (auto mode), so `{matched}` was refused before it ran. If this is ML work, "
-    "run `probe session state on` (or `read` to only look something up) and retry; if not, leave Probe alone."
+    "run `probe session state on` (or `read` for lookups) in its own call, then retry; otherwise leave Probe alone."
 )
 DENY_REASON_AUTO_READ = (
     "Probe is read-only for this chat (auto mode), so `{matched}` was refused before it ran. If this work "

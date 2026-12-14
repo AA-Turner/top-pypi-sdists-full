@@ -37,6 +37,8 @@ class WarmPoolHost(object):
         'zone': 'str',
         'state': 'WarmPoolHostState',
         'cluster_id': 'str',
+        'workload': 'WarmPoolHostWorkload',
+        'workload_hidden': 'bool',
         'launched_at': 'datetime',
         'idle_since': 'datetime'
     }
@@ -46,11 +48,13 @@ class WarmPoolHost(object):
         'zone': 'zone',
         'state': 'state',
         'cluster_id': 'cluster_id',
+        'workload': 'workload',
+        'workload_hidden': 'workload_hidden',
         'launched_at': 'launched_at',
         'idle_since': 'idle_since'
     }
 
-    def __init__(self, instance_id=None, zone=None, state=None, cluster_id=None, launched_at=None, idle_since=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, instance_id=None, zone=None, state=None, cluster_id=None, workload=None, workload_hidden=False, launched_at=None, idle_since=None, local_vars_configuration=None):  # noqa: E501
         """WarmPoolHost - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -60,6 +64,8 @@ class WarmPoolHost(object):
         self._zone = None
         self._state = None
         self._cluster_id = None
+        self._workload = None
+        self._workload_hidden = None
         self._launched_at = None
         self._idle_since = None
         self.discriminator = None
@@ -71,6 +77,10 @@ class WarmPoolHost(object):
         self.state = state
         if cluster_id is not None:
             self.cluster_id = cluster_id
+        if workload is not None:
+            self.workload = workload
+        if workload_hidden is not None:
+            self.workload_hidden = workload_hidden
         self.launched_at = launched_at
         if idle_since is not None:
             self.idle_since = idle_since
@@ -168,6 +178,52 @@ class WarmPoolHost(object):
         """
 
         self._cluster_id = cluster_id
+
+    @property
+    def workload(self):
+        """Gets the workload of this WarmPoolHost.  # noqa: E501
+
+        The job, service, workspace or job queue whose cluster the host runs. Unset when it runs none, its cluster belongs to none of them, or the caller can't read the cluster.  # noqa: E501
+
+        :return: The workload of this WarmPoolHost.  # noqa: E501
+        :rtype: WarmPoolHostWorkload
+        """
+        return self._workload
+
+    @workload.setter
+    def workload(self, workload):
+        """Sets the workload of this WarmPoolHost.
+
+        The job, service, workspace or job queue whose cluster the host runs. Unset when it runs none, its cluster belongs to none of them, or the caller can't read the cluster.  # noqa: E501
+
+        :param workload: The workload of this WarmPoolHost.  # noqa: E501
+        :type: WarmPoolHostWorkload
+        """
+
+        self._workload = workload
+
+    @property
+    def workload_hidden(self):
+        """Gets the workload_hidden of this WarmPoolHost.  # noqa: E501
+
+        True when the host runs a cluster the caller can't read, so its workload is left out.  # noqa: E501
+
+        :return: The workload_hidden of this WarmPoolHost.  # noqa: E501
+        :rtype: bool
+        """
+        return self._workload_hidden
+
+    @workload_hidden.setter
+    def workload_hidden(self, workload_hidden):
+        """Sets the workload_hidden of this WarmPoolHost.
+
+        True when the host runs a cluster the caller can't read, so its workload is left out.  # noqa: E501
+
+        :param workload_hidden: The workload_hidden of this WarmPoolHost.  # noqa: E501
+        :type: bool
+        """
+
+        self._workload_hidden = workload_hidden
 
     @property
     def launched_at(self):

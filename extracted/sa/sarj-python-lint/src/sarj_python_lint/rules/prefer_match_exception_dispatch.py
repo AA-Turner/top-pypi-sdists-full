@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar, NamedTuple, final, override
 
@@ -77,7 +78,7 @@ _BUILTIN_EXCEPTION_TYPES = frozenset(
 )
 
 
-class _TypeBranch(NamedTuple):
+class TypeBranch(NamedTuple):
     subject: str
     types: frozenset[str]
 
@@ -233,7 +234,7 @@ class _AdjacentBareIfs:
     cursor: int
 
 
-def _adjacent_bare_ifs(statements: list[ast.stmt], start: int) -> _AdjacentBareIfs:
+def _adjacent_bare_ifs(statements: Sequence[ast.stmt], start: int) -> _AdjacentBareIfs:
     cursor = start
     candidates: list[ast.If] = []
     while cursor < len(statements):
@@ -246,11 +247,11 @@ def _adjacent_bare_ifs(statements: list[ast.stmt], start: int) -> _AdjacentBareI
 
 
 def _validated_branches(
-    candidates: list[ast.If],
+    candidates: Sequence[ast.If],
     subject: str,
     imports: ImportIndex,
-) -> list[tuple[ast.If, _TypeBranch, bool]] | None:
-    branches: list[tuple[ast.If, _TypeBranch, bool]] = []
+) -> list[tuple[ast.If, TypeBranch, bool]] | None:
+    branches: list[tuple[ast.If, TypeBranch, bool]] = []
     for statement in candidates:
         branch = _type_branch(statement.test, imports)
         if branch is None or branch.subject != subject:
@@ -265,7 +266,7 @@ def _validated_branches(
 def _nested_statement_lists(body: list[ast.stmt]) -> tuple[list[ast.stmt], ...]:
     blocks: list[list[ast.stmt]] = [body]
 
-    def visit(statements: list[ast.stmt]) -> None:
+    def visit(statements: Sequence[ast.stmt]) -> None:
         for statement in statements:
             match statement:
                 case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.ClassDef() | ast.Lambda():
@@ -290,8 +291,8 @@ def _nested_statement_lists(body: list[ast.stmt]) -> tuple[list[ast.stmt], ...]:
 
 
 def _is_classifier(
-    branches: list[tuple[ast.If, _TypeBranch, bool]],
-    statements: list[ast.stmt],
+    branches: Sequence[tuple[ast.If, TypeBranch, bool]],
+    statements: Sequence[ast.stmt],
     fallback_index: int,
 ) -> bool:
     if len(branches) < _MIN_TYPE_BRANCHES or fallback_index >= len(statements):
@@ -313,7 +314,7 @@ def _is_classifier(
     return len(seen) >= _MIN_TYPE_BRANCHES
 
 
-def _type_branch(test: ast.expr, imports: ImportIndex) -> _TypeBranch | None:
+def _type_branch(test: ast.expr, imports: ImportIndex) -> TypeBranch | None:
     if not (
         isinstance(test, ast.Call)
         and isinstance(test.func, ast.Name)
@@ -324,7 +325,7 @@ def _type_branch(test: ast.expr, imports: ImportIndex) -> _TypeBranch | None:
     ):
         return None
     types = _exception_type_references(test.args[1], imports)
-    return _TypeBranch(test.args[0].id, types) if types else None
+    return TypeBranch(test.args[0].id, types) if types else None
 
 
 def _exception_type_references(expression: ast.expr, imports: ImportIndex) -> frozenset[str] | None:
@@ -354,7 +355,7 @@ def _exception_type_reference(expression: ast.expr, imports: ImportIndex) -> str
     return qualified if qualified.rpartition(".")[2].endswith(_EXCEPTION_SUFFIXES) else None
 
 
-def _is_refinement_body(body: list[ast.stmt], subject: str) -> bool:
+def _is_refinement_body(body: Sequence[ast.stmt], subject: str) -> bool:
     return len(body) >= _MIN_REFINEMENTS and all(
         isinstance(statement, ast.If)
         and not statement.orelse
@@ -383,7 +384,7 @@ def _is_subject_projection(value: ast.expr, subject: str) -> bool:
     return isinstance(value, ast.Name) and value.id == subject
 
 
-def _body_terminates(body: list[ast.stmt]) -> bool:
+def _body_terminates(body: Sequence[ast.stmt]) -> bool:
     if not body:
         return False
     match body[-1]:

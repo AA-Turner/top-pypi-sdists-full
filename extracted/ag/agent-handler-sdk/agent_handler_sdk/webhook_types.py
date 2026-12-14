@@ -105,16 +105,44 @@ class TransformWebhooksInput(BaseModel):
     url: str = Field(..., description="Request URL")
     headers: dict[str, str] = Field(..., description="HTTP headers")
     body: dict[str, Any] = Field(..., description="Request body")
+    cursor: Optional[str] = Field(
+        None, description="Where the last successful transform for this subscription left off; None when there is none"
+    )
+
+
+class WebhookEvent(BaseModel):
+    """One event a transform returns; the backend filters, dedupes and delivers each separately."""
+
+    # Validation errors would otherwise quote the event's content, which is customer data.
+    model_config = ConfigDict(extra="allow", hide_input_in_errors=True)
+
+    event_type: str = Field(..., description="The event's type, one of the connector's declared event types")
+    input: dict[str, Any] = Field(
+        ..., description="The notification this event came from; input filters and dedup read it"
+    )
+    output: dict[str, Any] = Field(..., description="One record; output filters and dedup read it")
+    data: Optional[Any] = Field(
+        None, description="What the customer receives as the webhook's data; None delivers output"
+    )
 
 
 class TransformWebhooksOutput(BaseModel):
     """Output from transform_webhooks function."""
 
-    model_config = ConfigDict(extra="allow")
+    # Validation errors would otherwise quote the payload or events, which are customer data.
+    # A numeric cursor (Gmail's historyId) is stored as a string instead of failing the transform.
+    model_config = ConfigDict(extra="allow", hide_input_in_errors=True, coerce_numbers_to_str=True)
 
     valid: bool = Field(..., description="Whether transformation succeeded")
     data: Optional[Any] = Field(None, description="Transformed payload")
     error: Optional[str] = Field(None, description="Error message if transformation failed")
+    events: Optional[list[WebhookEvent]] = Field(
+        None, description="Events to deliver one by one; None means deliver data as one webhook"
+    )
+    cursor: Optional[str] = Field(
+        None,
+        description="Where this call left off. Leave unset to keep the saved cursor; set None to clear it",
+    )
 
 
 class TeardownWebhooksInput(BaseModel):

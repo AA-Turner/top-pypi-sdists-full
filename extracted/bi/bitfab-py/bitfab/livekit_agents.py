@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import inspect
 import json
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Union
 
 from google.protobuf import json_format
@@ -37,12 +39,28 @@ from bitfab.client import (
     get_current_trace,
 )
 from bitfab.constants import INTEGRATION_FIXTURES_KEY, _replay_context
+from bitfab.http import flush_traces
 from bitfab.integration_fixture import (
     create_integration_fixture_context,
     has_integration_fixture,
 )
+from bitfab.livekit_simulate import (
+    REPLAY_USERDATA_KEY,
+    AdaptScenario,
+    SimulationMode,
+    build_livekit_simulate_launcher,
+    sandbox_settings_for_job,
+)
 from bitfab.mock_matching import MATCHER
 from bitfab.mock_override import SpanNodeMeta
+from bitfab.replay import (
+    ReplayConcurrency,
+    ReplayItem,
+    ReplayResult,
+    _original_span_id,
+    execute_replay_item_async,
+    serialize_replay_item,
+)
 from bitfab.stream_finalization import StreamFinalizationError
 from bitfab.unrecorded_tools import (
     RECORDED_OR_PLACEHOLDER,
@@ -69,6 +87,7 @@ USER_LATENCY_FIELDS = (
 )
 REPLY_LATENCY_FIELDS = ("llm_node_ttft", "tts_node_ttfb", "e2e_latency")
 RUN_CALL_SIMULATION_RUN_ID = "bitfab-run-call"
+REPLAY_DELIVERY_TIMEOUT_SECONDS = 60.0
 SIMULATED_USER_SPAN_NAME = "simulated_user"
 HANG_UP_TOOL_NAME = "hang_up"
 CALL_STARTED_NOTE = "(The call has connected. You speak first.)"
@@ -131,11 +150,87 @@ def _last_user_message(chat_ctx: lk_llm.ChatContext) -> lk_llm.ChatMessage | Non
     return None
 
 
-def _recorded_job() -> dict[str, str] | None:
+def _recorded_room() -> dict[str, str] | None:
+    job_context = get_job_context(required=False)
+    room = job_context.job.room if job_context is not None else None
+    if room is None or not room.sid:
+        return None
+    return {"sid": room.sid, "name": room.name}
+
+
+def _room_metadata() -> dict[str, str]:
+    room = _recorded_room()
+    if room is None or _replay_context.get() is not None:
+        return {}
+    return {"livekit.room_sid": room["sid"], "livekit.room_name": room["name"]}
+
+
+def _recorded_job() -> dict[str, Any] | None:
     job_context = get_job_context(required=False)
     if job_context is None or _replay_context.get() is not None:
         return None
-    return {"id": job_context.job.id, "metadata": job_context.job.metadata}
+    job: dict[str, Any] = {
+        "id": job_context.job.id,
+        "metadata": job_context.job.metadata,
+    }
+    room = _recorded_room()
+    if room is not None:
+        job["room"] = room
+    return job
+
+
+def _checked_replay_userdata(value: Any) -> dict[str, Any] | None:
+    try:
+        plain = dict(value) if isinstance(value, Mapping) else value
+        checked = json.loads(json.dumps(plain, allow_nan=False))
+    except (TypeError, ValueError, RecursionError) as error:
+        reason = str(error)
+    else:
+        if isinstance(checked, dict):
+            return checked
+        reason = f"expected a dict, got {type(value).__name__}"
+    warn_once(
+        f"livekit-replay-userdata-unusable:{reason}",
+        f"Bitfab did not record the replay_userdata passed to instrument(), because "
+        f"LiveKit scenarios only carry a dict of plain JSON values: {reason}. The "
+        "call is recorded without it.",
+    )
+    return None
+
+
+def _replay_assignment() -> dict[str, Any] | None:
+    job_context = get_job_context(required=False)
+    simulation = job_context.simulation_context() if job_context is not None else None
+    if simulation is None:
+        return None
+    try:
+        userdata = simulation.userdata()
+    except ValueError:
+        return None
+    entry = userdata.get(REPLAY_USERDATA_KEY) if isinstance(userdata, dict) else None
+    path = entry.get("assignment") if isinstance(entry, dict) else None
+    if not isinstance(path, str):
+        return None
+    try:
+        assignment = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        warn_once(
+            f"livekit-replay-assignment-unreadable:{path}",
+            f"This LiveKit simulation asked Bitfab to replay a recorded call from "
+            f"{path}, but that file could not be read, so the call is recorded as "
+            "a new call instead. Run the agent on the machine that started the "
+            "replay, which is what lk agent simulate does when you pass it the "
+            "agent's entrypoint.",
+        )
+        return None
+    return assignment if isinstance(assignment, dict) else None
+
+
+def _write_replay_result(path: str, serialized: str) -> None:
+    result_path = Path(path)
+    partial_path = result_path.with_name(f"{result_path.name}.partial")
+    partial_path.write_text(serialized, encoding="utf-8")
+    partial_path.replace(result_path)
 
 
 def _simulation_metadata() -> dict[str, str]:
@@ -165,7 +260,7 @@ def _recorded_scenario() -> dict[str, Any] | None:
         "label": scenario.label,
         "instructions": scenario.instructions,
         "agent_expectations": scenario.agent_expectations,
-        "tags": list(scenario.tags),
+        "tags": dict(scenario.tags),
         "userdata": simulation.userdata(),
     }
     return {name: value for name, value in values.items() if value}
@@ -372,6 +467,8 @@ class _SessionRecorder:
         self.replay_errors: list[BaseException] = []
         self.replay_user_turn_pending = False
         self.live_tools = False
+        self.replays_call = False
+        self.replay_userdata: dict[str, Any] | None = None
         session.on("conversation_item_added", self._on_item_added)
         session.on("function_tools_executed", self._on_tools_executed)
         session.on("error", self._on_error)
@@ -381,6 +478,12 @@ class _SessionRecorder:
     @property
     def _key(self) -> str:
         return self._integration._trace_function_key
+
+    @property
+    def _span_key(self) -> str:
+        if self.replays_call:
+            return self._integration._call_key
+        return self._key
 
     @property
     def _client(self) -> Any:
@@ -395,7 +498,10 @@ class _SessionRecorder:
             agent = kwargs.get("agent", args[0] if args else None)
             if isinstance(agent, Agent):
                 self.instrument_agent(agent)
-                if self._records_call():
+                assignment = self._call_replay_assignment()
+                if assignment is not None:
+                    await self._open_replayed_call(assignment)
+                elif self._records_call():
                     await self._open_call(agent)
             return await original_start(*args, **kwargs)
 
@@ -478,13 +584,17 @@ class _SessionRecorder:
         should_mock = not self.live_tools and self._integration._should_mock(name)
         try:
             if not self.live_tools:
-                self._integration._assert_replay_tool_call_is_safe(name, should_mock)
+                self._integration._assert_replay_tool_call_is_safe(
+                    name,
+                    should_mock,
+                    self._span_key if self.replays_call else None,
+                )
         except RuntimeError as error:
             self.replay_errors.append(error)
             raise
 
         @self._client._integration_span(
-            self._key,
+            self._span_key,
             name=name,
             type="function",
             capture_when="nested",
@@ -587,7 +697,7 @@ class _SessionRecorder:
                 get_current_span().add_context(context)
 
         llm_span = self._client._integration_span(
-            self._key,
+            self._span_key,
             name=f"{type(agent).__name__}.llm_node",
             type="llm",
             finalize=finalize,
@@ -651,7 +761,7 @@ class _SessionRecorder:
         scope_ready: asyncio.Future[TurnScope] = loop.create_future()
 
         @self._client._integration_span(
-            self._key,
+            self._span_key,
             name=self._key,
             type="agent",
             finalize=lambda _value: turn.recorded_output(),
@@ -690,6 +800,7 @@ class _SessionRecorder:
                 "livekit.turn_index": turn.index,
                 "livekit.agent": _agent_name(agent),
                 **_simulation_metadata(),
+                **_room_metadata(),
             }
         )
         root = _trace_root_span_context()
@@ -722,6 +833,72 @@ class _SessionRecorder:
             and _active_trace_function_key() != key
         )
 
+    def _call_replay_assignment(self) -> dict[str, Any] | None:
+        if (
+            self._integration._call_trace_function_key is None
+            or self._call is not None
+            or _replay_context.get() is not None
+        ):
+            return None
+        return _replay_assignment()
+
+    async def _open_replayed_call(self, assignment: dict[str, Any]) -> None:
+        loop = asyncio.get_running_loop()
+        call = _Call(done=loop.create_future())
+        self._call = call
+        self.replays_call = True
+        self.live_tools = _original_span_id(assignment["server_item"]) is None
+        scope_ready: asyncio.Future[contextvars.Context] = loop.create_future()
+
+        async def replayed_call(*_recorded_inputs: Any) -> dict[str, Any]:
+            scope_ready.set_result(contextvars.copy_context())
+            await call.done
+            await asyncio.gather(*call.turn_tasks, return_exceptions=True)
+            if self.replay_errors:
+                raise self.replay_errors[0]
+            return call.output()
+
+        replay = loop.create_task(self._replay_call(replayed_call, assignment))
+        call.task = replay
+        with contextlib.suppress(RuntimeError):
+            get_job_context().add_shutdown_callback(self.wait_for_call)
+        await asyncio.wait({scope_ready, replay}, return_when=asyncio.FIRST_COMPLETED)
+        if not scope_ready.done():
+            reason = replay.exception() or replay.result()["error"]
+            with contextlib.suppress(Exception):
+                get_job_context().shutdown(reason="Bitfab could not start the replay")
+            raise RuntimeError(
+                "Bitfab could not start the replay of this call, so the call was "
+                f"not run: {reason}"
+            )
+        for variable, value in scope_ready.result().items():
+            variable.set(value)
+
+    async def _replay_call(
+        self,
+        replayed_call: Callable[..., Awaitable[dict[str, Any]]],
+        assignment: dict[str, Any],
+    ) -> ReplayItem:
+        item = await execute_replay_item_async(
+            self._client,
+            replayed_call,
+            trace_function_key=self._integration._call_trace_function_key,
+            experiment_id=assignment["experiment_id"],
+            server_item=assignment["server_item"],
+            replayed_trace_id=assignment["replayed_trace_id"],
+            attempt=assignment.get("attempt", 0),
+            mock=assignment.get("mock", "marked"),
+            db_branch=assignment.get("db_branch"),
+            sandboxes=assignment.get("sandboxes"),
+            sandbox_modes=assignment.get("sandbox_modes"),
+            delivery_timeout=REPLAY_DELIVERY_TIMEOUT_SECONDS,
+        )
+        await asyncio.to_thread(flush_traces, REPLAY_DELIVERY_TIMEOUT_SECONDS)
+        result_path = assignment.get("result_path")
+        if isinstance(result_path, str):
+            _write_replay_result(result_path, serialize_replay_item(item))
+        return item
+
     async def _open_call(self, agent: Agent) -> None:
         loop = asyncio.get_running_loop()
         call = _Call(done=loop.create_future())
@@ -738,7 +915,7 @@ class _SessionRecorder:
             nests_as_own_trace=True,
         )
         async def call_root(
-            _scenario: dict[str, Any] | None, _job: dict[str, str] | None
+            _scenario: dict[str, Any] | None, _job: dict[str, Any] | None
         ) -> None:
             trace = get_current_trace()
             trace.set_session_id(self._conversation())
@@ -748,13 +925,18 @@ class _SessionRecorder:
                     "livekit.conversation_id": self._conversation(),
                     "livekit.agent": _agent_name(agent),
                     **_simulation_metadata(),
+                    **_room_metadata(),
                 }
             )
             scope_ready.set_result(_current_turn_scope())
             await call.done
             await asyncio.gather(*call.turn_tasks, return_exceptions=True)
 
-        call.task = loop.create_task(call_root(_recorded_scenario(), _recorded_job()))
+        scenario = _recorded_scenario()
+        job = _recorded_job()
+        if job is not None and scenario is None and self.replay_userdata:
+            job["replay_userdata"] = self.replay_userdata
+        call.task = loop.create_task(call_root(scenario, job))
         with contextlib.suppress(RuntimeError):
             get_job_context().add_shutdown_callback(self.wait_for_call)
         await asyncio.wait(
@@ -840,7 +1022,12 @@ class BitfabLiveKitIntegration:
         self._mock_tools_on_replay = mock_tools_on_replay
         self._call_trace_function_key = call_trace_function_key
 
-    def instrument(self, session: AgentSession) -> AgentSession:
+    def instrument(
+        self,
+        session: AgentSession,
+        *,
+        replay_userdata: Mapping[str, Any] | None = None,
+    ) -> AgentSession:
         """Trace an ``AgentSession`` and return the same session.
 
         Call it before ``session.start(agent, room=...)``. Each user turn
@@ -862,7 +1049,21 @@ class BitfabLiveKitIntegration:
         ``agent`` otherwise). Each turn is still its own trace, and the call's
         trace also holds each turn with its LLM and tool calls.
 
-        Instrumenting the same session twice returns it unchanged.
+        Instrumenting the same session twice returns it unchanged, apart from
+        taking the second call's ``replay_userdata`` when it passes one.
+
+        Args:
+            session: The session to trace.
+            replay_userdata: What your agent would read from
+                ``simulation_context().userdata()`` to run this same call in a
+                LiveKit simulation: its task, the time the call started, and
+                anything your setup code looked up before the conversation.
+                ``replay_calls`` puts it in the scenario it runs for this call.
+                A dict of plain JSON values, copied when you pass it. Never put
+                credentials in it: it is stored on the call's trace and sent to
+                LiveKit on replay. Recorded only on real calls, with
+                ``call_trace_function_key`` set and inside a LiveKit job. A
+                value that is not plain JSON is left out with a warning.
 
         Raises:
             TypeError: If ``session`` is not a LiveKit ``AgentSession``.
@@ -874,6 +1075,9 @@ class BitfabLiveKitIntegration:
             )
         if session.__dict__.get(_RECORDER_ATTRIBUTE) is None:
             session.__dict__[_RECORDER_ATTRIBUTE] = _SessionRecorder(self, session)
+        if replay_userdata is not None:
+            recorder: _SessionRecorder = session.__dict__[_RECORDER_ATTRIBUTE]
+            recorder.replay_userdata = _checked_replay_userdata(replay_userdata)
         return session
 
     def run_turn(
@@ -1058,6 +1262,162 @@ class BitfabLiveKitIntegration:
         call._bitfab_trace_function_key = call_key  # type: ignore[attr-defined]
         return call
 
+    def replay_calls(
+        self,
+        *,
+        entrypoint: str,
+        trace_ids: list[str] | None = None,
+        mode: SimulationMode = "text",
+        lk_command: list[str] | None = None,
+        adapt_scenario: AdaptScenario | None = None,
+        scenarios_dir: str | None = None,
+        **replay_options: Any,
+    ) -> ReplayResult:
+        """Replay whole calls through LiveKit's own simulator, ``lk agent simulate``.
+
+        Each item runs one LiveKit scenario against the agent at
+        ``entrypoint`` on this machine:
+
+        - A call recorded under ``lk agent simulate`` reruns the scenario it
+          ran, as recorded: instructions, expectations, tags, and userdata.
+        - A Bitfab scenario seeded under the call key with
+          ``seed_scenario(key, kwargs={"scenario": ...})`` runs that scenario.
+        - A real call has no scenario, so LiveKit builds one from its room
+          (``lk agent simulate scenario generate --from-session``) the first
+          time you replay it. That needs agent observability on in the LiveKit
+          Cloud project and a call recorded inside a room by this SDK version
+          or later. The scenario is saved in ``scenarios_dir`` and every later
+          replay of the call runs the saved one.
+
+        A real call's scenario gets the ``replay_userdata`` its call passed to
+        ``instrument()`` as ``userdata``. A scenario the call itself ran keeps
+        its own ``userdata``. Every recorded call's ``userdata`` also has a
+        ``bitfab`` entry with ``job_metadata`` (the job's dispatch metadata
+        string) and ``started_at`` (when the call started), each left out when
+        it was not recorded.
+
+        The session that ``instrument()`` traces in that job runs as this
+        replay's item: it records one trace into the replay's experiment, and
+        tool calls of a recorded call are answered from the recording
+        (configure with ``mock_tools_on_replay``). A tool call with no
+        recording fails the item unless ``mock_tools_on_replay`` is
+        ``"recorded-or-placeholder"``. Seeded scenarios have no recording, so
+        their tools run live. Needs the LiveKit CLI (``lk``) signed in to the
+        agent's project. On Python below 3.12 the call trace does not hold the
+        turns' tool calls, so there is nothing to answer them from. Calls
+        replay one at a time. This API may change before it is stable.
+
+        Args:
+            entrypoint: Path to the agent's entrypoint file, as
+                ``lk agent simulate`` takes it.
+            trace_ids: The recorded call traces to replay. Leave it out to
+                pick items with ``scenario_ids``, ``dataset_id``, or any other
+                selector ``replay`` takes.
+            mode: ``"text"`` (default) or ``"audio"``, the ``lk agent
+                simulate`` subcommand to run.
+            lk_command: How to run the LiveKit CLI. Defaults to ``["lk"]``.
+            adapt_scenario: Called with each scenario before it runs and the
+                recorded job (its ``id``, ``metadata``, and ``room``, or
+                ``None``), returning the scenario to run. Use it to add what
+                your agent reads from ``userdata`` for calls recorded without
+                ``replay_userdata``, such as the call's assignment from the
+                job's dispatch metadata, or to correct what LiveKit wrote. The
+                scenario it gets already has its full ``userdata``. The saved
+                file keeps LiveKit's version, not the one you return.
+            scenarios_dir: The folder that keeps the scenario LiveKit wrote for
+                each real call, as ``<trace id>.json``. Edit a file to correct
+                its scenario, or delete it to have LiveKit write a new one.
+                Defaults to ``livekit-scenarios`` under the current directory.
+                Commit the folder so everyone replays a call with the same
+                scenario. The files describe real conversations, so check them
+                for personal details first.
+            **replay_options: Passed to ``client.replay``, such as
+                ``scenario_ids``, ``name``, ``code_change``,
+                ``experiment_group_id``, ``mock``, ``db_branch``, and
+                ``sandboxes``. ``dry_run`` resolves the items without starting
+                LiveKit. Not accepted: ``concurrency``, ``max_concurrency``,
+                ``attempts``, and ``process_launcher``, because calls replay
+                one at a time, and ``mock_override``, ``adapt_inputs``,
+                ``experimental_selective_replay``, and built ``Sandbox``
+                objects, which cannot be sent to the LiveKit job. Set overrides
+                and sandboxes on the ``Bitfab`` client in your agent, and use
+                ``adapt_scenario`` to change what a call starts with. A
+                ``db_branch`` is ready once the session starts, so a database
+                connection your agent opened earlier does not use it.
+
+        Returns:
+            The replay's result: one item per call, whose ``result`` is the
+            replayed call's ``transcript``, ``toolCalls``, and ``endedBy``.
+
+        Raises:
+            ValueError: When no call trace function key is set, or when a
+                concurrency option is passed.
+        """
+        call_key = self._call_trace_function_key
+        if call_key is None:
+            raise ValueError(
+                "replay_calls() replays whole calls, so it needs an integration "
+                "made with call_trace_function_key."
+            )
+        refused = sorted(
+            {"concurrency", "max_concurrency", "attempts", "process_launcher"}
+            & set(replay_options)
+        )
+        unsent = sorted(
+            name
+            for name in (
+                "adapt_inputs",
+                "experimental_selective_replay",
+                "mock_override",
+            )
+            if replay_options.get(name) is not None
+        )
+        if refused:
+            raise ValueError(
+                f"replay_calls() runs one LiveKit simulation per call, one at a "
+                f"time, so it does not take {', '.join(refused)}."
+            )
+        if unsent:
+            raise ValueError(
+                f"replay_calls() runs each call in a LiveKit job, a separate process "
+                f"that {', '.join(unsent)} cannot be sent to. Use adapt_scenario to "
+                "change what a call starts with, and register_mock_override() on the "
+                "Bitfab client in your agent to replace what a tool returns."
+            )
+        sandboxes = sandbox_settings_for_job(replay_options.get("sandboxes"))
+        selection = {} if trace_ids is None else {"trace_ids": trace_ids}
+
+        def run_in_livekit(*_recorded_inputs: Any) -> None:
+            raise RuntimeError(
+                "replay_calls() runs each call in a LiveKit job, never in this process."
+            )
+
+        if replay_options.get("dry_run"):
+            return self._client.replay(
+                call_key, run_in_livekit, **selection, **replay_options
+            )
+        return self._client.replay(
+            call_key,
+            run_in_livekit,
+            **selection,
+            concurrency=ReplayConcurrency(primitive="process", max_concurrency=1),
+            process_launcher=build_livekit_simulate_launcher(
+                self._client,
+                entrypoint=entrypoint,
+                lk_command=lk_command or ["lk"],
+                mode=mode,
+                mock=replay_options.get("mock", "marked"),
+                adapt_scenario=adapt_scenario,
+                scenarios_dir=scenarios_dir,
+                sandboxes=sandboxes,
+                sandbox_modes=replay_options.get("sandbox_modes"),
+                on_item_start=replay_options.get("on_item_start"),
+                on_item_finish=replay_options.get("on_item_finish")
+                or replay_options.get("on_progress"),
+            ),
+            **replay_options,
+        )
+
     async def _simulate_call(
         self,
         simulation: SimulationContext,
@@ -1193,12 +1553,15 @@ class BitfabLiveKitIntegration:
         return session.label if session is not None else self._trace_function_key
 
     def _assert_replay_tool_call_is_safe(
-        self, tool_name: str, should_mock: bool
+        self,
+        tool_name: str,
+        should_mock: bool,
+        trace_function_key: str | None = None,
     ) -> None:
         replay_context = _replay_context.get()
         if not replay_context or replay_context.get("mock_tree") is None:
             return
-        trace_function_key = self._recording_trace_function_key()
+        trace_function_key = trace_function_key or self._recording_trace_function_key()
         counter_key = MATCHER.key_for(
             replay_context,
             trace_function_key=trace_function_key,
@@ -1292,7 +1655,11 @@ def _dispatch_attribute(scenario: dict[str, Any], job_id: str) -> str:
             label=str(scenario.get("label") or ""),
             instructions=_scenario_instructions(scenario),
             agent_expectations=str(scenario.get("agent_expectations") or ""),
-            tags=[str(tag) for tag in tags] if isinstance(tags, list) else [],
+            tags=(
+                {str(key): str(value) for key, value in tags.items()}
+                if isinstance(tags, dict)
+                else {}
+            ),
             userdata=json.dumps(userdata) if userdata else "",
         ),
     )

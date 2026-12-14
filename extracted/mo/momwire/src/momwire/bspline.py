@@ -86,6 +86,7 @@ from ._quadrature import leggauss
 from . import _aca
 from . import _below_interface
 from . import _buried_quadrature
+from . import _bspline_close_pairs
 from . import _bspline_kernels
 from . import _crossing_fill
 from . import _exact_kernel
@@ -128,17 +129,20 @@ from ._vec3 import norm3, dot3
 # Two constants because there are two fills; see that property for the
 # measurements and for why the buried order is not applied everywhere.
 DEFAULT_N_QP_PAIR = 8
-# The buried base order serves only the pairs under the ladder's first rung
-# (`BURIED_PAIR_ORDER_LADDER`): since momwire#1752 S2 (Steve's option (b),
-# 10-29), the NEAR-CONTACT pairs, centre distance under a tenth of the longer
-# segment -- in practice a buried wire's own image where it climbs to a
-# crossing node at the surface. 32 (momwire#760) was not converged there:
+# The buried base order serves the pairs under the ladder's first rung
+# (`BURIED_PAIR_ORDER_LADDER`). From momwire#1752 S2 (Steve's option (b),
+# 10-29) to #2367 it was 128 under a tenth of a length: the NEAR-CONTACT
+# pairs, in practice a buried wire's own image where it climbs to a crossing
+# node at the surface. 32 (momwire#760) was not converged there:
 # fx_slant_base_source read 86.905-17.784j at 32, 86.653-18.783j at 64,
 # 86.622-18.923j at 128 and 86.6215-18.9278j at 256/512, a 1.18 ohm
-# quadrature error against a 0.52 ohm mesh error. 128 lands within 0.004 ohm.
-# The values and their reason are declared in `_buried_quadrature.BSPLINE`,
-# beside SG's deliberately different entry; these names are bspline's reading
-# of that record.
+# quadrature error against a 0.52 ohm mesh error; 128 sat 5.3e-3 ohm off its
+# q = 384 limit (#2366). momwire#2367: those pairs are TOUCHING image pairs,
+# which #2296's graded rule now takes as well, so no order reaches them and
+# the base is 8: fx_slant_base_source reads its graded limit to 4.2e-9 ohm at
+# every base from 8 to 128. The values and their reason are declared in
+# `_buried_quadrature.BSPLINE`, beside SG's deliberately different entry;
+# these names are bspline's reading of that record.
 BURIED_N_QP_PAIR = _buried_quadrature.BSPLINE.base_order
 
 # The distance-adaptive pair-order LADDER (momwire#906), resolved per deck by
@@ -193,6 +197,24 @@ DEFAULT_PAIR_ORDER_LADDER = ((16.0, 4),)
 # Z_in moves at most 2e-10 of max|Z| and no deck's error against q = 256
 # moves at the second digit, while the hubs' mid-range cross-radial pairs
 # (the bulk of their fill) drop from 64 to 16 kernel reads.
+# momwire#2366: with #2296's graded rule on every close pair but a touching
+# image pair (where a wire meets the interface), the 16 rung goes and 8
+# starts at 1.05 lengths instead of 2. A touching pair sits at ratio
+# <= 1, so it keeps 32 (and the base 128 under 0.1, which still carries
+# fx_slant_base_source's node image pairs); above 1, a pair the graded rule
+# leaves alone is at least 0.75 lengths away, where 8 points hold 2e-9.
+# Z_in moves <= 1.6e-12 of max|Z| over 36 buried decks. Was ((0.1, 32),
+# (1.5, 16), (2.0, 8), (4.0, 4)).
+# momwire#2367: the graded rule takes the touching image pairs too, so
+# every pair under 0.75 lengths' closest approach is graded whatever the
+# fill's order, and a pair it leaves to the product rule holds 2e-9 at 8
+# points at any ratio. The 32 rung goes with the base 128: base 8, the
+# order-4 rung from 4 lengths. Over #2366's 34 buried decks
+# (`scratch/2367-touching-image/fix_sweep1.md`) base 8 sits within 2.0e-13
+# of max|Z| of base 128, both graded, and no error against a graded q = 256
+# / 384 reference grows by more than 3.6e-16 of max|Z|; the decks with
+# touching image pairs fall from up to 5.3e-3 ohm off to <= 5.1e-9. Was
+# ((0.1, 32), (1.05, 8), (4.0, 4)) under the base 128.
 BURIED_PAIR_ORDER_LADDER = _buried_quadrature.BSPLINE.ladder
 
 # The buried fill's `pair_reuse` outcome (momwire#2237 step 6), in the fill
@@ -915,6 +937,39 @@ def _csr_expand(ptr, idx, rows):
     return k, idx[ptr[rows][k] + off]
 
 
+def _dilate_pairs(ptr, idx, I, J, Q, n, rows=None):
+    """The one-ring of listed pairs: each (I, J, Q) spread to every (a, b)
+    with a touching I and b touching J (CSR touch lists `ptr`, `idx`), then
+    the distinct pairs, sorted by I then J, each at its largest Q. `rows`
+    (sorted local indices, None for all) keeps only those output rows.
+
+    Rows, then columns, reducing to the distinct pairs in between: the
+    product of both touch lists at once is |touch(i)|·|touch(j)| entries per
+    listed pair (momwire#1201). Even so, at a hub of N radials each side is
+    N^3 entries (37.6M at 256 for 861k distinct pairs, 4.6 s), so the
+    accelerator forms the same answer a row at a time
+    (`graded::dilate_pairs`, momwire#2337): touching is symmetric, so row a
+    is the pairs on the rows touching a, spread over their sources' touch
+    lists. The same integer max over the same set; this body is the
+    reference it is tested against.
+    """
+    if _remainder_graded._acc_has("remainder_dilate_pairs"):
+        # over the touch lists' own segments: `n` may count more (SG keys its
+        # pairs over the whole class list), which only the numpy body's
+        # `I * n + J` key reads
+        return _sommerfeld._acc.remainder_dilate_pairs(
+            ptr, idx, I, J, Q, ptr.size - 1, rows
+        )
+    k1, ii = _csr_expand(ptr, idx, I)
+    I, J, Q = _pair_max(ii, J[k1], Q[k1], n)
+    k2, jj = _csr_expand(ptr, idx, J)
+    I, J, Q = _pair_max(I[k2], jj, Q[k2], n)
+    if rows is not None:
+        on = np.isin(I, rows)
+        I, J, Q = I[on], J[on], Q[on]
+    return I, J, Q
+
+
 # Pairs per chunk when a per-pair correction is scattered into Q, bounding the
 # (pairs, wings, wings) transient whatever the number of elevated pairs.
 _PAIR_SCATTER_CHUNK = 1 << 15
@@ -1343,6 +1398,32 @@ def _pair_extents_below_rect(obs, src, d_obs, d_src, pairs=1 << 20, *, r1_cap=No
 _contiguous_runs = _schedule.runs
 
 
+def _support_lookup(supp, n_segs):
+    """`touching(lo, hi)`: the bases with a support slot naming a segment in
+    ``[lo, hi)``, ascending -- `np.nonzero` of ``((supp >= lo) & (supp < hi))
+    .any(axis=1)``, the set and the order, at a cost of the slots in the
+    window rather than of `supp` whole (momwire#2336).
+
+    `supp` is (n_basis, d+1) segment ids, padded slots included (a padded
+    slot names segment 0, and the mask counted it, so this does too); an id
+    outside ``[0, n_segs)`` names no segment and is in no window. The slots
+    are sorted once by segment, so a window's slots are one slice of that
+    order: the mask scanned all n_basis rows per window, which a buried
+    radial field's ~N^2 windows made cubic (36 s of a 256-radial fill)."""
+    supp = np.asarray(supp, dtype=np.int64)
+    flat = supp.ravel()
+    order = np.argsort(flat, kind="stable")
+    owner = order // max(supp.shape[1], 1)
+    cut = np.searchsorted(flat[order], np.arange(n_segs + 1, dtype=np.int64))
+
+    def touching(lo, hi):
+        lo = min(max(int(lo), 0), n_segs)
+        hi = min(max(int(hi), lo), n_segs)
+        return np.unique(owner[cut[lo] : cut[hi]])
+
+    return touching
+
+
 class _ObserverRows(_schedule.ObserverRows):
     """The observer restriction of the ABOVE-GROUND fill (momwire#1131) --
     the twin of the buried fill's `rows=` / `compact=` (momwire#1029, #1132),
@@ -1549,12 +1630,12 @@ class BSplineSolver(
         whose centre distance over the longer segment meets a tier's ratio
         takes that tier's order; the rest pay `n_qp_pair`. Resolved from the
         deck like `n_qp_pair` when None: buried decks get
-        `BURIED_PAIR_ORDER_LADDER` = ((0.1, 32), (1.5, 16), (2, 8), (4, 4))
-        under the base 128 (momwire#1752 S2 and H2), free-space decks
+        `BURIED_PAIR_ORDER_LADDER` = ((4, 4),) under the base 8
+        (momwire#1752 H2, momwire#2366, momwire#2367), free-space decks
         `DEFAULT_PAIR_ORDER_LADDER` = ((16, 4),) since momwire#907 — one tier
         there, because the base order 8 already IS the order-8 rung. Tiers at
-        or above the base order are dropped, so an explicit `n_qp_pair=8`
-        under the buried default also leaves ((16, 4),). The per-block phase
+        or above the base order are dropped, so an explicit `n_qp_pair=4`
+        leaves no tier on either default. The per-block phase
         guard in `_seg_seg_full_moments_offedge` drops the order-4 tier when
         the longest segment passes kL = 0.5 — in free space that is the only
         tier, so the guard disables the ladder for that block entirely.
@@ -1971,7 +2052,6 @@ class BSplineSolver(
         rotational_symmetry=None,
         partial_rotational_symmetry=None,
         pair_reuse=None,
-        transmitted_anchors=None,
         mixed_lu=None,
         factored_columns=None,
         height_sheet_recal=None,
@@ -2039,7 +2119,6 @@ class BSplineSolver(
             self,
             self.FEATURE_SOLVER,
             pair_reuse=reuse,
-            transmitted_anchors=transmitted_anchors,
             factored_columns=factored_columns,
             height_sheet_recal=height_sheet_recal,
             crossing_table=crossing_table,
@@ -2092,10 +2171,9 @@ class BSplineSolver(
         self._offset_reuse = self._reuse_on
         # Whether the fill report has reuse to speak of (momwire#2016).
         self._fill_reuse_asked = self._reuse_on
-        # momwire#1847: the below->above grid from frequency anchors, so a
-        # sweep shares it. None defers to MOMWIRE_X_TRANSMITTED_ANCHORS
-        # (`_features`, reach 1); off is the exact grid, bit for bit.
-        self._transmitted_anchors = bound["transmitted_anchors"]
+        # momwire#1847's `transmitted_anchors` is not taken here since
+        # momwire#2354: bs2's detached decks take the crossing serve, which
+        # reads no transmitted grid.
         # momwire#1860 L1: the near-interface columns' factored route. None
         # defers to MOMWIRE_X_FACTORED_COLUMNS (`_features`, reach 1, native);
         # off is the member route, bit for bit.
@@ -2425,6 +2503,9 @@ class BSplineSolver(
         # explicit value always wins and is never second-guessed.
         self._n_qp_pair_arg = None if n_qp_pair is None else int(n_qp_pair)
         self._n_qp_pair_resolved = None
+        # momwire#2296: (geometry key, close off-edge pairs)
+        self._close_pair_cache = None
+        self._close_pair_image_cache = None
         self.n_qp_pair_same_edge = int(n_qp_pair_same_edge)
         # Same contract as `n_qp_pair`: None defers to the deck, an explicit
         # ladder (including the empty one) always wins (momwire#906).
@@ -3157,6 +3238,38 @@ class BSplineSolver(
             media, radii, self._crossing_junctions(), self.junctions
         )
 
+    def _detached_radii(self):
+        """`(a_above, a_below)` for a DETACHED buried deck whose wires do not
+        all share one radius, else None (momwire#2354).
+
+        A detached deck (wires above and below the interface, no crossing
+        junction) takes the crossing serve with no node. Its cross blocks
+        follow bs2's own radius convention, the one every bs2 pair takes
+        (`_bspline_kernels`): every evaluation at the radius of its
+        observation point. So each side's line tests run at their wires'
+        own radii -- one radius group per side at a time
+        (`_crossing_fill.above_line_groups` / `below_line_groups` over
+        `CrossingContext.wire_radius`) -- and the wire-end point tests at
+        one radius, `a_below`, as at a two-radius node: a junction's end
+        terms with ONE potential at the junction are a multiple of its KCL
+        row and drop out of the solution, and members tested at their own
+        radii would leave a residue the row does not absorb.
+
+        `a_above` / `a_below` are each side's smallest radius: a side at one
+        radius is then `cross_complete_blocks_two_radius`' own spelling,
+        unchanged, and only a side whose wires differ is grouped. None on a
+        one-radius deck (the shipped one-radius serve) and on any deck with
+        a crossing junction (`_two_radius_crossing` owns those)."""
+        radii = np.asarray(self._radius_per_wire, dtype=float)
+        if float(radii.max()) - float(radii.min()) <= 0.0 or self.ground_z is None:
+            return None
+        media = np.asarray(self._wire_media())
+        above = media == _medium_spec.ABOVE
+        below = media == _medium_spec.BELOW
+        if not above.any() or not below.any() or self._crossing_junctions():
+            return None
+        return float(radii[above].min()), float(radii[below].min())
+
     @property
     def n_qp_pair(self):
         """Cross-edge quadrature order, resolved from the deck when not given.
@@ -3185,6 +3298,13 @@ class BSplineSolver(
         deck, 8 -> 32 is **4.8x**. A single-edge deck is unaffected either way
         (since momwire#759 it never enters an off-edge kernel at all), which
         is exactly why a straight-wire timing would have made this look free.
+
+        The table above is the product rule's. Since momwire#2296 and #2367
+        the close pairs it measured (a radial leaving a node, a wire's own
+        image at the crossing node) are re-integrated on a graded rule
+        whatever the fill's order, and the buried base went 32 -> 128
+        (#1752) -> 8 (#2367). Both constants now read 8; the two fills still
+        differ in their ladders (`BURIED_PAIR_ORDER_LADDER`).
 
         Resolution is lazy and cached: `_has_buried_wires()` walks the wires,
         so it cannot be answered in `__init__`.
@@ -3396,6 +3516,10 @@ class BSplineSolver(
                 z_rows=None
                 if z_rows is None
                 else np.ascontiguousarray(z_rows, dtype=np.int64),
+                detached=bool(ctx.detached),
+                near_factor=None
+                if ctx.near_factor is None
+                else np.ascontiguousarray(ctx.near_factor, dtype=np.int64),
             )
             if not why:
                 tri2 = _acc.bspline_cross_triple_routes()
@@ -3426,6 +3550,12 @@ class BSplineSolver(
         fill never sees the solver; any formulation with a
         piecewise-polynomial basis can build the same record."""
         two = self._two_radius_crossing()
+        detached = False
+        if two is None:
+            # momwire#2354: a detached deck with more than one radius takes
+            # the two-radius spelling with no node (`_detached_radii`).
+            two = self._detached_radii()
+            detached = two is not None
         return _crossing_fill.CrossingContext(
             basis=_crossing_fill.BasisPolynomials(supp_seg, polys, self.degree),
             geom=_crossing_fill.AxisGeometry(
@@ -3459,6 +3589,22 @@ class BSplineSolver(
             # family on its node-pair triples (`_crossing_fill._main_split`);
             # off, the exact-triple memo, bit for bit.
             cross_keyed=self._reuse_on,
+            detached=detached,
+            near_factor=self._near_plane_factor(geom),
+        )
+
+    def _near_plane_factor(self, geom):
+        """`_crossing_fill.near_plane_factor` on a deck with both media and
+        no crossing node (momwire#2354 follow-up); None on every other deck,
+        so a crossing deck's serve is the shipped one bit for bit."""
+        if self.ground_z is None or self._crossing_junctions():
+            return None
+        return _crossing_fill.near_plane_factor(
+            geom["seg_l"],
+            geom["seg_r"],
+            geom["h_per_seg"],
+            self._below_segments(geom),
+            float(self.ground_z),
         )
 
     def _grounded_junctions(self):
@@ -3941,10 +4087,7 @@ class BSplineSolver(
             # per-pair maximum are the same either way.
             if ptr is None:
                 ptr, idx = _segment_touch_lists(seg_l, seg_r)
-            k1, ii = _csr_expand(ptr, idx, I)
-            I, J, Q = _pair_max(ii, J[k1], Q[k1], n)
-            k2, jj = _csr_expand(ptr, idx, J)
-            I, J, Q = I[k2], jj, Q[k2]
+            return _dilate_pairs(ptr, idx, I, J, Q, n, obs)
         I, J, Q = _pair_max(I, J, Q, n)
         if obs is not None:
             on = np.isin(I, obs)
@@ -3974,10 +4117,7 @@ class BSplineSolver(
         I, J = np.concatenate([I, J]), np.concatenate([J, I])
         Q = np.concatenate([Q, Q])
         ptr, idx = _segment_touch_lists(seg_l, seg_r)
-        k1, ii = _csr_expand(ptr, idx, I)
-        I, J, Q = _pair_max(ii, J[k1], Q[k1], n)
-        k2, jj = _csr_expand(ptr, idx, J)
-        return _pair_max(I[k2], jj, Q[k2], n)
+        return _dilate_pairs(ptr, idx, I, J, Q, n)
 
     def _remainder_runs_batched(self, geom, grid, requests):
         """`_remainder_pair_moments(geom, obs, [src], q, grid)[:, 0]` for each
@@ -9130,10 +9270,15 @@ class BSplineSolver(
         (momwire#915) — the buried fill's twin of `_compute_Z_dense_chunked`
         and `_accumulate_Z_image_chunked`.
 
-        `seg_idx` is a union of whole wires, so it is a few contiguous runs
-        of global segment index; every (observer chunk × source run)
-        rectangle is one off-edge window handed to the windowed assembler
-        with the bases that touch it. `weight` is None for a direct block
+        `seg_idx` is a union of whole wires: contiguous runs of global
+        segment index, one per wire on a radial field (momwire#2336). The
+        windows are numbered in the subset's own compact index, where runs
+        are adjacent, and `_schedule.pack` merges adjacent runs into one
+        span unless a basis's support meets both (the walk then adds that
+        basis's entries exactly as one window per run did, so Z moves no
+        bit). Every (observer span × source span) rectangle is one off-edge
+        window handed to the windowed assembler with the bases that touch
+        it. `weight` is None for a direct block
         (the assembler forms t_m·t_n itself, as `_assemble_Z`'s default
         `td_all` does) or the scalar the image block multiplies
         (t_m·t_image_n, 1) by — C₂ above, A_m below — produced per window so
@@ -9164,9 +9309,24 @@ class BSplineSolver(
             src_l = self._image_positions(seg_l)
             src_r = self._image_positions(seg_r)
             src_t = _ground_mirror.mirror_tangents(tangents)
-        supp_c = np.ascontiguousarray(supp_seg, dtype=np.int64)
+        seg_idx = np.asarray(seg_idx, dtype=np.int64)
+        # Every window below is numbered in the COMPACT space `sub`, the
+        # union of both axes' segments in global order (momwire#2336). A
+        # subset of whole wires is contiguous there however its wires
+        # interleave with the rest of the deck, so one window can hold many
+        # of its runs: a buried radial field (each buried leg its own run)
+        # made ~N^2 single-run windows, 1-thread at 256 radials. A support
+        # slot names `pos` of its segment, -1 off the subset, which the
+        # assemblers skip as they skip a segment outside the window.
+        sub = seg_idx if obs_idx is None else np.union1d(seg_idx, obs_idx)
+        pos = np.full(int(geom["n_segs_total"]), -1, dtype=np.int64)
+        pos[sub] = np.arange(sub.size, dtype=np.int64)
+        supp_k = np.ascontiguousarray(pos[np.asarray(supp_seg, dtype=np.int64)])
         polys_c = np.ascontiguousarray(polys, dtype=np.float64)
-        tan_c = np.ascontiguousarray(tangents, dtype=np.float64)
+        seg_l_k, seg_r_k, a_k = seg_l[sub], seg_r[sub], a_row[sub]
+        src_l_k, src_r_k = src_l[sub], src_r[sub]
+        tan_k = np.ascontiguousarray(tangents[sub], dtype=np.float64)
+        src_t_k = np.ascontiguousarray(src_t[sub], dtype=np.float64)
         in_medium = np.iscomplexobj(eps)
         eps_arg = complex(eps) if in_medium else float(eps)
         if weight is None:
@@ -9199,12 +9359,12 @@ class BSplineSolver(
         )
         ek_se_kw = {} if ek_se is None else {"ek": ek_se}
 
-        def _ek_kw(rows, cols):
-            return {} if ek is None else {"ek": _ek_slice(ek, rows=rows, cols=cols)}
+        def _ek_kw(i0, i1, j0, j1):
+            if ek is None:
+                return {}
+            return {"ek": _ek_slice(ek, rows=sub[i0:i1], cols=sub[j0:j1])}
 
-        def _bases_touching(lo, hi):
-            mask = ((supp_c >= lo) & (supp_c < hi)).any(axis=1)
-            return np.nonzero(mask)[0].astype(np.int64)
+        _bases_touching = _support_lookup(supp_k, int(sub.size))
 
         # Passed only when set, so the square fill's call is the shipped one.
         row_kw = {} if row_of is None else {"row_of": row_of}
@@ -9220,7 +9380,7 @@ class BSplineSolver(
             if keep.all():
                 return m_idx
             drop = m_idx[~keep]
-            sd = supp_c[drop]
+            sd = supp_k[drop]
             if np.any((sd >= i0) & (sd < i1) & live_c[drop]):
                 raise ValueError(
                     "row_of: a basis with live support in this observer window "
@@ -9241,9 +9401,9 @@ class BSplineSolver(
                     J_win = J_win * scale
                 fn(
                     J_win,
-                    supp_c,
+                    supp_k,
                     polys_c,
-                    tan_c,
+                    tan_k,
                     m_idx,
                     n_idx,
                     int(i0),
@@ -9259,12 +9419,12 @@ class BSplineSolver(
                 )
             else:
                 w_A = np.ascontiguousarray(
-                    weight * (tangents[i0:i1] @ src_t[j0:j1].T), dtype=np.complex128
+                    weight * _tangent_dots(i0, i1, j0, j1), dtype=np.complex128
                 )
                 w_Phi = np.full((i1 - i0, j1 - j0), weight, dtype=np.complex128)
                 fn(
                     J_win,
-                    supp_c,
+                    supp_k,
                     polys_c,
                     w_A,
                     w_Phi,
@@ -9283,26 +9443,76 @@ class BSplineSolver(
                     **row_kw,
                 )
 
-        runs = _schedule.runs(seg_idx)
-        # momwire#1029: the OBSERVER axis may be narrowed; sources stay
-        # `seg_idx`, and `chunk` is sized off the source axis as before.
-        obs_runs = runs if obs_idx is None else _schedule.runs(obs_idx)
         n_sub = int(seg_idx.size)
         row_bytes = (d + 1) ** 2 * n_sub * 16
         chunk = _schedule.mb_rows(self.swept_mem_mb, row_bytes)
 
+        def _compact(spans):
+            return [(int(pos[a]), int(pos[b - 1]) + 1) for a, b in spans]
+
+        def _apart(units):
+            """Per unit, the last earlier unit a basis also touches, -1 for
+            none (`_schedule.pack`). Padded slots count: the assemblers read
+            a padded slot that names an in-window segment, as the mask did."""
+            unit_of = np.full(sub.size + 1, -1, dtype=np.int64)  # [-1]: off-subset
+            for u, (c0, c1) in enumerate(units):
+                unit_of[c0:c1] = u
+            t = np.sort(unit_of[supp_k], axis=1)
+            apart = np.full(len(units), -1, dtype=np.int64)
+            for c in range(1, t.shape[1]):
+                prev, nxt = t[:, c - 1], t[:, c]
+                hit = (prev >= 0) & (nxt > prev)
+                np.maximum.at(apart, nxt[hit], prev[hit])
+            return apart
+
+        # The unmerged walk's windows, in compact numbering: each source run
+        # whole, and the observer runs (momwire#1029: the OBSERVER axis may
+        # be narrowed; sources stay `seg_idx`, and `chunk` is sized off the
+        # source axis) cut every `chunk` rows from each run's start. Packed,
+        # an observer span is at most `chunk` rows, so a window's moments
+        # are at most `swept_mem_mb` whatever the source span's width.
+        src_units = _compact(_schedule.runs(seg_idx))
+        obs_units = _schedule.pieces(
+            _compact(_schedule.runs(seg_idx if obs_idx is None else obs_idx)), chunk
+        )
+        runs = _schedule.pack(src_units, _apart(src_units))
+        obs_runs = _schedule.pack(obs_units, _apart(obs_units), chunk)
+
+        def _tangent_dots(i0, i1, j0, j1):
+            """t_m . t_image_n over a window, one matmul per (observer unit x
+            source unit) rectangle -- the unmerged walk's window shapes. The
+            k = 3 dgemm is not shape-blind: OpenBLAS rounds a few entries
+            differently in a wider block (measured: 4 of a 64-radial image
+            block, up to 5.5e-16 relative), so one matmul over the merged
+            window would move bits the merge itself does not."""
+            out = np.empty((i1 - i0, j1 - j0), dtype=np.float64)
+            cols = [
+                (max(b0, j0), min(b1, j1))
+                for b0, b1 in src_units
+                if b0 < j1 and b1 > j0
+            ]
+            for a0, a1 in obs_units:
+                if a0 >= i1 or a1 <= i0:
+                    continue
+                a0, a1 = max(a0, i0), min(a1, i1)
+                for b0, b1 in cols:
+                    out[a0 - i0 : a1 - i0, b0 - j0 : b1 - j0] = (
+                        tan_k[a0:a1] @ src_t_k[b0:b1].T
+                    )
+            return out
+
         def _window(i0, i1, j0, j1):
             J_win = _seg_seg_full_moments_offedge(
-                seg_l[i0:i1],
-                seg_r[i0:i1],
-                src_l[j0:j1],
-                src_r[j0:j1],
-                a_row[i0:i1],
+                seg_l_k[i0:i1],
+                seg_r_k[i0:i1],
+                src_l_k[j0:j1],
+                src_r_k[j0:j1],
+                a_k[i0:i1],
                 k,
                 d,
                 self.n_qp_pair,
                 ladder=ladder,
-                **_ek_kw(slice(i0, i1), slice(j0, j1)),
+                **_ek_kw(i0, i1, j0, j1),
             )
             _accumulate(J_win, i0, i1, j0, j1)
 
@@ -9319,6 +9529,12 @@ class BSplineSolver(
         def _fixed(e):
             return on_subset[seg_off[e[0]]] and on_obs[seg_off[e[0]]]
 
+        def _span(sl):
+            """A fixed edge's compact `[c0, c1)`: its wire is whole on the
+            subset, so its segments are consecutive there too."""
+            c0 = int(pos[sl.start])
+            return c0, c0 + (sl.stop - sl.start)
+
         edges = self._edge_ingredients(geom)
         # momwire#1752 L2: a direct block's sweep leaves those edges' own
         # blocks out, and the fixup adds `A_st + A_reg` instead of
@@ -9330,12 +9546,13 @@ class BSplineSolver(
         # 9e-16 of max|Z| on eight buried decks).
         skip = not mirror_sources and _SUBSET_SKIP_SAME_EDGE
         if skip:
-            edge_lo = np.full(int(geom["n_segs_total"]), -1, dtype=np.int64)
-            edge_hi = np.full(int(geom["n_segs_total"]), -1, dtype=np.int64)
+            edge_lo = np.full(sub.size, -1, dtype=np.int64)
+            edge_hi = np.full(sub.size, -1, dtype=np.int64)
             for e in edges:
                 if _fixed(e):
-                    edge_lo[e[1]] = e[1].start
-                    edge_hi[e[1]] = e[1].stop
+                    c0, c1 = _span(e[1])
+                    edge_lo[c0:c1] = c0
+                    edge_hi[c0:c1] = c1
 
         def _subset_block(i0, i1, j0, j1):
             if not skip:
@@ -9362,8 +9579,8 @@ class BSplineSolver(
                     _window(r, r1, max(j0, hi), j1)
                 r = r1
 
-        # Every (observer chunk x source run) rectangle, one window live at a
-        # time (#338), a checkpoint per observer chunk.
+        # Every (observer span x source span) rectangle, one window live at a
+        # time (#338), a checkpoint per observer span.
         _schedule.sweep(
             obs_runs, chunk, _subset_block, sources=runs, checkpoint=self._checkpoint
         )
@@ -9374,12 +9591,13 @@ class BSplineSolver(
         # overwrite, as a correction window).
 
         def _fix_edge(w, sl, arc, a_w):
+            c0, c1 = _span(sl)
             A_st = _seg_seg_static_moments(arc, a_w, max_d=d, **ek_se_kw)
             A_reg = _seg_seg_reg_moments(
                 arc, a_w, k, max_d=d, n_qp=self.n_qp_pair_same_edge, **ek_se_kw
             )
             if skip:  # the sweep left this block out (momwire#1752 L2)
-                _accumulate(A_st + A_reg, sl.start, sl.stop, sl.start, sl.stop)
+                _accumulate(A_st + A_reg, c0, c1, c0, c1)
                 return
             J_edge = _seg_seg_full_moments_offedge(
                 seg_l[sl],
@@ -9391,11 +9609,11 @@ class BSplineSolver(
                 d,
                 self.n_qp_pair,
                 ladder=ladder,
-                **_ek_kw(sl, sl),
+                **_ek_kw(c0, c1, c0, c1),
             )
             corr = (A_st + A_reg) - J_edge
             del J_edge
-            _accumulate(corr, sl.start, sl.stop, sl.start, sl.stop)
+            _accumulate(corr, c0, c1, c0, c1)
 
         # The same-edge correction is a DIAGONAL block, so it is written only
         # where the wire is on both axes (momwire#1029).
@@ -9543,11 +9761,15 @@ class BSplineSolver(
                 field_galerkin_block=self._field_galerkin_block,
                 field_galerkin_out_ok=_HAVE_FIELD_GALERKIN_STRIDED,
                 apply_loading=self._apply_loading,
+                close_pairs=lambda Z, row_of=None: (
+                    self._add_close_pair_buried_correction(
+                        Z, geom, supp_seg, polys, row_of=row_of
+                    )
+                ),
                 compact_ok=_HAVE_WINDOWED_ROW_OF and _HAVE_FIELD_GALERKIN_ROW_OF,
                 below_remainder_pairs=self._below_remainder_pairs,
                 pair_extents=_plan_pair_extents,
                 remainder_nodes=self._buried_remainder_nodes,
-                transmitted_anchors=self._transmitted_anchors,
                 crossing_above_rule=(
                     self._crossing_above_remainder_rule
                     if getattr(self, "_crossing_above_rule", False)
@@ -9777,6 +9999,9 @@ class BSplineSolver(
                 Z = self._assemble_Z(J, supp_seg, polys, geom)
                 del J
 
+        # momwire#2296: the close off-edge pairs the product rule misses
+        self._add_close_pair_correction(Z, geom, supp_seg, polys, self.k)
+
         if use_exact:
             self._checkpoint()
             self._add_exact_kernel_correction(Z, geom, supp_seg, polys, self.k)
@@ -9824,6 +10049,10 @@ class BSplineSolver(
                 # matrices at once. `Z -=` folds the subtraction into Z's
                 # own buffer, holding two.
                 Z -= self._ground_finite_Z(J_img, supp_seg, polys, geom, ground=ground)
+            # momwire#2296: the close image pairs the image fill misses
+            self._add_close_pair_image_correction(
+                Z, geom, supp_seg, polys, self.k, ground=ground
+            )
         # A direct fill's class values not taken by an image fill.
         self._held_reuse_values = None
 
@@ -10172,6 +10401,278 @@ class BSplineSolver(
                     )
                 del dJ
 
+    def _close_pair_census(self, geom):
+        """The close off-edge pairs of this geometry (momwire#2296), i < j:
+        `_bspline_close_pairs.close_pair_census`, cached with the geometry.
+        The near-coaxial pairs (two collinear wires: a feed split, a mast in
+        sections) are kept, except where the exact ring kernel runs and
+        replaces their moments whole: every segment's, or on a buried deck
+        the above-ground ones' (`_exact_kernel_jobs(above_only=True)`)."""
+        exact = bool(self._exact_kernel_resolved()[0])
+        key = (self._geometry_cache_key(), exact)
+        hit = self._close_pair_cache
+        if hit is not None and hit[0] == key:
+            return hit[1]
+        edge_of = np.empty(int(geom["n_segs_total"]), dtype=np.int64)
+        for e, sl in enumerate(self._same_edge_slices(geom)):
+            edge_of[sl] = e
+        owned = None
+        if exact:
+            owned = np.ones(int(geom["n_segs_total"]), dtype=bool)
+            if self._exact_kernel_buried():
+                owned &= ~np.asarray(self._below_segments(geom), dtype=bool)
+        pairs = _bspline_close_pairs.close_pair_census(
+            geom["seg_l"],
+            geom["seg_r"],
+            edge_of,
+            self._seg_radius(geom),
+            coax_owned=owned,
+        )
+        self._close_pair_cache = (key, pairs)
+        return pairs
+
+    def _add_close_pair_correction(
+        self, Z, geom, supp_seg, polys, k, omega=None, row_of=None
+    ):
+        """Z += the graded-minus-product moments of every close off-edge pair,
+        assembled (momwire#2296, `_bspline_close_pairs`), after the direct
+        fill and before the image term, the exact kernel and the loading. A
+        deck with no close pair is left as it was, bit for bit.
+
+        `omega` is k's (the swept fill passes each frequency's); `row_of`
+        an observer restriction's row map (`_ObserverRows.loading_map`)."""
+        if not _bspline_close_pairs.ENABLED:
+            return
+        I, J = self._close_pair_census(geom)
+        if I.size == 0:
+            return
+        self._checkpoint()
+        ladder = self._fill_ladder(k, geom["seg_l"], geom["seg_r"], None)
+        if any(r < _bspline_close_pairs.CLOSE_FACTOR + 1.0 for r, _n in ladder):
+            # a tier inside the close range: each pair at its own order
+            pi, pj, rows, cols, pidx, sA, sP = self._close_pair_terms(
+                geom, I, J, supp_seg, polys, k, bool(self.extended_kernel), False
+            )
+            w_A, w_P = _bspline_close_pairs.weights(
+                geom["tangents"], pi, pj, False, 1.0
+            )
+            vals = _bspline_close_pairs.combine(
+                pidx,
+                sA,
+                sP,
+                w_A,
+                w_P,
+                self.omega if omega is None else omega,
+                self.eps,
+                self.mu,
+            )
+            _bspline_close_pairs.scatter(Z, rows, cols, vals, row_of=row_of)
+            return
+        rows, cols, vals = _bspline_close_pairs.close_pair_triplets(
+            geom["seg_l"],
+            geom["seg_r"],
+            geom["tangents"],
+            self._seg_radius(geom),
+            I,
+            J,
+            supp_seg,
+            polys,
+            k,
+            self.n_qp_pair,
+            bool(self.extended_kernel),
+            self.omega if omega is None else omega,
+            self.eps,
+            self.mu,
+        )
+        _bspline_close_pairs.scatter(Z, rows, cols, vals, row_of=row_of)
+
+    def _close_pair_image_census(self, geom, skip_near_image):
+        """The close IMAGE pairs (i, j), i <= j, through z = ground_z
+        (momwire#2296, `close_pair_census_image`), cached with the geometry.
+        `skip_near_image` leaves out the pairs inside each edge whose own
+        image block the above-ground fill computes in closed form
+        (`_near_image_edge_blocks`); the buried fill has no such block.
+        Near-coaxial image pairs (a vertical's segments and their images)
+        are kept: no exact kernel acts on an image."""
+        key = (self._geometry_cache_key(), float(self.ground_z), bool(skip_near_image))
+        hit = self._close_pair_image_cache
+        if hit is not None and hit[0] == key:
+            return hit[1]
+        skip = np.full(int(geom["n_segs_total"]), -1, dtype=np.int64)
+        if skip_near_image:
+            for sl, _arc, _a in self._near_image_edge_blocks(geom):
+                skip[sl] = sl.start
+        pairs = _bspline_close_pairs.close_pair_census_image(
+            geom["seg_l"],
+            geom["seg_r"],
+            self._seg_radius(geom),
+            self.ground_z,
+            skip,
+            coaxial=True,
+        )
+        self._close_pair_image_cache = (key, pairs)
+        return pairs
+
+    def _close_pair_terms(self, geom, I, J, supp_seg, polys, k, ek, image):
+        """`close_pair_terms` over (I, J), sources mirrored for an image, each
+        pair's product rule at the order the fill gave it (`_fill_ladder`,
+        `_image_fill_ladder`)."""
+        seg_l, seg_r = geom["seg_l"], geom["seg_r"]
+        src_l, src_r = seg_l, seg_r
+        if image:
+            src_l = _bspline_close_pairs.mirror(seg_l, self.ground_z)
+            src_r = _bspline_close_pairs.mirror(seg_r, self.ground_z)
+            ladder = self._image_fill_ladder(k, seg_l, seg_r, None)
+        else:
+            ladder = self._fill_ladder(k, seg_l, seg_r, None)
+        return _bspline_close_pairs.close_pair_terms(
+            seg_l,
+            seg_r,
+            src_l,
+            src_r,
+            self._seg_radius(geom),
+            I,
+            J,
+            supp_seg,
+            polys,
+            k,
+            self.n_qp_pair,
+            ek,
+            ladder,
+        )
+
+    def _add_close_pair_image_correction(
+        self, Z, geom, supp_seg, polys, k, ground=None, omega=None, row_of=None
+    ):
+        """Z -= the weighted graded-minus-product IMAGE moments of every close
+        image pair (momwire#2296), after the image term. A segment near the
+        plane is near the images of its neighbours (and of itself), where the
+        image fill's product rule misses the same ridge the direct fill does.
+
+        The weights per ordered pair are the ground's own
+        (`weight_windows` over the pairs' observers and sources: PEC's
+        mirrored tangent dot and 1, refl-coef's Fresnel tables, the
+        Sommerfeld composition's C2 times those); `ground=None` is PEC (the
+        swept fill's image term)."""
+        if not _bspline_close_pairs.ENABLED:
+            return
+        I, J = self._close_pair_image_census(geom, skip_near_image=True)
+        if I.size == 0:
+            return
+        self._checkpoint()
+        pi, pj, rows, cols, pidx, sA, sP = self._close_pair_terms(
+            geom, I, J, supp_seg, polys, k, bool(self.extended_kernel), image=True
+        )
+        tangents = geom["tangents"]
+        if ground is None or ground.eps_tilde is None:
+            # PEC: the mirrored dot and 1 (the exe's arithmetic)
+            w_A, w_P = _bspline_close_pairs.weights(tangents, pi, pj, True, 1.0)
+        elif ground.mode == "compose":
+            # the Sommerfeld composition's exact image: C2 times PEC's
+            w_A, w_P = _bspline_close_pairs.weights(
+                tangents, pi, pj, True, ground.image_coefficient
+            )
+        else:
+            U, iu = np.unique(pi, return_inverse=True)
+            V, iv = np.unique(pj, return_inverse=True)
+            centres, tans = ground.own_segments()
+            fn = ground.weight_windows(
+                observers=(centres[U], tans[U]), sources=(centres[V], tans[V])
+            )
+            wA_win, wP_win = fn(0, U.size)
+            w_A, w_P = wA_win[iu, iv], wP_win[iu, iv]
+        vals = _bspline_close_pairs.combine(
+            pidx,
+            sA,
+            sP,
+            w_A,
+            w_P,
+            self.omega if omega is None else omega,
+            self.eps,
+            self.mu,
+            scale=-1.0,
+        )
+        _bspline_close_pairs.scatter(Z, rows, cols, vals, row_of=row_of)
+
+    def _add_close_pair_buried_correction(self, Z, geom, supp_seg, polys, row_of=None):
+        """The buried fill's close pairs (momwire#2296): each medium's direct
+        pairs at its own k and permittivity (below: k_m, eps0 eps~; above:
+        k_p, eps0), plus their images with the buried fill's coefficients
+        (below: A_m at k_m; above: C2 at k_p), all at the buried fill's own
+        pair order. A pair spanning the interface is the field-form blocks'
+        and is left to them; the extended kernel acts on above/above pairs
+        only, as in the fill (`_ek_subset`)."""
+        if not _bspline_close_pairs.ENABLED:
+            return
+        below = np.asarray(self._below_segments(geom), dtype=bool)
+        _eps_t, eps_m, k_p, k_m, c2, a_m = self._buried_medium()
+        ek_above = bool(self.extended_kernel)
+        classes = (
+            (below, k_m, eps_m, False, a_m),
+            (~below, k_p, self.eps, ek_above, c2),
+        )
+        I, J = self._close_pair_census(geom)
+        Ii, Ji = self._close_pair_image_census(geom, skip_near_image=False)
+        for mask, k, eps, ek, coef in classes:
+            for image, (P, Q) in ((False, (I, J)), (True, (Ii, Ji))):
+                sel = mask[P] & mask[Q]
+                if np.any(sel):
+                    self._add_close_pair_class(
+                        Z,
+                        geom,
+                        supp_seg,
+                        polys,
+                        P[sel],
+                        Q[sel],
+                        k,
+                        eps,
+                        ek,
+                        image=image,
+                        coef=coef,
+                        row_of=row_of,
+                    )
+
+    def _add_close_pair_class(
+        self,
+        Z,
+        geom,
+        supp_seg,
+        polys,
+        P,
+        Q,
+        k,
+        eps,
+        ek,
+        *,
+        image=False,
+        coef=1.0,
+        row_of=None,
+    ):
+        """Z += one class of close pairs (P, Q) at wavenumber `k` (complex
+        in a lossy medium) and permittivity `eps`, each pair at its own
+        order: direct pairs added, image pairs (`image`, weighted by `coef`)
+        subtracted (momwire#2296). The buried correction's unit, and an
+        oracle's that fills its own direct block in a medium."""
+        self._checkpoint()
+        pi, pj, rows, cols, pidx, sA, sP = self._close_pair_terms(
+            geom, P, Q, supp_seg, polys, k, ek, image
+        )
+        w_A, w_P = _bspline_close_pairs.weights(
+            geom["tangents"], pi, pj, image, coef if image else 1.0
+        )
+        vals = _bspline_close_pairs.combine(
+            pidx,
+            sA,
+            sP,
+            w_A,
+            w_P,
+            self.omega,
+            eps,
+            self.mu,
+            scale=-1.0 if image else 1.0,
+        )
+        _bspline_close_pairs.scatter(Z, rows, cols, vals, row_of=row_of)
+
     def _assemble_Z_window_numpy(self, Z, J, supp, polys, tan, M, N, r0, r1, n):
         """Z[M, N] += the assembly of one observer-row window J (d+1, d+1,
         r1 - r0, n) whose source window is [0, n): the numpy twin of
@@ -10314,6 +10815,10 @@ class BSplineSolver(
             same_edge_prep=same_edge_prep,
             restrict=restrict,
         )
+        # momwire#2296, on the requested rows
+        self._add_close_pair_correction(
+            Z, geom, supp_seg, polys, self.k, row_of=restrict.loading_map
+        )
         if ground is not None:
             self._checkpoint()  # between fills: before the image J-block fill
             self._accumulate_Z_image_chunked(
@@ -10333,6 +10838,15 @@ class BSplineSolver(
                 else:
                     Z[R] -= Q
                 del Q
+            self._add_close_pair_image_correction(
+                Z,
+                geom,
+                supp_seg,
+                polys,
+                self.k,
+                ground=ground,
+                row_of=restrict.loading_map,
+            )
         self._apply_loading(Z, row_of=restrict.loading_map)
         return (Z, R) if compact else Z
 
@@ -11395,6 +11909,11 @@ class BSplineSolver(
                     None
                 ] + _seg_seg_reg_moments_from_geometry_swept(reg_geo, ks)
             Z = _assemble_swept(J, tangents, tangents, omega_chunk)
+            # momwire#2296: per frequency, as the per-k fill adds it
+            for i_k in range(ks.shape[0]):
+                self._add_close_pair_correction(
+                    Z[i_k], geom, supp_seg, polys, ks[i_k], omega=omega_chunk[i_k]
+                )
             if self.ground_z is not None:
                 del J  # let the image tensor reuse J's footprint
                 J_img = _seg_seg_full_moments_offedge_swept(
@@ -11430,6 +11949,16 @@ class BSplineSolver(
                 # (chunk, n_basis, n_basis) complex stacks at the sweep's
                 # peak moment. `Z -=` holds two.
                 Z -= _assemble_swept(J_img, tangents, tangents_mirror, omega_chunk)
+                # momwire#2296: the PEC image's close pairs, per frequency
+                for i_k in range(ks.shape[0]):
+                    self._add_close_pair_image_correction(
+                        Z[i_k],
+                        geom,
+                        supp_seg,
+                        polys,
+                        ks[i_k],
+                        omega=omega_chunk[i_k],
+                    )
                 # (#347) same rebind-before-del gap #338 fixed on the other
                 # two chunked fills: this is a GENERATOR, so `J_img` stays
                 # bound across the `yield` below and into the top of the

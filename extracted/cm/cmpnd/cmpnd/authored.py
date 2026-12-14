@@ -59,6 +59,7 @@ class ProgramFacts:
     max_output_size: int | None = None
     tool_references: list[dict[str, Any]] = field(default_factory=list)
     tool_declarations: list[dict[str, Any]] = field(default_factory=list)
+    routes: list[dict[str, Any]] = field(default_factory=list)
     lm_capabilities: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -189,15 +190,23 @@ def _prepare(
     }
     bundle = _zip(manifest, members)
     facts = _check_bundle(bundle, api_key=api_key, endpoint=endpoint, memo=not manifest["imports_cmpnd"])
+    if facts.routes:
+        manifest["routes"] = facts.routes
+    for route in manifest.get("routes", []):
+        if "asset" in route:
+            name = route["asset"]
+            if name == program or name not in members:
+                raise ValueError(f"Route {route['path']} needs an explicit file. Deploy with --include {name}")
+            members[name].decode("utf-8")
     capabilities = {**facts.lm_capabilities, **(lm_capabilities or {})}
     if capabilities:
         manifest["lm_capabilities"] = capabilities
-        bundle = _zip(manifest, members)
     if facts.tool_declarations:
         # The child pinned these declarations while importing this exact source.
         # Serve checks each schema hash against the registry again on create, so
         # adding the declarations to the manifest does not need a second import.
         manifest["tools"] = facts.tool_declarations
+    if facts.routes or capabilities or facts.tool_declarations:
         bundle = _zip(manifest, members)
     return PreparedSource(bundle=bundle, facts=facts, dependency_versions=versions)
 

@@ -821,6 +821,30 @@ def test_single_line_scoped_format_indents_nested_value_from_its_own_row() -> No
     assert reparses(out) == {"s": {"outer": [{"value": 1}], "t": {"u": {"a": 1}}}}
 
 
+def test_scoped_format_indents_multiline_siblings_from_the_enclosing_row() -> None:
+    doc = tomlrt.loads(
+        td("""
+        rows = [
+          {a=0, b=0},
+          {a=[
+            1], b=[
+            2]},
+        ]
+        """)
+    )
+    doc.array("rows").table(1).format()
+    assert tomlrt.dumps(doc) == td("""
+        rows = [
+          {a=0, b=0},
+          { a = [
+            1,
+          ], b = [
+            2,
+          ] },
+        ]
+        """)
+
+
 def test_scoped_format_realigns_a_misaligned_closing_bracket() -> None:
     """A scoped format lines the bracket up with the row the value starts on.
 
@@ -1946,7 +1970,6 @@ def test_format_orphan_child_stops_before_outer_hosted_body() -> None:
     target["copy"] = held
     expected = td("""
         copy.x   =2
-
         [copy.c]
         y = 1
         """)

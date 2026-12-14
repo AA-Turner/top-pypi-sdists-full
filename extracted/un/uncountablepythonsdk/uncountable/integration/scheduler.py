@@ -11,10 +11,14 @@ from typing import assert_never
 
 from opentelemetry.trace import get_current_span
 
-from uncountable.core.environment import get_local_admin_server_port
+from uncountable.core.environment import (
+    get_job_shutdown_drain_secs,
+    get_local_admin_server_port,
+)
 from uncountable.integration.db.connect import IntegrationDBService, create_db_engine
 from uncountable.integration.entrypoint import main as cron_target
 from uncountable.integration.ownership_lock import (
+    IntegrationOwnership,
     OwnershipOutcome,
     hold_integration_ownership,
 )
@@ -23,6 +27,7 @@ from uncountable.integration.queue_runner.command_server import (
 )
 from uncountable.integration.queue_runner.queue_runner import start_queue_runner
 from uncountable.integration.queue_runner.types import (
+    JOB_PROCESS_SHUTDOWN_MARGIN_SECS,
     QUEUE_RUNNER_SHUTDOWN_TIMEOUT_SECS,
     RESTART_EXIT_CODE,
 )
@@ -129,9 +134,9 @@ async def _wait_for_process(
     return False
 
 
-async def handle_shutdown(
-    logger: Logger, processes: dict[ProcessKey, ProcessInfo]
-) -> None:
+async def _stop_cron_then_terminate_rest(
+    *, logger: Logger, processes: dict[ProcessKey, ProcessInfo]
+) -> list[ProcessInfo]:
     logger.log_debug("received shutdown command, shutting down sub-processes")
 
     cron_key = CoreProcessKey(name=ProcessName.CRON_SERVER)
@@ -149,13 +154,15 @@ async def handle_shutdown(
     for proc_info in remaining:
         if proc_info.is_alive:
             proc_info.process.terminate()
+    return remaining
 
+
+async def _wait_for_processes_or_kill(
+    *, logger: Logger, processes: list[ProcessInfo], timeout_secs: int
+) -> None:
     shutdown_start = time.monotonic()
-    still_living = [p for p in remaining if p.is_alive]
-    while (
-        time.monotonic() - shutdown_start < SHUTDOWN_TIMEOUT_SECS
-        and len(still_living) > 0
-    ):
+    still_living = [p for p in processes if p.is_alive]
+    while time.monotonic() - shutdown_start < timeout_secs and len(still_living) > 0:
         logger.log_debug(
             "waiting for sub-processes to shut down",
             attributes={"still_living_processes": [p.key.label for p in still_living]},
@@ -165,9 +172,64 @@ async def handle_shutdown(
 
     for proc_info in still_living:
         logger.log_warning(
-            f"{proc_info.key.label} failed to shut down after {SHUTDOWN_TIMEOUT_SECS} seconds, forcefully terminating"
+            f"{proc_info.key.label} failed to shut down after {timeout_secs} seconds, forcefully terminating"
         )
         proc_info.process.kill()
+
+
+async def handle_shutdown(
+    logger: Logger, processes: dict[ProcessKey, ProcessInfo]
+) -> None:
+    remaining = await _stop_cron_then_terminate_rest(logger=logger, processes=processes)
+    await _wait_for_processes_or_kill(
+        logger=logger, processes=remaining, timeout_secs=SHUTDOWN_TIMEOUT_SECS
+    )
+
+
+async def handle_shutdown_with_job_drain(
+    *,
+    logger: Logger,
+    processes: dict[ProcessKey, ProcessInfo],
+    drain_secs: int,
+    ownership: IntegrationOwnership,
+) -> None:
+    remaining = await _stop_cron_then_terminate_rest(logger=logger, processes=processes)
+    queue_runner_key = CoreProcessKey(name=ProcessName.QUEUE_RUNNER)
+    await _wait_for_processes_or_kill(
+        logger=logger,
+        processes=[p for p in remaining if p.key != queue_runner_key],
+        timeout_secs=SHUTDOWN_TIMEOUT_SECS,
+    )
+    ownership.release()
+    match ownership.outcome:
+        case OwnershipOutcome.ACQUIRED:
+            logger.log_info(
+                "released the integration ownership lock while the queue runner drains its running jobs"
+            )
+        case OwnershipOutcome.SHUTDOWN_REQUESTED:
+            pass
+        case _:
+            assert_never(ownership.outcome)
+    await _wait_for_processes_or_kill(
+        logger=logger,
+        processes=[p for p in remaining if p.key == queue_runner_key],
+        timeout_secs=drain_secs + JOB_PROCESS_SHUTDOWN_MARGIN_SECS,
+    )
+
+
+async def _shut_down_owned_processes(
+    *,
+    logger: Logger,
+    processes: dict[ProcessKey, ProcessInfo],
+    ownership: IntegrationOwnership,
+) -> None:
+    drain_secs = get_job_shutdown_drain_secs()
+    if drain_secs is None:
+        await handle_shutdown(logger, processes)
+        return
+    await handle_shutdown_with_job_drain(
+        logger=logger, processes=processes, drain_secs=drain_secs, ownership=ownership
+    )
 
 
 class DeadProcessOutcome(StrEnum):
@@ -469,15 +531,17 @@ async def _run() -> None:
     with hold_integration_ownership(
         engine=create_db_engine(IntegrationDBService.RUNNER),
         is_shutdown_requested=_is_shutdown_requested,
-    ) as ownership_outcome:
-        match ownership_outcome:
+    ) as ownership:
+        match ownership.outcome:
             case OwnershipOutcome.ACQUIRED:
                 await _run_owned_processes()
             case OwnershipOutcome.SHUTDOWN_REQUESTED:
                 pass
             case _:
-                assert_never(ownership_outcome)
-        await handle_shutdown(logger, processes=processes)
+                assert_never(ownership.outcome)
+        await _shut_down_owned_processes(
+            logger=logger, processes=processes, ownership=ownership
+        )
 
 
 def main() -> None:

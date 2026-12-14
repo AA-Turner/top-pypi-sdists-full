@@ -24,6 +24,7 @@ import os
 from pathlib import Path
 
 import pytest
+from printout_clock import mask_clocks
 
 import momwire_eznec_client as eznec_client
 import momwire_serve_client as mech
@@ -469,8 +470,11 @@ def test_dans_example3_over_sommerfeld_ground_end_to_end(tmp_path, monkeypatch, 
     if basis == "razor2p":
         assert abs(z - complex(61.409, 18.768)) < 0.01, z
     else:
-        # bs2 answers in its own basis; pinned so a change is noticed.
-        assert abs(z - complex(61.834, 21.469)) < 0.01, z
+        # bs2 answers in its own basis; pinned so a change is noticed. The
+        # close-pair rule (momwire#2296) moved it from 61.834 + j21.469 onto
+        # its quadrature limit: the rule-off fill reads 61.838 + j21.528 at
+        # n_qp_pair = 64 (scratch/2296-close-parallel/probe15_example3.log).
+        assert abs(z - complex(61.838, 21.528)) < 0.01, z
 
 
 def test_the_shell_with_one_name_on_stdin_is_the_one_argument_fault(
@@ -583,13 +587,9 @@ def test_the_nec42_slot_reads_4nec2s_names_from_stdin(tmp_path, monkeypatch, cap
 
 
 def _unclocked(printout: str) -> str:
-    """The printout without this engine's two measured times."""
-    import re
-
-    printout = re.sub(r"FILL= *\d+\.\d+ SEC\.", "FILL= - SEC.", printout)
-    # FACTOR= is measured too since momwire#1896 (the LU apart from the fill)
-    printout = re.sub(r"FACTOR= *\d+\.\d+ SEC\.", "FACTOR= - SEC.", printout)
-    return re.sub(r"RUN TIME = *\d+\.\d+", "RUN TIME = -", printout)
+    """The printout without this engine's measured times (FILL=, FACTOR=
+    since momwire#1896, RUN TIME), masked by the shared helper."""
+    return mask_clocks(printout)
 
 
 def test_the_two_argument_form_writes_the_gmo_too(tmp_path):

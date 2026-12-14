@@ -230,16 +230,14 @@ class _GraphTimer:
         q = torch.randn(batch * block_m, hq, sh.head_dim, device=dev, dtype=self.dtype) * 0.5
         scale = float(sh.head_dim) ** -0.5
         if sh.loader == LOADER_TKV:
-            from tkv.kernels.cuda_compress_store import fused_cs_layout
+            from tkv.kernels.cuda_compress_store import slot_section
             from tkv.runtime.attend.turbo_prefill_paged_loader import (
                 turbo_prefill_from_paged_cache_varlen,
             )
 
             k_pd = (sh.head_dim * sh.k_bw + 7) // 8
             v_pd = (sh.head_dim * sh.v_bw + 7) // 8
-            layout = fused_cs_layout(
-                num_kv_heads=sh.num_kv_heads, k_packed_dim=k_pd, v_packed_dim=v_pd, page_size=1
-            )
+            layout = sh.codec_layout(self.page_size)
             cache = torch.randint(
                 0,
                 256,
@@ -249,12 +247,9 @@ class _GraphTimer:
             )
             # Unit norms keep every dequantised row finite; the bytes are
             # random because timing must not depend on a zero-filled cache.
-            ones = torch.ones(
-                npage, self.page_size, sh.num_kv_heads, device=dev, dtype=torch.bfloat16
-            )
-            ones = ones.view(torch.uint8)
             for off in (layout["k_norm_off"], layout["v_norm_off"]):
-                cache[:, :, off : off + sh.num_kv_heads * 2] = ones
+                section = slot_section(cache, off, sh.num_kv_heads * 2, layout["norm_stride"], True)
+                section.view(torch.bfloat16).fill_(1.0)
             kc, vc = self.k_centroids, self.v_centroids
             ring = _synthetic_ring(sh, table, lengths, self.page_size, dev)
             # Built once per step and shared by every layer's call in serving
@@ -591,7 +586,7 @@ def tune_verify_splits(
             v_centroids = _probe_codebook(shape.v_bw, shape.vq_v)
         k_centroids = k_centroids.to(device).contiguous().float()
         v_centroids = v_centroids.to(device).contiguous().float()
-        bytes_per_token = codec_bytes_per_token(shape)
+        bytes_per_token = codec_bytes_per_token(shape, page_size)
     else:
         bytes_per_token = (
             2 * shape.num_kv_heads * shape.head_dim * torch.tensor([], dtype=dtype).element_size()

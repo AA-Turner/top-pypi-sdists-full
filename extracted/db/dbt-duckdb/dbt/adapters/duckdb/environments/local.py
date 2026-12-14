@@ -7,6 +7,9 @@ from .. import credentials
 from .. import utils
 from dbt.adapters.contracts.connection import AdapterResponse
 from dbt.adapters.contracts.connection import Connection
+from dbt.adapters.events.logging import AdapterLogger
+
+logger = AdapterLogger("DuckDB")
 
 
 class DuckDBCursorWrapper:
@@ -58,6 +61,40 @@ class LocalEnvironment(Environment):
         )
         self._REGISTERED_DF: dict = {}
 
+    def checkpoint(self):
+        """Flush the WAL into the database file.
+
+        Only for a native DuckDB file: skipped for DuckLake catalogs and
+        MotherDuck, where a checkpoint would do the wrong thing. Best
+        effort; errors are logged and ignored.
+        """
+        if self.conn is None:
+            return
+        if not self._is_native_file_database():
+            return
+        try:
+            self.conn.execute("CHECKPOINT")
+        except Exception as e:
+            logger.debug(f"Ignoring error while checkpointing DuckDB database: {e}")
+
+    def _is_native_file_database(self):
+        """True when the current database is a native DuckDB file with a path."""
+        if self.conn is None:
+            return False
+        try:
+            rows = self.conn.execute(
+                "SELECT type, path FROM duckdb_databases() "
+                "WHERE database_name = current_database()"
+            ).fetchall()
+        except Exception as e:
+            logger.debug(f"Ignoring error while checking database type: {e}")
+            return False
+        row = rows[0] if rows else None
+        if not row or len(row) != 2:
+            return False
+        db_type, path = row
+        return db_type == "duckdb" and path is not None
+
     def notify_closed(self):
         with self.lock:
             self.handle_count -= 1
@@ -104,7 +141,12 @@ class LocalEnvironment(Environment):
         cursor = handle.cursor()
 
         if source_config.schema:
-            cursor.execute(f"CREATE SCHEMA IF NOT EXISTS {source_config.schema}")
+            # With threads > 1, dbt loads several sources at once, each on its own
+            # cursor. Two cursors creating the same schema concurrently make DuckDB
+            # fail one of them with "Catalog write-write conflict on create", so the
+            # schema is created under the environment lock (#691).
+            with self.lock:
+                cursor.execute(f"CREATE SCHEMA IF NOT EXISTS {source_config.schema}")
 
         save_mode = source_config.get("save_mode", "overwrite")
         if save_mode in ("ignore", "error_if_exists"):
@@ -168,6 +210,8 @@ class LocalEnvironment(Environment):
 
     def close(self):
         if self.conn:
+            # Flush the WAL before releasing the connection.
+            self.checkpoint()
             self.conn.close()
             self.conn = None
 

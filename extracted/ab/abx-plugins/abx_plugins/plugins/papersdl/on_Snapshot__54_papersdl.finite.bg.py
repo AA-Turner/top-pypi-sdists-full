@@ -46,9 +46,17 @@ import threading
 import time
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote
+
+from abx_plugins.plugins.papersdl import (
+    ARXIV_ID,
+    direct_paper_identifier,
+    is_acl_anthology_paper,
+    normalize_identifier,
+)
 from urllib.request import urlopen
 
+from abx_plugins.plugins.base.download_cache import DownloadCache, detach_shared_files
 from abx_plugins.plugins.base.utils import (
     emit_archive_result_record,
     find_article_html_source,
@@ -80,37 +88,6 @@ SNAP_DIR = Path(CONFIG.SNAP_DIR or ".").resolve()
 OUTPUT_DIR = SNAP_DIR / PLUGIN_DIR
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 os.chdir(OUTPUT_DIR)
-ARXIV_ID = r"(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]+)?/\d{7})(?:v\d+)?"
-
-
-def extract_doi_from_url(url: str) -> str | None:
-    """Extract DOI from common paper URLs."""
-    # Match DOI pattern in URL
-    doi_pattern = r"10\.\d{4,}/[^\s]+"
-    match = re.search(doi_pattern, unquote(urlsplit(url).path))
-    if match:
-        return match.group(0)
-    return None
-
-
-def extract_arxiv_id_from_doi(doi: str) -> str | None:
-    """Extract arXiv identifier from arXiv DOI format."""
-    match = re.fullmatch(rf"10\.48550/arXiv\.({ARXIV_ID})", doi, re.IGNORECASE)
-    if not match:
-        return None
-    return match.group(1)
-
-
-def extract_arxiv_id_from_url(url: str) -> str | None:
-    """Extract arXiv identifier from common arxiv.org URL paths."""
-    match = re.search(
-        rf"arxiv\.org/(?:abs|pdf|html)/({ARXIV_ID})",
-        unquote(url),
-        re.IGNORECASE,
-    )
-    if not match:
-        return None
-    return match.group(1)
 
 
 class PaperReferences(HTMLParser):
@@ -161,30 +138,10 @@ class PaperReferences(HTMLParser):
             self.text.append(data)
 
 
-def normalize_identifier(identifier: str) -> str:
-    """Remove citation punctuation and unify arXiv DOI/URL/text references."""
-    identifier = identifier.strip().rstrip(".,;:")
-    while identifier.endswith(")") and identifier.count(")") > identifier.count("("):
-        identifier = identifier[:-1].rstrip(".,;:")
-    arxiv_id = extract_arxiv_id_from_doi(identifier)
-    if arxiv_id:
-        return f"arXiv:{arxiv_id.lower()}"
-    return identifier.lower()
-
-
 def find_paper_identifiers(url: str, binary: str, deadline: float) -> list[str]:
     """Keep direct paper URLs fast; otherwise discover citations in article HTML."""
-    # Preserve an explicitly requested bioRxiv/medRxiv version in its URL.
-    if (urlsplit(url).hostname or "").removeprefix("www.") in {
-        "biorxiv.org",
-        "medrxiv.org",
-    }:
-        if extract_doi_from_url(url):
-            return [url]
-    doi = extract_doi_from_url(url)
-    arxiv_id = extract_arxiv_id_from_url(url)
-    if doi or arxiv_id:
-        return [normalize_identifier(doi or f"arXiv:{arxiv_id}")]
+    if identifier := direct_paper_identifier(url):
+        return [identifier]
 
     source = find_article_html_source()
     if source:
@@ -260,7 +217,12 @@ def pdf_file_versions(output_dir: Path) -> dict[Path, tuple[int, int]]:
     return versions
 
 
-def save_paper(identifier: str, binary: str, deadline: float) -> tuple[bool, int, str]:
+def save_paper(
+    identifier: str,
+    binary: str,
+    deadline: float,
+    cache: DownloadCache,
+) -> tuple[bool, int, str]:
     """
     Download paper using papers-dl.
 
@@ -281,6 +243,12 @@ def save_paper(identifier: str, binary: str, deadline: float) -> tuple[bool, int
 
     if papersdl_args_extra:
         cmd.extend(papersdl_args_extra)
+    elif is_acl_anthology_paper(identifier) and not any(
+        arg == "--providers" or arg.startswith(("--providers=", "-p"))
+        for arg in papersdl_args
+    ):
+        # The Anthology hosts the authoritative PDF, even without a DOI.
+        cmd.extend(["--providers", "publisher"])
     elif identifier.lower().startswith("arxiv:"):
         cmd.extend(["--providers", "arxiv"])
 
@@ -338,6 +306,7 @@ def save_paper(identifier: str, binary: str, deadline: float) -> tuple[bool, int
                     f"retained {len(downloaded_files)} incomplete or unverified PDF file(s): "
                     f"{combined_output[-300:]}",
                 )
+            cache.remember(downloaded_files)
             return True, len(downloaded_files), ""
         else:
             stderr = combined_output
@@ -383,11 +352,23 @@ def main(url: str):
         deadline = time.monotonic() + config.PAPERSDL_TIMEOUT
         identifiers = find_paper_identifiers(url, binary, deadline)
         errors = []
+        detach_shared_files(OUTPUT_DIR)
         for identifier in identifiers:
             if time.monotonic() >= deadline:
                 errors.append(f"Timed out after {config.PAPERSDL_TIMEOUT} seconds")
                 break
-            success, count, error = save_paper(identifier, binary, deadline)
+            # Re-scan citations on every visit. Only the individual paper is reusable.
+            cache = DownloadCache(
+                OUTPUT_DIR,
+                config.PAPERSDL_CACHE_TTL,
+                identifier,
+                config.PAPERSDL_ARGS,
+                config.PAPERSDL_ARGS_EXTRA,
+            )
+            if reused := cache.restore():
+                downloaded_count += len(reused)
+                continue
+            success, count, error = save_paper(identifier, binary, deadline, cache)
             downloaded_count += count
             if not success:
                 errors.append(f"{identifier}: {error}")

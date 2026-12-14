@@ -6,7 +6,7 @@
 import json
 import pprint
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ..constants import (
@@ -257,7 +257,7 @@ class ContentsAddon(BaseAddon):
 
             pre-validated this structure with the ``jupyter_server`` API spec
         """
-        sde = datetime.fromtimestamp(self.manager.source_date_epoch, tz=timezone.utc)
+        sde = datetime.fromtimestamp(self.manager.source_date_epoch, tz=UTC)
 
         if isinstance(listing, dict):
             for field in ["created", "last_modified"]:

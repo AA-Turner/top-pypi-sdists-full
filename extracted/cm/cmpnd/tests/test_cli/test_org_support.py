@@ -14,9 +14,8 @@ def test_enter_scope_and_leave(monkeypatch, tmp_path, capsys):
     endpoint = "http://support.test"
     monkeypatch.setenv("CMPND_CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("CMPND_ENDPOINT", endpoint)
-    monkeypatch.setenv("CMPND_CLI_ADMIN", "1")
     monkeypatch.delenv("CMPND_API_KEY", raising=False)
-    credentials.save(endpoint, "operator-key", org_id="o_home")
+    credentials.save(endpoint, "operator-key", org_id="o_home", admin=True)
     requests = []
     refuse_scoped = False
 

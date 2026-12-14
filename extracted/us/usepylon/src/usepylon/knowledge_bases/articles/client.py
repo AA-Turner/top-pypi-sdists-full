@@ -130,7 +130,7 @@ class ArticlesClient:
             The ID of the knowledge base the article is being added to.
 
         author_user_id : str
-            The ID of the user attributed as the author of the article.
+            The ID of the user attributed as the author of the article. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
         title : str
             The title of the article.
@@ -573,7 +573,7 @@ class AsyncArticlesClient:
             The ID of the knowledge base the article is being added to.
 
         author_user_id : str
-            The ID of the user attributed as the author of the article.
+            The ID of the user attributed as the author of the article. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
         title : str
             The title of the article.

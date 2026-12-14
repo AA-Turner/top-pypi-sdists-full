@@ -401,6 +401,18 @@ class SolverConfig:
         """Share of the time budget reserved for the post-local-search greedy
         hard-repair; local search gets the rest, so total wall time honors the
         limit. Default 0.0 (off). Range [0, 0.9)."""
+        portfolio: str
+        """The construction portfolio: "off" (default), "rotate" (start i of a multi-start
+        run uses construction i mod n) or "best" (every start runs every registered
+        construction and keeps the best). Without a registered construction it changes
+        nothing as long as the construction finishes within the time limit (under a
+        portfolio it stops there and places the rest without a scan: the result may
+        leave elements unassigned or break hard constraints). See
+        docs/extending.md, "Constructions of your own"."""
+        portfolio_seconds: float
+        """"best": the wall time all constructions of a start may take together. 0 = a
+        tenth of the time limit. "best" depends on the clock, so it is not reproducible for a
+        seed; "rotate" is, as long as the construction finishes within the time limit."""
 
     construction: Construction
     """The first solution s0."""
@@ -489,6 +501,15 @@ class SolverConfig:
         move swaps two employees' assignments over a short day window."""
         employee_window_max_days: int
         """Maximum day-window length for employee window moves (default 3)."""
+        employee_window_partners: int
+        """Partners an employee window move tries (default 1, at least 1). More than 1 swaps the
+        window with each partner, scores each swap and proposes the best one: a score evaluation
+        per partner. 1 proposes the one partner's swap unscored."""
+        employee_window_eligible_partners: bool
+        """Draw the window move's partners among the employees eligible for the seed shift (they
+        have its skill and are not on leave on it) instead of among all employees (default
+        False). Only the seed shift is checked: the window's other shifts may still go to a
+        partner who lacks their skill or is on leave on them, which the score counts."""
         share: float
         """The share of the steps the built-in strategies leave that goes to the use case's own moves (default 0.30):
         each of them has an equal part of those steps, and one part stays with change

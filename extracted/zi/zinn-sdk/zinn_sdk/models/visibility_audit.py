@@ -14,6 +14,7 @@ from ..models.visibility_audit_trigger import VisibilityAuditTrigger
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.visibility_audit_fix_offer_type_0 import VisibilityAuditFixOfferType0
     from ..models.visibility_audit_summary import VisibilityAuditSummary
     from ..models.visibility_finding import VisibilityFinding
 
@@ -92,6 +93,9 @@ class VisibilityAudit:
         started_at (datetime.datetime | None | Unset):
         finished_at (datetime.datetime | None | Unset):
         findings (list[VisibilityFinding] | Unset):
+        fix_offer (None | Unset | VisibilityAuditFixOfferType0): On-page audits with findings only (PKGC-g, g): the one-
+            off fix pack that covers the issues found (small pack up to 10 issues, full pack up to 40), or null when nothing
+            was found. Buy it as the extra `code`.
     """
 
     id: UUID
@@ -107,9 +111,12 @@ class VisibilityAudit:
     started_at: datetime.datetime | None | Unset = UNSET
     finished_at: datetime.datetime | None | Unset = UNSET
     findings: list[VisibilityFinding] | Unset = UNSET
+    fix_offer: None | Unset | VisibilityAuditFixOfferType0 = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.visibility_audit_fix_offer_type_0 import VisibilityAuditFixOfferType0  # noqa: PLC0415
+
         id = str(self.id)
 
         target_id = str(self.target_id)
@@ -161,6 +168,14 @@ class VisibilityAudit:
                 findings_item = findings_item_data.to_dict()
                 findings.append(findings_item)
 
+        fix_offer: dict[str, Any] | None | Unset
+        if isinstance(self.fix_offer, Unset):
+            fix_offer = UNSET
+        elif isinstance(self.fix_offer, VisibilityAuditFixOfferType0):
+            fix_offer = self.fix_offer.to_dict()
+        else:
+            fix_offer = self.fix_offer
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -189,11 +204,14 @@ class VisibilityAudit:
             field_dict["finished_at"] = finished_at
         if findings is not UNSET:
             field_dict["findings"] = findings
+        if fix_offer is not UNSET:
+            field_dict["fix_offer"] = fix_offer
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.visibility_audit_fix_offer_type_0 import VisibilityAuditFixOfferType0  # noqa: PLC0415
         from ..models.visibility_audit_summary import VisibilityAuditSummary  # noqa: PLC0415
         from ..models.visibility_finding import VisibilityFinding  # noqa: PLC0415
 
@@ -278,6 +296,23 @@ class VisibilityAudit:
 
                 findings.append(findings_item)
 
+        def _parse_fix_offer(data: object) -> None | Unset | VisibilityAuditFixOfferType0:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                fix_offer_type_0 = VisibilityAuditFixOfferType0.from_dict(data)
+
+                return fix_offer_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | VisibilityAuditFixOfferType0, data)
+
+        fix_offer = _parse_fix_offer(d.pop("fix_offer", UNSET))
+
         visibility_audit = cls(
             id=id,
             target_id=target_id,
@@ -292,6 +327,7 @@ class VisibilityAudit:
             started_at=started_at,
             finished_at=finished_at,
             findings=findings,
+            fix_offer=fix_offer,
         )
 
         visibility_audit.additional_properties = d

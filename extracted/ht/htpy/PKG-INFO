@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: htpy
-Version: 26.5.1
+Version: 26.12.0
 Summary: htpy - HTML in Python
 Author-email: Andreas Pelme <andreas@pelme.se>
 License-Expression: MIT
@@ -14,7 +14,7 @@ Classifier: Development Status :: 4 - Beta
 Classifier: Topic :: Text Processing :: Markup :: HTML
 Classifier: Operating System :: OS Independent
 Classifier: Typing :: Typed
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: markupsafe>=2.0.0

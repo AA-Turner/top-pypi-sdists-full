@@ -94,6 +94,7 @@ _BAKING_PLAN_KINDS = frozenset(
         # which takes the query's length and the query's and output's strides as arguments, never bakes:
         # ``can_bake_tensor_shapes``)
         "bf16_kv_attention_sm120",
+        "ragged_k_sm100",
     }
 )
 
@@ -114,12 +115,17 @@ _PLAN_TENSOR_NAME_KEYS: tuple[str, ...] = (
     "attn_mx_scales_name",
     "attn_k_name",
     "attn_v_name",
+    # with attn_ks / attn_vs: the scales and offsets views of q4_gs32_zpf16 KV storage
+    "attn_ko_name",
+    "attn_vo_name",
     "attn_info_name",
     "attn_scale_name",
     "lhs_name",
     "rhs_name",
     "rhs2_name",
+    "rhs1_name",
     "lhs_scale_name",
+    "rhs1_scale_name",
     "row_prefix_name",
     "k_prefix_name",
     "row_base_name",
@@ -439,6 +445,11 @@ def _resolve_plan_arg_positions(
         if isinstance(program_names, list):
             resolved["program_tensor_idx"] = [
                 launcher_arg_positions[str(name)] for name in program_names
+            ]
+        a_prologue_aux_names = resolved.pop("a_prologue_aux_names", None)
+        if isinstance(a_prologue_aux_names, list):
+            resolved["a_prologue_aux_idxs"] = [
+                launcher_arg_positions[str(name)] for name in a_prologue_aux_names
             ]
         resolved_plans.append(resolved)
     return resolved_plans

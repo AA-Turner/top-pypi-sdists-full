@@ -34,13 +34,14 @@ from __future__ import annotations
 import contextlib
 import inspect
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import dspy
 from dspy.clients import base_lm  # pyright: ignore[reportMissingTypeStubs]  # dspy re-exports BaseLM untyped
 
-from . import programs
+from .preview import Route
+from .program_naming import validate_program_name
 
 # The DSPy settings key that holds the LM the outermost running program applied.
 PROGRAM_LM_SETTING = "cmpnd_program_lm"
@@ -107,6 +108,8 @@ class Program(dspy.Module, metaclass=_ProgramMeta):
             the program is inside a larger DSPy module.
         lm: The LM the program runs on. When programs nest, the outermost program's
             LM wins, so a caller can choose the model from outside.
+        routes: Private routes the deployed program serves, built with
+            ``cmpnd.preview.Route``. A preview API; see ``cmpnd.preview``.
 
     Declaring a program makes no network call. The platform creates the program
     the first time a client sends one of its traces. Calling a program directly
@@ -118,14 +121,16 @@ class Program(dspy.Module, metaclass=_ProgramMeta):
         name: str,
         *,
         module: dspy.Module,
+        routes: Sequence[Route] = (),
         lm: dspy.BaseLM,  # pyright: ignore[reportAttributeAccessIssue]  # dspy re-exports BaseLM untyped
     ) -> None:
         """Declare a program named ``name`` that runs ``module`` on ``lm``."""
         super().__init__()
-        self.name = programs.validate_program_name(name)
+        self.name = validate_program_name(name)
         _check_module(module)
         _check_lm(lm, "cmpnd.Program(name, module=..., lm=dspy.LM(...))")
         self.module: Any = module
+        self.routes = tuple(routes)
         self.lm = lm
 
     def _lm_context(self) -> Any:
@@ -213,7 +218,7 @@ def runs_itself(program: Program) -> bool:
     return cls.forward is not Program.forward or cls.aforward is not Program.aforward
 
 
-def program(name: str) -> Callable[[type[dspy.Module]], type[Program]]:
+def program(name: str, *, routes: Sequence[Route] = ()) -> Callable[[type[dspy.Module]], type[Program]]:
     """Declare a program on a DSPy module class, where the class is defined.
 
     ``@cmpnd.program(name)`` is a shorter way to write the ``cmpnd.Program``
@@ -242,7 +247,8 @@ def program(name: str) -> Callable[[type[dspy.Module]], type[Program]]:
     constructor already takes ``lm``. ``help(cmpnd.Program)`` gives the name rules
     and how a program runs.
     """
-    programs.validate_program_name(name)
+    validate_program_name(name)
+    routes = tuple(routes)
 
     def decorate(module_class: Any) -> Any:
         if not (isinstance(module_class, type) and issubclass(module_class, dspy.Module)):
@@ -262,7 +268,7 @@ def program(name: str) -> Callable[[type[dspy.Module]], type[Program]]:
         def __init__(self: Any, *args: Any, lm: Any = None, **kwargs: Any) -> None:
             # lm has a default only so that a missing LM gets the message below.
             _check_lm(lm, f"{module_class.__name__}(..., lm=dspy.LM(...))")
-            Program.__init__(self, name, module=module_class(*args, **kwargs), lm=lm)
+            Program.__init__(self, name, module=module_class(*args, **kwargs), lm=lm, routes=routes)
 
         qualname = module_class.__qualname__
         signature = _with_lm(inspect.signature(module_class.__init__))

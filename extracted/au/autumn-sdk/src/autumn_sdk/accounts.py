@@ -205,6 +205,8 @@ class Accounts(BaseSDK):
         add_customer_ids: Optional[List[str]] = None,
         remove_customer_ids: Optional[List[str]] = None,
         move: Optional[bool] = None,
+        share_billing_customer: Optional[bool] = None,
+        shared_features: Optional[List[str]] = None,
         retries: OptionalNullable[utils.RetryConfig] = UNSET,
         server_url: Optional[str] = None,
         timeout_ms: Optional[int] = None,
@@ -219,6 +221,8 @@ class Accounts(BaseSDK):
         :param add_customer_ids: Customers to link. When looking up by `customer_id` and that customer has no account yet, linking creates one.
         :param remove_customer_ids: Customers to unlink. The customers themselves are unchanged. Removing the last customer deletes the account.
         :param move: Move customers in `add_customer_ids` out of any other account they belong to. Without it, linking a customer that's in another account fails.
+        :param share_billing_customer: Bill every customer in the account that has no billing customer through the customer that holds the account's billing customer: the account becomes a billing group with that payer and no shared features, so their plans go on the payer's subscription and invoice. Fails unless the account uses exactly one billing customer, held by one customer or a group's payer.
+        :param shared_features: Billing groups only: replace the features the payer shares with its members, as billing.set_plans' shared_features does. Pass [] to stop sharing.
         :param retries: Override the default retry configuration for this method
         :param server_url: Override the default server URL for this method
         :param timeout_ms: Override the default request timeout configuration for this method in milliseconds
@@ -242,6 +246,8 @@ class Accounts(BaseSDK):
             add_customer_ids=add_customer_ids,
             remove_customer_ids=remove_customer_ids,
             move=move,
+            share_billing_customer=share_billing_customer,
+            shared_features=shared_features,
         )
 
         req = self._build_request(
@@ -313,6 +319,8 @@ class Accounts(BaseSDK):
         add_customer_ids: Optional[List[str]] = None,
         remove_customer_ids: Optional[List[str]] = None,
         move: Optional[bool] = None,
+        share_billing_customer: Optional[bool] = None,
+        shared_features: Optional[List[str]] = None,
         retries: OptionalNullable[utils.RetryConfig] = UNSET,
         server_url: Optional[str] = None,
         timeout_ms: Optional[int] = None,
@@ -327,6 +335,8 @@ class Accounts(BaseSDK):
         :param add_customer_ids: Customers to link. When looking up by `customer_id` and that customer has no account yet, linking creates one.
         :param remove_customer_ids: Customers to unlink. The customers themselves are unchanged. Removing the last customer deletes the account.
         :param move: Move customers in `add_customer_ids` out of any other account they belong to. Without it, linking a customer that's in another account fails.
+        :param share_billing_customer: Bill every customer in the account that has no billing customer through the customer that holds the account's billing customer: the account becomes a billing group with that payer and no shared features, so their plans go on the payer's subscription and invoice. Fails unless the account uses exactly one billing customer, held by one customer or a group's payer.
+        :param shared_features: Billing groups only: replace the features the payer shares with its members, as billing.set_plans' shared_features does. Pass [] to stop sharing.
         :param retries: Override the default retry configuration for this method
         :param server_url: Override the default server URL for this method
         :param timeout_ms: Override the default request timeout configuration for this method in milliseconds
@@ -350,6 +360,8 @@ class Accounts(BaseSDK):
             add_customer_ids=add_customer_ids,
             remove_customer_ids=remove_customer_ids,
             move=move,
+            share_billing_customer=share_billing_customer,
+            shared_features=shared_features,
         )
 
         req = self._build_request_async(

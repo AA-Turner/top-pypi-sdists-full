@@ -1,30 +1,161 @@
 name: Release
 
-# Independent release automation for this SDK (decoupled from the gateway's own
-# releases). release-please watches main: each merged conventional commit
-# accumulates into a release PR that bumps the version in pyproject.toml and
-# updates CHANGELOG.md. Merging that release PR tags the release and creates a
-# GitHub Release, and the publish job below ships it to PyPI in the same run
-# (so no PAT is needed to chain a separate workflow off the release event).
+# Release automation for this SDK. It releases only when Otari releases (see
+# below and release-gate.yml). release-please watches main: each merged
+# conventional commit accumulates into a release PR that bumps the version in
+# pyproject.toml and updates CHANGELOG.md. Merging that release PR tags the
+# release and creates a GitHub Release, and the publish job below ships it to
+# PyPI in the same run (so no PAT is needed to chain a separate workflow off the
+# release event).
+#
+# release-please authenticates as a GitHub App when the optional
+# RELEASE_APP_ID (the App's client ID or numeric App ID) and
+# RELEASE_APP_PRIVATE_KEY repository secrets are set. GitHub does not start new
+# workflow runs for events caused by GITHUB_TOKEN, so a release PR opened with it
+# gets no `pull_request` CI. With the App token, release PRs trigger CI like any
+# other PR, and the tag and GitHub Release that release-please creates can
+# trigger other workflows. The App needs contents and pull-requests write access
+# on this repository only. Without the secrets the job falls back to
+# GITHUB_TOKEN, so nothing changes until they are added.
+#
+# With the App token, the job also enables auto-merge (squash) on the open
+# release PR. Once its required checks pass, the PR merges, this workflow runs
+# again on the merge commit, and release-please tags and publishes the release.
+# Without the secrets, release PRs still have to be merged by hand.
+#
+# The SDK version follows the Otari release its client core is generated from:
+# Otari vX.Y.Z ships as SDK X.Y.Z. The Otari codegen workflow puts a
+# "Release-As: X.Y.Z" footer on each regeneration commit, which makes
+# release-please propose exactly that version. Auto-merge is only enabled when
+# the release PR's version equals the spec version stamped into the generated
+# core on main and mozilla-ai/otari has published that release, so a release PR
+# built from SDK-only changes waits for the next Otari release instead of taking
+# a version Otari has not released. The "Release gate" required check
+# (release-gate.yml) applies the same rule to manual merges, and the publish job
+# re-checks it before anything reaches the registry.
 
 on:
   push:
     branches: [main]
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   release-please:
+    name: Release PR
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      # Secrets can't be read in a step-level `if`, so expose their presence here.
+      HAS_RELEASE_APP: ${{ secrets.RELEASE_APP_ID != '' }}
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
     steps:
-      - uses: googleapis/release-please-action@v4
-        id: release
+      # Scoped to this repository (no owner/repositories inputs) and to the two
+      # permissions release-please needs. Revoked automatically when the job ends.
+      - name: Mint GitHub App token
+        id: app-token
+        if: env.HAS_RELEASE_APP == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          client-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      # release-please opens a release PR for any releasable commit, so merging an
+      # ordinary feat/fix PR would open one. A release PR is only wanted once an
+      # Otari release's regeneration has landed: the Otari version stamped into
+      # the generated core is newer than the last SDK release (the manifest) and
+      # mozilla-ai/otari has published it. Otherwise release-please runs with PR
+      # creation off, and still tags a release PR that has just been merged.
+      # SDK-only commits merged meanwhile ship with the next Otari release.
+      - name: Check for a new Otari release on main
+        id: otari
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          SPEC_VERSION_FILE: src/otari/_client/_spec_version.py
+        run: |
+          raw() { gh api -H 'Accept: application/vnd.github.raw' "repos/${GH_REPO}/contents/$1?ref=${SHA}"; }
+          released="$(raw .release-please-manifest.json | jq -r '."." // empty')"
+          spec="$(raw "${SPEC_VERSION_FILE}" \
+            | grep -E '^[^/#]*(SPEC_VERSION|SpecVersion|__spec_version__)' | grep -oE '"[^"]*"' | tr -d '"' | head -n1)"
+          open=false
+          if [ -n "${spec}" ] && [ "${spec}" != "${released}" ]; then
+            if draft="$(gh release view "v${spec}" --repo mozilla-ai/otari --json isDraft --jq .isDraft 2>/dev/null)" \
+                && [ "${draft}" = "false" ]; then
+              open=true
+            fi
+          fi
+          echo "Last SDK release ${released:-none}, generated from Otari ${spec:-unknown}: open release PR = ${open}."
+          echo "open_pr=${open}" >> "${GITHUB_OUTPUT}"
+
+      - name: Run release-please
+        id: release
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+          skip-github-pull-request: ${{ steps.otari.outputs.open_pr != 'true' }}
+
+      # Queue auto-merge on the open release PR, so a release ships as soon as its
+      # required checks pass. Runs only with the App token: a merge done through
+      # GITHUB_TOKEN would not re-trigger this workflow, so release-please would
+      # never tag or publish the release.
+      - name: Enable auto-merge on the release PR
+        if: env.HAS_RELEASE_APP == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          # Generated by the Otari codegen workflow; holds the Otari release the
+          # client core was generated from.
+          # The release PR release-please opened or updated in this run, if any.
+          RELEASE_PR: ${{ steps.release.outputs.pr }}
+          SPEC_VERSION_FILE: src/otari/_client/_spec_version.py
+          # The App token is scoped to this repository; reading mozilla-ai/otari
+          # (public) uses the workflow token instead.
+          OTARI_READ_TOKEN: ${{ github.token }}
+        run: |
+          # Listing by label can miss a PR created moments ago, so the PR from
+          # release-please's output comes first and the list is the fallback for
+          # runs that left an existing release PR unchanged.
+          pr="$(jq -r '.number // empty' <<< "${RELEASE_PR}" 2>/dev/null || true)"
+          if [ -z "${pr}" ]; then
+            pr="$(gh pr list --state open --label 'autorelease: pending' \
+              --json number,headRefName \
+              --jq '[.[] | select(.headRefName | startswith("release-please--"))][0].number // empty')"
+          fi
+          if [ -z "${pr}" ]; then echo "No open release PR."; exit 0; fi
+          # release-please titles end with the version, e.g. "chore(main): release otari 0.73.0".
+          title="$(gh pr view "${pr}" --json title --jq .title)"
+          version="$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$' <<< "${title}" || true)"
+          spec="$(gh api -H 'Accept: application/vnd.github.raw' "repos/${GH_REPO}/contents/${SPEC_VERSION_FILE}" \
+            | grep -E '^[^/#]*(SPEC_VERSION|SpecVersion|__spec_version__)' | grep -oE '"[^"]*"' | tr -d '"' | head -n1)"
+          queued="$(gh pr view "${pr}" --json autoMergeRequest --jq '.autoMergeRequest != null')"
+          if [ -z "${version}" ] || [ "${version}" != "${spec}" ]; then
+            echo "Release PR #${pr} proposes ${version:-an unknown version}, but main is generated from Otari ${spec:-an unknown version}."
+            echo "SDK versions follow Otari releases, so it waits for the next regeneration (or a manual merge)."
+            if [ "${queued}" = "true" ]; then gh pr merge "${pr}" --disable-auto; fi
+            exit 0
+          fi
+          # The spec version only proves a codegen ran for that version; the Otari
+          # release must also be published.
+          if ! draft="$(GH_TOKEN="${OTARI_READ_TOKEN}" gh release view "v${version}" --repo mozilla-ai/otari --json isDraft --jq .isDraft 2>/dev/null)" \
+              || [ "${draft}" != "false" ]; then
+            echo "Release PR #${pr} proposes ${version}, but mozilla-ai/otari has no published release v${version}."
+            if [ "${queued}" = "true" ]; then gh pr merge "${pr}" --disable-auto; fi
+            exit 0
+          fi
+          if [ "${queued}" = "true" ]; then
+            echo "Auto-merge already enabled on release PR #${pr} (${version})."; exit 0; fi
+          if ! gh pr merge "${pr}" --auto --squash; then
+            echo "::error::Could not enable auto-merge on release PR #${pr}."; exit 1; fi
+          echo "Auto-merge enabled on release PR #${pr} (${version})."
 
   publish:
     needs: release-please
@@ -35,9 +166,17 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: astral-sh/setup-uv@v6
+      # Last line of defence: nothing reaches the registry unless this version
+      # is a published Otari release and the generated core matches it. Covers
+      # a release PR merged past the "Release gate" check (an admin bypass).
+      - name: Check the release matches an Otari release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/otari-release-gate.sh src/otari/_client/_spec_version.py
+
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
 
       - name: Build package
         # release-please already committed the version bump to pyproject.toml on
@@ -45,4 +184,4 @@ jobs:
         run: uv build
 
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

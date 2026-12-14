@@ -647,7 +647,7 @@ class TestAuthoredSourceNegotiation:
     def test_predict_with_durable_output_imports_before_upload(self):
         class Report(dspy.Signature):
             title: str = dspy.InputField()
-            page: Annotated[str, cmpnd.Durable, Field(json_schema_extra={"contentMediaType": "text/html"})] = (
+            page: Annotated[str, cmpnd.preview.Durable, Field(json_schema_extra={"contentMediaType": "text/html"})] = (
                 dspy.OutputField()
             )
 

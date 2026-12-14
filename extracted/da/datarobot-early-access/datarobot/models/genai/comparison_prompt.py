@@ -202,23 +202,23 @@ class ComparisonPrompt(APIObject):
         The metadata filter to apply to the vector database.
 
         Supports:
-        - None or empty dict (no filters): Considers all documents
-        - Multiple field filters (implicit AND): {"a": 1, "b": "b"}
-        - Comparison operators: {"field": {"$gt": 5}}
-        - Logical operators: {"$and": [...], "$or": [...]}
-        - Nested combinations of the above
+            * None or empty dict (no filters): Considers all documents
+            * Multiple field filters (implicit AND): {"a": 1, "b": "b"}
+            * Comparison operators: {"field": {"$gt": 5}}
+            * Logical operators: {"$and": [...], "$or": [...]}
+            * Nested combinations of the above
 
         Comparison operators:
-        - $eq: equal to (string, int, float, bool)
-        - $ne: not equal to (string, int, float, bool)
-        - $gt: greater than (int, float)
-        - $gte: greater than or equal to (int, float)
-        - $lt: less than (int, float)
-        - $lte: less than or equal to (int, float)
-        - $in: a value is in list (string, int, float, bool)
-        - $nin: a value is not in list (string, int, float, bool)
-        - $contains: a string contains a value (string)
-        - $not_contains: a string does not contain a value (string)
+            * $eq: equal to (string, int, float, bool)
+            * $ne: not equal to (string, int, float, bool)
+            * $gt: greater than (int, float)
+            * $gte: greater than or equal to (int, float)
+            * $lt: less than (int, float)
+            * $lte: less than or equal to (int, float)
+            * $in: a value is in list (string, int, float, bool)
+            * $nin: a value is not in list (string, int, float, bool)
+            * $contains: a string contains a value (string)
+            * $not_contains: a string does not contain a value (string)
     """
 
     _path = "api/v2/genai/comparisonPrompts"
@@ -315,23 +315,23 @@ class ComparisonPrompt(APIObject):
             The metadata filter to apply to the vector database.
 
             Supports:
-            - None or empty dict (no filters): Considers all documents
-            - Multiple field filters (implicit AND): {"a": 1, "b": "b"}
-            - Comparison operators: {"field": {"$gt": 5}}
-            - Logical operators: {"$and": [...], "$or": [...]}
-            - Nested combinations of the above
+                * None or empty dict (no filters): Considers all documents
+                * Multiple field filters (implicit AND): {"a": 1, "b": "b"}
+                * Comparison operators: {"field": {"$gt": 5}}
+                * Logical operators: {"$and": [...], "$or": [...]}
+                * Nested combinations of the above
 
             Comparison operators:
-            - $eq: equal to (string, int, float, bool)
-            - $ne: not equal to (string, int, float, bool)
-            - $gt: greater than (int, float)
-            - $gte: greater than or equal to (int, float)
-            - $lt: less than (int, float)
-            - $lte: less than or equal to (int, float)
-            - $in: a value is in list (string, int, float, bool)
-            - $nin: a value is not in list (string, int, float, bool)
-            - $contains: a string contains a value (string)
-            - $not_contains: a string does not contain a value (string)
+                * $eq: equal to (string, int, float, bool)
+                * $ne: not equal to (string, int, float, bool)
+                * $gt: greater than (int, float)
+                * $gte: greater than or equal to (int, float)
+                * $lt: less than (int, float)
+                * $lte: less than or equal to (int, float)
+                * $in: a value is in list (string, int, float, bool)
+                * $nin: a value is not in list (string, int, float, bool)
+                * $contains: a string contains a value (string)
+                * $not_contains: a string does not contain a value (string)
 
         Returns
         -------

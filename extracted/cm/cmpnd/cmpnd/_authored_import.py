@@ -296,7 +296,7 @@ def _program_facts(
 
 def _check(request: dict[str, Any]) -> dict[str, Any]:
     """The program bundle's answer: one import, the entrypoint's facts."""
-    from . import lm_configuration, packaging
+    from . import lm_configuration, named_programs, packaging
 
     authored_limits = _configured(request)
     with _staged(request) as root, _built_lms(root) as built:
@@ -305,6 +305,8 @@ def _check(request: dict[str, Any]) -> dict[str, Any]:
         program, kind = _program(module, str(manifest["entrypoint"]))
         _refuse_bundled_credentials(built, module.__name__)
         facts = _program_facts(program, kind, authored_limits)
+        if isinstance(program, named_programs.Program):
+            facts["routes"] = [route._manifest() for route in program.routes]
         bindings = dict(getattr(module, "lms", None) or {})
         default_lm = packaging._extract_lm_object(program)
         if default_lm is not None:

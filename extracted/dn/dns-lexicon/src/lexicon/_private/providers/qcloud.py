@@ -20,8 +20,8 @@ class Provider(BaseProvider):
     """Provider class for QCloud"""
 
     @staticmethod
-    def get_nameservers() -> list[str]:
-        return ["dnspod.tencentcloudapi.com"]
+    def get_ns_domains() -> list[str]:
+        return ["tencentcloudapi.com"]
 
     @staticmethod
     def configure_parser(parser: ArgumentParser) -> None:
@@ -70,8 +70,8 @@ class Provider(BaseProvider):
             "RecordLine": "\u9ed8\u8ba4",
             "Value": content,
         }
-        if self._get_lexicon_option("ttl"):
-            params["TTL"] = self._get_lexicon_option("ttl")
+        if self._get_lexicon_ttl():
+            params["TTL"] = self._get_lexicon_ttl()
         create_record_req.from_json_string(json.dumps(params))
         LOGGER.debug("create_record req: %s", create_record_req.to_json_string())
         create_record_resp = self.client.CreateRecord(create_record_req)
@@ -140,8 +140,8 @@ class Provider(BaseProvider):
             "Value": content,
             "RecordId": identifier,
         }
-        if self._get_lexicon_option("ttl"):
-            params["TTL"] = self._get_lexicon_option("ttl")
+        if self._get_lexicon_ttl():
+            params["TTL"] = self._get_lexicon_ttl()
 
         modify_record_req.from_json_string(json.dumps(params))
 

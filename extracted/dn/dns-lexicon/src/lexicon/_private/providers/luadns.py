@@ -16,7 +16,7 @@ class Provider(BaseProvider):
     """Provider class for luadns"""
 
     @staticmethod
-    def get_nameservers() -> list[str]:
+    def get_ns_domains() -> list[str]:
         return ["luadns.com"]
 
     @staticmethod
@@ -60,7 +60,7 @@ class Provider(BaseProvider):
                 "type": rtype,
                 "name": self._fqdn_name(name),
                 "content": content,
-                "ttl": self._get_lexicon_option("ttl"),
+                "ttl": self._get_lexicon_ttl(),
             },
         )
 
@@ -99,7 +99,7 @@ class Provider(BaseProvider):
 
     # Create or update a record.
     def update_record(self, identifier, rtype=None, name=None, content=None):
-        data = {"ttl": self._get_lexicon_option("ttl")}
+        data = {"ttl": self._get_lexicon_ttl()}
         if rtype:
             data["type"] = rtype
         if name:

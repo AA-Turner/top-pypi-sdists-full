@@ -250,7 +250,7 @@ def test_the_optimize_poll_stops_with_the_downtime_message():
 
 def test_the_cli_prints_the_message_and_exits_nonzero(capsys):
     env = {"CMPND_API_KEY": "k", "CMPND_ENDPOINT": "http://serve.test"}
-    clean = {k: v for k, v in os.environ.items() if k not in ("CMPND_CLI_ADMIN", "CMPND_API_KEY", "CMPND_ENDPOINT")}
+    clean = {k: v for k, v in os.environ.items() if k not in ("CMPND_API_KEY", "CMPND_ENDPOINT")}
     with (
         _over_the_wire(_downtime_response()),
         mock.patch("sys.argv", ["cmpnd", "programs", "list"]),

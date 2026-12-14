@@ -2,7 +2,7 @@ from enum import StrEnum
 
 
 class CartLineCreateAgedDestinationKind(StrEnum):
-    REGISTRAR = "registrar"
+    CODE = "code"
     ZINN = "zinn"
 
     def __str__(self) -> str:

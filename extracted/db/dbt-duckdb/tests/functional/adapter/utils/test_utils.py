@@ -13,6 +13,7 @@ from dbt.tests.adapter.utils.test_date_trunc import BaseDateTrunc
 from dbt.tests.adapter.utils.test_dateadd import BaseDateAdd
 from dbt.tests.adapter.utils.test_datediff import BaseDateDiff
 from dbt.tests.adapter.utils.test_date_spine import BaseDateSpine
+from dbt.tests.adapter.utils.test_equals import BaseEquals
 from dbt.tests.adapter.utils.test_escape_single_quotes import (
     BaseEscapeSingleQuotesQuote,
 )
@@ -68,6 +69,10 @@ class TestDateSpine(BaseDateSpine):
     pass
 
 class TestDateTrunc(BaseDateTrunc):
+    pass
+
+
+class TestEquals(BaseEquals):
     pass
 
 
@@ -128,8 +133,33 @@ class TestRight(BaseRight):
     pass
 
 
+models__test_safe_cast_to_integer_sql = """
+select
+    {{ safe_cast('field', api.Column.translate_type('integer')) }} as actual,
+    case when field = '123' then 123 end as expected
+from {{ ref('data_safe_cast') }}
+"""
+
+models__test_safe_cast_to_integer_yml = """
+version: 2
+models:
+  - name: test_safe_cast_to_integer
+    data_tests:
+      - assert_equal:
+          actual: actual
+          expected: expected
+"""
+
+
 class TestSafeCast(BaseSafeCast):
-    pass
+    @pytest.fixture(scope="class")
+    def models(self):
+        # A value that does not cast ('abc') becomes NULL instead of failing the query
+        return {
+            **BaseSafeCast.models.__wrapped__(self),
+            "test_safe_cast_to_integer.sql": models__test_safe_cast_to_integer_sql,
+            "test_safe_cast_to_integer.yml": models__test_safe_cast_to_integer_yml,
+        }
 
 
 class TestSplitPart(BaseSplitPart):

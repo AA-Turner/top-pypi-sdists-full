@@ -380,24 +380,11 @@ impl<'py> Parser<'_, 'py> {
                     let full_parser = candidate
                         .getattr("rusty_requires_full_parser")
                         .is_ok_and(|value| value.is_truthy().unwrap_or(true));
-                    !generated && (full_parser || !self.opted_in(candidate))
+                    !generated && full_parser
                 })
             });
         self.mixed_compilers = Some(mixed);
         mixed
-    }
-
-    /// Whether a compiler opted into isolated compilation, with its own
-    /// `rusty_isolated_compiler` attribute or the engine's `isolated_tags`.
-    fn opted_in(&self, compiler: &Bound<'py, PyAny>) -> bool {
-        compiler
-            .getattr("rusty_isolated_compiler")
-            .is_ok_and(|value| value.is_truthy().unwrap_or(false))
-            || self
-                .engine
-                .isolated_compilers
-                .iter()
-                .any(|opted_in| opted_in.is(compiler))
     }
 
     fn register_opaque(
@@ -406,21 +393,11 @@ impl<'py> Parser<'_, 'py> {
         compiler: &Bound<'py, PyAny>,
     ) -> Result<(), PyParseError> {
         if self.inspect_only
-            || !self.opted_in(compiler)
             || compiler
                 .getattr("rusty_requires_full_parser")
                 .is_ok_and(|value| value.is_truthy().unwrap_or(true))
             || self.mixed_compilers()
         {
-            if self.compiler_parser.is_some() {
-                let error = crate::template::django_rusty_templates::TemplateSyntaxError::new_err(
-                    "An isolated compiler registered a compiler requiring the full parser. Leave the registering compiler unannotated or opt its replacement in.",
-                );
-                error
-                    .value(self.py)
-                    .setattr("_rusty_compiler_error", true)?;
-                return Err(error.into());
-            }
             return Err(Unimplemented::FullyCustomTag.into());
         }
         self.external_tags
@@ -445,6 +422,11 @@ impl<'py> Parser<'_, 'py> {
                     },
                     self.warning_origin.as_deref(),
                     self.origin,
+                    self.compile_origin.resolve(
+                        &self.engine,
+                        self.warning_origin.as_deref(),
+                        self.origin,
+                    ),
                 ))?;
             for span in &self.compiler_loads {
                 parser.call_method1("load", (self.template.content(*span),))?;
@@ -458,20 +440,49 @@ impl<'py> Parser<'_, 'py> {
             .compiler_parser
             .as_ref()
             .expect("compiler parser initialized")
-            .bind(self.py);
-        let (node, end): (Py<PyAny>, usize) = parser
-            .call_method1("compile", (at.0, compiler))?
-            .extract()?;
-        if self.shares_parser_state(at.0 + at.1, end) {
-            // Django's parser compiled these tags inside the opaque body, out
-            // of reach of the native inheritance, cycle and partial
-            // registries. Compile the whole template with Django instead,
-            // which runs this compiler a second time.
+            .bind(self.py)
+            .clone();
+        let parser = &parser;
+        let enclosing: Vec<(String, String)> = self.block_stack[self.block_floor..]
+            .iter()
+            .map(|(name, at)| (name.to_string(), self.template.content(*at).to_string()))
+            .collect();
+        let floor = std::mem::replace(&mut self.block_floor, self.block_stack.len());
+        let nontext = self.nontext;
+        crate::fallbacks::record("parser", "custom_compiler");
+        let compiled = self.with_active(|| {
+            parser.call_method1("compile", (at.0, compiler, at.0 + at.1, enclosing, nontext))
+        });
+        self.block_floor = floor;
+        let (node, end, source, django_body): (Py<PyAny>, usize, Option<String>, bool) =
+            compiled?.extract()?;
+        if let Some(source) = source {
+            // The compiler changed the tokens after its tag. Go on from the
+            // template rebuilt from them; what came before is the same.
+            self.replace_source(&source)?;
+        }
+        if django_body && self.shares_parser_state(at.0 + at.1, end) {
+            // Django's parser compiled these tags inside a body Rust couldn't
+            // parse, out of reach of the native inheritance, cycle and
+            // partial registries. Compile the whole template with Django.
             return Err(Unimplemented::FullyCustomTag.into());
         }
         let filters = self.get_filters(parser)?;
         let tags = self.get_tags(parser)?;
-        self.external_filters.extend(filters);
+        // Django's parser lists its own built-in filters too. Those stay
+        // native: only a filter a library added or replaced is external.
+        let stock = self
+            .py
+            .import(intern!(self.py, "django.template.defaultfilters"))?
+            .getattr(intern!(self.py, "register"))?
+            .getattr(intern!(self.py, "filters"))?;
+        for (name, filter) in filters {
+            if stock.get_item(&name).is_ok_and(|django| django.is(&filter)) {
+                self.external_filters.remove(&name);
+            } else {
+                self.external_filters.insert(name, filter);
+            }
+        }
         for (name, tag) in tags {
             if self
                 .registered_compilers

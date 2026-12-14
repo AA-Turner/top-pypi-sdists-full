@@ -7,7 +7,9 @@ import weakref
 from logging import CRITICAL
 from pathlib import Path
 from typing import (
+    TYPE_CHECKING,
     Any,
+    Callable,
     Dict,
     Iterable,
     Iterator,
@@ -34,10 +36,13 @@ from robotcode.robot.diagnostics.diagnostics_modifier import (
 )
 
 from ..config.model import RobotBaseProfile
+from ..document_formats import is_init_file, is_markdown_file
+from ..language_definitions import MARKDOWN_LANGUAGE_ID
 from ..utils import RF_VERSION
+from ..utils.markdown_blocks import RobotBlock, find_robot_blocks, read_markdown_data
 from ..utils.stubs import Languages
 from .data_cache import CacheSection
-from .imports_manager import ImportsManager, NamespaceMetaData
+from .imports_manager import ImportsManager, NamespaceMetaData, model_doc_cache_source
 from .library_doc import LibraryDoc
 from .namespace import (
     DocumentType,
@@ -47,17 +52,25 @@ from .namespace import (
 )
 from .project_index import ProjectIndex
 from .workspace_config import (
+    AnalysisCapabilitiesConfig,
     AnalysisDiagnosticModifiersConfig,
     AnalysisRobotConfig,
     CacheConfig,
+    CapabilityLevel,
     ExperimentalConfig,
     RobotConfig,
     WorkspaceAnalysisConfig,
 )
 
+if TYPE_CHECKING:
+    from .semantic_analyzer.model import SemanticModel
+
 
 class UnknownFileTypeError(Exception):
     pass
+
+
+DataReader = Callable[[str], Tuple[str, Dict[int, int]]]
 
 
 def _namespace_cache_key(source: str, document_type: Optional[DocumentType]) -> str:
@@ -101,6 +114,8 @@ class DocumentsCacheHelper:
         self.robot_profile = robot_profile or RobotBaseProfile()
         self.analysis_config = analysis_config or WorkspaceAnalysisConfig()
 
+        self.data_readers: Dict[str, DataReader] = {MARKDOWN_LANGUAGE_ID: read_markdown_data}
+
         self._imports_managers_lock = threading.RLock()
         self._imports_managers: weakref.WeakKeyDictionary[WorkspaceFolder, ImportsManager] = weakref.WeakKeyDictionary()
         self._default_imports_manager: Optional[ImportsManager] = None
@@ -111,6 +126,8 @@ class DocumentsCacheHelper:
         self._project_indexes_lock = threading.RLock()
         self._project_indexes: weakref.WeakKeyDictionary[WorkspaceFolder, ProjectIndex] = weakref.WeakKeyDictionary()
         self._default_project_index: Optional[ProjectIndex] = None
+
+        self.documents_manager.did_close.add(self._on_document_closed)
 
     def get_project_index(self, document: TextDocument) -> ProjectIndex:
         return self.get_project_index_for_uri(document.uri)
@@ -242,8 +259,42 @@ class DocumentsCacheHelper:
             return DocumentType.GENERAL
         if suffix == ".resource":
             return DocumentType.RESOURCE
+        if document.language_id == MARKDOWN_LANGUAGE_ID:
+            return DocumentType.INIT if is_init_file(path, self.robot_profile) else DocumentType.GENERAL
 
         return DocumentType.UNKNOWN
+
+    def get_markdown_blocks(self, document: TextDocument) -> List[RobotBlock]:
+        """The code blocks Robot Framework executes, of a Markdown document."""
+        return document.get_cache(self.__get_markdown_blocks)
+
+    def __get_markdown_blocks(self, document: TextDocument) -> List[RobotBlock]:
+        return find_robot_blocks(document.text())
+
+    def __data_reader(self, document: TextDocument, resource: bool) -> Optional[DataReader]:
+        # Robot Framework picks the parser of a resource file by its suffix, also without an active format
+        if resource and is_markdown_file(document.uri.to_path()):
+            return read_markdown_data
+
+        return self.data_readers.get(document.language_id) if document.language_id is not None else None
+
+    def __tokenize(
+        self, document: TextDocument, tokenizer: Callable[..., Iterable[Token]], resource: bool = False
+    ) -> List[Token]:
+        lang = self.get_languages_for_document(document)
+
+        reader = self.__data_reader(document, resource)
+        if reader is None:
+            with io.StringIO(document.text()) as content:
+                return [e for e in tokenizer(content, lang=lang)]
+
+        data, offsets = reader(document.text())
+        with io.StringIO(data) as content:
+            tokens: List[Token] = [e for e in tokenizer(content, lang=lang)]
+        if offsets:
+            for token in tokens:
+                token.col_offset += offsets.get(token.lineno, 0)
+        return tokens
 
     def get_tokens(self, document: TextDocument) -> List[Token]:
         document_type = self.get_document_type(document)
@@ -311,19 +362,13 @@ class DocumentsCacheHelper:
         return robot.api.get_init_tokens(source, data_only=False, tokenize_variables=tokenize_variables)
 
     def __get_general_tokens(self, document: TextDocument) -> List[Token]:
-        lang = self.get_languages_for_document(document)
-        with io.StringIO(document.text()) as content:
-            return [e for e in self.__internal_get_tokens(content, lang=lang)]
+        return self.__tokenize(document, self.__internal_get_tokens)
 
     def __get_resource_tokens(self, document: TextDocument) -> List[Token]:
-        lang = self.get_languages_for_document(document)
-        with io.StringIO(document.text()) as content:
-            return [e for e in self.__internal_get_resource_tokens(content, lang=lang)]
+        return self.__tokenize(document, self.__internal_get_resource_tokens, resource=True)
 
     def __get_init_tokens(self, document: TextDocument) -> List[Token]:
-        lang = self.get_languages_for_document(document)
-        with io.StringIO(document.text()) as content:
-            return [e for e in self.__internal_get_init_tokens(content, lang=lang)]
+        return self.__tokenize(document, self.__internal_get_init_tokens)
 
     def get_model(self, document: TextDocument) -> ast.AST:
         document_type = self.get_document_type(document)
@@ -442,11 +487,21 @@ class DocumentsCacheHelper:
         # the file's references stay in the index until its next analysis replaces them
         document = sender.document
         if document is not None:
-            document.remove_cache_entry(self.__get_general_namespace)
-            document.remove_cache_entry(self.__get_init_namespace)
-            document.remove_cache_entry(self.__get_resource_namespace)
+            self.__remove_namespace(document)
 
             self.namespace_invalidated(self, sender)
+
+    def __remove_namespace(self, document: TextDocument) -> None:
+        document.remove_cache_entry(self.__get_general_namespace)
+        document.remove_cache_entry(self.__get_init_namespace)
+        document.remove_cache_entry(self.__get_resource_namespace)
+        document.remove_cache_entry(self.__get_namespace_with_semantic_model)
+
+    def __cached_namespaces(self, document: TextDocument) -> Iterator[Namespace]:
+        for entry in (self.__get_general_namespace, self.__get_init_namespace, self.__get_resource_namespace):
+            namespace = document.get_cache_value(entry)
+            if namespace is not None:
+                yield namespace
 
     def __namespace_initialized(self, namespace: Namespace) -> None:
         if namespace.document is not None:
@@ -460,31 +515,55 @@ class DocumentsCacheHelper:
             result = self.get_namespace(document)
         return result
 
+    def get_namespace_with_semantic_model(self, document: TextDocument) -> Namespace:
+        """The namespace of the document with its semantic model, as long as the model is on.
+
+        Only documents analyzed while open in the editor keep their model; for any other document a namespace with
+        the model is built and kept until the document or its imports change. The document's own namespace, which
+        has the diagnostics and references, stays as it is.
+        """
+        namespace = self.get_namespace(document)
+        if namespace.semantic_model is not None or not self._is_semantic_model_enabled(document):
+            return namespace
+        return document.get_cache(self.__get_namespace_with_semantic_model)
+
+    def get_semantic_model(self, document: TextDocument) -> Optional[SemanticModel]:
+        """The semantic model of the document, `None` with the model off; see `get_namespace_with_semantic_model`."""
+        return self.get_namespace_with_semantic_model(document).semantic_model
+
+    def __get_namespace_with_semantic_model(self, document: TextDocument) -> Namespace:
+        # outside the namespace cache, the project index and the events: those belong to the document's namespace
+        result, _ = self.__build_namespace(
+            document,
+            self.get_document_type(document),
+            self.get_imports_manager(document),
+            semantic_model_enabled=True,
+            disk_info=document.disk_info,
+            keep_semantic_model=True,
+        )
+        return result
+
+    def _on_document_closed(self, sender: Any, document: TextDocument, full_close: bool) -> None:
+        for namespace in self.__cached_namespaces(document):
+            namespace.drop_semantic_model()
+        document.remove_cache_entry(self.__get_namespace_with_semantic_model)
+
     def get_only_initialized_namespace(self, document: TextDocument) -> Optional[Namespace]:
         return cast(Optional[Namespace], document.get_data(self.INITIALIZED_NAMESPACE))
 
-    def __get_namespace_for_document_type(
-        self, document: TextDocument, document_type: Optional[DocumentType]
-    ) -> Namespace:
+    def __build_namespace(
+        self,
+        document: TextDocument,
+        document_type: Optional[DocumentType],
+        imports_manager: ImportsManager,
+        *,
+        semantic_model_enabled: bool,
+        disk_info: Optional[DiskInfo],
+        keep_semantic_model: bool,
+    ) -> Tuple[Namespace, Optional[DiskInfo]]:
+        """Analyze the document; also returns `disk_info`, or `None` when the document was re-read meanwhile."""
         source = str(document.uri.to_path())
-        imports_manager = self.get_imports_manager(document)
-        semantic_model_enabled = self._is_semantic_model_enabled(document)
 
-        # Capture the disk state before the model is parsed: this snapshot can
-        # only be older than the analyzed content, never newer, so anything
-        # persisted under it self-heals with a cache miss.
-        disk_info = document.disk_info
-
-        # --- Try disk cache (cold-start acceleration) ---
-        cache_namespaces = self.analysis_config.cache.cache_namespaces
-        if cache_namespaces and document.version is None and disk_info is not None:
-            result = self._try_load_cached_namespace(
-                source, document, document_type, imports_manager, semantic_model_enabled, disk_info
-            )
-            if result is not None:
-                return result
-
-        # --- Cache miss: full build ---
         if document_type is not None and document_type == DocumentType.INIT:
             model = self.get_init_model(document)
         elif document_type is not None and document_type == DocumentType.RESOURCE:
@@ -513,8 +592,40 @@ class DocumentsCacheHelper:
             disk_info=disk_info,
         )
         builder.set_semantic_model_enabled(semantic_model_enabled)
+        builder.set_keep_semantic_model(keep_semantic_model)
 
-        result = builder.build()
+        return builder.build(), disk_info
+
+    def __get_namespace_for_document_type(
+        self, document: TextDocument, document_type: Optional[DocumentType]
+    ) -> Namespace:
+        source = str(document.uri.to_path())
+        imports_manager = self.get_imports_manager(document)
+        semantic_model_enabled = self._is_semantic_model_enabled(document)
+
+        # Capture the disk state before the model is parsed: this snapshot can
+        # only be older than the analyzed content, never newer, so anything
+        # persisted under it self-heals with a cache miss.
+        disk_info = document.disk_info
+
+        # --- Try disk cache (cold-start acceleration) ---
+        cache_namespaces = self.analysis_config.cache.cache_namespaces
+        if cache_namespaces and document.version is None and disk_info is not None:
+            result = self._try_load_cached_namespace(
+                source, document, document_type, imports_manager, semantic_model_enabled, disk_info
+            )
+            if result is not None:
+                return result
+
+        # --- Cache miss: full build ---
+        result, disk_info = self.__build_namespace(
+            document,
+            document_type,
+            imports_manager,
+            semantic_model_enabled=semantic_model_enabled,
+            disk_info=disk_info,
+            keep_semantic_model=document.opened_in_editor,
+        )
 
         # Save to disk cache — the re-checks in _namespace_is_cacheable catch
         # a watcher re-read (disk_info) and a didOpen on another thread
@@ -689,7 +800,7 @@ class DocumentsCacheHelper:
         try:
             for section, source_of in (
                 (CacheSection.NAMESPACE, _namespace_cache_source),
-                (CacheSection.RESOURCE, str),
+                (CacheSection.RESOURCE, model_doc_cache_source),
             ):
                 missing = [
                     entry.entry_name
@@ -699,7 +810,7 @@ class DocumentsCacheHelper:
                 if not missing:
                     continue
                 if section == CacheSection.RESOURCE:
-                    imports_manager.remove_cached_resource_docs(missing)
+                    imports_manager.remove_cached_resource_docs(sorted({model_doc_cache_source(m) for m in missing}))
                 else:
                     data_cache.remove_entries(section, missing)
         except (SystemExit, KeyboardInterrupt):
@@ -779,6 +890,13 @@ class DocumentsCacheHelper:
         ]
 
         analysis_config = self.workspace.get_configuration(AnalysisRobotConfig, root_uri)
+        # an editor entry overrides the robot.toml entry of the same name
+        capabilities_config = self.workspace.get_configuration(AnalysisCapabilitiesConfig, root_uri)
+        python_evaluation = (
+            capabilities_config.python_evaluation
+            if capabilities_config.python_evaluation is not None
+            else self.analysis_config.capabilities.python_evaluation
+        )
         result = ImportsManager(
             self.documents_manager,
             self.file_watcher_manager,
@@ -797,6 +915,7 @@ class DocumentsCacheHelper:
                 if analysis_config.load_library_timeout is not None
                 else self.analysis_config.robot.load_library_timeout
             ),
+            python_evaluation=python_evaluation == CapabilityLevel.ALLOW,
         )
 
         result.libraries_changed.add(self._on_libraries_changed)

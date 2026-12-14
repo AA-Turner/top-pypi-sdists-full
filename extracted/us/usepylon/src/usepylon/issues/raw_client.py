@@ -306,7 +306,7 @@ class RawIssuesClient:
             Set to "ticket" to create the issue as a ticket. Issues with destination "slack" are otherwise created as conversations so that new top-level channel messages can be grouped into them; all other issues are created as tickets.
 
         user_id : typing.Optional[str]
-            The internal Pylon user to attribute the first message to. This does not assign the user as the requester. Only one of user_id or contact_id can be provided. If neither is set, the API token's user is used.
+            The internal Pylon user to attribute the first message to. This does not assign the user as the requester. Only one of user_id or contact_id can be provided. If neither is set, the API token's user is used. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -1657,6 +1657,7 @@ class RawIssuesClient:
         issue_id: str,
         *,
         body_html: str,
+        attachment_urls: typing.Optional[typing.Sequence[str]] = OMIT,
         bcc_emails: typing.Optional[typing.Sequence[str]] = OMIT,
         cc_emails: typing.Optional[typing.Sequence[str]] = OMIT,
         to_emails: typing.Optional[typing.Sequence[str]] = OMIT,
@@ -1676,6 +1677,9 @@ class RawIssuesClient:
         body_html : str
             The draft body in HTML.
 
+        attachment_urls : typing.Optional[typing.Sequence[str]]
+            URLs of up to 50 files to attach to this draft reply. On update, this replaces the attachment list. Omit it or pass an empty list to clear the attachments.
+
         bcc_emails : typing.Optional[typing.Sequence[str]]
             The draft's BCC recipients. See to_emails.
 
@@ -1686,7 +1690,7 @@ class RawIssuesClient:
             The draft's To recipients. If any of to_emails, cc_emails, or bcc_emails is provided, the draft uses exactly those lists and an omitted list is saved empty; omit all three to use the composer's default recipients.
 
         user_id : typing.Optional[str]
-            The active Pylon user who should own and see the draft. Defaults to the API-token user when it is a human Pylon user; required for unlinked or service API tokens.
+            The active Pylon user who should own and see the draft. Defaults to the API-token user when it is a human Pylon user; required for unlinked or service API tokens. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -1703,6 +1707,7 @@ class RawIssuesClient:
             f"issues/{encode_path_param(issue_id)}/draft-reply",
             method="POST",
             json={
+                "attachment_urls": attachment_urls,
                 "bcc_emails": bcc_emails,
                 "body_html": body_html,
                 "cc_emails": cc_emails,
@@ -2140,7 +2145,7 @@ class RawIssuesClient:
             Optional name for a new Pylon-only internal thread. Used only when neither thread_id nor message_id is provided and no Slack-backed internal thread exists.
 
         user_id : typing.Optional[str]
-            Optional user ID to post the message as. If not provided, the API token user will be used.
+            Optional user ID to post the message as. If not provided, the API token user will be used. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -2302,7 +2307,7 @@ class RawIssuesClient:
         email_info : typing.Optional[CreateIssueReplyEmailInfo]
 
         user_id : typing.Optional[str]
-            Optional user ID to post the message as. Only one of user_id or contact_id can be provided.
+            Optional user ID to post the message as. Only one of user_id or contact_id can be provided. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -2798,7 +2803,7 @@ class AsyncRawIssuesClient:
             Set to "ticket" to create the issue as a ticket. Issues with destination "slack" are otherwise created as conversations so that new top-level channel messages can be grouped into them; all other issues are created as tickets.
 
         user_id : typing.Optional[str]
-            The internal Pylon user to attribute the first message to. This does not assign the user as the requester. Only one of user_id or contact_id can be provided. If neither is set, the API token's user is used.
+            The internal Pylon user to attribute the first message to. This does not assign the user as the requester. Only one of user_id or contact_id can be provided. If neither is set, the API token's user is used. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -4152,6 +4157,7 @@ class AsyncRawIssuesClient:
         issue_id: str,
         *,
         body_html: str,
+        attachment_urls: typing.Optional[typing.Sequence[str]] = OMIT,
         bcc_emails: typing.Optional[typing.Sequence[str]] = OMIT,
         cc_emails: typing.Optional[typing.Sequence[str]] = OMIT,
         to_emails: typing.Optional[typing.Sequence[str]] = OMIT,
@@ -4171,6 +4177,9 @@ class AsyncRawIssuesClient:
         body_html : str
             The draft body in HTML.
 
+        attachment_urls : typing.Optional[typing.Sequence[str]]
+            URLs of up to 50 files to attach to this draft reply. On update, this replaces the attachment list. Omit it or pass an empty list to clear the attachments.
+
         bcc_emails : typing.Optional[typing.Sequence[str]]
             The draft's BCC recipients. See to_emails.
 
@@ -4181,7 +4190,7 @@ class AsyncRawIssuesClient:
             The draft's To recipients. If any of to_emails, cc_emails, or bcc_emails is provided, the draft uses exactly those lists and an omitted list is saved empty; omit all three to use the composer's default recipients.
 
         user_id : typing.Optional[str]
-            The active Pylon user who should own and see the draft. Defaults to the API-token user when it is a human Pylon user; required for unlinked or service API tokens.
+            The active Pylon user who should own and see the draft. Defaults to the API-token user when it is a human Pylon user; required for unlinked or service API tokens. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -4198,6 +4207,7 @@ class AsyncRawIssuesClient:
             f"issues/{encode_path_param(issue_id)}/draft-reply",
             method="POST",
             json={
+                "attachment_urls": attachment_urls,
                 "bcc_emails": bcc_emails,
                 "body_html": body_html,
                 "cc_emails": cc_emails,
@@ -4635,7 +4645,7 @@ class AsyncRawIssuesClient:
             Optional name for a new Pylon-only internal thread. Used only when neither thread_id nor message_id is provided and no Slack-backed internal thread exists.
 
         user_id : typing.Optional[str]
-            Optional user ID to post the message as. If not provided, the API token user will be used.
+            Optional user ID to post the message as. If not provided, the API token user will be used. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -4797,7 +4807,7 @@ class AsyncRawIssuesClient:
         email_info : typing.Optional[CreateIssueReplyEmailInfo]
 
         user_id : typing.Optional[str]
-            Optional user ID to post the message as. Only one of user_id or contact_id can be provided.
+            Optional user ID to post the message as. Only one of user_id or contact_id can be provided. A token that acts as a non-admin teammate may only use that teammate's own ID.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.

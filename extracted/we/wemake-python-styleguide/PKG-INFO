@@ -1,12 +1,14 @@
 Metadata-Version: 2.4
 Name: wemake-python-styleguide
-Version: 1.9.0
+Version: 1.9.1
 Summary: The strictest and most opinionated python linter ever!
 License: MIT
 License-File: LICENSE
 Keywords: code quality,flake8,flake8-formatter,flake8-plugin,linter,pycqa,styleguide,wemake.services
 Author: Nikita Sobolev
 Author-email: mail@sobolevn.me
+Maintainer: Khabib Shakhbanov
+Maintainer-email: kh73bb@yahoo.com
 Requires-Python: >=3.10,<4.0
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Environment :: Console

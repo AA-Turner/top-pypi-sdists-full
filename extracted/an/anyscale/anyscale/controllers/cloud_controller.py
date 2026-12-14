@@ -87,7 +87,8 @@ from anyscale.job._private.job_sdk import (
     TERMINAL_HA_JOB_STATES,
 )
 from anyscale.shared_anyscale_utils.aws import AwsRoleArn
-from anyscale.shared_anyscale_utils.conf import ANYSCALE_ENV, ANYSCALE_HOST
+import anyscale.shared_anyscale_utils.conf as shared_anyscale_conf
+from anyscale.shared_anyscale_utils.conf import ANYSCALE_ENV
 from anyscale.util import (  # pylint:disable=private-import
     _apn_boto3_session,
     _apn_config,
@@ -2714,16 +2715,9 @@ class CloudController(BaseController):
 
         self.log.info(f"Successfully updated cloud {cloud_name or cloud_id}.")
 
-    def remove_cloud_resource(
-        self,
-        cloud_name: str,
-        resource_name: str,
-        yes: bool,
-    ):
-        cloud_id, _ = get_cloud_id_and_name(self.api_client, cloud_name=cloud_name)
-        cloud: Cloud = self.api_client.get_cloud_api_v2_clouds_cloud_id_get(
-            cloud_id=cloud_id
-        ).result
+    def _get_cloud_resource_by_name(
+        self, cloud_id: str, cloud_name: str, resource_name: str
+    ) -> DecoratedCloudResource:
         cloud_resources = self.api_client.get_cloud_resources_api_v2_clouds_cloud_id_resources_get(
             cloud_id=cloud_id,
         ).results
@@ -2737,7 +2731,54 @@ class CloudController(BaseController):
             raise ClickException(
                 f"Multiple cloud resources named {resource_name!r} found in cloud {cloud_name}."
             )
-        cloud_resource = matching[0]
+        return matching[0]
+
+    def set_cloud_resource_cordoned(
+        self, cloud_name: str, resource_name: str, cordoned: bool, yes: bool
+    ) -> None:
+        cloud_id, _ = get_cloud_id_and_name(self.api_client, cloud_name=cloud_name)
+        cloud_resource = self._get_cloud_resource_by_name(cloud_id, cloud_name, resource_name)
+
+        if cordoned:
+            confirmation_msg = (
+                f"Cordon {resource_name}? New clusters won't start on {resource_name}. "
+                "Clusters already running on it keep running."
+            )
+            if cloud_resource.is_default:
+                confirmation_msg += (
+                    f" {resource_name} is this cloud's default resource, so clusters whose "
+                    "compute config names no cloud resource won't start either."
+                )
+        else:
+            confirmation_msg = (
+                f"Uncordon {resource_name}? New clusters can start on {resource_name} again."
+            )
+        confirm(confirmation_msg, yes)
+
+        if cordoned:
+            self.api_client.cordon_cloud_resource_api_v2_clouds_cloud_id_cordon_resource_put(
+                cloud_id=cloud_id, cloud_resource_name=resource_name
+            )
+        else:
+            self.api_client.uncordon_cloud_resource_api_v2_clouds_cloud_id_uncordon_resource_put(
+                cloud_id=cloud_id, cloud_resource_name=resource_name
+            )
+        self.log.info(
+            f"{'Cordoned' if cordoned else 'Uncordoned'} resource {resource_name} "
+            f"in cloud {cloud_name}."
+        )
+
+    def remove_cloud_resource(
+        self,
+        cloud_name: str,
+        resource_name: str,
+        yes: bool,
+    ):
+        cloud_id, _ = get_cloud_id_and_name(self.api_client, cloud_name=cloud_name)
+        cloud: Cloud = self.api_client.get_cloud_api_v2_clouds_cloud_id_get(
+            cloud_id=cloud_id
+        ).result
+        cloud_resource = self._get_cloud_resource_by_name(cloud_id, cloud_name, resource_name)
 
         if cloud_resource.is_default:
             raise ClickException(
@@ -5943,12 +5984,13 @@ class CloudController(BaseController):
 """
         )
 
+        host = shared_anyscale_conf.get_host()
         for job in track(jobs, description="Generating report..."):
             d = self._transform_job_for_report(job)
             out_file.write(
                 f"""
 <tr>
-<td><a target="_blank" rel="noreferrer" href="{ANYSCALE_HOST}/jobs/{d["job_id"]}">{d["job_id"]}</a></td>
+<td><a target="_blank" rel="noreferrer" href="{host}/jobs/{d["job_id"]}">{d["job_id"]}</a></td>
 <td>{d["job_name"]}</td>
 <td>{d["job_state"]}</td>
 <td>{d["created_at"]}</td>

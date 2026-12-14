@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tbats
-Version: 1.2.0
+Version: 1.2.1
 Summary: BATS and TBATS for time series forecasting
 Author-email: "Grzegorz Skorupa (intive)" <grzegorz.skorupa@intive.com>
 License-Expression: MIT

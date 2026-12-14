@@ -16,6 +16,28 @@ def _manifest(bundle: bytes) -> dict[str, object]:
         return json.loads(archive.read("manifest.json"))
 
 
+def test_asset_requires_an_explicit_exact_member(tmp_path):
+    source = tmp_path / "program.py"
+    source.write_text("""import cmpnd, dspy
+program = cmpnd.Program("report", module=dspy.Predict("q -> answer"), lm=dspy.LM("openai/stub"),
+                        routes=[cmpnd.preview.Route.asset("/", "index.html"),
+                                cmpnd.preview.Route.post("/ask", inputs=["q"], output="answer")])
+""")
+    page = tmp_path / "index.html"
+    page.write_text("<p>one</p>")
+    with pytest.raises(ValueError, match="--include index.html"):
+        authored.prepare_file(source)
+    with pytest.raises(ValueError, match="more than once"):
+        authored.prepare_file(source, includes=[page, page])
+    prepared = authored.prepare_file(source, includes=[page])
+    assert _manifest(prepared.bundle)["routes"] == [
+        {"method": "GET", "path": "/", "asset": "index.html"},
+        {"method": "POST", "path": "/ask", "output": "answer", "inputs": ["q"]},
+    ]
+    with zipfile.ZipFile(BytesIO(prepared.bundle)) as archive:
+        assert archive.read("index.html") == page.read_bytes()
+
+
 def test_file_bundle_preserves_authored_bytes_and_names_every_member(tmp_path, monkeypatch):
     source = tmp_path / "program.py"
     helper = tmp_path / "support" / "prompt.txt"

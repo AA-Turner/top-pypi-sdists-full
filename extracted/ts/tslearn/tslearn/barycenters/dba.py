@@ -12,6 +12,7 @@ from sklearn.utils import check_random_state
 
 from tslearn.backend import instantiate_backend
 from tslearn.barycenters.utils import _set_weights
+from tslearn.metrics import GLOBAL_CONSTRAINT_CODE
 from tslearn.metrics._dtw import _njit_dtw_path
 from tslearn.utils import to_time_series_dataset, to_time_series
 from tslearn.utils.utils import _to_time_series
@@ -146,7 +147,7 @@ def dtw_barycenter_averaging_petitjean(
     n_jobs : int or None, optional (default=None)
         The number of jobs to run in parallel.
         ``None`` means 1 unless in a :obj:`joblib.parallel_backend` context.
-        ``-1`` means using all processors. See scikit-learns'
+        ``-1`` means using all processors. See scikit-learn's
         `Glossary <https://scikit-learn.org/stable/glossary.html#term-n_jobs>`__
         for more details.
 
@@ -196,6 +197,9 @@ def dtw_barycenter_averaging_petitjean(
        Recognition, Elsevier, 2011, Vol. 44, Num. 3, pp. 678-693
     """
     backend = instantiate_backend("numpy")
+    if metric_params is not None and "global_constraint" in metric_params:
+        metric_params = metric_params.copy()
+        metric_params["global_constraint"] = GLOBAL_CONSTRAINT_CODE[metric_params.get("global_constraint")]
 
     X_ = to_time_series_dataset(X, be=backend)
     if barycenter_size is None:
@@ -204,12 +208,12 @@ def dtw_barycenter_averaging_petitjean(
     if init_barycenter is None:
         barycenter = _init_avg(X_, barycenter_size)
     else:
-        barycenter_size = init_barycenter.shape[0]
         barycenter = to_time_series(
             init_barycenter,
             remove_nans=True,
             be=backend
         )
+        barycenter_size = barycenter.shape[0]
     cost_prev, cost = numpy.inf, numpy.inf
     for it in range(max_iter):
         assign, cost = _petitjean_assignment(X_, barycenter, weights, metric_params, n_jobs)
@@ -258,7 +262,7 @@ def _mm_assignment(
     n_jobs : int or None, optional (default=None)
         The number of jobs to run in parallel.
         ``None`` means 1 unless in a :obj:`joblib.parallel_backend` context.
-        ``-1`` means using all processors. See scikit-learns'
+        ``-1`` means using all processors. See scikit-learn's
         `Glossary <https://scikit-learn.org/stable/glossary.html#term-n_jobs>`__
         for more details.
 
@@ -548,7 +552,7 @@ def dtw_barycenter_averaging(
     n_jobs : int or None, optional (default=None)
         The number of jobs to run in parallel.
         ``None`` means 1 unless in a :obj:`joblib.parallel_backend` context.
-        ``-1`` means using all processors. See scikit-learns'
+        ``-1`` means using all processors. See scikit-learn's
         `Glossary <https://scikit-learn.org/stable/glossary.html#term-n_jobs>`__
         for more details.
 
@@ -680,7 +684,7 @@ def dtw_barycenter_averaging_one_init(
     n_jobs : int or None, optional (default=None)
         The number of jobs to run in parallel.
         ``None`` means 1 unless in a :obj:`joblib.parallel_backend` context.
-        ``-1`` means using all processors. See scikit-learns'
+        ``-1`` means using all processors. See scikit-learn's
         `Glossary <https://scikit-learn.org/stable/glossary.html#term-n_jobs>`__
         for more details.
 
@@ -704,6 +708,9 @@ def dtw_barycenter_averaging_one_init(
        Pattern Recognition, 74, 340-358.
     """
     backend = instantiate_backend("numpy")
+    if metric_params is not None:
+        metric_params = metric_params.copy()
+        metric_params["global_constraint"] = GLOBAL_CONSTRAINT_CODE[metric_params.get("global_constraint")]
 
     X_ = to_time_series_dataset(X, be=backend)
     if barycenter_size is None:
@@ -712,12 +719,12 @@ def dtw_barycenter_averaging_one_init(
     if init_barycenter is None:
         barycenter = _init_avg(X_, barycenter_size)
     else:
-        barycenter_size = init_barycenter.shape[0]
         barycenter = to_time_series(
             init_barycenter,
             remove_nans=True,
             be=backend
         )
+        barycenter_size = barycenter.shape[0]
     cost_prev, cost = numpy.inf, numpy.inf
     for it in range(max_iter):
         list_p_k, cost = _mm_assignment(
@@ -845,6 +852,9 @@ def dtw_barycenter_averaging_subgradient(
     """
     rng = check_random_state(random_state)
     backend = instantiate_backend("numpy")
+    if metric_params is not None:
+        metric_params = metric_params.copy()
+        metric_params["global_constraint"] = GLOBAL_CONSTRAINT_CODE[metric_params.get("global_constraint")]
 
     X_ = to_time_series_dataset(X, be=backend)
     if barycenter_size is None:
@@ -861,7 +871,11 @@ def dtw_barycenter_averaging_subgradient(
         barycenter_size = barycenter.shape[0]
     eta = initial_step_size
     n = X_.shape[0]
-    best_barycenter = barycenter
+    # Copy, as `_subgradient_update_barycenter` updates the barycenter in
+    # place: without this the saved best would alias `barycenter` and be
+    # overwritten by later updates, so a non-monotonic run would return the
+    # last (possibly much worse) barycenter instead of the best one.
+    best_barycenter = barycenter.copy()
     best_cost = numpy.inf
     for it in range(max_iter):
         shuffled_indices = rng.permutation(n)
@@ -887,7 +901,7 @@ def dtw_barycenter_averaging_subgradient(
         if verbose:
             print("[DBA] epoch %d, cost: %.3f" % (it + 1, cost))
         if cost < best_cost:
-            best_barycenter = barycenter
+            best_barycenter = barycenter.copy()
         if abs(best_cost - cost) < tol:
             break
         best_cost = min(cost, best_cost)

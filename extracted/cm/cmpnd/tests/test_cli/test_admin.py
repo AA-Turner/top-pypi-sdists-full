@@ -344,6 +344,59 @@ class TestAdminUserPersonalOrg:
 
 
 class TestAdminUserBilling:
+    def test_refund_posts_the_exact_invoice_reason_and_quoted_amount(self, mock_client):
+        mock_client.get.return_value = {"amount": 2600, "currency": "usd", "org_id": "o_paid"}
+        mock_client.post.return_value = {"status": "pending", "refund_id": "re_one"}
+        args = _parse("user", "billing", "refund", "u_1", "in_one", "--reason", "Approved support request", "--yes")
+        result = args.func(mock_client, args)
+        mock_client.get.assert_called_once_with("/api/v1/admin/users/u_1/billing/invoices/in_one/refund-preview")
+        mock_client.post.assert_called_once_with(
+            "/api/v1/admin/users/u_1/billing/refunds",
+            json={
+                "invoice_id": "in_one",
+                "reason": "Approved support request",
+                "expected_amount": 2600,
+                "expected_currency": "usd",
+            },
+        )
+        assert result == {"status": "pending", "refund_id": "re_one"}
+
+    @pytest.mark.parametrize("answer", ["yes", "no"])
+    def test_refund_shows_the_amount_before_confirmation(self, mock_client, answer):
+        mock_client.get.return_value = {"amount": 2600, "currency": "usd", "org_id": "o_paid"}
+        args = _parse("user", "billing", "refund", "u_1", "in_one", "--reason", "Support request")
+        with (
+            mock.patch("sys.stdin.isatty", autospec=True, return_value=True),
+            mock.patch("builtins.input", autospec=True, return_value=answer) as ask,
+        ):
+            if answer == "yes":
+                args.func(mock_client, args)
+                mock_client.post.assert_called_once()
+            else:
+                with pytest.raises(api_client.CliError, match="cancelled"):
+                    args.func(mock_client, args)
+                mock_client.post.assert_not_called()
+        assert "26.00 USD" in ask.call_args.args[0]
+        assert "in_one" in ask.call_args.args[0]
+        assert "u_1" in ask.call_args.args[0]
+        assert "o_paid" in ask.call_args.args[0]
+
+    def test_refund_requires_yes_outside_a_terminal(self, mock_client):
+        mock_client.get.return_value = {"amount": 2600, "currency": "usd", "org_id": "o_paid"}
+        args = _parse("user", "billing", "refund", "u_1", "in_one", "--reason", "Support request")
+        with (
+            mock.patch("sys.stdin.isatty", autospec=True, return_value=False),
+            pytest.raises(api_client.CliError, match="--yes") as refused,
+        ):
+            args.func(mock_client, args)
+        assert "o_paid" in str(refused.value)
+        mock_client.post.assert_not_called()
+
+    @pytest.mark.parametrize("args", [("u_1",), ("u_1", "in_one"), ("u_1", "--reason", "support request")])
+    def test_refund_requires_invoice_and_reason(self, args):
+        with pytest.raises(SystemExit):
+            _parse("user", "billing", "refund", *args)
+
     def test_billing_shows_the_users_subscription(self, mock_client):
         mock_client.get.return_value = {"user_id": "u_1", "plan": "pro", "subscription": {"status": "active"}}
         args = _parse("user", "billing", "show", "u_1")

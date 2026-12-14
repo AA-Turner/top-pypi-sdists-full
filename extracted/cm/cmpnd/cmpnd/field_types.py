@@ -31,14 +31,12 @@ from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from .preview import Durable
+
 #: Where a field schema points for a named definition. :attr:`FieldTypes.definitions`
 #: holds the definitions under these names.
 REF_PREFIX = "#/$defs/"
 _REF_TEMPLATE = REF_PREFIX + "{model}"
-
-
-class Durable:
-    """Mark an outer DSPy output with Annotated[T, cmpnd.Durable] to retain it after result expiry."""
 
 
 def output_metadata(field: Any) -> dict[str, Any]:

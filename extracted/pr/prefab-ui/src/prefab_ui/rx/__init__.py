@@ -30,25 +30,56 @@ quantity > 0                  # {{ quantity > 0 }}
 
 from __future__ import annotations
 
+import json
 import math
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, NamedTuple, Protocol, runtime_checkable
 
 # ── Auto-name counter ────────────────────────────────────────────────
 
 _counter: ContextVar[dict[str, int]] = ContextVar("_rx_counter")
+_name_namespace: ContextVar[str | None] = ContextVar("_rx_name_namespace", default=None)
+
+
+@contextmanager
+def auto_name_namespace(namespace: str) -> Generator[None, None, None]:
+    """Build components with automatic names scoped to a stable identifier.
+
+    Use this when building a component tree to load into a `Slot`. Give each
+    independent fragment a distinct namespace. Building a replacement with
+    the same namespace and component order reuses its generated state keys.
+    Explicit component names still refer to the shared app state.
+
+    The namespace must be an ASCII identifier with a leading letter or
+    underscore. Each scope starts its own counters, and leaving it restores
+    the enclosing counters and namespace.
+    """
+    if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", namespace):
+        raise ValueError("An auto-name namespace must be an ASCII identifier")
+
+    namespace_token = _name_namespace.set(namespace)
+    counter_token = _counter.set({})
+    try:
+        yield
+    finally:
+        _counter.reset(counter_token)
+        _name_namespace.reset(namespace_token)
 
 
 def _generate_key(prefix: str) -> str:
-    """Return a deterministic sequential key like `slider_1`."""
+    """Return a deterministic sequential key in the active namespace."""
     counters = _counter.get(None)
     if counters is None:
         counters = {}
         _counter.set(counters)
     n = counters.get(prefix, 0) + 1
     counters[prefix] = n
-    return f"{prefix}_{n}"
+    key = f"{prefix}_{n}"
+    namespace = _name_namespace.get()
+    return f"{namespace}__{key}" if namespace is not None else key
 
 
 def reset_counter() -> None:
@@ -93,7 +124,7 @@ class _Ternary(NamedTuple):
 class _Pipe(NamedTuple):
     expr: Rx
     name: str
-    arg: object  # None if no arg
+    args: tuple[object, ...]
 
 
 class _DotPath(NamedTuple):
@@ -152,8 +183,6 @@ def _expand_template_string(s: str) -> str:
     ``"Hello {{ name }}, you have {{ count }} items"``
     → ``'Hello ' + name + ', you have ' + count + ' items'``
     """
-    import re
-
     parts: list[str] = []
     last_end = 0
     for m in re.finditer(r"\{\{\s*(.*?)\s*\}\}", s):
@@ -219,9 +248,10 @@ def _resolve(raw: str | Callable[[], Rx] | _Node) -> str:
 
     if isinstance(raw, _Pipe):
         inner_key = raw.expr.key
-        if raw.arg is not None:
-            return f"{inner_key} | {raw.name}:{_format_pipe_arg(raw.arg)}"
-        return f"{inner_key} | {raw.name}"
+        if raw.expr.prec == _PREC_TERNARY:
+            inner_key = f"({inner_key})"
+        args = "".join(f":{_format_pipe_arg(arg)}" for arg in raw.args)
+        return f"{inner_key} | {raw.name}{args}"
 
     if isinstance(raw, _DotPath):
         return f"{raw.expr.key}.{raw.attr}"
@@ -260,19 +290,26 @@ _OP_PREC: dict[str, int] = {
 
 
 def _format_pipe_arg(value: object) -> str:
-    """Format a pipe argument (after the colon).
-
-    Unlike expression tokens, pipe args are bare tokens — strings are
-    NOT quoted unless they contain spaces (then use single quotes).
-    """
+    """Format a literal pipe argument, preserving bare identifiers."""
+    if value is None:
+        return "null"
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, (int, float)):
         return str(value)
-    s = str(value)
-    if " " in s:
-        return f"'{s}'"
-    return s
+    text = str(value)
+    if re.fullmatch(r"[a-zA-Z_$][a-zA-Z0-9_.$]*", text) and text not in {
+        "true",
+        "false",
+        "null",
+        "and",
+        "or",
+        "not",
+    }:
+        return text
+    if "'" in text:
+        return json.dumps(text, ensure_ascii=False)
+    return f"'{text}'"
 
 
 # ── Rx ────────────────────────────────────────────────────────────────
@@ -425,10 +462,10 @@ class Rx:
 
     # ── Comparison ───────────────────────────────────────────────────
 
-    def __eq__(self, other: object) -> Rx:  # type: ignore[override]  # ty:ignore[invalid-method-override]
+    def __eq__(self, other: object) -> Rx:  # type: ignore[override]  # ty:ignore[incompatible-method-override]
         return Rx(_BinOp("==", self, other), _PREC_COMP)
 
-    def __ne__(self, other: object) -> Rx:  # type: ignore[override]  # ty:ignore[invalid-method-override]
+    def __ne__(self, other: object) -> Rx:  # type: ignore[override]  # ty:ignore[incompatible-method-override]
         return Rx(_BinOp("!=", self, other), _PREC_COMP)
 
     def __gt__(self, other: object) -> Rx:
@@ -470,7 +507,12 @@ class Rx:
 
     def _pipe(self, name: str, arg: object = None) -> Rx:
         """Apply a pipe: `key | name` or `key | name:arg`."""
-        return Rx(_Pipe(self, name, arg), _PREC_PIPE)
+        args = () if arg is None else (arg,)
+        return Rx(_Pipe(self, name, args), _PREC_PIPE)
+
+    def pipe(self, name: str, *args: str | int | float | bool | None) -> Rx:
+        """Apply a named pipe, with literal arguments separated by colons."""
+        return Rx(_Pipe(self, name, args), _PREC_PIPE)
 
     # Number pipes
     def currency(self, code: str | None = None) -> Rx:
@@ -501,6 +543,22 @@ class Rx:
     def datetime(self) -> Rx:
         return self._pipe("datetime")
 
+    def local_date(self) -> Rx:
+        """Return the browser-local calendar day as `YYYY-MM-DD`."""
+        return self._pipe("localDate")
+
+    def add_days(self, days: int) -> Rx:
+        """Add an integer number of days to a local calendar date."""
+        return self._pipe("addDays", days)
+
+    def add_months(self, months: int) -> Rx:
+        """Add months, clamping the day to the end of the destination month."""
+        return self._pipe("addMonths", months)
+
+    def start_of_month(self) -> Rx:
+        """Return the first day of the local calendar month."""
+        return self._pipe("startOfMonth")
+
     # String pipes
     def upper(self) -> Rx:
         return self._pipe("upper")
@@ -511,8 +569,11 @@ class Rx:
     def truncate(self, max_length: int) -> Rx:
         return self._pipe("truncate", max_length)
 
-    def pluralize(self, word: str | None = None) -> Rx:
-        return self._pipe("pluralize", word)
+    def pluralize(self, word: str | None = None, plural: str | None = None) -> Rx:
+        """Choose a singular or plural label for this count."""
+        if plural is None:
+            return self._pipe("pluralize", word)
+        return self.pipe("pluralize", word, plural)
 
     # Array pipes
     def length(self) -> Rx:
@@ -653,3 +714,10 @@ ERROR: Rx = Rx("$error")
 
 #: The action result in `on_success` handlers.
 RESULT: Rx = Rx("$result")
+
+
+#: The browser's current calendar date as YYYY-MM-DD.
+TODAY: Rx = Rx("$today")
+
+#: The browser's current time as an ISO timestamp.
+NOW: Rx = Rx("$now")

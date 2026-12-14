@@ -215,6 +215,12 @@ class GetSPLBySetIDTool(BaseTool):
                 "setid": data.get("setid", str(setid).strip()),
                 "title": data.get("title"),
                 "spl_version": data.get("spl_version"),
+                # The media resource's own data block carries the publish date
+                # of the SPL version these images belong to, and it was being
+                # dropped -- so a caller displaying a label's figures had no
+                # "as of" date for them without a second call to the history
+                # resource. DailyMed renders it as prose, e.g. "Dec 11, 2026".
+                "published_date": data.get("published_date"),
                 "media": data.get("media", []) or [],
             }
         else:  # history
@@ -313,7 +319,15 @@ class DailyMedSPLParserTool(BaseTool):
             operation = self.get_schema_const_operation()
         setid = arguments.get("setid")
 
-        # Auto-resolve drug_name to setid when only the name is provided
+        # Auto-resolve drug_name to setid when only the name is provided.
+        # The name search is fuzzy and a common drug name matches many SPLs
+        # (confirmed live: "aspirin" -> 1058, "ibuprofen" -> 1519 distinct
+        # manufacturer/version SPLs), so the chosen top hit is an arbitrary
+        # one of many. Capture the chosen SPL's title and the total match
+        # count so the caller can see which record was used -- a bare setid
+        # does not reveal that the selection was 1 of N same-named labels.
+        resolved_spl_title = None
+        resolved_match_count = None
         if not setid:
             drug_name = arguments.get("drug_name")
             if drug_name:
@@ -324,9 +338,14 @@ class DailyMedSPLParserTool(BaseTool):
                         timeout=10,
                     )
                     if resp.status_code == 200:
-                        items = resp.json().get("data", [])
+                        payload = resp.json()
+                        items = payload.get("data", [])
                         if items:
                             setid = items[0].get("setid")
+                            resolved_spl_title = items[0].get("title")
+                        resolved_match_count = payload.get("metadata", {}).get(
+                            "total_elements"
+                        )
                 except Exception:
                     pass
 
@@ -407,6 +426,13 @@ class DailyMedSPLParserTool(BaseTool):
                 "drug_name": drug_name,
                 "operation": operation,
             }
+            # When the setid was resolved from a fuzzy drug_name, disclose the
+            # chosen SPL's title and how many same-named SPLs matched, so the
+            # caller knows which of many records the result describes.
+            if resolved_spl_title is not None:
+                result["metadata"]["resolved_spl_title"] = resolved_spl_title
+            if resolved_match_count is not None:
+                result["metadata"]["drug_name_match_count"] = resolved_match_count
         return result
 
     def _with_data_payload(self, result: Dict[str, Any]) -> Dict[str, Any]:

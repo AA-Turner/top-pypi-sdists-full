@@ -24,6 +24,7 @@
 #include <cuda_fp16.h>
 #include <cstring>
 #include <cuda_runtime.h>
+#include "_tkv_pdl.cuh"
 #ifndef TQ_DEVICE_ONLY
 #include <c10/cuda/CUDAStream.h>
 #endif
@@ -1052,6 +1053,7 @@ __global__ void fused_compress_store_kernel(
         n = global_warp_id / (2 * NUM_KV_HEADS);
         side = (global_warp_id / NUM_KV_HEADS) & 1;
     }
+    tkv_pdl_wait();
     if (pre_on) {
         const int hs = NUM_KV_HEADS + pre.num_q_heads;
         n = global_warp_id / hs;
@@ -1096,6 +1098,7 @@ __global__ void fused_compress_store_kernel(
         n = global_warp_id / (2 * NUM_KV_HEADS);
         side = (global_warp_id / NUM_KV_HEADS) & 1;
     }
+    tkv_pdl_wait();
     if (pre_on) {
         const int hs = NUM_KV_HEADS + pre.num_q_heads;
         n = global_warp_id / hs;
@@ -1238,6 +1241,7 @@ __global__ void fused_compress_store_kernel(
         int v_norm_offset = v_meta_base + h * NORM_BYTES;
         *reinterpret_cast<__nv_bfloat16*>(nrow + v_norm_offset) = v_norm;
     }
+    tkv_pdl_launch_dependents();
 }
 
 #include "_oscar_rotate.cuh"
@@ -1359,6 +1363,7 @@ tkv_rotate_compress_kernel(const TqOscarProblems ps, const int n_outer, const Tk
     __shared__ float4 s_vq[TKV_RC_VQ_SM];
     __shared__ int s_last;
     const TkvRcStage stage{s_vq, a.vq_k, a.vq_v};
+    tkv_pdl_wait();
     if constexpr (WIDE) {
         tq_oscar_rotate_rows_wide_body<D>(ps, n_outer, stage);
     } else {
@@ -1391,6 +1396,7 @@ tkv_rotate_compress_kernel(const TqOscarProblems ps, const int n_outer, const Tk
         if (pi == 0) tkv_rc_compress_row<0>(a, pr, o, h, threadIdx.x, s_vq);
         else tkv_rc_compress_row<1>(a, pr, o, h, threadIdx.x, s_vq);
     }
+    tkv_pdl_launch_dependents();
 }
 
 #include "_cuda_compress_store_kernels.cuh"

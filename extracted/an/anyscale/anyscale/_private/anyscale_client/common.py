@@ -29,6 +29,7 @@ from anyscale.client.openapi_client.models import (
     DecoratedProductionServiceV2APIModel,
     DecoratedProductionServiceV2VersionAPIModel,
     DescribeSystemWorkloadResponse,
+    FreePodShapePreview,
     GpuDetail,
     InternalProductionJob,
     JobQueueSortDirective,
@@ -56,8 +57,12 @@ from anyscale.client.openapi_client.models import (
     TermsStatusResponse,
     UnifiedeventListResponse,
     UpdatePolicyRequest,
+    UpdateProject,
     UserGroup,
     UsergroupListResponse,
+    WarmPool,
+    WarmPoolHosts,
+    WarmPoolSettings,
     WorkspaceDataplaneProxiedArtifacts,
     WriteProject,
 )
@@ -314,6 +319,18 @@ class AnyscaleClientInterface(ABC):
         If a name is not provided, the compute config will be "anonymous."
 
         Returns (name, ID).
+        """
+        raise NotImplementedError
+
+    @abstractmethod
+    def create_compute_config_with_previews(
+        self, config: ComputeTemplateConfig, *, name: Optional[str] = None
+    ) -> Tuple[str, str, List[FreePodShapePreview]]:
+        """Create a compute config as create_compute_config does.
+
+        Returns (name, ID, previews). The previews are the instance types each free pod shape
+        group matched when the config was saved, one per group and cloud resource, and empty when
+        the response holds none.
         """
         raise NotImplementedError
 
@@ -585,6 +602,11 @@ class AnyscaleClientInterface(ABC):
     @abstractmethod
     def delete_project(self, project_id: str) -> None:
         """Delete a project."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def update_project(self, project_id: str, update_project: UpdateProject) -> Project:
+        """Update a project and return the updated project."""
         raise NotImplementedError
 
     @abstractmethod
@@ -1383,6 +1405,31 @@ class AnyscaleClientInterface(ABC):
     @abstractmethod
     def set_resource_quota_status(self, resource_quota_id: str, is_enabled: bool) -> None:
         """Set the status of a resource quota."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def apply_warm_pool(self, cloud_id: str, name: str, settings: WarmPoolSettings) -> WarmPool:
+        """Create the cloud's warm pool of that name, or change the limits of the one that exists."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def get_warm_pool(self, cloud_id: str, name: str) -> WarmPool:
+        """Get one of the cloud's warm pools by name."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def list_warm_pools(self, cloud_id: str) -> List[WarmPool]:
+        """List the cloud's warm pools, newest first."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def list_warm_pool_hosts(self, cloud_id: str, name: str) -> WarmPoolHosts:
+        """List the hosts of one of the cloud's warm pools."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def delete_warm_pool(self, cloud_id: str, name: str) -> None:
+        """Delete one of the cloud's warm pools by name."""
         raise NotImplementedError
 
     # ---- Scheduler config ----

@@ -6,7 +6,6 @@ import base64
 import importlib
 import os
 import re
-import time
 import warnings
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, TypeVar, cast, overload
@@ -216,6 +215,12 @@ class AnyLLM(FilesMixin, ABC):
 
     _READS_CACHE_CONTROL_SIDE_CHANNEL: ClassVar[bool] = False
     """Whether the Messages bridge should pass ``cache_control`` breakpoints in ``extra_content``."""
+
+    _REPLAYS_MESSAGE_REASONING: ClassVar[bool] = False
+    """Whether the provider rebuilds its thinking blocks from a replayed message's ``reasoning``.
+
+    A ``ChatCompletionMessage`` in ``messages`` is dumped without ``reasoning`` for every other
+    provider, since it is not an OpenAI message field."""
 
     TIMEOUT_SUPPORT: Literal["unsupported", "native", "mapped"] = "unsupported"
     """How the provider honors a per-request ``timeout`` (in seconds).
@@ -997,8 +1002,10 @@ class AnyLLM(FilesMixin, ABC):
         processed_messages: list[dict[str, Any]] = []
         for message in messages:
             if isinstance(message, ChatCompletionMessage):
-                # Dump the message but exclude the extra field that we extend from OpenAI Spec
-                processed_messages.append(message.model_dump(exclude_none=True, exclude={"reasoning"}))
+                # Dump the message but exclude the extra field that we extend from OpenAI Spec,
+                # unless the provider turns it back into the thinking block it must be sent.
+                exclude = set() if self._REPLAYS_MESSAGE_REASONING else {"reasoning"}
+                processed_messages.append(message.model_dump(exclude_none=True, exclude=exclude))
             else:
                 processed_messages.append(message)
 
@@ -2494,7 +2501,9 @@ class AnyLLM(FilesMixin, ABC):
         Args:
             video_id: The ID of the video job to wait for.
             poll_interval: Seconds to wait between retrievals.
-            timeout: Seconds to wait in total before giving up, or `None` to wait forever.
+            timeout: Seconds to wait in total before giving up, or `None` to wait forever. The budget
+                covers the retrievals and the waits between them, so a slow retrieval is cancelled
+                once it runs out.
             **kwargs: Additional provider-specific arguments passed to each retrieval.
 
         Returns:
@@ -2504,15 +2513,22 @@ class AnyLLM(FilesMixin, ABC):
             TimeoutError: If the job is still running after `timeout` seconds.
 
         """
-        deadline = None if timeout is None else time.monotonic() + timeout
-        while True:
-            job = await self.aretrieve_video(video_id, **kwargs)
-            if job.done:
-                return job
-            if deadline is not None and time.monotonic() >= deadline:
-                msg = f"Video job {video_id} is still {job.status} after {timeout} seconds."
-                raise TimeoutError(msg)
-            await asyncio.sleep(poll_interval)
+        timeout_scope = asyncio.timeout(timeout)
+        status: str = "unknown"
+        try:
+            async with timeout_scope:
+                while True:
+                    job = await self.aretrieve_video(video_id, **kwargs)
+                    status = job.status
+                    if job.done:
+                        return job
+                    await asyncio.sleep(poll_interval)
+        except TimeoutError:
+            if not timeout_scope.expired():
+                # The provider raised a TimeoutError of its own; pass it through unchanged.
+                raise
+            msg = f"Video job {video_id} is still {status} after {timeout} seconds."
+            raise TimeoutError(msg) from None
 
     def download_video(self, output: VideoOutput, **kwargs: Any) -> bytes:
         """Download a generated video synchronously.

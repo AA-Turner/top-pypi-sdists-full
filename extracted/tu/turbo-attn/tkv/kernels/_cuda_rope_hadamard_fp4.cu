@@ -27,6 +27,7 @@
 #include <c10/cuda/CUDAStream.h>
 #endif
 #include <cuda_runtime.h>
+#include "_tkv_pdl.cuh"
 
 #include "_tkv_aux_meta.h"
 
@@ -81,6 +82,7 @@ __global__ __launch_bounds__(RHFP4_BLOCK) void fused_rope_hadamard_fp4_kernel(
     const int c0 = lane * RHFP4_PER_LANE;
     const long base = (long)row * RHFP4_DIM + c0;
 
+    tkv_pdl_wait();
     float x[RHFP4_PER_LANE];
 #pragma unroll
     for (int j = 0; j < RHFP4_PER_LANE; ++j) {
@@ -126,6 +128,7 @@ __global__ __launch_bounds__(RHFP4_BLOCK) void fused_rope_hadamard_fp4_kernel(
             tq_div_pow2(x[j], scale), -TQ_FP4_E2M1_MAX, TQ_FP4_E2M1_MAX));
         out[base + j] = rhfp4_store(__fmul_rn(unit, scale));
     }
+    tkv_pdl_launch_dependents();
 }
 
 

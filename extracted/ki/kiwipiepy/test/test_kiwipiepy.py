@@ -763,6 +763,30 @@ def test_stopwords():
         assert restored.stopwords == stopwords.stopwords
         assert restored.stoptags == stopwords.stoptags
 
+def test_stopwords_irregular_tags():
+    kiwi = Kiwi()
+    tokens = kiwi.tokenize('음악을 듣고 길을 걸었다')
+    assert ('걷', 'VV-I') in [(t.form, t.tag) for t in tokens]
+
+    # 불규칙 활용 태그(VV-I)도 규칙 활용 태그(VV)로 등록한 불용어에 걸려야 합니다.
+    stopwords = Stopwords(curpath + '/test_corpus/custom_stopwords.txt')
+    stopwords.add(('걷', 'VV'))
+    assert (('걷', 'VV-I') in stopwords) == True
+    assert '걷' not in [t.form for t in stopwords.filter(tokens)]
+    assert '걷' not in [t.form for t in kiwi.tokenize('음악을 듣고 길을 걸었다', stopwords=stopwords)]
+
+    # 태그만 등록한 경우에도 그 품사의 불규칙 활용형까지 걸러냅니다.
+    stopwords = Stopwords(curpath + '/test_corpus/custom_stopwords.txt')
+    stopwords.stoptags.add('VV')
+    assert (('듣', 'VV-I') in stopwords) == True
+    assert [t for t in stopwords.filter(tokens) if t.tag.startswith('VV')] == []
+
+    # 불규칙 활용 태그로 직접 등록한 항목은 그 태그에만 적용됩니다.
+    stopwords = Stopwords(curpath + '/test_corpus/custom_stopwords.txt')
+    stopwords.add(('걷', 'VV-I'))
+    assert (('걷', 'VV-I') in stopwords) == True
+    assert (('걷', 'VV') in stopwords) == False
+
 def test_tokenize():
     kiwi = Kiwi()
     text = "다녀온 후기\n\n<강남 토끼정에 다녀왔습니다.> 음식도 맛있었어요 다만 역시 토끼정 본점 답죠?ㅎㅅㅎ 그 맛이 크으.. 아주 맛있었음...! ^^"
@@ -1096,6 +1120,28 @@ def test_template():
     res = tpl.format([("우리", "NP"), ("들", "XSN")], ("길", "NNG"), ("묻", "VV-I"))
     assert res == "우리들이 길을 묻는다."
 
+def test_template_cache_does_not_keep_kiwi_alive():
+    import gc
+    freed = []
+    class Sentinel:
+        def __del__(self):
+            freed.append(True)
+
+    kiwi = Kiwi(num_workers=1)
+    kiwi._sentinel = Sentinel()
+    tpl = kiwi.template("{}가 {}을 했다.")
+    assert tpl.format(("나", "NP"), ("공부", "NNG")) == "내가 공부를 했다."
+    del kiwi, tpl
+    gc.collect()
+    assert freed
+
+def test_template_cache_is_bounded():
+    kiwi = Kiwi(num_workers=1)
+    for i in range(1100):
+        kiwi.template(f"{i}번 {{}}가 왔다.")
+    assert len(kiwi._template_cache) == 1024
+    assert kiwi.template("1099번 {}가 왔다.").format(("나", "NP")) == "1099번 내가 왔다."
+
 def test_issue_145():
     kiwi = Kiwi()
     stopwords = Stopwords()
@@ -1112,13 +1158,13 @@ def test_issue_172():
 
 def test_compatible_jamo():
     kiwi = Kiwi()
-    res1 = kiwi.tokenize(u"이긴다. 이김. 이길것.", compatible_jamo=False)
+    res1 = kiwi.tokenize(u"이긴다. 바뀜. 이길것.", compatible_jamo=False)
     assert len(res1) == 10
     assert res1[1].form == u"ᆫ다"
     assert res1[4].form == u"ᆷ"
     assert res1[7].form == u"ᆯ"
 
-    res2 = kiwi.tokenize(u"이긴다. 이김. 이길것.", compatible_jamo=True)
+    res2 = kiwi.tokenize(u"이긴다. 바뀜. 이길것.", compatible_jamo=True)
     assert len(res2) == 10
     assert res2[1].form == u"ㄴ다"
     assert res2[4].form == u"ㅁ"
@@ -1247,10 +1293,10 @@ def test_cong_functions_reject_out_of_range_ids():
 
 def test_dialect():
     kiwi = Kiwi(enabled_dialects='jeju,archaic')
-    tokens = kiwi.tokenize("약주 ᄒᆞᆫ 잔 드셧수과?", allowed_dialects='jeju,archaic')
-    assert tokens[0].tagged_form == "약주/NNG"
+    tokens = kiwi.tokenize("밥 ᄒᆞᆫ 그릇 드셧수과?", allowed_dialects='jeju,archaic')
+    assert tokens[0].tagged_form == "밥/NNG"
     assert tokens[1].tagged_form == "ᄒᆞᆫ/MM"
-    assert tokens[2].tagged_form == "잔/NNG"
+    assert tokens[2].tagged_form == "그릇/NNG"
     assert tokens[3].tagged_form == "드시/VV"
     assert tokens[4].tagged_form in ("엇/EP", "었/EP")
     assert tokens[5].tagged_form == "수과/EF"
@@ -1273,7 +1319,7 @@ def test_split_into_forms():
             SplitForm('다', 'EF', 2, 3),
         ],
         '귀여워요': [SplitForm('귀여워요', 'VA-I+EF', 0, 4)],
-        '걸어': [SplitForm('걸', 'VV-I', 0, 1), SplitForm('어', 'EF', 1, 2)],
+        '걸어요': [SplitForm('걸', 'VV-I', 0, 1), SplitForm('어요', 'EF', 1, 3)],
         '학생입니다': [
             SplitForm('학생', 'NNG', 0, 2),
             SplitForm('입니다', 'VCP+EF', 2, 5),

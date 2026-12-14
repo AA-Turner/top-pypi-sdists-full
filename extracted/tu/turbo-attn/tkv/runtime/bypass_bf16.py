@@ -263,8 +263,11 @@ class BypassBf16Attend:
         *,
         q_scratch_f32: torch.Tensor | None,
         q_scratch_io: torch.Tensor | None,
+        q_prescaled: bool = False,
     ) -> torch.Tensor:
         "Scale the first n query rows and return them in the slot element type."
+        if q_prescaled and q.dtype is self.elem_dtype:
+            return q[:n]
         if q_scratch_f32 is not None and q_scratch_io is not None:
             if q_scratch_io.dtype is not self.elem_dtype:
                 raise ValueError(
@@ -343,9 +346,12 @@ class BypassBf16Attend:
         q_scratch_io: torch.Tensor | None = None,
         attn_sink: torch.Tensor | None = None,
         rel_bias: RelBias | None = None,
+        q_prescaled: bool = False,
+        out_gate: torch.Tensor | None = None,
     ) -> None:
         "Run split-K paged flash decode over the fused KV slab."
         from tkv.kernels.loaders import BypassDecodeLoader
+        from tkv.kernels.reduce_epilogue import ReduceEpilogue
         from tkv.kernels.turbo_attn_decode import (
             DECODE_HPW_MMA,
             decode_mma_allowed,
@@ -354,6 +360,7 @@ class BypassBf16Attend:
         from tkv.runtime.decode_plan import balance_enabled, csr_step_plan
 
         n = int(num_tokens)
+        fold_q_scale = (not q_prescaled) and q.dtype is self.elem_dtype
         loader = BypassDecodeLoader.from_raw_kv(
             elem_dtype=self.elem_dtype,
             kv_cache=kv_cache.view(torch.uint8),
@@ -364,8 +371,18 @@ class BypassBf16Attend:
             num_kv_heads=self.num_kv_heads,
             k_off=self._k_off,
             v_off=self._v_off,
+            q_scale=self.scale if fold_q_scale else 1.0,
         )
-        q_scaled = self._prescale_q(q, n, q_scratch_f32=q_scratch_f32, q_scratch_io=q_scratch_io)
+        if fold_q_scale:
+            q_scaled = q[:n]
+        else:
+            q_scaled = self._prescale_q(
+                q,
+                n,
+                q_scratch_f32=q_scratch_f32,
+                q_scratch_io=q_scratch_io,
+                q_prescaled=q_prescaled,
+            )
         splits, tile_tokens, lbmb, hpw = self._decode_picks(kv_cache, n, int(max_seq_len))
         # No measured pick (an untuned shape, every sliding-window layer):
         # the tensor-core body, which the kernel resolves to the SIMT walk
@@ -389,6 +406,12 @@ class BypassBf16Attend:
         if self.split_units_cap is not None:
             tuned["max_split_units"] = self.split_units_cap
         out_slice = out[:n]
+        epilogue: ReduceEpilogue | None = None
+        if out_gate is not None:
+            g_rows = out_gate[:n]
+            if g_rows.ndim == 3:
+                g_rows = g_rows.reshape(n, -1)
+            epilogue = ReduceEpilogue(rot=None, gate=g_rows)
         if out_slice.is_contiguous():
             tq_splitk_batch_decode(
                 q_scaled,
@@ -397,6 +420,7 @@ class BypassBf16Attend:
                 max_seq_len=int(max_seq_len),
                 sliding_window=self.sliding_window,
                 out=out_slice,
+                reduce_epilogue=epilogue,
                 **self._score_mods(q.device),
                 **self._call_inputs(q.device, attn_sink, rel_bias),
                 **tuned,
@@ -408,11 +432,16 @@ class BypassBf16Attend:
                 num_splits=splits,
                 max_seq_len=int(max_seq_len),
                 sliding_window=self.sliding_window,
+                reduce_epilogue=epilogue,
                 **self._score_mods(q.device),
                 **self._call_inputs(q.device, attn_sink, rel_bias),
                 **tuned,
             )
             out_slice.copy_(res)
+        if epilogue is not None and not epilogue.fused:
+            out_slice.mul_(
+                torch.sigmoid(out_gate[:n].to(torch.float32)).to(out_slice.dtype).view_as(out_slice)
+            )
 
     def mtp_verify(
         self,
@@ -431,13 +460,21 @@ class BypassBf16Attend:
         q_scratch_io: torch.Tensor | None = None,
         attn_sink: torch.Tensor | None = None,
         rel_bias: RelBias | None = None,
+        q_prescaled: bool = False,
+        out_gate: torch.Tensor | None = None,
     ) -> None:
         "Run split-K paged MTP verification over the KV slab."
         from tkv.kernels.loaders import BypassDecodeLoader
-        from tkv.kernels.turbo_attn_decode import tq_splitk_batch_mtp_decode
+        from tkv.kernels.reduce_epilogue import ReduceEpilogue
+        from tkv.kernels.turbo_attn_decode import (
+            mtp_reduce_nwarps_for_shape,
+            tq_splitk_batch_mtp_decode,
+        )
+        from tkv.runtime._autotune_dispatch import window_split_cap
         from tkv.runtime.autotune import mtp_verify_closed_form_splits
 
         n, b = int(num_tokens), int(batch_size)
+        fold_q_scale = (not q_prescaled) and q.dtype is self.elem_dtype
         loader = BypassDecodeLoader.from_raw_kv(
             elem_dtype=self.elem_dtype,
             kv_cache=kv_cache.view(torch.uint8),
@@ -448,20 +485,37 @@ class BypassBf16Attend:
             num_kv_heads=self.num_kv_heads,
             k_off=self._k_off,
             v_off=self._v_off,
+            q_scale=self.scale if fold_q_scale else 1.0,
         )
         # The MTP kernel needs an explicit num_splits (no autotune under
         # capture). This launches the SAME kernel as the codec verify path,
-        # so it resolves through the same closed form and clamps on the same
-        # MTP ceiling; the single-token ``_SPLITS_MAX`` is a different
-        # kernel's budget and over-splits this one at low batch.
+        # so it resolves through the same closed form, window cap, and
+        # multi-warp reduce selection.
         from tkv.kernels.cuda.prefill.verify_splits import sm_count
 
         num_sms = sm_count(q.device)
-        num_splits = mtp_verify_closed_form_splits(b, self.num_kv_heads, num_sms)
-        q_scaled = self._prescale_q(
-            q, n, q_scratch_f32=q_scratch_f32, q_scratch_io=q_scratch_io
-        ).view(b, int(mtp_block_m), self.num_heads, self.head_dim)
+        num_splits = window_split_cap(
+            mtp_verify_closed_form_splits(b, self.num_kv_heads, num_sms),
+            self.sliding_window,
+        )
+        reduce_nwarps = mtp_reduce_nwarps_for_shape(b, int(mtp_block_m), self.num_heads, num_sms)
+        if fold_q_scale:
+            q_scaled = q[:n].view(b, int(mtp_block_m), self.num_heads, self.head_dim)
+        else:
+            q_scaled = self._prescale_q(
+                q,
+                n,
+                q_scratch_f32=q_scratch_f32,
+                q_scratch_io=q_scratch_io,
+                q_prescaled=q_prescaled,
+            ).view(b, int(mtp_block_m), self.num_heads, self.head_dim)
         out_slice = out[:n]
+        epilogue: ReduceEpilogue | None = None
+        if out_gate is not None:
+            g_rows = out_gate[:n]
+            if g_rows.ndim == 3:
+                g_rows = g_rows.reshape(n, -1)
+            epilogue = ReduceEpilogue(rot=None, gate=g_rows)
         if out_slice.is_contiguous():
             tq_splitk_batch_mtp_decode(
                 q_scaled,
@@ -469,6 +523,8 @@ class BypassBf16Attend:
                 num_splits=num_splits,
                 sliding_window=self.sliding_window,
                 out=out_slice.view(b, int(mtp_block_m), self.num_heads, self.head_dim),
+                reduce_nwarps=reduce_nwarps,
+                reduce_epilogue=epilogue,
                 **self._score_mods(q.device),
                 **self._call_inputs(q.device, attn_sink, rel_bias),
             )
@@ -478,10 +534,16 @@ class BypassBf16Attend:
                 loader=loader,
                 num_splits=num_splits,
                 sliding_window=self.sliding_window,
+                reduce_nwarps=reduce_nwarps,
+                reduce_epilogue=epilogue,
                 **self._score_mods(q.device),
                 **self._call_inputs(q.device, attn_sink, rel_bias),
             )
             out_slice.copy_(res.reshape(n, self.num_heads, self.head_dim))
+        if epilogue is not None and not epilogue.fused:
+            out_slice.mul_(
+                torch.sigmoid(out_gate[:n].to(torch.float32)).to(out_slice.dtype).view_as(out_slice)
+            )
 
     def prefill(
         self,
@@ -533,6 +595,7 @@ class BypassBf16Attend:
         ancestor_mask: torch.Tensor | None = None,
         attn_sink: torch.Tensor | None = None,
         rel_bias: RelBias | None = None,
+        q_prescaled: bool = False,
     ) -> None:
         "Launch varlen Turbo prefill attention over the fused KV slab."
         from tkv.kernels.cuda.prefill.turbo_prefill_dispatch import turbo_prefill
@@ -575,7 +638,7 @@ class BypassBf16Attend:
             q[:n].unsqueeze(0),
             loader=loader,
             causal=bool(causal),
-            softmax_scale=self.scale,
+            softmax_scale=1.0 if q_prescaled else self.scale,
             window_size_left=wsl,
             window_size_right=wsr,
             cu_seqlens_q=cu_seqlens_q_i32,
@@ -604,6 +667,8 @@ class BypassBf16Attend:
         ancestor_mask: torch.Tensor | None = None,
         attn_sink: torch.Tensor | None = None,
         rel_bias: RelBias | None = None,
+        q_prescaled: bool = False,
+        out_gate: torch.Tensor | None = None,
     ) -> None:
         "Run MTP verification with Turbo prefill attention over paged KV."
         k_view, v_view = self.fused_views(kv_cache)
@@ -622,7 +687,14 @@ class BypassBf16Attend:
             ancestor_mask=ancestor_mask,
             attn_sink=attn_sink,
             rel_bias=rel_bias,
+            q_prescaled=q_prescaled,
         )
+        if out_gate is not None:
+            n = int(num_tokens)
+            out_slice = out[:n]
+            out_slice.mul_(
+                torch.sigmoid(out_gate[:n].to(torch.float32)).to(out_slice.dtype).view_as(out_slice)
+            )
 
     def _refuse_verify_above_splitk_ceiling(self, mtp_block_m: int) -> None:
         "Raise when split-K verification exceeds its supported width."
@@ -722,6 +794,8 @@ class BypassBf16Attend:
         ancestor_mask: torch.Tensor | None = None,
         attn_sink: torch.Tensor | None = None,
         rel_bias: RelBias | None = None,
+        q_prescaled: bool = False,
+        out_gate: torch.Tensor | None = None,
     ) -> None:
         """Scatter KV and route attention to decode, verification, or prefill.
 
@@ -763,6 +837,8 @@ class BypassBf16Attend:
                 q_scratch_io=q_scratch_io,
                 attn_sink=attn_sink,
                 rel_bias=rel_bias,
+                q_prescaled=q_prescaled,
+                out_gate=out_gate,
             )
         elif is_mtp_verify:
             if self.prefill_verify_enabled() and not has_score_inputs:
@@ -779,6 +855,8 @@ class BypassBf16Attend:
                     ancestor_mask=ancestor_mask,
                     attn_sink=attn_sink,
                     rel_bias=rel_bias,
+                    q_prescaled=q_prescaled,
+                    out_gate=out_gate,
                 )
             else:
                 self._refuse_verify_above_splitk_ceiling(int(mtp_block_m))
@@ -797,6 +875,8 @@ class BypassBf16Attend:
                     q_scratch_io=q_scratch_io,
                     attn_sink=attn_sink,
                     rel_bias=rel_bias,
+                    q_prescaled=q_prescaled,
+                    out_gate=out_gate,
                 )
         else:
             self.prefill(

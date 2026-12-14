@@ -40,6 +40,7 @@ from ...app_server.session.models.state import (
 from ...app_server.session.transport import SessionRewindRejectedCode
 from ...core import protocol as core_protocol
 from ..content import to_session_content
+from .preview import first_prompt_preview
 
 
 class RewindRefusedError(ValueError):
@@ -72,8 +73,8 @@ class RewindPlan:
     # last message the rewind keeps, or None: the next Turn tells the model what it no longer
     # holds about them.
     removed_capability_sources: dict[str, str | None]
-    # The Session's preview once rewound: the text of the last complete assistant message kept,
-    # as a finished completion sets it (an interrupted one never did), or empty when none is.
+    # The Session's preview once rewound: its first prompt that the rewind keeps, or empty when
+    # it keeps none.
     kept_preview: str
 
 
@@ -189,7 +190,7 @@ def plan_rewind(
         compacted=bool(compactions),
         rewrites_possible=rewrites_possible,
         removed_capability_sources=_kept_capability_texts(entries[:cut_position], removed),
-        kept_preview=_preview(entries[:cut_position]),
+        kept_preview=first_prompt_preview(entries[:cut_position]),
     )
 
 
@@ -395,23 +396,6 @@ def _context_messages_after(entries: Sequence[HistoryEntry], position: int) -> i
             break
         count += 1
     return count
-
-
-def _preview(kept: Sequence[HistoryEntry]) -> str:
-    last = next(
-        (
-            entry
-            for entry in reversed(kept)
-            if isinstance(entry, MessageHistoryEntry)
-            and entry.role == "assistant"
-            and entry.generation_status == "complete"
-            and entry.outcome is None
-        ),
-        None,
-    )
-    if last is None:
-        return ""
-    return "\n".join(block.text for block in last.content if isinstance(block, TextContentBlock))
 
 
 def _is_user_message(entry: HistoryEntry) -> bool:

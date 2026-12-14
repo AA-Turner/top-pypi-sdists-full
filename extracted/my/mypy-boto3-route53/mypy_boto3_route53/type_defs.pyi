@@ -221,6 +221,7 @@ __all__ = (
     "ListHostedZoneChangeBatchesResponseTypeDef",
     "ListHostedZonesByNameRequestTypeDef",
     "ListHostedZonesByNameResponseTypeDef",
+    "ListHostedZonesByVPCRequestPaginateTypeDef",
     "ListHostedZonesByVPCRequestTypeDef",
     "ListHostedZonesByVPCResponseTypeDef",
     "ListHostedZonesRequestPaginateTypeDef",
@@ -1307,6 +1308,11 @@ class ListHostedZoneChangeBatchesRequestPaginateTypeDef(TypedDict):
     SubmittedBefore: NotRequired[str]
     StartAfterChangeId: NotRequired[str]
     SortOrder: NotRequired[ChangeHistorySortOrderType]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class ListHostedZonesByVPCRequestPaginateTypeDef(TypedDict):
+    VPCId: str
+    VPCRegion: VPCRegionType
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 class ListHostedZonesRequestPaginateTypeDef(TypedDict):

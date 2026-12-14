@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: python-dbusmock
-Version: 0.38.2
+Version: 0.39.0
 Summary: Mock D-Bus objects
 Author-email: Martin Pitt <martin@piware.de>
 License:                    GNU LESSER GENERAL PUBLIC LICENSE
@@ -295,6 +295,11 @@ Let's walk through:
      same bus for all tests, so doing this once in `setUpClass()`
      instead of `setUp()` is enough.
 
+     This also points `$DBUS_SYSTEM_BUS_ADDRESS` to the local bus, so that
+     the program under test uses it. Start the program afterwards: a program
+     or library which connected to the bus before keeps its connection to the
+     real system bus.
+
  -   `setUp()` spawns the mock D-Bus server process for an initial
      `/org/freedesktop/login1` object with an `org.freedesktop.login1`
      D-Bus interface on the system bus. We capture its stdout to be
@@ -512,9 +517,9 @@ methods and the standard [dbus-python](https://dbus.freedesktop.org/doc/dbus-pyt
 decorator.
 
 To build your own template, you can copy
-[dbusmock/templates/SKELETON](./dbusmock/templates/SKELETON) to your
+[dbusmock/templates/SKELETON](https://github.com/martinpitt/python-dbusmock/blob/main/dbusmock/templates/SKELETON) to your
 new template file name and replace `CHANGEME` with the actual code/values.
-Look at [dbusmock/templates/upower.py](./dbusmock/templates/upower.py) for
+Look at [dbusmock/templates/upower.py](https://github.com/martinpitt/python-dbusmock/blob/main/dbusmock/templates/upower.py) for
 a real-life implementation.
 
 A template can be loaded from these locations:
@@ -526,13 +531,13 @@ A template can be loaded from these locations:
    This is intended for shipping reusable templates in distribution development
    packages. Load them by module name.
 
- * python-dbusmock [ships a set of widely applicable templates](./dbusmock/templates/)
+ * python-dbusmock [ships a set of widely applicable templates](https://github.com/martinpitt/python-dbusmock/tree/main/dbusmock/templates)
    which are collaboratively maintained, like the `upower` one in the example
    above. Load them by module name.
 
 ## More Examples
 
-Have a look at the test suite for two real-live use cases:
+Have a look at the test suite for real-life use cases:
 
  -   `tests/test_upower.py` simulates upowerd, in a more complete way
      than in above example and using the `upower` template. It verifies
@@ -541,6 +546,8 @@ Have a look at the test suite for two real-live use cases:
      all available functionality, such as adding additional objects,
      properties, multiple methods, input arguments, return values, code
      in methods, sending signals, raising exceptions, and introspection.
+ -   `tests/test_notification_daemon.py` inspects a libnotify notification and
+     simulates activating its action.
 
 ## Documentation
 
@@ -574,7 +581,7 @@ In CI, the unit tests run in containers. You can run them locally with e.g.
 
     tests/run registry.fedoraproject.org/fedora:latest
 
-Check the [unit-tests GitHub workflow](.github/workflows/tests.yml) for the
+Check the [unit-tests GitHub workflow](https://github.com/martinpitt/python-dbusmock/blob/main/.github/workflows/tests.yml) for the
 operating systems/container images on which python-dbusmock is tested and
 supported.
 

@@ -234,6 +234,13 @@ class HPOTool(BaseTool):
                                     "name": p.get("name"),
                                     "frequency": meta.get("frequency") or None,
                                     "onset": meta.get("onset") or None,
+                                    # The curated evidence behind the frequency
+                                    # (PMIDs) and any sex restriction. Every
+                                    # Marfan phenotype carries `sources`, yet the
+                                    # tool reported the frequency (e.g. "29/199")
+                                    # with no way back to the papers it rests on.
+                                    "sources": meta.get("sources") or [],
+                                    "sex": meta.get("sex") or None,
                                 }
                             )
                 categories.append(
@@ -413,6 +420,12 @@ class HPOTool(BaseTool):
             "descendant_count": data.get("descendantCount"),
             "xrefs": data.get("xrefs", []),
             "xref_count": len(data.get("xrefs", []) or []),
+            # The PMIDs the term's definition rests on. The JAX term record
+            # carries `publicationReferences` (e.g. HP:0001250 -> PMID:15816939)
+            # and the sibling HPO_search_terms already surfaces it, but the
+            # detail tool -- the one named for the full record -- dropped it,
+            # leaving a definition with no way back to its source paper.
+            "publication_references": data.get("publicationReferences") or [],
         }
 
         result["translations"] = _translations(data)
@@ -473,8 +486,9 @@ class HPOTool(BaseTool):
         total_available = data.get("totalCount", len(terms))
 
         # An arbitrary offset can start part-way through an upstream page. Fetch
-        # the following page when needed so the requested page remains full.
-        if leading_skip and offset + max_results < total_available:
+        # the following page whenever another upstream page exists so the
+        # requested window is not truncated at the current upstream page end.
+        if leading_skip and (page + 1) * max_results < total_available:
             next_params = {"q": query, "limit": max_results, "page": page + 1}
             next_response = requests.get(url, params=next_params, timeout=self.timeout)
             next_response.raise_for_status()

@@ -34,9 +34,11 @@ class Plugin(BasePlugin):
         # first, load the data frame from the external location
         df = pd_utils.target_to_df(target_config)
         table_name = target_config.relation.identifier
+        assert table_name is not None
         # then, write it to the database
         df.to_sql(table_name, self.engine, if_exists="replace", index=False)
 
     def __del__(self):
-        self.engine.dispose()
-        self.engine = None
+        engine = getattr(self, "engine", None)
+        if engine is not None:
+            engine.dispose()

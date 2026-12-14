@@ -81,7 +81,12 @@ from .provider import (
     DescribedCompletionProvider,
     describe_completion_request,
 )
-from .providers.utils import TRANSPORT_ERRORS, is_retryable_httpx_error
+from .providers.utils import (
+    TRANSPORT_ERRORS,
+    _cancelling_count,
+    _log_close_failure,
+    is_retryable_httpx_error,
+)
 from .retry import failure_after_retries
 from .retry_notices import (
     ModelCallRetryNotices,
@@ -490,6 +495,7 @@ async def _execute_attempt(
     # retried from the start.
     started = False
     try:
+        cancelling_before = _cancelling_count()
         stream = provider.complete(request)
         try:
             async for item in guard.watch(stream, starts_output=is_model_output):
@@ -532,7 +538,7 @@ async def _execute_attempt(
                     await notices.clear()
                 await live_output.publish(item)
                 if reasoning_watch is not None and reasoning_watch.passed_limit(item):
-                    await _close_quietly(stream)
+                    await _close_quietly(stream, cancelling_before=cancelling_before)
                     result = assembler.finish(
                         finish_reason="length",
                         usage=CompletionUsage(
@@ -548,7 +554,7 @@ async def _execute_attempt(
             if result is None and not guard.output_started:
                 # Before any output, the host retries with a fresh call deadline.
                 raise
-            await _close_quietly(stream)
+            await _close_quietly(stream, cancelling_before=cancelling_before)
             if result is None:
                 error = CompletionError(stream_timeout_failure(str(stalled)))
                 # `retry_notice()` reads the cause to report a timeout.
@@ -888,10 +894,15 @@ def _stream_retry_delay_seconds(retry_attempt: int) -> float:
 _STREAM_CLOSE_TIMEOUT_SECONDS = 5.0
 
 
-async def _close_quietly(stream: AsyncIterator[CompletionStreamItem]) -> None:
+async def _close_quietly(
+    stream: AsyncIterator[CompletionStreamItem],
+    *,
+    cancelling_before: int,
+) -> None:
     aclose = getattr(stream, "aclose", None)
     if aclose is None:
         return
+    baseline = min(cancelling_before, _cancelling_count())
     # A close error or a close that hangs must not replace the reply already decided.
     close_deadline = asyncio.timeout(_STREAM_CLOSE_TIMEOUT_SECONDS)
     try:
@@ -904,17 +915,12 @@ async def _close_quietly(stream: AsyncIterator[CompletionStreamItem]) -> None:
                 timeout_seconds=_STREAM_CLOSE_TIMEOUT_SECONDS,
                 error_type=TimeoutError.__name__,
             )
-        if task_is_cancelling():
-            raise asyncio.CancelledError from None
+    if _cancelling_count() > baseline:
+        raise asyncio.CancelledError from None
 
 
 type _CloseErrorPolicy = Literal["raise", "log"]
 """What a provider stream's close failure does after the stream ended without an error."""
-
-# The close failures (after an errored or a completed stream, and the error type) already
-# logged as a warning by `close_errors="log"`, for the whole process, as for sinks: a provider
-# whose close always fails would warn on every call.
-_warned_close_failures: set[tuple[bool, str]] = set()
 
 
 async def close_provider_stream(
@@ -923,6 +929,7 @@ async def close_provider_stream(
     keep_active_error: bool,
     timeout_seconds: float | None = None,
     close_errors: _CloseErrorPolicy = "raise",
+    cancelling_before: int = 0,
 ) -> None:
     """Close a provider's model stream, waiting at most `timeout_seconds`.
 
@@ -939,41 +946,49 @@ async def close_provider_stream(
     With `close_errors="log"`, a cancellation of the caller's task propagates even when the
     close turned it into another error, whatever ended the stream, and a `CancelledError` the
     close raises by itself, while nothing cancels the task, is a close failure like any other.
-    With `close_errors="raise"`, a close's `CancelledError` always propagates, and an error the
-    close turned a cancellation into is raised as is.
+    `cancelling_before` snapshots `Task.cancelling()` at stream start (defaulting to `0` so
+    direct callers still propagate pre-close cancellations) so an earlier caught cancellation
+    is not mistaken for a live one. With `close_errors="raise"`, a close's `CancelledError`
+    always propagates, and an error the close turned a cancellation into is raised as is.
     """
     close = getattr(stream, "aclose", None)
     if close is None:
         return
+    baseline = min(cancelling_before, _cancelling_count())
     timeout = _STREAM_CLOSE_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
     close_deadline = asyncio.timeout(timeout)
+    close_error: BaseException | None = None
     try:
         async with close_deadline:
             await close()
     except asyncio.CancelledError as error:
         # The timeout turns its own cancellation into TimeoutError, so this is a cancellation
         # of the task, which propagates, or one the close raised by itself.
-        if close_errors == "raise" or task_is_cancelling():
+        if close_errors == "raise" or _cancelling_count() > baseline:
             raise
-        _log_close_failure(error, keep_active_error=keep_active_error, deduplicate=True)
+        close_error = error
     except Exception as error:
-        timed_out = close_deadline.expired()
-        if timed_out:
+        if close_deadline.expired():
             logger.warning(
                 "Harness model stream did not close in time and was left open",
                 timeout_seconds=timeout,
                 error_type=TimeoutError.__name__,
             )
-        if close_errors == "log" and task_is_cancelling():
-            # Keep task cancellation (also over timeout or active stream error) without
-            # chaining raw provider error text.
-            raise asyncio.CancelledError from None
-        if timed_out:
-            return
-        if not keep_active_error and close_errors == "raise":
+        elif not keep_active_error and close_errors == "raise":
             raise
+        else:
+            close_error = error
+    if close_errors == "log" and _cancelling_count() > baseline:
+        # Keep task cancellation (also over timeout or active stream error) without
+        # chaining raw provider error text.
+        raise asyncio.CancelledError from None
+    if close_error is not None:
         _log_close_failure(
-            error, keep_active_error=keep_active_error, deduplicate=close_errors == "log"
+            close_error,
+            scope="model_stream",
+            keep_active_error=keep_active_error,
+            deduplicate=close_errors == "log",
+            target_logger=logger,
         )
 
 
@@ -982,27 +997,6 @@ def task_is_cancelling() -> bool:
 
     task = asyncio.current_task()
     return task is not None and task.cancelling() > 0
-
-
-def _log_close_failure(error: BaseException, *, keep_active_error: bool, deduplicate: bool) -> None:
-    error_type = type(error).__name__
-    log = logger.warning
-    if deduplicate:
-        failure = (keep_active_error, error_type)
-        log = logger.debug if failure in _warned_close_failures else logger.warning
-        _warned_close_failures.add(failure)
-    # The error's message and traceback are left out on purpose: a provider error can quote
-    # content.
-    if keep_active_error:
-        log(
-            "Harness model stream failed to close after the attempt ended with an error",
-            error_type=error_type,
-        )
-        return
-    log(
-        "Harness model stream failed to close after a completed call; the call keeps its result",
-        error_type=error_type,
-    )
 
 
 class ProgressWatchedProvider(DescribedCompletionProvider):
@@ -1037,8 +1031,9 @@ class ProgressWatchedProvider(DescribedCompletionProvider):
 
     async def _watch(self, request: CompletionRequest) -> AsyncIterator[CompletionStreamItem]:
         self._progress.record_call()
+        cancelling_before = _cancelling_count()
         stream = aiter(self._provider.complete(request))
-        ended_with_error = False
+        active_error: BaseException | None = None
         finished = False
         try:
             async for item in stream:
@@ -1046,24 +1041,32 @@ class ProgressWatchedProvider(DescribedCompletionProvider):
                 if isinstance(item, ModelCompletionFinished):
                     finished = True
                 yield item
-        except Exception as error:
-            if finished and self._close_errors == "log":
-                if task_is_cancelling():
-                    ended_with_error = True
-                    raise asyncio.CancelledError from None
-                _log_close_failure(error, keep_active_error=False, deduplicate=True)
+        except BaseException as error:
+            if isinstance(error, Exception) and finished and self._close_errors == "log":
+                if _cancelling_count() > cancelling_before:
+                    active_error = asyncio.CancelledError()
+                    raise active_error from None
+                _log_close_failure(
+                    error,
+                    scope="model_stream",
+                    keep_active_error=False,
+                    deduplicate=True,
+                    target_logger=logger,
+                )
                 return
-            ended_with_error = True
-            raise
-        except BaseException:
-            ended_with_error = True
+            active_error = error
             raise
         finally:
             await close_provider_stream(
                 stream,
-                keep_active_error=ended_with_error,
+                keep_active_error=active_error is not None,
                 timeout_seconds=self._close_timeout_seconds,
                 close_errors=self._close_errors,
+                cancelling_before=(
+                    _cancelling_count()
+                    if isinstance(active_error, asyncio.CancelledError)
+                    else cancelling_before
+                ),
             )
 
 

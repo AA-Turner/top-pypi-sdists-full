@@ -10,21 +10,25 @@ is this module's own test, and ``openersFor`` answers every case the same way.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+import warnings
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, Literal, NoReturn, NotRequired, TypedDict
+from urllib.parse import quote
 
 from ._marks import ELEMENT_MARKS, marks_of
 from ._schema import ELEMENT_TYPES
 from .address import _ADDRESS_KEYS, AddressReading, element_address
 
-__all__ = ["Opener", "Tool", "ToolOpen", "openers_for"]
+__all__ = ["Opener", "OpenerSkip", "Tool", "ToolOpen", "openers_for"]
 
 
 class ToolOpen(TypedDict):
     """A tool's ``open`` in the tools list: its link templates and what they need first. ``world`` holds
     ``{world}`` (the world's id); ``element`` holds ``{id}`` and, if it needs them, ``{world}`` and ``{type}``
-    (the type word); either None without one. ``needs`` is what the person must have first: ``account``
-    (signed in to the tool), ``device`` (the world already in the tool on this device), or None for nothing.
+    (the type word); either may hold ``{from}`` (see ``openers_for``); either None without one. ``needs`` is what
+    the person must have first: ``account`` (signed in to the tool), ``device`` (the world already in the tool on
+    this device), or None for nothing.
     A public page offers those rows, and an ``account`` row only as one that opens nothing ("Needs an account")."""
 
     world: str | None
@@ -70,11 +74,25 @@ class Opener(TypedDict):
     state: str | None
 
 
+class OpenerSkip(TypedDict):
+    """A tools row ``openers_for`` left out because it cannot be read, as ``on_skip`` is handed it: ``id``, the
+    row's ``id`` when it is a string, else None; ``index``, its place in the tools list, from 0; ``reason``, what
+    is wrong with it, in the words a refusal of it would carry (``tool skiff: open.world begins with its scheme``)."""
+
+    id: str | None
+    index: int
+    reason: str
+
+
 _SURFACE_KEYS = ("tool", "audience", "signed_in", "browser", "phone", "online")
 _NEEDS = ("account", "device", None)
 #: A world's id as keel serves it, in ``open.worlds``: a UUID in lower case.
 _WORLD_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _PLACEHOLDER = re.compile(r"\{(world|type|id)\}")
+_FROM = "{from}"
+#: ``{from}``'s one form: a query parameter's whole value, ``?NAME={from}`` or ``&NAME={from}``, then ``&``, ``#`` or
+#: the end.
+_FROM_PARAM = re.compile(r"([?&])[A-Za-z0-9_.\-]+=\{from\}(?=[&#]|\Z)")
 # A web address: its scheme is http or https. Read from the row's filled href.
 _WEB = re.compile(r"https?:", re.IGNORECASE)
 _OFFLINE = "Needs a connection"
@@ -83,6 +101,15 @@ _NO_ACCOUNT = "Needs an account"
 
 def _fail(what: str) -> NoReturn:
     raise TypeError(f"openers_for: {what}")
+
+
+class _RowFault(Exception):
+    """A tools row's own fault: the row is left out and the rest of the menu answered. Never leaves
+    ``openers_for``."""
+
+
+def _row_fail(what: str) -> NoReturn:
+    raise _RowFault(what)
 
 
 _NO_APP = ("javascript", "data", "vbscript", "file", "blob", "about")
@@ -96,14 +123,115 @@ def _template(row: str, key: str, value: object) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str):
-        _fail(f"tool {row}: open.{key} is a link template or None")
+        _row_fail(f"tool {row}: open.{key} is a link template or None")
     m = _SCHEME.match(value)
     if m is None:
-        _fail(f"tool {row}: open.{key} begins with its scheme")
+        _row_fail(f"tool {row}: open.{key} begins with its scheme")
     scheme = m.group(1).lower()
     if scheme in _NO_APP:
-        _fail(f"tool {row}: open.{key} is a {scheme}: link, which opens no app")
+        _row_fail(f"tool {row}: open.{key} is a {scheme}: link, which opens no app")
+    froms = value.count(_FROM)
+    if froms > 1 or (froms == 1 and _FROM_PARAM.search(value) is None):
+        _row_fail(
+            f"tool {row}: open.{key} holds {{from}} only as a query parameter's whole value, once: "
+            "?NAME={from} or &NAME={from}, then &, # or the end"
+        )
     return value
+
+
+def _fill_from(template: str, tool: str | None) -> str:
+    """A template's ``{from}`` parameter filled with ``tool`` percent-encoded (``A-Z a-z 0-9 - . _ ~`` stay, every
+    other UTF-8 byte is ``%XX``), or, when ``tool`` is None or empty, removed with the separator before it, a ``&``
+    it leaves first or a ``?`` it leaves dangling mended. A template without one as is."""
+    m = _FROM_PARAM.search(template)
+    if m is None:
+        return template
+    before, after = template[: m.start()], template[m.end() :]
+    if tool:
+        return before + m.group(0)[: -len(_FROM)] + quote(tool, safe="") + after
+    if m.group(1) == "?":
+        return f"{before}?{after[1:]}" if after.startswith("&") else before + after
+    if before.endswith("?") and (after == "" or after.startswith("#")):
+        return before[:-1] + after
+    if before.endswith("?") and after.startswith("&"):
+        return before + after[1:]
+    return before + after
+
+
+@dataclass(frozen=True)
+class _ReadRow:
+    """One tools row as ``openers_for`` reads it."""
+
+    row: Mapping[str, Any]
+    world_door: str | None
+    element_door: str | None
+    needs: str | None
+    opens_public: bool
+    skips: list[Any]
+    types: list[Any] | None
+    worlds: list[Any] | None
+
+
+def _read_row(r: object) -> _ReadRow | None:
+    """One tools row read, or None for a row with ``open`` None (never offered). A row the list's format does not
+    allow raises ``_RowFault``, which ``openers_for`` turns into a skip."""
+    if not isinstance(r, Mapping) or not isinstance(r.get("id"), str) or not isinstance(r.get("name"), str):
+        _row_fail("each tools row is a mapping with an id and a name")
+    rid = r["id"]
+    o = r.get("open")
+    if o is None:
+        return None
+    if not isinstance(o, Mapping):
+        _row_fail(f"tool {rid}: open is a mapping or None")
+    world_door = _template(rid, "world", o.get("world"))
+    element_door = _template(rid, "element", o.get("element"))
+    needs = o.get("needs")
+    if needs not in _NEEDS:
+        _row_fail(f"tool {rid}: open.needs is 'account', 'device' or None; got {needs!r}")
+    opens_public = o.get("opens_public", False)
+    if not isinstance(opens_public, bool):
+        _row_fail(f"tool {rid}: open.opens_public is True or False; got {opens_public!r}")
+    if opens_public and needs != "account":
+        _row_fail(f"tool {rid}: open.opens_public is True only beside needs 'account'; got needs {needs!r}")
+    skips = o.get("element_skips")
+    skips = [] if skips is None else skips
+    if not isinstance(skips, list) or any(s not in ELEMENT_MARKS for s in skips):
+        words = ", ".join(ELEMENT_MARKS)
+        _row_fail(f"tool {rid}: open.element_skips is a list of {words}; got {o.get('element_skips')!r}")
+    if element_door is None and skips:
+        _row_fail(f"tool {rid}: open.element_skips names what an element door leaves out, and the row has none")
+    types = o.get("element_types")
+    if types is not None and (
+        not isinstance(types, list)
+        or not types
+        or len(set(map(repr, types))) != len(types)
+        or any(not isinstance(t, str) or t not in ELEMENT_TYPES for t in types)
+    ):
+        words = ", ".join(ELEMENT_TYPES)
+        _row_fail(
+            f"tool {rid}: open.element_types is None or a non-empty list of distinct type words ({words}); "
+            f"got {types!r}"
+        )
+    if element_door is None and types is not None:
+        _row_fail(f"tool {rid}: open.element_types names what an element door opens, and the row has none")
+    worlds = o.get("worlds")
+    if worlds is not None and (
+        not isinstance(worlds, list)
+        or not worlds
+        or any(not isinstance(w, str) or not _WORLD_ID.fullmatch(w) for w in worlds)
+        or len(set(worlds)) != len(worlds)
+    ):
+        _row_fail(
+            f"tool {rid}: open.worlds is None or a non-empty list of distinct world ids (UUIDs in lower case); "
+            f"got {worlds!r}"
+        )
+    return _ReadRow(r, world_door, element_door, needs, opens_public, skips, types, worlds)
+
+
+def _skip_warning(skipped: list[OpenerSkip]) -> str:
+    """The one warning for the rows a call left out, when the caller gave no ``on_skip``."""
+    each = "; ".join(f"{s['id'] if s['id'] is not None else '#' + str(s['index'])} ({s['reason']})" for s in skipped)
+    return f"openers_for: left out tools rows (on_skip takes them): {each}"
 
 
 def openers_for(
@@ -113,6 +241,7 @@ def openers_for(
     surface: Mapping[str, Any],
     *,
     element: Mapping[str, Any] | None = None,
+    on_skip: Callable[[OpenerSkip], None] | None = None,
 ) -> list[Opener]:
     """The rows of the Open with menu for a world (``kind="world"``) or one element of it (``"element"``), in order.
 
@@ -144,6 +273,12 @@ def openers_for(
     browser's sign-in; default True), ``phone`` (default False), ``online`` (False when the device has no
     connection; default True) and ``tool`` (the client name of the surface's own tool, when it is a listed tool).
 
+    A template may hold ``{from}`` as a query parameter's whole value, once (``?NAME={from}`` or ``&NAME={from}``,
+    then ``&``, ``#`` or the end, in a fragment's own query too): it is filled with ``surface["tool"]``
+    percent-encoded (every byte but ``A-Z a-z 0-9 - . _ ~``), the surface's own row included; when the tool is None,
+    absent or empty the parameter goes with the separator before it (``X?from={from}&a=1`` is ``X?a=1``,
+    ``X?from={from}#top`` is ``X#top``). Then ``{world}``, ``{type}`` and ``{id}`` are filled.
+
     Each row's ``state``, the first that holds: "You are here" for the surface's own tool (its ``client`` is
     ``tool``); then, when ``online`` is False, "Needs a connection" for a row whose href is a web address (scheme
     ``http:`` or ``https:``; a row whose link opens an app on the device is unaffected, and the href stays in the row
@@ -160,13 +295,23 @@ def openers_for(
     text form inside a world included, since every row needs one. A ``TypeError`` names the rest: a
     ``kind`` that is neither, an element's openers asked of an address with no element, an unknown key on the
     address or the surface, a missing or unknown ``audience``, a surface value of the wrong type, an ``element`` for a
-    world's menu or naming another element than the address, a tools row that is not one (a ``needs`` or an
-    ``element_skips`` or ``element_types`` word outside the list's format, an empty ``element_types``, skips or
-    types on a row with no element door, an ``opens_public`` that is not True or False, or True beside a
-    ``needs`` other than ``account``, or a ``worlds`` that is not None or a non-empty list of distinct lowercase
-    world ids, included). An element whose own id is held in upper case, the address's
-    lowercase id otherwise its own, is no refusal: no address can name it, so the answer is no rows, and a
-    surface draws its mark with an empty menu. The npm SDK's ``openersFor`` gives the same rows.
+    world's menu or naming another element than the address, an ``on_skip`` that is not callable, and a ``tools``
+    that is not a sequence. An element whose own id is held in upper case, the address's lowercase id otherwise its
+    own, is no refusal: no address can name it, so the answer is no rows, and a surface draws its mark with an empty
+    menu. The npm SDK's ``openersFor`` gives the same rows.
+
+    A tools row that is not one is left out, and the rest of the menu answered as if it were not in the list: a row
+    that is not a mapping or has no string ``id`` or ``name``, an ``open`` that is not a mapping, a template that is
+    not a string, does not begin with its scheme, uses one that opens no app, or holds ``{from}`` in any other form
+    or more than once, a ``needs``, an ``element_skips`` or an ``element_types`` word outside the list's format, an
+    empty ``element_types``, skips or types on a row with no element door, an ``opens_public`` that is not True or
+    False, or True beside a ``needs`` other than ``account``, or a ``worlds`` that is not None or a non-empty list of
+    distinct lowercase world ids. An unknown key in ``open`` is no fault: the format grows that way, and it is passed
+    over. Each row left out is handed to ``on_skip``, in the list's order before the function returns, as an
+    ``OpenerSkip``: ``id`` (the row's ``id`` when it is a string, else None), ``index`` (its place in the list, from
+    0) and ``reason`` (what is wrong with it). With no ``on_skip``, the call says it once with ``warnings.warn`` (a
+    ``UserWarning``), one message naming every row left out (its ``id``, or ``#index``) and why. The site's own row
+    is the function's, never read from the list.
     """
     if isinstance(tools, str | bytes) or not isinstance(tools, Sequence):
         _fail("tools is the tools list's rows, a sequence")
@@ -220,6 +365,8 @@ def openers_for(
     if not isinstance(online, bool):
         _fail("surface online is a boolean")
 
+    if on_skip is not None and not callable(on_skip):
+        _fail("on_skip is a function or None")
     marks: list[str] = []
     unnamed = False
     if element is not None:
@@ -240,7 +387,8 @@ def openers_for(
         marks = marks_of(element)
 
     def fill(template: str) -> str:
-        return _PLACEHOLDER.sub(lambda m: values[m.group(1)], template)
+        # ``{from}`` first, then ``{world}``, ``{type}`` and ``{id}``.
+        return _PLACEHOLDER.sub(lambda m: values[m.group(1)], _fill_from(template, tool))
 
     def offline(href: str) -> bool:
         return not online and _WEB.match(href) is not None
@@ -254,58 +402,20 @@ def openers_for(
             "state": "You are here" if tool == "onlyworlds" else _OFFLINE if offline(site) else None,
         }
     ]
-    for r in tools:
-        if not isinstance(r, Mapping) or not isinstance(r.get("id"), str) or not isinstance(r.get("name"), str):
-            _fail("each tools row is a mapping with an id and a name")
-        rid, name = r["id"], r["name"]
-        o = r.get("open")
-        if o is None:
+    skipped: list[OpenerSkip] = []
+    for index, r in enumerate(tools):
+        try:
+            read = _read_row(r)
+        except _RowFault as fault:
+            rid = r.get("id") if isinstance(r, Mapping) else None
+            skipped.append({"id": rid if isinstance(rid, str) else None, "index": index, "reason": str(fault)})
             continue
-        if not isinstance(o, Mapping):
-            _fail(f"tool {rid}: open is a mapping or None")
-        world_door = _template(rid, "world", o.get("world"))
-        element_door = _template(rid, "element", o.get("element"))
-        needs = o.get("needs")
-        if needs not in _NEEDS:
-            _fail(f"tool {rid}: open.needs is 'account', 'device' or None; got {needs!r}")
-        opens_public = o.get("opens_public", False)
-        if not isinstance(opens_public, bool):
-            _fail(f"tool {rid}: open.opens_public is True or False; got {opens_public!r}")
-        if opens_public and needs != "account":
-            _fail(f"tool {rid}: open.opens_public is True only beside needs 'account'; got needs {needs!r}")
-        skips = o.get("element_skips")
-        skips = [] if skips is None else skips
-        if not isinstance(skips, list) or any(s not in ELEMENT_MARKS for s in skips):
-            words = ", ".join(ELEMENT_MARKS)
-            _fail(f"tool {rid}: open.element_skips is a list of {words}; got {o.get('element_skips')!r}")
-        if element_door is None and skips:
-            _fail(f"tool {rid}: open.element_skips names what an element door leaves out, and the row has none")
-        types = o.get("element_types")
-        if types is not None and (
-            not isinstance(types, list)
-            or not types
-            or len(set(map(repr, types))) != len(types)
-            or any(not isinstance(t, str) or t not in ELEMENT_TYPES for t in types)
-        ):
-            words = ", ".join(ELEMENT_TYPES)
-            _fail(
-                f"tool {rid}: open.element_types is None or a non-empty list of distinct type words ({words}); "
-                f"got {types!r}"
-            )
-        if element_door is None and types is not None:
-            _fail(f"tool {rid}: open.element_types names what an element door opens, and the row has none")
-        worlds = o.get("worlds")
-        if worlds is not None and (
-            not isinstance(worlds, list)
-            or not worlds
-            or any(not isinstance(w, str) or not _WORLD_ID.fullmatch(w) for w in worlds)
-            or len(set(worlds)) != len(worlds)
-        ):
-            _fail(
-                f"tool {rid}: open.worlds is None or a non-empty list of distinct world ids (UUIDs in lower case); "
-                f"got {worlds!r}"
-            )
-        if r.get("rung") != "listed":
+        if read is None:
+            continue
+        rid, name = read.row["id"], read.row["name"]
+        world_door, element_door, needs = read.world_door, read.element_door, read.needs
+        opens_public, skips, types, worlds = read.opens_public, read.skips, read.types, read.worlds
+        if read.row.get("rung") != "listed":
             continue
         # A tool that opens only the worlds it lists is no door on another world, nor on an element of one.
         if worlds is not None and world not in worlds:
@@ -315,7 +425,7 @@ def openers_for(
         template = world_door if kind == "world" or element_door is None else element_door
         if template is None:
             continue
-        # An element door that cannot open this element is no door (a row with skips has one: refused above).
+        # An element door that cannot open this element is no door (a row with skips has one: left out above).
         if kind == "element" and any(m in skips for m in marks):
             continue
         # A tool that opens other kinds of element is no door for this one, and offers no world fallback either.
@@ -329,7 +439,7 @@ def openers_for(
         # with nothing signed in.
         need = None if audience == "public" and opens_public else needs
         state: str | None = None
-        if tool is not None and r.get("client") == tool:
+        if tool is not None and read.row.get("client") == tool:
             state = "You are here"
         elif offline(href):
             state = _OFFLINE
@@ -344,4 +454,10 @@ def openers_for(
         elif kind == "element" and element_door is None:
             state = "Opens the world"
         rows.append({"id": rid, "name": name, "href": href, "state": state})
+    # Never silent: each row left out goes to the caller's handler, or, with none, one warning.
+    if on_skip is not None:
+        for skip in skipped:
+            on_skip(skip)
+    elif skipped:
+        warnings.warn(_skip_warning(skipped), UserWarning, stacklevel=2)
     return [] if unnamed else rows

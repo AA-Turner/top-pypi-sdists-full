@@ -216,9 +216,9 @@ class ClientMethods(ABC):
         contents: list[add_notebook_content_t.InputContent],
         _request_options: client_config_t.RequestOptions | None = None,
     ) -> add_notebook_content_t.Data:
-        """Appends content cells to an existing notebook. Resolves the notebook by identifier key and requires SET_FIELD_VALUE permission on the notebook entity. A write to a locked entity fails ([Locked entities](#locked_entities)). Supports multiple content types: markdown text, HTML text, tables with styled cells, chemical structures (SMILES, Ketcher, MOL 2000/3000, RXN, SDF, CDX), equations, file attachments, images, and reaction tables with reactants/products/catalysts/solvents. Appends the content to the first page of the notebook, or inserts it after a cell of the notebook, such as a placeholder cell of a report. To replace the first page, call clear_notebook_content first, then this endpoint.
+        """Appends content cells to an existing notebook. Resolves the notebook by identifier key and requires SET_FIELD_VALUE permission on the notebook entity. A write to a locked entity fails ([Locked entities](#locked_entities)). Supports multiple content types: markdown text, HTML text, tables with styled cells, chemical structures (SMILES, Ketcher, MOL 2000/3000, RXN, SDF, CDX), equations, file attachments, images, and reaction tables with reactants/products/catalysts/solvents. Appends the content to the first page of the notebook, or inserts it after a cell of the notebook, such as a placeholder cell of a report. To replace the first page, call clear_notebook_content first, then this endpoint. In an async batch, chain the two with depends_on.
 
-        :param notebook_key: Key of the notebook to add the content to
+        :param notebook_key: Identifier key of the notebook to add the content to: its id, or a batch reference in an async batch. Notebooks have no ref name, so a ref name key fails.
         :param location: The location to add the content to in the notebook
         :param contents: List of input content to add to the notebook
         """
@@ -392,7 +392,7 @@ class ClientMethods(ABC):
         location: clear_notebook_content_t.Location,
         _request_options: client_config_t.RequestOptions | None = None,
     ) -> clear_notebook_content_t.Data:
-        """Permanently removes every cell from the first page of an existing notebook, along with the comments on those cells. This cannot be undone. Subpages and their cells are not changed. Resolves the notebook by identifier key and requires SET_FIELD_VALUE permission on the notebook entity. A write to a locked entity fails ([Locked entities](#locked_entities)). A notebook that does not exist returns a 410 not found error. Clearing a page that holds no cells is a no-op. The response sets only modification_made: true when cells were removed, false when the page already held no cells. To replace the first page, call this endpoint and then add_notebook_content. These are two separate calls: add_notebook_content is not available in async batch, so the two cannot be chained with depends_on, and if the add fails the first page is left empty.
+        """Permanently removes every cell from the first page of an existing notebook, along with the comments on those cells. This cannot be undone. Subpages and their cells are not changed. Resolves the notebook by identifier key and requires SET_FIELD_VALUE permission on the notebook entity. A write to a locked entity fails ([Locked entities](#locked_entities)). A notebook that does not exist returns a 410 not found error. Clearing a page that holds no cells is a no-op. The response sets only modification_made: true when cells were removed, false when the page already held no cells. To replace the first page, call this endpoint and then add_notebook_content. In an async batch, chain the two with depends_on. The clear and the add commit separately, also in an async batch, so a failed add leaves the first page empty.
 
         :param notebook_key: Identifier key of the notebook to clear: its id, or a batch reference in an async batch. Notebooks have no ref name, so a ref name key fails.
         :param location: The page of the notebook to clear. Only the first page is supported.
@@ -563,7 +563,7 @@ class ClientMethods(ABC):
     ) -> create_entity_t.Data:
         """Creates a single new entity of a specified type within a definition. Returns the created entity's ID and type.
 
-        :param definition_id: Definition id of the entity to create
+        :param definition_id: Definition id of the entity to create. An entity type with no stored entity definition, such as entity_definition_permission, uses the generated definition id -100.
         :param definition_key: Key for the definition of the entity to create
         :param entity_type: The type of the entities requested
         :param parent_entity: The parent entity associated for this new entity. This only applies if there is a pre-defined relationship.
@@ -1659,6 +1659,7 @@ class ClientMethods(ABC):
         """Processes one or more uploaded files through a configured uploader, parsing and writing the extracted data to a recipe destination. Resolves the uploader by its identifier key, or selects it by detection keyword and file extension when uploader_key is null. Requires READ_ALL permission on the uploader entity. The file_ids parameter is preferred; file_id is deprecated. Non-SDK users should use file_upload/external_create_file_record to upload files first. SDK users can use the client.upload_files() helper method. Supports async batch execution.
 
         :param file_id: DEPRECATED: use file_ids
+        :param file_ids: Ids of the files that the caller uploaded with file_upload/external_create_file_record or the SDK client.upload_files() helper. The id of a file attached to an entity or a notebook is a different kind of id.
         :param uploader_key: Name an uploader, or pass null to select one by detection keyword and file extension, which fails unless exactly one uploader matches.
         """
         args = invoke_uploader_t.Arguments(
@@ -2533,18 +2534,21 @@ class ClientMethods(ABC):
         package_source: config_transfer_t.ConfigTransferPackageSource,
         unbound_reference_mappings: list[config_transfer_t.ConfigTransferUnboundReferenceMapping],
         child_update_strategy: config_transfer_t.ChildUpdateStrategy = config_transfer_t.ChildUpdateStrategy.KEEP,
+        existing_entity_edit_mode: config_transfer_t.ExistingEntityEditMode = config_transfer_t.ExistingEntityEditMode.ALLOW,
         _request_options: client_config_t.RequestOptions | None = None,
     ) -> stage_config_transfer_package_t.Data:
-        """Starts an asynchronous stage of a config transfer package into a new import draft, and returns the async job entity. The package is either a YAML file or a zip archive with package.yaml at the root, uploaded with file_upload/external_create_file_record, or the newest available update of a config transfer module installed in this environment. List the unbound references of the package with config_transfer/inspect_config_transfer_package. When the job completes, the unc_async_job_config_transfer_import_draft field of the async job holds the import draft, which can be reviewed and then committed with config_transfer/commit_config_transfer_import_draft. For a package with stored files, the job completes only after the stored files publish to this environment. When staging or the publication of stored files fails, the job status is error, and the unc_async_job_errorMessage field of the async job holds the error. Each unbound reference needs a mapping unless it has a resolved value, and a mapping replaces the resolved value. The call fails without starting a job, and lists every mapping problem, when an unbound reference has no resolved value and no mapping, when two mappings name the same unbound reference, when a mapping names no unbound reference of the package, when a mapping key is a batch_reference key, or when a mapping key does not match an entity of the expected type that the caller can read. The call also fails when the package does not parse as a config transfer package, and, for a module update, when the module is archived, when the module was created in this environment rather than installed, when the module has no available update, when the module catalog is not available in this environment, or when the update cannot be prepared for import. The async job fails when the package holds a module that this environment created, or when the caller cannot edit an existing entity that the import updates.
+        """Starts an asynchronous stage of a config transfer package into a new import draft, and returns the async job entity. The package is either a YAML file or a zip archive with package.yaml at the root, uploaded with file_upload/external_create_file_record, or the newest available update of a config transfer module installed in this environment. List the unbound references of the package with config_transfer/inspect_config_transfer_package. When the job completes, the unc_async_job_config_transfer_import_draft field of the async job holds the import draft, which can be reviewed and then committed with config_transfer/commit_config_transfer_import_draft. For a package with stored files, the job completes only after the stored files publish to this environment. When staging or the publication of stored files fails, the job status is error, and the unc_async_job_errorMessage field of the async job holds the error. Each unbound reference needs a mapping unless it has a resolved value, and a mapping replaces the resolved value. The call fails without starting a job, and lists every mapping problem, when an unbound reference has no resolved value and no mapping, when two mappings name the same unbound reference, when a mapping names no unbound reference of the package, when a mapping key is a batch_reference key, or when a mapping key does not match an entity of the expected type that the caller can read. The call also fails when the package does not parse as a config transfer package, and, for a module update, when the module is archived, when the module was created in this environment rather than installed, when the module has no available update, when the module catalog is not available in this environment, or when the update cannot be prepared for import. The async job fails when the package holds a module that this environment created, when the caller cannot edit an existing entity that the import updates, or, with existing_entity_edit_mode fail, when the import updates or removes an entity that the package does not create.
 
         :param package_source: Where the package to stage comes from.
         :param unbound_reference_mappings: The entities in this environment for the unbound references of the package, at most one mapping for each entity type and variable name. Pass an empty list when every unbound reference already matches an entity in this environment.
         :param child_update_strategy: What the import does with the existing children of a matched entity when the package does not contain them. Defaults to keep.
+        :param existing_entity_edit_mode: What staging does when the package would update or remove an entity that the package does not create. Pass fail to make the async job fail with the list of those entities, for example when a module installs into an environment that holds its own configuration. Defaults to allow.
         """
         args = stage_config_transfer_package_t.Arguments(
             package_source=package_source,
             unbound_reference_mappings=unbound_reference_mappings,
             child_update_strategy=child_update_strategy,
+            existing_entity_edit_mode=existing_entity_edit_mode,
         )
         api_request = APIRequest(
             method=stage_config_transfer_package_t.ENDPOINT_METHOD,

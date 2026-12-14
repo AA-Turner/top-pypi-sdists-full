@@ -65,7 +65,6 @@ from typing import (
 )
 
 import google.protobuf.message
-import orjson
 import pyarrow
 import pyarrow as pa
 from google.protobuf import message_factory
@@ -1664,7 +1663,8 @@ def parse_common_module(
         or mod is base64
         or mod is hashlib
         or mod is json
-        or mod is orjson
+        # Preserve the actual import name, including for resolvers that still supply their own orjson.
+        or (module_name in ("meteorjson", "orjson") and mod is sys.modules.get(module_name))
         or mod is os
         or mod is random
         or mod is difflib

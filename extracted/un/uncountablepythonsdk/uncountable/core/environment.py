@@ -53,6 +53,13 @@ def get_max_job_workers() -> int:
     return int(os.environ.get("UNC_MAX_JOB_WORKERS", "5"))
 
 
+def get_job_shutdown_drain_secs() -> int | None:
+    drain_secs = os.environ.get("UNC_JOB_SHUTDOWN_DRAIN_SECS")
+    if drain_secs is None:
+        return None
+    return int(drain_secs)
+
+
 def get_dedicated_job_subqueues() -> frozenset[str]:
     subqueue_names = os.environ.get("UNC_DEDICATED_JOB_SUBQUEUES", "")
     return frozenset(name for name in subqueue_names.split(",") if name != "")

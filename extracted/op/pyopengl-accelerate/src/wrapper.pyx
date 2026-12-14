@@ -2,6 +2,7 @@
 #cython: language_level=3
 import ctypes
 from OpenGL import error
+from OpenGL._bytes import short_repr_tuple
 from OpenGL._null import NULL as _NULL
 
 cdef extern from "Python.h":
@@ -149,13 +150,19 @@ cdef class PyArgCalculator:
         return self.c_call( args )
     cdef list c_call( self, tuple args ):
         if self.length > len(args):
+            # Each argument shortened: a GL call's arguments are routinely
+            # enormous, and formatting one whole produces megabytes of digits
+            # in a message nobody can then read.  See
+            # OpenGL._bytes.short_repr_tuple and
+            # https://github.com/mcfletch/pyopengl/issues/114
+            from OpenGL._bytes import short_repr_tuple
             raise ValueError(
-                """%s requires %r arguments (%s), received %s: %r"""%(
+                """%s requires %r arguments (%s), received %s: %s"""%(
                     self.wrapper.wrappedOperation.__name__,
                     self.length,
                     ", ".join( self.wrapper.pyConverterNames ),
                     len(args),
-                    args
+                    short_repr_tuple(args)
                 )
             )
         return [
@@ -311,7 +318,12 @@ cdef class Wrapper:
         try:
             result = self.wrappedOperation( *cArguments )
         except (ctypes.ArgumentError,TypeError,AttributeError) as err:
-            err.args = err.args + (cArguments,)
+            # Shortened: a GL call's arguments are routinely a mesh or a
+            # texture, and an error that formats one whole is megabytes of
+            # digits with the message that mattered scrolled past behind
+            # them.  See OpenGL._bytes.short_repr_tuple and
+            # https://github.com/mcfletch/pyopengl/issues/114
+            err.args = err.args + (short_repr_tuple(cArguments),)
             raise err
         except error.GLError as err:
             err.cArgs = cArgs 
@@ -418,13 +430,24 @@ cdef class MultiReturn(object):
         self.children = list(children)
     def append(self, child ):
         self.children.append( child )
+    def finalise(self, wrapper):
+        """Resolve each child's argument names to indices
+
+        The wrapper finalises whatever its returnValues is, and for a single
+        output that is the converter itself.  For several it is this, so the
+        children are only reached through here -- and a child that returns a
+        named argument answers about argument zero until it has been reached.
+        """
+        for child in self.children:
+            if hasattr( child, 'finalise' ):
+                child.finalise( wrapper )
     def __call__(self,*args,**named):
         cdef list result = []
         for child in self.children:
             try:
                 result.append( child(*args,**named) )
             except Exception as err:
-                err.args += ( child, args, named )
+                err.args += ( child, short_repr_tuple( args ), named )
                 raise
         return result
     

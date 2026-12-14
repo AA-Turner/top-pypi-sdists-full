@@ -24,7 +24,7 @@
 #include <utility>
 
 #include "_cuda_compress_store_meta.h"
-#include "_tkv_launch.h"
+#include "_tkv_pdl_launch.h"
 
 namespace cs_host {
 
@@ -50,8 +50,8 @@ template <typename... A>
 inline void launch(const Variant& v, int role, dim3 grid, dim3 block, size_t smem,
                    cudaStream_t stream, A... args)
 {
-    tkv_launch::launch(v.k.k[role], v.stubs, v.checked[role], v.file.c_str(), role, grid, block,
-                       smem, stream, args...);
+    tkv_pdl::launch(v.k.k[role], v.stubs, v.checked[role], v.file.c_str(), role, grid, block,
+                    smem, stream, args...);
 }
 
 // The launch's page size: the cache's dim 1 for page-tail slots, which only a

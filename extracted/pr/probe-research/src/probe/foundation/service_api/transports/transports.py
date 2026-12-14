@@ -17,6 +17,14 @@ def get_transport() -> Transport | None:
     return _picked
 
 
+def set_transport(transport: Transport) -> None:
+    """Settle this process on `transport` once a connect made elsewhere decided it (the SDK's, `handoff`): its
+    socket answered, or a sandbox refused it (the drop folder). A later decision never replaces the first."""
+    global _picked
+    if _picked is None:
+        _picked = transport
+
+
 def connect(timeout: float = TIMEOUT_S, *, client: str = Client.CLI, client_version: str = "unknown") -> Channel:
     """A channel to the service: the socket first; the drop folder once a sandbox refused the
     socket (`FencedError`), for the rest of this process. OSError when no service answers."""

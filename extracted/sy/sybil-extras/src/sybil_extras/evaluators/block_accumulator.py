@@ -1,9 +1,18 @@
 """Block accumulator evaluator."""
 
 import threading
+from collections.abc import Iterable, Mapping
+from typing import TypeGuard
 
 from beartype import beartype
 from sybil.example import Example
+
+from sybil_extras.evaluators._example_source import parsed_value
+
+
+def _is_iterable(value: object, /) -> TypeGuard[Iterable[object]]:
+    """Check whether a namespace value can supply accumulated blocks."""
+    return isinstance(value, Iterable)
 
 
 @beartype
@@ -18,7 +27,7 @@ class BlockAccumulatorEvaluator:
     configurable key.
     """
 
-    def __init__(self, namespace_key: str) -> None:
+    def __init__(self, *, namespace_key: str) -> None:
         """Initialize the block accumulator evaluator.
 
         Args:
@@ -28,18 +37,23 @@ class BlockAccumulatorEvaluator:
         self._namespace_key = namespace_key
         self._lock = threading.Lock()
 
-    def __call__(self, example: Example) -> None:
+    def __call__(self, example: Example, /) -> None:
         """Add the parsed code block content to the namespace.
 
         Args:
             example: The example to evaluate.
+
+        Raises:
+            TypeError: If the accumulated blocks are not iterable.
         """
         with self._lock:
-            existing_blocks = example.document.namespace.get(
-                self._namespace_key,
-                [],
-            )
-            example.document.namespace[self._namespace_key] = [
-                *existing_blocks,
-                example.parsed,
-            ]
+            namespace: Mapping[str, object] = example.document.namespace
+            existing_blocks = namespace.get(self._namespace_key, ())
+            if _is_iterable(existing_blocks):
+                example.document.namespace[self._namespace_key] = [
+                    *existing_blocks,
+                    parsed_value(example=example),
+                ]
+            else:
+                msg = "Accumulated blocks must be iterable"
+                raise TypeError(msg)

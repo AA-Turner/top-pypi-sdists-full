@@ -1,11 +1,11 @@
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from datetime import datetime
 
 from sqlalchemy.engine import Engine
 
+from uncountable.integration.queue_runner.types import JobRefNameSelection
 from uncountable.types import queued_job_t
-
-from ..types import JobRefNameSelection
 
 
 class Datastore(ABC):
@@ -17,6 +17,14 @@ class Datastore(ABC):
     def add_job_to_queue(
         self, job_payload: queued_job_t.QueuedJobPayload, job_ref_name: str
     ) -> queued_job_t.QueuedJob: ...
+
+    @abstractmethod
+    def add_jobs_to_queue(
+        self,
+        *,
+        job_payloads: Sequence[queued_job_t.QueuedJobPayload],
+        job_ref_name: str,
+    ) -> list[queued_job_t.QueuedJob]: ...
 
     @abstractmethod
     def remove_job_from_queue(self, queued_job_uuid: str) -> None: ...

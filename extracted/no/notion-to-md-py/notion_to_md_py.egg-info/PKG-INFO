@@ -1,6 +1,6 @@
 Metadata-Version: 2.2
 Name: notion-to-md-py
-Version: 0.1.5
+Version: 0.1.6
 Summary: A package to convert Notion content into Markdown format
 Home-page: https://github.com/SwordAndTea/notion-to-md-py
 Author: Wei Xiang

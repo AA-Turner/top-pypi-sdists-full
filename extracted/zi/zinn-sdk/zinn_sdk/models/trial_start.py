@@ -8,6 +8,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.trial_start_app import TrialStartApp
+from ..models.trial_start_refund_terms_door import TrialStartRefundTermsDoor
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="TrialStart")
@@ -29,6 +30,16 @@ class TrialStart:
             Developer Hosting trial, `zeabur`). Honoured only when an active template of that campaign is offered on the
             plan; otherwise the plan's public trial applies. A card-required template (`requires_card`) answers 422
             `refusal.trial.cardRequired` until a verified card is on file — it is never charged. Default: ''.
+        accept_refund_terms (bool | Unset): The customer agreed "refunds are paid as account credit, not back to my
+            card" on the line directly above the button that started this trial: the public trial form's social buttons, the
+            app's sign-up form for a trial, the app's "I agree and start my free trial" confirmation after sign-in, or an
+            in-app trial button. `true` records the agreement for the org (channel from `refund_terms_door`) once the trial
+            has started, so no paid checkout asks again. Only the customer's own signed-in session records it: never an API
+            key, never staff acting as them. Default: False.
+        refund_terms_door (TrialStartRefundTermsDoor | Unset): Where the agreement in `accept_refund_terms` was given,
+            recorded as the acceptance's channel: `public_trial_social` (the public trial form's social start) or
+            `app_trial` (the app's sign-up form, its post-sign-in confirmation or an in-app trial button). Ignored unless
+            `accept_refund_terms` is `true`. Default: TrialStartRefundTermsDoor.PUBLIC_TRIAL_SOCIAL.
         app (TrialStartApp | Unset): s1014 APPTRIAL — the app picked at trial start. Must be an app of `plan_code`
             (Node.js/Python on `dev_start`, PHP on `linux_basic`, a one-click app on its `app_<app>_business|pro` plan;
             WordPress, WooCommerce, Nextcloud, ownCloud, Strapi, Payload and WHMCS on `mainstream_start`), else 422.
@@ -41,6 +52,8 @@ class TrialStart:
     auto_convert_opt_in: bool | Unset = False
     device_id: str | Unset = UNSET
     campaign: str | Unset = ""
+    accept_refund_terms: bool | Unset = False
+    refund_terms_door: TrialStartRefundTermsDoor | Unset = TrialStartRefundTermsDoor.PUBLIC_TRIAL_SOCIAL
     app: TrialStartApp | Unset = TrialStartApp.VALUE_0
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -61,6 +74,12 @@ class TrialStart:
 
         campaign = self.campaign
 
+        accept_refund_terms = self.accept_refund_terms
+
+        refund_terms_door: str | Unset = UNSET
+        if not isinstance(self.refund_terms_door, Unset):
+            refund_terms_door = self.refund_terms_door.value
+
         app: str | Unset = UNSET
         if not isinstance(self.app, Unset):
             app = self.app.value
@@ -80,6 +99,10 @@ class TrialStart:
             field_dict["device_id"] = device_id
         if campaign is not UNSET:
             field_dict["campaign"] = campaign
+        if accept_refund_terms is not UNSET:
+            field_dict["accept_refund_terms"] = accept_refund_terms
+        if refund_terms_door is not UNSET:
+            field_dict["refund_terms_door"] = refund_terms_door
         if app is not UNSET:
             field_dict["app"] = app
 
@@ -113,6 +136,15 @@ class TrialStart:
 
         campaign = d.pop("campaign", UNSET)
 
+        accept_refund_terms = d.pop("accept_refund_terms", UNSET)
+
+        _refund_terms_door = d.pop("refund_terms_door", UNSET)
+        refund_terms_door: TrialStartRefundTermsDoor | Unset
+        if isinstance(_refund_terms_door, Unset):
+            refund_terms_door = UNSET
+        else:
+            refund_terms_door = TrialStartRefundTermsDoor(_refund_terms_door)
+
         _app = d.pop("app", UNSET)
         app: TrialStartApp | Unset
         if isinstance(_app, Unset):
@@ -126,6 +158,8 @@ class TrialStart:
             auto_convert_opt_in=auto_convert_opt_in,
             device_id=device_id,
             campaign=campaign,
+            accept_refund_terms=accept_refund_terms,
+            refund_terms_door=refund_terms_door,
             app=app,
         )
 

@@ -2,7 +2,6 @@
 
 import asyncio
 import base64
-import hashlib
 import json
 import math
 import datetime
@@ -12,7 +11,6 @@ from http.cookies import SimpleCookie
 from time import time
 from urllib.parse import urlparse
 from urllib.request import Request
-from collections import OrderedDict
 from concurrent.futures import Future
 from threading import Lock
 
@@ -23,7 +21,8 @@ from ...requests import StreamSession, raise_for_status
 
 AUTH_URL = "https://auth.qwen.ai/api/v2/auths/refresh"
 CHAT_URL = "https://chat.qwen.ai"
-_sessions = OrderedDict()
+# Insertion-ordered (dict keeps order): least recently used first.
+_sessions: dict[str, "QwenAuth"] = {}
 _sessions_lock = Lock()
 
 
@@ -83,7 +82,7 @@ class QwenAuth:
             self._set_cookie(cookie)
         if refresh_token is not None:
             self._set_cookie(dict(name="refresh_token", value=refresh_token, domain=".qwen.ai"))
-        self.cache_id = hashlib.sha256((self.refresh_token or token or str(id(self))).encode()).hexdigest()
+        self.cache_id = uuid.uuid4().hex
 
     def _set_cookie(self, data):
         name, value = data.get("name"), data.get("value")
@@ -301,11 +300,13 @@ def cached_auth(token=None, refresh_token=None, cookies=None, headers=None, prox
     credential = candidate.refresh_token or token
     if not credential:
         return candidate
-    identity = hashlib.sha256(json.dumps([credential, candidate.fingerprint, proxy], sort_keys=True).encode()).hexdigest()
+    identity = candidate.cache_id
     with _sessions_lock:
         if identity not in _sessions:
             if len(_sessions) >= 32:
-                _sessions.popitem(last=False)
+                del _sessions[next(iter(_sessions))]
             _sessions[identity] = candidate
-        _sessions.move_to_end(identity)
-        return _sessions[identity]
+        # Move to the end: most recently used.
+        session = _sessions.pop(identity)
+        _sessions[identity] = session
+        return session

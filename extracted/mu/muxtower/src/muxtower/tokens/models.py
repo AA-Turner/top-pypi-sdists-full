@@ -24,6 +24,20 @@ class ThresholdSource(StrEnum):
     MODEL = "model"  # the model's whole window, from the runtime's TOML or the agent's log
 
 
+class CacheState(BaseModel):
+    """Its agent's prompt cache, as its log says: how long a request keeps it, and when it goes if nothing is sent."""
+
+    ttl_seconds: int = Field(description="how long the cache lives after a request (300 or 3600 for Claude)")
+    expires_at: datetime = Field(
+        description="its last response's time plus the TTL: a device counts down to it by its own clock (the "
+        "response's time is after the request that refreshed it, so this can be late by that response's length)"
+    )
+    premium: bool = Field(
+        description="writing the cache costs more than plain input (the runtime's `cache_write_premium`): only then "
+        "is advice given"
+    )
+
+
 class SessionContext(BaseModel):
     """How full its agent's context is, for the card. Shown as pressure only with a `threshold`, while not
     `stale`."""
@@ -43,6 +57,12 @@ class SessionContext(BaseModel):
     stale: bool = Field(
         default=False,
         description="its agent went on in a log not read yet, or its log cannot be read: the reading may be past",
+    )
+    cache: CacheState | None = Field(default=None, description="null: its log does not say how long its cache lives")
+    fresh_start_tokens: int | None = Field(
+        default=None,
+        description="about what its context would be after a fresh start: its latest conversation's first response, "
+        "or its first after a compaction, whichever came last; null: none seen",
     )
 
 
@@ -65,6 +85,20 @@ class UsageTotals(TokenCounts):
         default=None, description="an estimate at the runtime's listed API prices, never a bill; null: none priced"
     )
     unpriced: int = Field(default=0, description="responses of a model with no price listed: not in cost_usd")
+    recorded_cost_usd: float | None = Field(
+        default=None,
+        description="what the agent itself recorded these responses cost (`SessionUsage.recorded_by`), summed over "
+        "the `recorded` ones; null: none recorded (then `cost_usd` alone)",
+    )
+    recorded: int = Field(default=0, description="responses whose cost the agent recorded")
+    estimated_cost_usd: float | None = Field(
+        default=None,
+        description="the estimate at listed API prices for the responses with no recorded cost, beside "
+        "`recorded_cost_usd`; null: none of them priced",
+    )
+    unestimated: int = Field(
+        default=0, description="responses with neither a recorded cost nor a listed price: in neither figure"
+    )
     since: datetime | None = Field(default=None, description="its first response counted")
 
 
@@ -114,3 +148,8 @@ class SessionUsage(BaseModel):
     rewrites: CacheRewrites
     coverage: UsageCoverage
     plan_note: str = "Plan usage is per account: it cannot be split per session."
+    recorded_by: str | None = Field(
+        default=None,
+        description="the agent whose own recorded cost the totals' `recorded_cost_usd` is (its runtime's label), "
+        "where its usage reader records one; null: an estimate only",
+    )

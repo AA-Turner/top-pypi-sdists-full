@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: otari
-Version: 0.4.1
+Version: 0.74.0
 Summary: Python client for the otari gateway
 Project-URL: Homepage, https://github.com/mozilla-ai/otari-sdk-python
 Project-URL: Documentation, https://mozilla-ai.github.io/otari/
@@ -22,7 +22,7 @@ Requires-Python: >=3.11
 Requires-Dist: httpx>=0.25.0
 Requires-Dist: pydantic>=2.0.0
 Requires-Dist: python-dateutil>=2.8.2
-Requires-Dist: urllib3>=2.1.0
+Requires-Dist: urllib3>=2.5.0
 Provides-Extra: dev
 Requires-Dist: mypy>=1.13; extra == 'dev'
 Requires-Dist: pytest-asyncio>=0.24; extra == 'dev'
@@ -100,13 +100,11 @@ For the hosted gateway, set your platform token (no `api_base` needed, it defaul
 export OTARI_AI_TOKEN="tk_your_api_token"
 ```
 
-`GATEWAY_PLATFORM_TOKEN` is kept as a legacy alias for `OTARI_AI_TOKEN`; the canonical name takes precedence when both are set.
-
 For a self-hosted gateway, set the base URL and an API key instead:
 
 ```bash
-export GATEWAY_API_BASE="http://localhost:8000"
-export GATEWAY_API_KEY="your-key-here"
+export OTARI_API_BASE="http://localhost:8000"
+export OTARI_API_KEY="your-key-here"
 ```
 
 Alternatively, pass credentials directly when creating the client (see [Authentication](#authentication)).
@@ -127,7 +125,7 @@ client = OtariClient(
 )
 ```
 
-Set `OTARI_AI_TOKEN` (or the legacy alias `GATEWAY_PLATFORM_TOKEN`) and `OtariClient()` picks up the token automatically.
+Set `OTARI_AI_TOKEN` and `OtariClient()` picks up the token automatically.
 
 **Self-hosted mode**
 
@@ -144,26 +142,24 @@ client = OtariClient(
 )
 ```
 
-Set `GATEWAY_API_BASE` and `GATEWAY_API_KEY` and `OtariClient()` picks them up automatically. Make sure your gateway has provider keys configured (e.g. OpenAI) so it can route requests upstream; see the [otari repo](https://github.com/mozilla-ai/otari) for setup.
+Set `OTARI_API_BASE` and `OTARI_API_KEY` and `OtariClient()` picks them up automatically. Make sure your gateway has provider keys configured (e.g. OpenAI) so it can route requests upstream; see the [otari repo](https://github.com/mozilla-ai/otari) for setup.
 
 **Environment variable quick reference**
 
 | Variable | Mode | Purpose |
 |----------|------|---------|
 | `OTARI_AI_TOKEN` | Platform | Platform token, sent as `Authorization: Bearer …`. |
-| `GATEWAY_PLATFORM_TOKEN` | Platform | Legacy alias for `OTARI_AI_TOKEN` (lower precedence). |
-| `GATEWAY_API_BASE` | Self-hosted | Origin of the gateway, with no path prefix (required in self-hosted mode). |
-| `GATEWAY_API_KEY` | Self-hosted | API key, sent via the `Otari-Key` header. |
-| `GATEWAY_ADMIN_KEY` | Either | Admin/master key for the control-plane endpoints. |
+| `OTARI_API_BASE` | Self-hosted | Origin of the gateway, with no path prefix (required in self-hosted mode). |
+| `OTARI_API_KEY` | Self-hosted | API key, sent via the `Otari-Key` header. |
+| `OTARI_ADMIN_KEY` | Either | Admin/master key for the control-plane endpoints. |
 
 When no explicit credentials are provided, the client reads from these variables:
 
 ```python
 from otari import OtariClient
 
-# Platform mode: OTARI_AI_TOKEN (or legacy GATEWAY_PLATFORM_TOKEN),
-# defaulting to the hosted gateway.
-# Self-hosted: GATEWAY_API_BASE + GATEWAY_API_KEY.
+# Platform mode: OTARI_AI_TOKEN, defaulting to the hosted gateway.
+# Self-hosted: OTARI_API_BASE + OTARI_API_KEY.
 client = OtariClient()
 ```
 
@@ -321,6 +317,33 @@ result = client.transcription(
 print(result.json["text"])
 ```
 
+### Files
+
+The Files API is currently available on standalone Otari gateways. Upload a
+file, inspect or list its metadata, download its bytes, and delete it:
+
+```python
+uploaded = client.upload_file(
+    file=Path("report.pdf").read_bytes(),
+    filename="report.pdf",
+    content_type="application/pdf",
+)
+
+page = client.list_files(purpose="user_data", limit=50)
+while True:
+    for item in page["data"]:
+        print(item["id"], item["filename"])
+    if not page["has_more"]:
+        break
+    page = client.list_files(purpose="user_data", limit=50, after=page["last_id"])
+
+metadata = client.retrieve_file(uploaded["id"])
+Path(metadata["filename"]).write_bytes(client.download_file(uploaded["id"]))
+client.delete_file(uploaded["id"])
+```
+
+`list_files` returns one page: the gateway's list object with `data`, `has_more`, `first_id` and `last_id`. Pass the previous page's `last_id` as `after` to fetch the next one. The asynchronous client exposes the same methods as coroutines.
+
 ### Batch operations
 
 Submit many requests as a single batch job, poll for status, then fetch results once the batch completes. Batch endpoints are scoped to a `provider`.
@@ -385,8 +408,9 @@ except RateLimitError as e:
 | 429 | `RateLimitError` | Rate limit exceeded (includes `retry_after`) |
 | 502 | `UpstreamProviderError` | Upstream provider unreachable |
 | 504 | `GatewayTimeoutError` | Gateway timed out waiting for provider |
+| 301, 302, 303, 307, 308 | `RedirectError` | Gateway answered with a redirect (includes `location`). The SDK never follows one, because the request carries credentials; set `api_base` to the address the gateway answers on |
 
-`UnsupportedCapabilityError` surfaces in both platform and non-platform modes; the other mappings are platform-mode only.
+`UnsupportedCapabilityError` and `RedirectError` surface in both platform and non-platform modes; the other mappings are platform-mode only.
 
 ### Async usage
 

@@ -4014,6 +4014,51 @@ fn a_record_whose_clause_reads_a_key_is_scanned_for_every_rule() {
     });
 }
 
+/// The rows `a_parsed_object_reads_its_repeats_alike_at_every_width` asks of a
+/// clause at one width: `width` entries whose values `good` makes hold, one
+/// more of `bad` is refused, and a repeated key is the last one the document
+/// means, both ways round, so the earlier entry decides nothing.
+fn assert_repeats_at_width(
+    py: Python<'_>,
+    schema: &Schema,
+    names: &[String],
+    width: usize,
+    good: &dyn Fn() -> JsonValue<'static>,
+    bad: &dyn Fn() -> JsonValue<'static>,
+) {
+    let filler = || -> Vec<(&str, JsonValue<'_>)> {
+        names
+            .iter()
+            .take(width)
+            .map(|name| (name.as_str(), good()))
+            .collect()
+    };
+    assert!(
+        holds_json(py, schema, &json_object(filler())),
+        "width {width}"
+    );
+    let mut wrong = filler();
+    wrong.push(("bad", bad()));
+    assert!(
+        !holds_json(py, schema, &json_object(wrong)),
+        "width {width}"
+    );
+    let mut last_wins = filler();
+    last_wins.push(("r", bad()));
+    last_wins.push(("r", good()));
+    assert!(
+        holds_json(py, schema, &json_object(last_wins)),
+        "width {width}"
+    );
+    let mut last_loses = filler();
+    last_loses.push(("r", good()));
+    last_loses.push(("r", bad()));
+    assert!(
+        !holds_json(py, schema, &json_object(last_loses)),
+        "width {width}"
+    );
+}
+
 /// Both readings of a parsed object's undeclared keys answer alike.
 ///
 /// A narrow object is covered where it lies -- an entry is the one the document
@@ -4026,6 +4071,15 @@ fn a_record_whose_clause_reads_a_key_is_scanned_for_every_rule() {
 /// only way a bound can be held: a suite that asks one width cannot tell the
 /// bound from a constant, and one that never repeats a key cannot tell the look
 /// forward from a walk that ignores repeats.
+///
+/// A narrow object's declared entries come from the record's reading, so the
+/// declared rows are asked of two records: one that searches the object for
+/// each field and one wider than `SMALL_OBJECT` that resolves the object's keys
+/// through its plan. A declared key repeated is passed over in each, the
+/// earlier entry as a repeat and the last as the field's.
+///
+/// A clause whose value is no scalar is read by a loop of its own where the
+/// object is narrow, so its rows are asked of `dict[str, list[int]]` too.
 #[test]
 fn a_parsed_object_reads_its_repeats_alike_at_every_width() {
     Python::attach(|py| {
@@ -4037,9 +4091,27 @@ fn a_parsed_object_reads_its_repeats_alike_at_every_width() {
             }]
             .into(),
         };
+        let lists = Schema::KeyedMap {
+            fields: Vec::new().into(),
+            defaults: vec![MapClause {
+                key: Schema::Str,
+                value: Schema::list(SeqShape::homogeneous(Schema::Int)),
+            }]
+            .into(),
+        };
         // An open record whose one field takes a string the clause refuses.
         let open = Schema::keyed_map(
             vec![field("d", Schema::Str, false)],
+            vec![MapClause {
+                key: Schema::Str,
+                value: Schema::Int,
+            }],
+        );
+        // The same field among enough others that the record takes its plan.
+        let planned = Schema::keyed_map(
+            std::iter::once(field("d", Schema::Str, false))
+                .chain((0..SMALL_OBJECT).map(|i| field(&format!("p{i}"), Schema::Str, false)))
+                .collect(),
             vec![MapClause {
                 key: Schema::Str,
                 value: Schema::Int,
@@ -4056,48 +4128,46 @@ fn a_parsed_object_reads_its_repeats_alike_at_every_width() {
 
         // Every width either side of the bound, and across it.
         for width in [0, 1, 2, 7, 8, 9, 10, 24] {
-            let good = json_object(filler(width));
-            assert!(holds_json(py, &mapping, &good), "width {width}");
-
-            // One entry of the wrong type refuses at every width.
-            let mut wrong = filler(width);
-            wrong.push(("bad", JsonValue::Str("a".into())));
-            assert!(
-                !holds_json(py, &mapping, &json_object(wrong)),
-                "width {width}"
+            assert_repeats_at_width(py, &mapping, &names, width, &|| JsonValue::Int(1), &|| {
+                JsonValue::Str("a".into())
+            });
+            // The same rows of a clause whose value is walked rather than
+            // tested: an array of integers, refused for a string in it.
+            assert_repeats_at_width(
+                py,
+                &lists,
+                &names,
+                width,
+                &|| JsonValue::Array(Arc::new(vec![JsonValue::Int(1)])),
+                &|| JsonValue::Array(Arc::new(vec![JsonValue::Str("a".into())])),
             );
 
-            // A repeated key is the last one the document means, both ways
-            // round, at every width: the earlier entry decides nothing.
-            let mut last_wins = filler(width);
-            last_wins.push(("r", JsonValue::Str("a".into())));
-            last_wins.push(("r", JsonValue::Int(1)));
-            assert!(
-                holds_json(py, &mapping, &json_object(last_wins)),
-                "width {width}"
-            );
-
-            let mut last_loses = filler(width);
-            last_loses.push(("r", JsonValue::Int(1)));
-            last_loses.push(("r", JsonValue::Str("a".into())));
-            assert!(
-                !holds_json(py, &mapping, &json_object(last_loses)),
-                "width {width}"
-            );
-
-            // A key a field declares is the field's, never the clause's.
-            let mut declared = filler(width);
-            declared.push(("d", JsonValue::Str("a".into())));
-            assert!(
-                holds_json(py, &open, &json_object(declared)),
-                "width {width}"
-            );
-            let mut misdeclared = filler(width);
-            misdeclared.push(("d", JsonValue::Int(1)));
-            assert!(
-                !holds_json(py, &open, &json_object(misdeclared)),
-                "width {width}"
-            );
+            // A key a field declares is the field's, never the clause's, first
+            // or last, and repeated.
+            for record in [&open, &planned] {
+                let mut declared = filler(width);
+                declared.push(("d", JsonValue::Str("a".into())));
+                assert!(
+                    holds_json(py, record, &json_object(declared)),
+                    "width {width}"
+                );
+                let mut first = vec![("d", JsonValue::Str("a".into()))];
+                first.extend(filler(width));
+                assert!(holds_json(py, record, &json_object(first)), "width {width}");
+                let mut repeated = filler(width);
+                repeated.push(("d", JsonValue::Str("a".into())));
+                repeated.push(("d", JsonValue::Str("b".into())));
+                assert!(
+                    holds_json(py, record, &json_object(repeated)),
+                    "width {width}"
+                );
+                let mut misdeclared = filler(width);
+                misdeclared.push(("d", JsonValue::Int(1)));
+                assert!(
+                    !holds_json(py, record, &json_object(misdeclared)),
+                    "width {width}"
+                );
+            }
         }
     });
 }
@@ -5870,6 +5940,34 @@ fn a_mapping_of_two_scalars_is_read_as_its_tests() {
             read(&str_int, "{'a': 1, 'b': 'x', 'c': 3}"),
             Some((false, (1, false)))
         );
+        let str_str = [clause(Schema::Str, Schema::Str)];
+        for source in [
+            "{'a': 'x', 'b': 'y'}",
+            "{'a': 'x', 'b': 1, 'c': 'z'}",
+            "{'a': 'x', 2: 'y'}",
+            "{'a': b'x'}",
+        ] {
+            let walked = decide(
+                py,
+                &Schema::mapping(str_str[0].clone()),
+                &eval_dict(py, source),
+                &[],
+                &[],
+            );
+            assert_eq!(
+                read(&str_str, source).map(|(ok, _)| ok),
+                Some(walked),
+                "{source}"
+            );
+        }
+        assert_eq!(
+            read(&str_str, "{'a': 'x', 'b': 'y'}"),
+            Some((true, (2, false)))
+        );
+        assert_eq!(
+            read(&str_str, "{'a': 'x', 'b': 1, 'c': 'z'}"),
+            Some((false, (1, false)))
+        );
         let none_bytes = [clause(Schema::NoneType, Schema::Bytes)];
         assert_eq!(read(&none_bytes, "{None: b'x'}"), Some((true, (1, false))));
         assert_eq!(read(&none_bytes, "{None: 'x'}"), Some((false, (0, false))));
@@ -6154,6 +6252,96 @@ fn the_constant_itself_is_its_literal() {
             &pool,
             &[]
         ));
+    });
+}
+
+/// A parsed JSON string, integer, boolean or null is compared with a literal
+/// where it lies, and answers as the object `json.loads` builds of it does:
+/// against a constant of its own type and of every other, a `str` subclass, a
+/// `str` holding a lone surrogate, an integer past a machine word and the
+/// members of a `StrEnum` and an `IntEnum`. A float, an integer past a machine
+/// word, an array and an object are left to be built. Walked to each constant
+/// as a `Literal`, deciding and explaining, every one of them answers as the
+/// built object does, and one the literal admits is reported nowhere.
+#[test]
+fn a_parsed_scalar_is_compared_with_its_literal_where_it_lies() {
+    use super::scalar::parsed_literal_matches;
+    Python::attach(|py| {
+        let module = PyModule::from_code(
+            py,
+            c"import enum\n\
+              class Text(str):\n\
+              \x20   pass\n\
+              class Color(enum.StrEnum):\n\
+              \x20   RED = 'red'\n\
+              class Level(enum.IntEnum):\n\
+              \x20   ONE = 1\n\
+              CONSTANTS = ['red', '', '\\u00e9', Text('red'), '\\ud800', 0, 1, -1,\n\
+              \x20   2**62, 2**70, True, False, None, 1.0, b'red', Color.RED, Level.ONE]\n",
+            c"constants.py",
+            c"constants",
+        )
+        .expect("the module compiles");
+        let constants: Vec<Bound<'_, PyAny>> = module
+            .getattr("CONSTANTS")
+            .expect("the constants are defined")
+            .cast_into::<PyList>()
+            .expect("a list")
+            .iter()
+            .collect();
+        let scalars = JsonValue::parse(
+            r#"["red", "", "\u00e9", 0, 1, -1, 4611686018427387904, true, false, null]"#.as_bytes(),
+            false,
+        )
+        .expect("the JSON parses");
+        let JsonValue::Array(scalars) = scalars else {
+            panic!("an array")
+        };
+        let pool: Vec<Py<PyAny>> = constants.iter().map(|c| c.clone().unbind()).collect();
+        let walked = |json: &JsonValue<'_>, at: usize, compared: bool| {
+            let literal = Schema::Literal(ConstIx::new(at));
+            for mode in [WalkMode::Fast, WalkMode::Explain] {
+                let (ok, violations) = walk_json(py, &literal, json, &pool, mode);
+                assert_eq!(
+                    ok, compared,
+                    "{json:?} walked to {} in {mode:?}",
+                    constants[at]
+                );
+                assert_eq!(violations.is_empty(), compared || mode == WalkMode::Fast);
+            }
+        };
+        let mut admitted = 0;
+        for json in scalars.iter() {
+            let built = Value::Json(py, json).to_python().expect("a scalar builds");
+            for (at, constant) in constants.iter().enumerate() {
+                let answered = parsed_literal_matches(json, constant)
+                    .expect("a parsed scalar is answered where it lies");
+                let compared = literal_matches(&built, constant).expect("no comparison raises");
+                assert_eq!(answered, compared, "{json:?} against {constant}");
+                walked(json, at, compared);
+                admitted += usize::from(answered);
+            }
+        }
+        assert_eq!(
+            admitted, 10,
+            "each scalar admitted by its own constant alone"
+        );
+        let built = JsonValue::parse(b"[1.0, 1.5, 100000000000000000000000, [], {}]", false)
+            .expect("the JSON parses");
+        let JsonValue::Array(built) = built else {
+            panic!("an array")
+        };
+        let mut admitted = 0;
+        for json in built.iter() {
+            let object = Value::Json(py, json).to_python().expect("the value builds");
+            for (at, constant) in constants.iter().enumerate() {
+                assert_eq!(parsed_literal_matches(json, constant), None, "{json:?}");
+                let compared = literal_matches(&object, constant).expect("no comparison raises");
+                walked(json, at, compared);
+                admitted += usize::from(compared);
+            }
+        }
+        assert_eq!(admitted, 1, "the float admitted by its own constant alone");
     });
 }
 
@@ -6728,10 +6916,11 @@ fn a_set_of_each_scalar_kind_is_scanned_by_its_own_test() {
 }
 
 /// A list whose element is a union of literals is read by the union's table,
-/// found once for the list, where a level is free under it: an element the
-/// table decides is its answer, one it does not decide is walked, and the
-/// verdict is the walk's in both modes. The reading declines behind a fixed
-/// prefix, at the bound, and for a union without a table.
+/// found once for the list, where the union's level and its branch's are free
+/// under it: an element the table decides is its answer, one it does not decide
+/// is walked, and the verdict is the walk's in both modes. The reading declines
+/// behind a fixed prefix, where the branch's level is the bound's, and for a
+/// union without a table.
 #[test]
 fn a_list_of_literals_is_read_by_its_table() {
     use super::sequence::literal_list_matches;
@@ -6814,9 +7003,11 @@ fn a_list_of_literals_is_read_by_its_table() {
         );
         let unplanned = [Schema::Literal(ConstIx::new(0)), Schema::Str];
         assert_eq!(read("['a']", &[], &unplanned, WalkMode::Fast), (None, 0));
-        state.depth.set(MAX_WALK_DEPTH - 1);
+        // The union's level and its branch's: free two below the bound, and
+        // one below it the branch's is the bound's.
+        state.depth.set(MAX_WALK_DEPTH - 2);
         assert_eq!(read("['a']", &[], members, WalkMode::Fast), (Some(true), 0));
-        state.depth.set(MAX_WALK_DEPTH);
+        state.depth.set(MAX_WALK_DEPTH - 1);
         assert_eq!(read("['a']", &[], members, WalkMode::Fast), (None, 0));
         state.depth.set(0);
     });
@@ -7077,6 +7268,83 @@ fn a_list_of_scalar_tuples_is_read_by_a_test_of_each_element() {
             element_list_matches(listed, &[], &element, &Value::Py(&value), &mut frame),
             Some(true)
         );
+    });
+}
+
+/// A list of pairs of scalar positions is tested by the two kinds read once for
+/// the list, and a list of tuples of another arity by each position's kind,
+/// and both answer as the walk does in both modes: a pair refused at either
+/// position or holding another number of them, a `bool` an `int` admits, a
+/// subclass walked; a named pair alike. A refused position is named at its own
+/// index within its element.
+#[test]
+fn a_list_of_pairs_is_tested_by_the_kinds_read_once() {
+    use super::taken::{Reading, counted};
+    Python::attach(|py| {
+        let module = tuple_subclass(py, c"pairs_tested");
+        let pair = Schema::list(SeqShape::homogeneous(Schema::tuple(SeqShape::fixed([
+            Schema::Int,
+            Schema::Str,
+        ]))));
+        let triple = Schema::list(SeqShape::homogeneous(Schema::tuple(SeqShape::fixed([
+            Schema::Int,
+            Schema::Str,
+            Schema::Float,
+        ]))));
+        for (list, source, want, tested) in [
+            (&pair, "[(1, 'a')]", true, true),
+            (&pair, "[(True, 'a')]", true, true),
+            (&pair, "[(1, 'a'), ('a', 'a')]", false, true),
+            (&pair, "[(1, 'a'), (1, 2)]", false, true),
+            (&pair, "[(1, 'a', 0.5)]", false, true),
+            (&pair, "[(1,)]", false, true),
+            (&pair, "[SUB]", true, false),
+            (&pair, "[(1, 'a')] * 40", true, true),
+            (&pair, "[(1, 'a')] * 39 + [(1, 2)]", false, true),
+            (&triple, "[(1, 'a', 0.5)]", true, true),
+            (&triple, "[(1, 'a', 'b')]", false, true),
+            (&triple, "[(1, 'a')]", false, true),
+            (&triple, "[SUB]", false, false),
+        ] {
+            let value = evaluated(&module, source);
+            // A pair's reading for the pairs, each position's for the triples.
+            let reading = if std::ptr::eq(list, &raw const pair) {
+                Reading::PairKinds
+            } else {
+                Reading::PositionKinds
+            };
+            let (answer, taken) = counted(reading, || decide(py, list, &value, &[], &[]));
+            assert_eq!((answer, taken > 0), (want, tested), "{source}");
+        }
+        let refused = evaluated(&module, "[(1, 'a'), ('a', 'a')]");
+        let (ok, violations) = explain(py, &pair, &refused, &[], &[]);
+        let at: Vec<Vec<PathSegment>> = violations.into_iter().map(|v| v.path).collect();
+        assert_eq!(
+            (ok, at),
+            (
+                false,
+                vec![vec![PathSegment::Index(1), PathSegment::Index(0)]]
+            )
+        );
+
+        let module = named_tuples(py, c"named_pairs_tested");
+        let pool = vec![module.getattr("Point").expect("the class").unbind()];
+        let named = Schema::list(SeqShape::homogeneous(named_tuple_schema([
+            Schema::Int,
+            Schema::Str,
+        ])));
+        for (source, want, tested) in [
+            ("[P, P]", true, true),
+            ("[P, WRONG]", false, true),
+            ("[SUB]", true, false),
+            ("[ELSE]", false, false),
+        ] {
+            let value = evaluated(&module, source);
+            let (answer, taken) = counted(Reading::PairKinds, || {
+                decide(py, &named, &value, &pool, &[])
+            });
+            assert_eq!((answer, taken > 0), (want, tested), "{source}");
+        }
     });
 }
 
@@ -8530,10 +8798,16 @@ fn a_tuple_of_each_scalar_kind_is_explained_by_its_own_test() {
 /// second dataclass of the same fields, and instances of each the
 /// dataclass-list tests read, under the name its test gives, for the reason
 /// `union_classes` takes one.
+///
+/// It imports `typing` before its first dataclass, as every module these tests
+/// build a dataclass in does: `dataclasses` reads `typing` out of `sys.modules`
+/// without the import lock, so a test thread still importing it leaves a
+/// module without `ClassVar` for the decorator to read, where the import waits
+/// for the one under way.
 fn dataclasses_listed<'py>(py: Python<'py>, name: &std::ffi::CStr) -> Bound<'py, PyModule> {
     PyModule::from_code(
         py,
-        c"import dataclasses\n\
+        c"import dataclasses, typing\n\
           @dataclasses.dataclass\n\
           class Pair:\n\
           \x20   x: int\n\
@@ -9033,6 +9307,57 @@ fn both_walks_stop_at_one_depth_under_a_union_of_literals() {
                 decide(py, &schema, &nested(depth), &pool, &defs);
             }
         }
+    });
+}
+
+/// At the walk's depth bound the deciding and the explaining walk give one
+/// answer for a parsed word, too: the table answers it only where the level a
+/// branch takes is free, and at the bound the scan refuses it.
+#[test]
+fn both_walks_stop_at_one_depth_for_a_parsed_word() {
+    Python::attach(|py| {
+        let pool: Vec<Py<PyAny>> = vec![
+            PyString::new(py, "a").into_any().unbind(),
+            PyString::new(py, "b").into_any().unbind(),
+        ];
+        let literals = Schema::Union(
+            vec![
+                Schema::Literal(ConstIx::new(0)),
+                Schema::Literal(ConstIx::new(1)),
+            ]
+            .into(),
+        );
+        let index = build_index(py, &literals, &[], &pool);
+        let word = JsonValue::Str("a".into());
+        let walked = |depth, mode| {
+            let state = WalkState::new();
+            state.depth.set(depth);
+            let ctx = Ctx {
+                pool: &pool,
+                defs: &[],
+                index: &index,
+                state: &state,
+                mode,
+            };
+            let mut out = Vec::new();
+            let ok = member(
+                &literals,
+                &Value::Json(py, &word),
+                &mut Frame::new(&mut Vec::new(), &mut out, ctx),
+            );
+            (ok, out.iter().map(|v| v.code).collect::<Vec<_>>())
+        };
+        for depth in MAX_WALK_DEPTH - 2..=MAX_WALK_DEPTH {
+            let (fast, _) = walked(depth, WalkMode::Fast);
+            let (explained, codes) = walked(depth, WalkMode::Explain);
+            assert_eq!(fast, explained, "the two walks disagree at {depth}");
+            assert_eq!(codes.is_empty(), fast, "at {depth}");
+        }
+        assert!(walked(MAX_WALK_DEPTH - 2, WalkMode::Fast).0);
+        assert_eq!(
+            walked(MAX_WALK_DEPTH, WalkMode::Explain),
+            (false, vec!["recursion_limit"])
+        );
     });
 }
 
@@ -11559,6 +11884,99 @@ fn a_mapping_of_leaves_is_read_where_its_levels_are_free() {
         for unread in [record, prefixed] {
             let index = build_index(py, &unread, &[], &pool);
             assert!(!index.has_readings(), "{unread:?}");
+        }
+    });
+}
+
+/// A mapping of `str` keys to a value no leaf reads -- a list, a record --
+/// reads each key's type test and walks each value, and answers as the
+/// scan does in both modes: a key that is no `str`, or a value the walk
+/// refuses, refuses the mapping. It declines a reference, which the tree's
+/// reader reads, a walk that explains, a mapping with no level free under it,
+/// where the scan refuses the key at the bound, and a mapping of another
+/// clause.
+#[test]
+fn a_mapping_of_str_keys_walks_each_value() {
+    use super::record::str_keyed_dict_read;
+    use super::taken::{Reading, counted};
+    Python::attach(|py| {
+        let mapping = |value: Schema| {
+            Schema::keyed_map(
+                Vec::new(),
+                vec![MapClause {
+                    key: Schema::Str,
+                    value,
+                }],
+            )
+        };
+        let lists = mapping(Schema::list(SeqShape::homogeneous(Schema::Int)));
+        let records = mapping(Schema::keyed_map(
+            vec![field("id", Schema::Int, true)],
+            Vec::new(),
+        ));
+        for (map, source, want) in [
+            (&lists, "{}", true),
+            (&lists, "{'a': [1, 2], 'b': []}", true),
+            (&lists, "{'a': [1, 'x']}", false),
+            (&lists, "{'a': [1], 1: [2]}", false),
+            (&lists, "{'a': (1,)}", false),
+            (&records, "{'a': {'id': 1}, 'b': {'id': 2}}", true),
+            (&records, "{'a': {'id': 1}, 'b': {}}", false),
+            (&records, "{'a': {'id': 1}, 'b': {'id': 1, 'x': 2}}", false),
+        ] {
+            let value = evaluate(py, source);
+            let (answer, taken) =
+                counted(Reading::StrKeyedMap, || decide(py, map, &value, &[], &[]));
+            assert_eq!((answer, taken > 0), (want, true), "{source}");
+        }
+        let refused = evaluate(py, "{'a': [1], 'b': [2, 'x']}");
+        let (ok, violations) = explain(py, &lists, &refused, &[], &[]);
+        let at: Vec<Vec<PathSegment>> = violations.into_iter().map(|v| v.path).collect();
+        assert_eq!(
+            (ok, at),
+            (
+                false,
+                vec![vec![PathSegment::Key("b".into()), PathSegment::Index(1)]]
+            )
+        );
+
+        let defs = [trees().swap_remove(0)];
+        let tree = mapping(Schema::Ref(DefIx::new(0)));
+        let int_keyed = Schema::keyed_map(
+            Vec::new(),
+            vec![MapClause {
+                key: Schema::Int,
+                value: Schema::list(SeqShape::homogeneous(Schema::Int)),
+            }],
+        );
+        let map = evaluate(py, "{'a': [1, 2]}");
+        let dict = map.cast::<PyDict>().expect("a dict");
+        for (root, defs, depth, mode, want) in [
+            (&lists, &[][..], 0, WalkMode::Fast, Some(true)),
+            (&lists, &[], 0, WalkMode::Settle, Some(true)),
+            (&lists, &[], 0, WalkMode::Explain, None),
+            (&lists, &[], MAX_WALK_DEPTH - 1, WalkMode::Fast, Some(false)),
+            (&lists, &[], MAX_WALK_DEPTH, WalkMode::Fast, None),
+            (&tree, &defs, 0, WalkMode::Fast, None),
+            (&int_keyed, &[], 0, WalkMode::Fast, None),
+        ] {
+            let index = build_index(py, root, defs, &[]);
+            let Schema::KeyedMap { defaults, .. } = root else {
+                unreachable!("a mapping")
+            };
+            let state = WalkState::new();
+            state.depth.set(depth);
+            let ctx = Ctx {
+                pool: &[],
+                defs,
+                index: &index,
+                state: &state,
+                mode,
+            };
+            let (mut path, mut out) = (Vec::new(), Vec::new());
+            let read =
+                str_keyed_dict_read(defaults, dict, &mut Frame::new(&mut path, &mut out, ctx));
+            assert_eq!(read, want, "{root:?} from {depth} in {mode:?}");
         }
     });
 }

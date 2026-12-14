@@ -1,8 +1,10 @@
+import inspect
 import logging
 import time
 from functools import wraps
 
 from scrapy import Request, signals
+from scrapy.core.scraper import Scraper
 from scrapy.utils.asyncgen import as_async_generator
 
 from ..utils.request_meta import (
@@ -13,6 +15,15 @@ from ..utils.fingerprint import get_request_fingerprint
 from ..utils.parent import get_parent_url, set_parent_url
 
 logger = logging.getLogger(__name__)
+
+
+def _find_building(cls):
+    """Find an in-progress constructor instance of *cls* on the call stack."""
+    for frame_info in inspect.stack()[1:]:
+        obj = frame_info.frame.f_locals.get("self")
+        if isinstance(obj, cls):
+            return obj
+    return None
 
 
 def _stamp_parent_url(output, response, crawler):
@@ -106,10 +117,14 @@ def install_parent_url_tracking(crawler):
 
     crawler._ingest_parent_url_tracking = True
 
+    scraper = None
     try:
         scraper = crawler.engine.scraper
     except (AttributeError, RuntimeError):
-        scraper = None
+        pass
+
+    if scraper is None:
+        scraper = _find_building(Scraper)
 
     if scraper is not None:
         _inject_into_scraper(crawler, scraper)
@@ -119,16 +134,30 @@ def install_parent_url_tracking(crawler):
         )
         return
 
-    if not getattr(crawler, "_ingest_create_engine_patched", False):
-        original_create_engine = crawler._create_engine
+    if not getattr(crawler, "_ingest_deferred_parent_hook", False):
+        crawler._ingest_deferred_parent_hook = True
 
-        def _create_engine_and_hook():
-            engine = original_create_engine()
-            _inject_into_scraper(crawler, getattr(engine, "scraper", None))
-            return engine
+        def _inject_when_engine_ready(spider=None):
+            if getattr(crawler, "_ingest_parent_url_hooked", False):
+                return
+            try:
+                _inject_into_scraper(crawler, crawler.engine.scraper)
+            except (AttributeError, RuntimeError):
+                pass
 
-        crawler._create_engine = _create_engine_and_hook
-        crawler._ingest_create_engine_patched = True
+        if hasattr(crawler, "_create_engine"):
+            original_create_engine = crawler._create_engine
+
+            def _create_engine_and_hook():
+                engine = original_create_engine()
+                _inject_into_scraper(crawler, getattr(engine, "scraper", None))
+                return engine
+
+            crawler._create_engine = _create_engine_and_hook
+        else:
+            crawler.signals.connect(
+                _inject_when_engine_ready, signal=signals.spider_opened
+            )
 
     def _clear(spider=None):
         crawler.ingest_parent_by_fp.clear()

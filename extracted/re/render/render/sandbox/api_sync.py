@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import stat
@@ -22,6 +23,7 @@ from render.client.errors import (
     ServerError,
 )
 from render.client.util_sync import (
+    error_context,
     handle_api_error,
     handle_http_errors,
     handle_httpx_exception,
@@ -141,6 +143,7 @@ from render.sandbox._tar import (
     iter_tar_gzip,
     stat_path,
 )
+from render.sandbox._warmup import running_loop, warm_connect_host
 from render.sandbox.errors import (
     CredentialNotFoundError,
     ImageInUseError,
@@ -425,7 +428,10 @@ def _error_body(body: bytes | str) -> _ErrorBody:
     )
 
 
-def _raise_for_error_code(status_code: int, body: bytes | str, operation: str) -> None:
+def _raise_for_error_code(
+    response: Response[Any] | httpx2.Response, body: bytes | str, operation: str
+) -> None:
+    status_code = response.status_code
     if not 400 <= status_code < 500:
         return
     error = _error_body(body)
@@ -435,11 +441,16 @@ def _raise_for_error_code(status_code: int, body: bytes | str, operation: str) -
     message = f"{operation} failed"
     if error.message:
         message = f"{message}: {error.message}"
-    raise error_type(message, code=error.code, status_code=status_code)
+    raise error_type(
+        message,
+        code=error.code,
+        status_code=status_code,
+        **error_context(response.headers),
+    )
 
 
 def _handle_sandbox_api_error(response: Response[Any], operation: str) -> None:
-    _raise_for_error_code(response.status_code, response.content, operation)
+    _raise_for_error_code(response, response.content, operation)
     handle_api_error(response, operation)
 
 
@@ -453,7 +464,11 @@ def _handle_snapshot_api_error(
     if response.status_code == 404:
         code = _error_body(response.content).code
         if path_names_snapshot or code == _SNAPSHOT_NOT_FOUND_CODE:
-            raise SnapshotNotFoundError(f"snapshot {snapshot_id} not found", code=code)
+            raise SnapshotNotFoundError(
+                f"snapshot {snapshot_id} not found",
+                code=code,
+                **error_context(response.headers),
+            )
     _handle_sandbox_api_error(response, operation)
 
 
@@ -463,7 +478,11 @@ def _handle_image_api_error(
     if response.status_code == 404:
         code = _error_body(response.content).code
         if code == _IMAGE_NOT_FOUND_CODE:
-            raise ImageNotFoundError(f"image {image_ref} not found", code=code)
+            raise ImageNotFoundError(
+                f"image {image_ref} not found",
+                code=code,
+                **error_context(response.headers),
+            )
     _handle_sandbox_api_error(response, operation)
 
 
@@ -504,10 +523,16 @@ class SyncSandboxApi:
     def __init__(self, client: AuthenticatedClient | Client):
         self.client = client
         self._proxy_client: httpx2.Client | None = None
+        self._proxy_loop: asyncio.AbstractEventLoop | None = None
 
     def _proxy(self) -> httpx2.Client:
         """One reusable client for sandbox proxy calls. Each request passes its own timeout."""
-        if self._proxy_client is None:
+        # Connections can't be reused across event loops, so each loop gets its own
+        # client. The old one is dropped unclosed because its loop is gone. In the
+        # generated sync client the loop is always None, so this never rebuilds.
+        loop = running_loop()
+        if self._proxy_client is None or self._proxy_loop is not loop:
+            self._proxy_loop = loop
             # No cap on open connections, since exec streams hold one for the
             # whole command. Idle connections kept for reuse stay at 20.
             self._proxy_client = httpx2.Client(
@@ -581,6 +606,7 @@ class SyncSandboxApi:
             _handle_sandbox_api_error(response, "create sandbox")
         if not isinstance(response.parsed, SandboxDetailResponse):
             raise RenderError("Failed to create sandbox: unexpected response type")
+        warm_connect_host(self._proxy, _set_or_none(response.parsed.connect_host))
         return _to_sandbox(response.parsed)
 
     def get(self, sandbox_id: str, owner_id: str) -> Sandbox:
@@ -589,7 +615,9 @@ class SyncSandboxApi:
                 sandbox_id, client=self.client, owner_id=owner_id
             )
         if response.status_code == 404:
-            raise SandboxNotFoundError(f"sandbox {sandbox_id} not found")
+            raise SandboxNotFoundError(
+                f"sandbox {sandbox_id} not found", **error_context(response.headers)
+            )
         _handle_sandbox_api_error(response, "retrieve sandbox")
         if not isinstance(response.parsed, SandboxDetailResponse):
             raise RenderError("Failed to retrieve sandbox: unexpected response type")
@@ -754,7 +782,9 @@ class SyncSandboxApi:
                 sandbox_id, client=self.client, owner_id=owner_id
             )
         if response.status_code == 404:
-            raise SandboxNotFoundError(f"sandbox {sandbox_id} not found")
+            raise SandboxNotFoundError(
+                f"sandbox {sandbox_id} not found", **error_context(response.headers)
+            )
         _handle_sandbox_api_error(response, "terminate sandbox")
 
     def suspend(self, sandbox_id: str, owner_id: str) -> None:
@@ -828,7 +858,9 @@ class SyncSandboxApi:
                 sandbox_id, client=self.client, body=body, owner_id=owner_id
             )
         if response.status_code == 404:
-            raise SandboxNotFoundError(f"sandbox {sandbox_id} not found")
+            raise SandboxNotFoundError(
+                f"sandbox {sandbox_id} not found", **error_context(response.headers)
+            )
         _handle_sandbox_api_error(response, "create snapshot")
         if not isinstance(response.parsed, GeneratedSandboxSnapshot):
             raise RenderError("Failed to create snapshot: unexpected response type")
@@ -1126,9 +1158,7 @@ class SyncSandboxApi:
                 ended_error = _sandbox_ended_error(sandbox, action)
                 if ended_error is not None:
                     raise ended_error
-        _raise_sandbox_http_error(
-            sandbox_id, response.status_code, response.text, action
-        )
+        _raise_sandbox_http_error(sandbox_id, response, response.text, action)
 
     def _mint_run_token(
         self, sandbox_id: str, owner_id: str, operation: str
@@ -1223,9 +1253,7 @@ class SyncSandboxApi:
         # ahead of the SDK, so pinning the exact code would break on a benign
         # change.
         if not 200 <= response.status_code < 300:
-            _raise_sandbox_http_error(
-                sandbox_id, response.status_code, response.text, "upload"
-            )
+            _raise_sandbox_http_error(sandbox_id, response, response.text, "upload")
 
     def download_file(
         self, sandbox_id: str, remote_path: str, local_path: str, owner_id: str
@@ -1258,9 +1286,7 @@ class SyncSandboxApi:
             ) as response:
                 if response.status_code >= 400:
                     body = (response.read()).decode("utf-8", errors="replace")
-                    _raise_sandbox_http_error(
-                        sandbox_id, response.status_code, body, "download"
-                    )
+                    _raise_sandbox_http_error(sandbox_id, response, body, "download")
                 check_content_encoding(response.headers.get("content-encoding", ""))
 
                 if media_type(response.headers.get("content-type", "")) == (
@@ -1318,9 +1344,7 @@ class SyncSandboxApi:
             ) as response:
                 if response.status_code >= 400:
                     body = (response.read()).decode("utf-8", errors="replace")
-                    _raise_sandbox_http_error(
-                        sandbox_id, response.status_code, body, "exec"
-                    )
+                    _raise_sandbox_http_error(sandbox_id, response, body, "exec")
                 events = _iter_sse_events(response.iter_lines())
                 for name, data in events:
                     if name == "output":
@@ -1378,8 +1402,10 @@ def _sandbox_ended_error(sandbox: Sandbox, action: str) -> SandboxEndedError | N
 
 
 def _raise_sandbox_http_error(
-    sandbox_id: str, status_code: int, body: str, action: str
+    sandbox_id: str, response: httpx2.Response, body: str, action: str
 ) -> NoReturn:
+    status_code = response.status_code
+    context = error_context(response.headers)
     message = f"{action} failed with status {status_code}"
     if body:
         message = f"{message}: {body}"
@@ -1388,14 +1414,14 @@ def _raise_sandbox_http_error(
         # is alive when it does. Any other 404 is the sandbox itself being gone,
         # including the one the mint endpoint returns.
         if _error_body(body).code == _FILE_NOT_FOUND_CODE:
-            raise SandboxFileNotFoundError(message)
-        raise SandboxNotFoundError(f"sandbox {sandbox_id} not found")
-    _raise_for_error_code(status_code, body, action)
+            raise SandboxFileNotFoundError(message, **context)
+        raise SandboxNotFoundError(f"sandbox {sandbox_id} not found", **context)
+    _raise_for_error_code(response, body, action)
     if status_code == 429:
-        raise RateLimitError(message)
+        raise RateLimitError(message, **context)
     if 400 <= status_code < 500:
-        raise ClientError(message)
-    raise ServerError(message)
+        raise ClientError(message, **context)
+    raise ServerError(message, **context)
 
 
 def _iter_sse_events(

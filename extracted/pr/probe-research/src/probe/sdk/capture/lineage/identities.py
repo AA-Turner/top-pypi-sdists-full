@@ -1,6 +1,7 @@
 """a file's identity (sha256, fingerprint, rows) cached per machine, charged against the run's one I/O budget."""
 
 from __future__ import annotations
+import contextlib
 import os
 import sqlite3
 import sys
@@ -242,7 +243,8 @@ def hash_in_service(
 ) -> dict | None:
     """`files.hash` for one open file (plan D20): `{sha256, bytes, newlines, last}` (full),
     `{edges, bytes}`, `{cut, bytes}`, `{expired}` or `{error}`; None when no service took it
-    (the caller then has no hash, never one of its own). Starts the service where none runs."""
+    (the caller then has no hash, never one of its own). Starts the service where none runs. A
+    sandboxed job on the drop folder hashes in its own process, by the child's own code (N1-3)."""
     from ....foundation.service_api import handoff
     from ....foundation.service_api.wire import Method
 
@@ -252,10 +254,15 @@ def hash_in_service(
         return {"expired": True}
     item: dict = {"mode": "full", "count_lines": should_count_lines} if is_full else {
         "mode": "edges", "size": size, "edge_bytes": EDGE_BYTES}
+    from ....foundation.service_api.transports import FdsUnsupportedError
+
+    job = {"files": [item], "timeout": timeout}
     try:
-        answer = handoff.request(
-            Method.FILES_HASH, {"files": [item], "timeout": timeout}, timeout=timeout + 15.0, fds=[handle.fileno()],
-        )
+        if handoff.is_through_drop():
+            return _hash_here(job, handle)
+        answer = handoff.request(Method.FILES_HASH, job, timeout=timeout + 15.0, fds=[handle.fileno()])
+    except FdsUnsupportedError:  # this very call found the socket refused (N1-3)
+        return _hash_here(job, handle)
     except Exception:  # noqa: BLE001 -- no service: no hash
         return None
     if not isinstance(answer, dict):
@@ -264,6 +271,50 @@ def hash_in_service(
         return answer
     results = answer.get("results")
     return results[0] if isinstance(results, list) and results and isinstance(results[0], dict) else None
+
+
+#: `_hash_here`'s wait past its job's timeout, as the service's answer is waited for.
+HASH_HERE_MARGIN_S = 15.0
+#: Every `_hash_here` worker that outlived its wait (a stalled read), until it ends: none more starts meanwhile.
+_stuck_workers: set[threading.Thread] = set()
+_stuck_lock = threading.Lock()
+
+
+def _reset_stuck_workers() -> None:
+    """A forked child has none of its parent's threads, and a lock one of them held stays held: start clean."""
+    global _stuck_lock
+    _stuck_lock = threading.Lock()
+    _stuck_workers.clear()
+
+
+if hasattr(os, "register_at_fork"):  # POSIX only
+    os.register_at_fork(after_in_child=_reset_stuck_workers)
+
+
+def _hash_here(job: dict, handle) -> dict | None:
+    """`files.hash`'s answer for one file, hashed in this process by the service child's own code: the drop
+    folder passes no open file (N1-3). None when it could not be."""
+    from ...delivery.service.hashing.child import run_job
+
+    answers: list = []
+
+    def hash_file() -> None:
+        with contextlib.suppress(Exception):  # no hash, as with no service
+            answers.extend(run_job(job, [os.dup(handle.fileno())]))
+
+    # Its own thread, waited for only its job's time: a read stuck on a stalled mount never holds this caller.
+    worker = threading.Thread(target=hash_file, name="probe-hash-here", daemon=True)
+    with _stuck_lock:  # its check and its start as one: no worker starts once another is marked stuck
+        _stuck_workers.difference_update([each for each in _stuck_workers if not each.is_alive()])
+        if _stuck_workers:
+            return None  # one still stuck on a stalled read past its time: never a thread and an open file more
+        worker.start()
+    worker.join(float(job["timeout"]) + HASH_HERE_MARGIN_S)  # as long as the service's answer is waited for
+    if worker.is_alive():
+        with _stuck_lock:
+            _stuck_workers.add(worker)
+        return None
+    return answers[0] if len(answers) == 1 and isinstance(answers[0], dict) else None
 
 
 def file_identity(

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: vicinity
-Version: 0.4.6
+Version: 0.5.0
 Summary: Lightweight Nearest Neighbors with Flexible Backends
 Author-email: Stéphan Tulkens <stephantul@gmail.com>, Thomas van Dongen <thomasvdongen@proton.me>
 License: MIT License
@@ -41,7 +41,6 @@ Classifier: Programming Language :: Python :: 3.12
 Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 Requires-Dist: numpy
-Requires-Dist: orjson
 Requires-Dist: tqdm
 Provides-Extra: dev
 Requires-Dist: black; extra == "dev"

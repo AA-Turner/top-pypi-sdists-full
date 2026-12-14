@@ -22,9 +22,9 @@ from cmpnd import field_types
 
 def test_durable_output_schema():
     class Result(dspy.Signature):
-        page: Annotated[str, cmpnd.Durable, pydantic.Field(json_schema_extra={"contentMediaType": "text/html"})] = (
-            dspy.OutputField()
-        )
+        page: Annotated[
+            str, cmpnd.preview.Durable, pydantic.Field(json_schema_extra={"contentMediaType": "text/html"})
+        ] = dspy.OutputField()
         scratch: str = dspy.OutputField()
 
     fields = Result.output_fields

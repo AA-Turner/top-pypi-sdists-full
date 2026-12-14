@@ -1,9 +1,13 @@
+import threading
 from dataclasses import dataclass
+from dataclasses import field
 from typing import Any
 from typing import Dict
 from typing import List
 from typing import Optional
 from typing import Sequence
+
+import duckdb
 
 from dbt.adapters.base.column import Column
 from dbt.adapters.base.relation import BaseRelation
@@ -17,6 +21,22 @@ def escape_sql_string(value: Any) -> str:
     return str(value).replace("'", "''")
 
 
+_type_parser: Optional[duckdb.DuckDBPyConnection] = None
+_type_parser_lock = threading.Lock()
+
+
+def parse_type(dtype: str) -> Optional[Any]:
+    """Parse a type string with a private in-memory connection, or return None."""
+    global _type_parser
+    with _type_parser_lock:
+        if _type_parser is None:
+            _type_parser = duckdb.connect(":memory:")
+        try:
+            return _type_parser.sqltype(dtype)
+        except duckdb.Error:
+            return None
+
+
 @dataclass
 class SourceConfig:
     name: str
@@ -25,6 +45,10 @@ class SourceConfig:
     database: Optional[str]
     meta: Dict[str, Any]
     tags: List[str]
+    # The columns declared on the source, keyed by name in declaration order. Each value
+    # is the column as dbt parsed it, as a dict. Plugins can rely on "name", "data_type",
+    # "description", "meta" and "quote"; the other keys depend on the dbt-core version.
+    columns: Dict[str, Dict[str, Any]] = field(default_factory=dict)
 
     def get(self, key, default=None):
         return self.meta.get(key, default)
@@ -48,6 +72,7 @@ class SourceConfig:
             "schema": self.schema,
             "database": self.database,
             "tags": self.tags,
+            "columns": self.columns,
         }
         base.update(self.meta)
         return base
@@ -58,6 +83,8 @@ class SourceConfig:
         # Use the config properties as well if they are present
         config_properties = source.config.extra if source.config else {}
         meta.update(config_properties)
+        # RelationConfig does not declare the columns that a source definition carries
+        columns = getattr(source, "columns", None) or {}
         return SourceConfig(
             name=source.name,
             identifier=source.identifier,
@@ -65,6 +92,7 @@ class SourceConfig:
             database=source.database,
             meta=meta,
             tags=source.tags or [],
+            columns={name: column.to_dict() for name, column in columns.items()},
         )
 
 
@@ -83,12 +111,16 @@ class TargetConfig:
     column_list: Sequence[Column]
     config: Any  # TODO
     location: Optional[TargetLocation] = None
+    # True when the model returned no rows and the external materialization wrote one
+    # row of NULLs, so that the file keeps the model's columns
+    wrote_sentinel: bool = False
 
     def as_dict(self) -> Dict[str, Any]:
         base = {
             "relation": self.relation.to_dict(),
             "column_list": [{"column": c.column, "dtype": c.dtype} for c in self.column_list],
             "config": self.config,
+            "wrote_sentinel": self.wrote_sentinel,
         }
         if self.location:
             base["location"] = self.location.as_dict()

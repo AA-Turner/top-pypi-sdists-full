@@ -522,7 +522,8 @@ class CostExplorerClient(BaseClient):
         self, **kwargs: Unpack[ListCostAllocationTagBackfillHistoryRequestTypeDef]
     ) -> ListCostAllocationTagBackfillHistoryResponseTypeDef:
         """
-        Retrieves a list of your historical cost allocation tag backfill requests.
+        Retrieves a list of your historical cost allocation tag backfill requests,
+        starting with the most recent request.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ce/client/list_cost_allocation_tag_backfill_history.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ce/client/#list_cost_allocation_tag_backfill_history)
@@ -532,7 +533,7 @@ class CostExplorerClient(BaseClient):
         self, **kwargs: Unpack[ListCostAllocationTagsRequestTypeDef]
     ) -> ListCostAllocationTagsResponseTypeDef:
         """
-        Get a list of cost allocation tags.
+        Lists cost allocation tags.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ce/client/list_cost_allocation_tags.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ce/client/#list_cost_allocation_tags)
@@ -606,7 +607,10 @@ class CostExplorerClient(BaseClient):
         self, **kwargs: Unpack[StartCostAllocationTagBackfillRequestTypeDef]
     ) -> StartCostAllocationTagBackfillResponseTypeDef:
         """
-        Request a cost allocation tag backfill.
+        Backfills the activation status (either <code>active</code> or
+        <code>inactive</code>) of all tag keys from <code>BackfillFrom</code> up to the
+        time that you make this request, so that cost data for those months uses each
+        tag key's current status.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ce/client/start_cost_allocation_tag_backfill.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_ce/client/#start_cost_allocation_tag_backfill)

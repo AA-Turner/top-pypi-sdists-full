@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any, TypeVar
+from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -21,11 +22,18 @@ class DatabaseLineConfig:
     organisation already uses or an account out of good standing is a `422` at add-to-cart — while the customer can
     still fix it, and before any money moves.
 
+    `label` and `size` are required for a new database. P5-211: a line with `read_copy_of` buys a READ COPY of that
+    existing PostgreSQL database instead; it is priced at the copied database's own plan, takes its label and size from
+    it, and is refused with a `422` for MySQL (read copies need a 3-member cluster), a database that is not available
+    yet, or one already at the read-copy limit.
+
         Attributes:
-            label (str): What the customer calls the database. Theirs, shown back verbatim, and never sent to the
+            read_copy_of (UUID | Unset): The id of an existing PostgreSQL database to buy a read copy of. When set, `label`,
+                `size`, `engine` and `engine_version` are ignored.
+            label (str | Unset): What the customer calls the database. Theirs, shown back verbatim, and never sent to the
                 infrastructure — the cluster is named from the row's own id.
-            size (str): A size code from `GET /v1/databases/catalogue` (`db_pg_s`, `db_my_m`). It is also the catalogue plan
-                code that carries the price, so the two can never disagree.
+            size (str | Unset): A size code from `GET /v1/databases/catalogue` (`db_pg_s`, `db_my_m`). It is also the
+                catalogue plan code that carries the price, so the two can never disagree.
             engine (DatabaseLineConfigEngine | Unset): Omitted uses the default engine. Must match the engine the `size`
                 belongs to.
             engine_version (str | Unset): The engine major (`"18"`, `"8.4"`). Omitted resolves to the newest we offer for
@@ -33,13 +41,18 @@ class DatabaseLineConfig:
                 invoice and the built cluster agree.
     """
 
-    label: str
-    size: str
+    read_copy_of: UUID | Unset = UNSET
+    label: str | Unset = UNSET
+    size: str | Unset = UNSET
     engine: DatabaseLineConfigEngine | Unset = UNSET
     engine_version: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        read_copy_of: str | Unset = UNSET
+        if not isinstance(self.read_copy_of, Unset):
+            read_copy_of = str(self.read_copy_of)
+
         label = self.label
 
         size = self.size
@@ -52,12 +65,13 @@ class DatabaseLineConfig:
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
-        field_dict.update(
-            {
-                "label": label,
-                "size": size,
-            }
-        )
+        field_dict.update({})
+        if read_copy_of is not UNSET:
+            field_dict["read_copy_of"] = read_copy_of
+        if label is not UNSET:
+            field_dict["label"] = label
+        if size is not UNSET:
+            field_dict["size"] = size
         if engine is not UNSET:
             field_dict["engine"] = engine
         if engine_version is not UNSET:
@@ -68,9 +82,16 @@ class DatabaseLineConfig:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
-        label = d.pop("label")
+        _read_copy_of = d.pop("read_copy_of", UNSET)
+        read_copy_of: UUID | Unset
+        if isinstance(_read_copy_of, Unset):
+            read_copy_of = UNSET
+        else:
+            read_copy_of = UUID(_read_copy_of)
 
-        size = d.pop("size")
+        label = d.pop("label", UNSET)
+
+        size = d.pop("size", UNSET)
 
         _engine = d.pop("engine", UNSET)
         engine: DatabaseLineConfigEngine | Unset
@@ -82,6 +103,7 @@ class DatabaseLineConfig:
         engine_version = d.pop("engine_version", UNSET)
 
         database_line_config = cls(
+            read_copy_of=read_copy_of,
             label=label,
             size=size,
             engine=engine,

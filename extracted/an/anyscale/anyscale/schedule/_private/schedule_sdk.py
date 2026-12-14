@@ -17,6 +17,7 @@ from anyscale.client.openapi_client.models.production_job_config import (
 from anyscale.client.openapi_client.models.schedule_config import (
     ScheduleConfig as BackendScheduleConfig,
 )
+from anyscale.compute_config._private.compute_config_sdk import _pop_cross_zone_scaling
 from anyscale.compute_config.models import (
     CloudDeployment,
     ComputeConfig,
@@ -25,6 +26,7 @@ from anyscale.compute_config.models import (
     MarketType,
     MultiResourceComputeConfig,
     PhysicalResources as UserPhysicalResources,
+    stored_config_context,
     WorkerNodeGroupConfig,
 )
 from anyscale.job._private.job_sdk import PrivateJobSDK
@@ -352,6 +354,7 @@ class PrivateScheduleSDK(BaseSDK):
             ),
             flags=flags or None,
             cloud_deployment=cloud_deployment,
+            warm_pool=getattr(api_model, "warm_pool", None),
         )
 
     def _convert_api_model_to_head_node_options(
@@ -379,6 +382,7 @@ class PrivateScheduleSDK(BaseSDK):
                 ),
                 flags=head.flags,
                 cloud_deployment=head.cloud_deployment,
+                warm_pool=getattr(option, "warm_pool", None),
             )
             for option in options
         ]
@@ -439,6 +443,7 @@ class PrivateScheduleSDK(BaseSDK):
                     market_type=market_type,
                     flags=flags or None,
                     cloud_deployment=cloud_deployment,
+                    warm_pool=getattr(api_model, "warm_pool", None),
                 )
             )
 
@@ -468,10 +473,9 @@ class PrivateScheduleSDK(BaseSDK):
         if allowed_azs not in [["any"], [], None]:
             zones = allowed_azs
 
-        enable_cross_zone_scaling = False
         raw_flags = getattr(dc, "flags", None)
         flags: Dict[str, Any] = deepcopy(raw_flags) if raw_flags else {}
-        enable_cross_zone_scaling = flags.pop("allow-cross-zone-autoscaling", False)
+        enable_cross_zone_scaling = _pop_cross_zone_scaling(flags)
         min_resources = flags.pop("min_resources", None)
         max_resources = flags.pop("max_resources", None)
         if max_resources is None:
@@ -501,6 +505,8 @@ class PrivateScheduleSDK(BaseSDK):
             auto_select_worker_config=getattr(dc, "auto_select_worker_config", False) or False,
         )
 
+    # The API serves stored configs that the backend accepts under its stored rules.
+    @stored_config_context()
     def _convert_full_config_to_compute_config(
         self, full_config: Any, cloud_name: Optional[str]
     ) -> Union[ComputeConfig, MultiResourceComputeConfig]:
@@ -537,10 +543,9 @@ class PrivateScheduleSDK(BaseSDK):
         if allowed_azs not in [["any"], [], None]:
             zones = allowed_azs
 
-        enable_cross_zone_scaling = False
         raw_flags = getattr(full_config, "flags", None)
         flags: Dict[str, Any] = deepcopy(raw_flags) if raw_flags else {}
-        enable_cross_zone_scaling = flags.pop("allow-cross-zone-autoscaling", False)
+        enable_cross_zone_scaling = _pop_cross_zone_scaling(flags)
         min_resources = flags.pop("min_resources", None)
         max_resources = flags.pop("max_resources", None)
         if max_resources is None:

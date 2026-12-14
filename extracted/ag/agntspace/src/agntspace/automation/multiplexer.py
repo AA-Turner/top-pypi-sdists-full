@@ -63,7 +63,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import IO
 
-from agntspace.infra.ports import pids_listening_on, wait_port_free
+from agntspace.infra.ports import pids_listening_on, port_is_free, wait_port_free
 from agntspace.infra.self_restart import RESTART_EXIT_CODE
 
 
@@ -122,6 +122,16 @@ _HARD_KILL_GRACE_SECONDS: float = 3.0
 # _terminate_tree), and a bound port is the one fact that says a server
 # is still alive.
 _PORT_RELEASE_SECONDS: float = 20.0
+
+# arch:deterministic — live-port probe (structural safety net, not strategy).
+# A running child whose port refuses connections is a failure the process
+# table cannot show: measured 2026-12-13, the web process lost port 8000 to
+# an event-loop accept failure and stayed alive. A busy server still accepts
+# (the kernel queues the connection), so only a missing listener refuses.
+# Probed only after this boot's port has answered once, so a slow start is
+# never mistaken for a dead port.
+_PORT_PROBE_INTERVAL_SECONDS: float = 30.0
+_PORT_REFUSALS_BEFORE_RESTART: int = 3
 
 _MULTIPLEXED_KINDS: tuple[str, ...] = ("web", "worker", "scheduler")  # arch:deterministic — closed enum, fourth kind requires deliberate code change (child spec + lock entry + daemon installer plumbing)
 
@@ -216,6 +226,10 @@ class ChildSpec:
     restarts: deque[float] = field(default_factory=deque)
     proc: subprocess.Popen | None = None
     boot_count: int = 0
+    # Live-port probe state, reset on every spawn (see _check_port_alive).
+    port_seen_open: bool = False
+    port_refusals: int = 0
+    next_port_probe: float = 0.0
     # Reader threads (one per stdout, one per stderr). Daemon threads
     # — they exit when the main thread exits.
     _stdout_thread: threading.Thread | None = field(default=None, repr=False)
@@ -381,6 +395,9 @@ class Multiplexer:
             return False
 
         child.boot_count += 1
+        child.port_seen_open = False
+        child.port_refusals = 0
+        child.next_port_probe = 0.0
         self._event_recorder({
             "kind": "multiplexer_child_spawned",
             "child_kind": child.kind,
@@ -482,7 +499,8 @@ class Multiplexer:
                     continue
                 rc = proc.poll()
                 if rc is None:
-                    continue  # still running
+                    self._check_port_alive(child, time.monotonic())
+                    continue  # still running (or just stopped for a dead port)
 
                 # Child exited. Drain its readers before classifying.
                 self._join_readers(child, timeout=2.0)
@@ -605,6 +623,47 @@ class Multiplexer:
             # 100ms poll cadence — fast enough to catch Ctrl-C; slow
             # enough to keep CPU near-zero.
             time.sleep(0.1)
+
+    def _check_port_alive(self, child: ChildSpec, now: float) -> bool:
+        """Stop a RUNNING child whose port has stopped answering.
+
+        Probes every ``_PORT_PROBE_INTERVAL_SECONDS``. Until the port has
+        answered once in this boot nothing is judged (the child is still
+        starting). After that, ``_PORT_REFUSALS_BEFORE_RESTART`` refusals in a
+        row record ``multiplexer_child_port_dead`` and stop the child's tree;
+        the supervise loop then sees an exit and respawns it under the
+        crash budget, the same path any crash takes. Returns True when it
+        stopped the child. Test doubles (no real process) are never probed.
+        """
+        proc = child.proc
+        if not _is_real_process(proc) or now < child.next_port_probe:
+            return False
+        child.next_port_probe = now + _PORT_PROBE_INTERVAL_SECONDS
+        if not port_is_free(child.host, child.port):
+            child.port_seen_open = True
+            child.port_refusals = 0
+            return False
+        if not child.port_seen_open:
+            return False
+        child.port_refusals += 1
+        if child.port_refusals < _PORT_REFUSALS_BEFORE_RESTART:
+            return False
+        self._event_recorder({
+            "kind": "multiplexer_child_port_dead",
+            "child_kind": child.kind,
+            "port": child.port,
+            "child_pid": proc.pid,
+            "refusals": child.port_refusals,
+        })
+        self._enqueue(
+            child.kind,
+            f"port {child.port} has refused connections for {child.port_refusals} "
+            f"checks while the process is alive — stopping it so it is respawned",
+            is_error=True,
+        )
+        child.port_refusals = 0
+        _terminate_tree(proc)
+        return True
 
     # ── Shutdown ─────────────────────────────────────────────────
 

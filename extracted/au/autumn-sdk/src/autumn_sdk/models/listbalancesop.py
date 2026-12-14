@@ -12,7 +12,7 @@ from autumn_sdk.types import (
 from autumn_sdk.utils import FieldMetadata, HeaderMetadata
 import pydantic
 from pydantic import model_serializer
-from typing import List, Literal, Optional, Union
+from typing import Dict, List, Literal, Optional, Union
 from typing_extensions import Annotated, NotRequired, TypeAliasType, TypedDict
 
 
@@ -218,6 +218,7 @@ class ListBalancesTierTypedDict(TypedDict):
     to: ListBalancesToTypedDict
     amount: float
     flat_amount: NotRequired[float]
+    feature_amounts: NotRequired[Dict[str, float]]
 
 
 class ListBalancesTier(BaseModel):
@@ -227,9 +228,11 @@ class ListBalancesTier(BaseModel):
 
     flat_amount: Optional[float] = None
 
+    feature_amounts: Optional[Dict[str, float]] = None
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["flat_amount"])
+        optional_fields = set(["flat_amount", "feature_amounts"])
         serialized = handler(self)
         m = {}
 
@@ -328,10 +331,11 @@ ListBalancesSource = Union[
     Literal[
         "customer",
         "entity",
+        "account",
     ],
     UnrecognizedStr,
 ]
-r"""Where this row's credits come from: shared at the customer level, or owned by the entity."""
+r"""Where this row's credits come from: shared at the customer level, owned by the entity, or shared across the customer's account (a balance its account's payer holds for every customer it pays for)."""
 
 
 class ListBalancesAllocationTypedDict(TypedDict):
@@ -417,7 +421,7 @@ class ListBalancesListTypedDict(TypedDict):
     id: NotRequired[str]
     r"""The unique identifier for this balance breakdown."""
     source: NotRequired[ListBalancesSource]
-    r"""Where this row's credits come from: shared at the customer level, or owned by the entity."""
+    r"""Where this row's credits come from: shared at the customer level, owned by the entity, or shared across the customer's account (a balance its account's payer holds for every customer it pays for)."""
     allocation: NotRequired[Nullable[ListBalancesAllocationTypedDict]]
     r"""Set when this row's numbers are the entity's allocated share of the customer's credits."""
 
@@ -478,7 +482,7 @@ class ListBalancesList(BaseModel):
     r"""The unique identifier for this balance breakdown."""
 
     source: Optional[ListBalancesSource] = None
-    r"""Where this row's credits come from: shared at the customer level, or owned by the entity."""
+    r"""Where this row's credits come from: shared at the customer level, owned by the entity, or shared across the customer's account (a balance its account's payer holds for every customer it pays for)."""
 
     allocation: OptionalNullable[ListBalancesAllocation] = UNSET
     r"""Set when this row's numbers are the entity's allocated share of the customer's credits."""

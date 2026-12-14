@@ -9,6 +9,7 @@ from attrs import field as _attrs_field
 
 from ..models.site_cdn_usage_cap_source import SiteCdnUsageCapSource
 from ..models.site_cdn_usage_status import SiteCdnUsageStatus
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.site_cdn_usage_tier import SiteCdnUsageTier
@@ -32,6 +33,8 @@ class SiteCdnUsage:
         warn_high_pct (int):
         last_checked_at (datetime.datetime | None):
         tiers (list[SiteCdnUsageTier]):
+        staff_preview (bool | Unset): True when the view is metered only because staff turned on a display preview for
+            this site (P6e-005). Nothing is metered or charged; top-ups are refused.
     """
 
     metered: bool
@@ -45,6 +48,7 @@ class SiteCdnUsage:
     warn_high_pct: int
     last_checked_at: datetime.datetime | None
     tiers: list[SiteCdnUsageTier]
+    staff_preview: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -77,6 +81,8 @@ class SiteCdnUsage:
             tiers_item = tiers_item_data.to_dict()
             tiers.append(tiers_item)
 
+        staff_preview = self.staff_preview
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -94,6 +100,8 @@ class SiteCdnUsage:
                 "tiers": tiers,
             }
         )
+        if staff_preview is not UNSET:
+            field_dict["staff_preview"] = staff_preview
 
         return field_dict
 
@@ -142,6 +150,8 @@ class SiteCdnUsage:
 
             tiers.append(tiers_item)
 
+        staff_preview = d.pop("staff_preview", UNSET)
+
         site_cdn_usage = cls(
             metered=metered,
             period=period,
@@ -154,6 +164,7 @@ class SiteCdnUsage:
             warn_high_pct=warn_high_pct,
             last_checked_at=last_checked_at,
             tiers=tiers,
+            staff_preview=staff_preview,
         )
 
         site_cdn_usage.additional_properties = d

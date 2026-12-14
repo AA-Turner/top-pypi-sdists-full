@@ -453,6 +453,8 @@ def _cors_settings(
                 "x-pagination-next",
                 "content-location",
                 "location",
+                "deprecation",
+                "link",
             ],
         }
     keeps_its_own_origins = cors_config.get("allow_origins") is not None

@@ -33,12 +33,17 @@ class DnsRecordList:
                 order — what an editor should offer. A write of any other type is refused with `422`
                 (`refusal.dns.typeNotSupported`). Example: ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'SRV', 'CAA', 'NS', 'PTR',
                 'TLSA', 'SVCB', 'HTTPS'].
+            apex_alias (bool | Unset): Whether this zone's DNS network answers a `CNAME` at the zone apex (`@`) as the
+                target's addresses (an ALIAS, or CNAME flattening). An editor offers an `ALIAS` record only when this is `true`,
+                and writes it as `CNAME` at `@` (P6e-023). When `false`, an apex `CNAME` write is refused with `422`
+                (`refusal.dns.apexAliasNotSupported`). Absent on a `?not_hosted=empty` answer. Example: True.
     """
 
     data: list[DnsRecord]
     page: PageMeta
     hosted: bool | Unset = UNSET
     supported_types: list[DnsRecordType] | Unset = UNSET
+    apex_alias: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -58,6 +63,8 @@ class DnsRecordList:
                 supported_types_item = supported_types_item_data.value
                 supported_types.append(supported_types_item)
 
+        apex_alias = self.apex_alias
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -70,6 +77,8 @@ class DnsRecordList:
             field_dict["hosted"] = hosted
         if supported_types is not UNSET:
             field_dict["supported_types"] = supported_types
+        if apex_alias is not UNSET:
+            field_dict["apex_alias"] = apex_alias
 
         return field_dict
 
@@ -99,11 +108,14 @@ class DnsRecordList:
 
                 supported_types.append(supported_types_item)
 
+        apex_alias = d.pop("apex_alias", UNSET)
+
         dns_record_list = cls(
             data=data,
             page=page,
             hosted=hosted,
             supported_types=supported_types,
+            apex_alias=apex_alias,
         )
 
         dns_record_list.additional_properties = d

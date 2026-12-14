@@ -624,6 +624,16 @@ class PeerRegistry:
                 instance_id: dict(peer)
                 for instance_id, peer in self._internal_peers.items()
             })
+            peers.update({
+                instance_id: {
+                    **peer,
+                    "via": peer.get("owner_instance_id"),
+                    "scope": "virtual_node",
+                }
+                for instance_id, peer in self._virtual_nodes.items()
+                if peer.get("virtual_relation") == "bridge"
+                and peer.get("owner_instance_id") in self._internal_peers
+            })
         return peers
 
     def route_probe_peers(self) -> dict[str, dict[str, Any]]:

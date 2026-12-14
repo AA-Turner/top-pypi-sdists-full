@@ -35,16 +35,18 @@ class RoleRoleBindings(object):
     openapi_types = {
         'role_id': 'str',
         'name': 'str',
-        'role_bindings': 'list[RoleBindingPrincipalSummary]'
+        'role_bindings': 'list[RoleBindingPrincipalSummary]',
+        'role_binding_count': 'int'
     }
 
     attribute_map = {
         'role_id': 'role_id',
         'name': 'name',
-        'role_bindings': 'role_bindings'
+        'role_bindings': 'role_bindings',
+        'role_binding_count': 'role_binding_count'
     }
 
-    def __init__(self, role_id=None, name=None, role_bindings=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, role_id=None, name=None, role_bindings=None, role_binding_count=0, local_vars_configuration=None):  # noqa: E501
         """RoleRoleBindings - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -53,6 +55,7 @@ class RoleRoleBindings(object):
         self._role_id = None
         self._name = None
         self._role_bindings = None
+        self._role_binding_count = None
         self.discriminator = None
 
         self.role_id = role_id
@@ -60,6 +63,8 @@ class RoleRoleBindings(object):
             self.name = name
         if role_bindings is not None:
             self.role_bindings = role_bindings
+        if role_binding_count is not None:
+            self.role_binding_count = role_binding_count
 
     @property
     def role_id(self):
@@ -127,6 +132,29 @@ class RoleRoleBindings(object):
         """
 
         self._role_bindings = role_bindings
+
+    @property
+    def role_binding_count(self):
+        """Gets the role_binding_count of this RoleRoleBindings.  # noqa: E501
+
+        How many role bindings this read found for it in all. With role_binding_limit, role_bindings lists only the first that many, oldest first, so a larger count means the list is not complete.  # noqa: E501
+
+        :return: The role_binding_count of this RoleRoleBindings.  # noqa: E501
+        :rtype: int
+        """
+        return self._role_binding_count
+
+    @role_binding_count.setter
+    def role_binding_count(self, role_binding_count):
+        """Sets the role_binding_count of this RoleRoleBindings.
+
+        How many role bindings this read found for it in all. With role_binding_limit, role_bindings lists only the first that many, oldest first, so a larger count means the list is not complete.  # noqa: E501
+
+        :param role_binding_count: The role_binding_count of this RoleRoleBindings.  # noqa: E501
+        :type: int
+        """
+
+        self._role_binding_count = role_binding_count
 
     def to_dict(self):
         """Returns the model properties as a dict"""

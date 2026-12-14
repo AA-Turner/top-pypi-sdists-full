@@ -1,0 +1,199 @@
+import os
+import sqlite3
+import tempfile
+
+import pytest
+
+from dbt.tests.util import relation_from_name
+from dbt.tests.util import run_dbt
+
+model_template = """
+    {{{{ config(materialized='external', plugin='sql', format='csv'{options}) }}}}
+    select 1 as id, 'a' as name union all select 2, 'b'
+"""
+
+csv_models = {
+    "csv_default": "",
+    "csv_delimiter": ", delimiter='|'",
+    "csv_options_delimiter": ", options={'delimiter': ';'}",
+    "csv_no_header": ", options={'header': false}",
+    "csv_gzip": ", options={'compression': 'gzip'}",
+}
+
+
+class BasePluginSqliteOutputs:
+    """Stores external models through the sqlalchemy plugin into a SQLite file."""
+
+    @pytest.fixture(scope="class")
+    def sqlite_path(self):
+        fd, path = tempfile.mkstemp(prefix="satest_csv_", suffix=".db")
+        os.close(fd)
+        yield path
+        os.unlink(path)
+
+    @pytest.fixture(scope="class")
+    def profiles_config_update(self, dbt_profile_target, sqlite_path):
+        return {
+            "test": {
+                "outputs": {
+                    "dev": {
+                        "type": "duckdb",
+                        "path": dbt_profile_target.get("path", ":memory:"),
+                        "plugins": [
+                            {
+                                "module": "sqlalchemy",
+                                "alias": "sql",
+                                "config": {"connection_url": f"sqlite:///{sqlite_path}"},
+                            }
+                        ],
+                    }
+                },
+                "target": "dev",
+            }
+        }
+
+
+@pytest.mark.skip_profile("md")
+class TestPluginCsvOutputs(BasePluginSqliteOutputs):
+    """Plugins that store an external CSV model read it back with its write options."""
+
+    @pytest.fixture(scope="class")
+    def models(self):
+        return {
+            f"{name}.sql": model_template.format(options=options)
+            for name, options in csv_models.items()
+        }
+
+    def test_csv_outputs(self, project, sqlite_path):
+        results = run_dbt()
+        assert len(results) == len(csv_models)
+
+        db = sqlite3.connect(sqlite_path)
+        try:
+            for name in csv_models:
+                # the stored table matches the model's relation in DuckDB
+                expected_columns = [
+                    r[0]
+                    for r in project.run_sql(
+                        f"select column_name from information_schema.columns "
+                        f"where table_name = '{name}' order by ordinal_position",
+                        fetch="all",
+                    )
+                ]
+                if name != "csv_no_header":
+                    assert expected_columns == ["id", "name"], name
+                columns = [r[1] for r in db.execute(f"PRAGMA table_info({name})")]
+                assert columns == expected_columns, name
+                rows = db.execute(f"SELECT * FROM {name} ORDER BY 1").fetchall()
+                assert rows == [(1, "a"), (2, "b")], name
+        finally:
+            db.close()
+
+
+@pytest.mark.skip_profile("md")
+class TestPluginCsvTextColumns(BasePluginSqliteOutputs):
+    """Text columns of an external CSV model reach the plugin as text."""
+
+    @pytest.fixture(scope="class")
+    def models(self):
+        return {
+            "csv_text.sql": """
+                {{ config(materialized='external', plugin='sql', format='csv') }}
+                select 1 as id, '00501' as zip
+            """
+        }
+
+    def test_text_columns(self, project, sqlite_path):
+        run_dbt()
+
+        db = sqlite3.connect(sqlite_path)
+        try:
+            rows = db.execute("SELECT * FROM csv_text").fetchall()
+        finally:
+            db.close()
+        assert rows == [(1, "00501")]
+
+
+empty_models = {
+    "csv_empty": """
+        {{ config(materialized='external', plugin='sql', format='csv') }}
+        select 1 as id, 'a' as name where false
+    """,
+    "csv_no_header_empty": """
+        {{ config(materialized='external', plugin='sql', format='csv', options={'header': false}) }}
+        select 1 as id, 'a' as name where false
+    """,
+    "parquet_per_thread_empty": """
+        {{ config(materialized='external', plugin='sql', format='parquet',
+                  options={'per_thread_output': true}) }}
+        select 1 as id, 'a' as name where false
+    """,
+    # a model whose only row is NULL in every column writes the same file as an empty one
+    "csv_all_null_row": """
+        {{ config(materialized='external', plugin='sql', format='csv') }}
+        select null::integer as id, null::varchar as name
+    """,
+}
+
+
+@pytest.mark.skip_profile("md")
+class TestPluginEmptyExternalOutputs(BasePluginSqliteOutputs):
+    """An external model that returns no rows reaches the plugin with its columns and
+    no rows, without the row of NULLs its file holds."""
+
+    @pytest.fixture(scope="class")
+    def models(self):
+        return {f"{name}.sql": sql for name, sql in empty_models.items()}
+
+    def test_empty_outputs(self, project, sqlite_path):
+        results = run_dbt()
+        assert len(results) == len(empty_models)
+
+        db = sqlite3.connect(sqlite_path)
+        try:
+            stored = {}
+            for name in empty_models:
+                columns = [r[1] for r in db.execute(f"PRAGMA table_info({name})")]
+                assert columns == ["id", "name"], name
+                stored[name] = db.execute(f"SELECT * FROM {name}").fetchall()
+        finally:
+            db.close()
+        assert stored == {
+            "csv_empty": [],
+            "csv_no_header_empty": [],
+            "parquet_per_thread_empty": [],
+            "csv_all_null_row": [(None, None)],
+        }
+
+
+appended_sql = """
+    {{ config(materialized='external', plugin='sql', format='parquet',
+              options={'per_thread_output': true, 'append': true}) }}
+    select * from (values (1, 'a'), (2, null)) t(id, name) where {{ var('rows', false) }}
+"""
+
+
+@pytest.mark.skip_profile("md")
+class TestPluginAppendedOutputRebuiltEmpty(BasePluginSqliteOutputs):
+    """An empty rebuild of an appended output writes its sentinel file beside the older
+    files: the plugin stores the older rows, as the model's view reads them."""
+
+    @pytest.fixture(scope="class")
+    def models(self):
+        return {"appended.sql": appended_sql}
+
+    def test_empty_rebuild(self, project, sqlite_path):
+        run_dbt(["run", "--vars", "rows: true"])
+        # the model now returns no rows, so its sentinel row is written beside the older file
+        run_dbt(["run"])
+
+        relation = relation_from_name(project.adapter, "appended")
+        view_rows = project.run_sql(f"select * from {relation} order by id", fetch="all")
+        assert [tuple(r) for r in view_rows] == [(1, "a"), (2, None)]
+
+        db = sqlite3.connect(sqlite_path)
+        try:
+            stored = db.execute("SELECT * FROM appended ORDER BY id").fetchall()
+        finally:
+            db.close()
+        assert stored == [(1, "a"), (2, None)]

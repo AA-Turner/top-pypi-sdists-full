@@ -16,13 +16,15 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
-from shipmill import cli_command, triage_states
+from shipmill import cli_command
 from shipmill.app_gh import ADVISORY, bare_mention
 from shipmill.decide import Level
 from shipmill.errors import ReleaseError
 from shipmill.label_registry import DECIDED, NEEDS_DECISION
+from shipmill.model import Kind
 from shipmill.operations import Code, Done, Next, Refusal, Written, collect
 from shipmill.pr_plan import _gate as _pr_gate
+from shipmill.state import triage
 
 QUESTION_MARKER = "<!-- shipmill:needs-decision -->"
 ZONE_LINE = "<!-- shipmill:zone {zone} -->"
@@ -76,7 +78,7 @@ class Facts:
     request's head and checks (None on an issue)"""
 
     number: int
-    pull: bool
+    kind: Kind  # S-153-2
     open: bool
     body: str
     head: str | None = None
@@ -260,7 +262,7 @@ class AskRequest:
 
 def numbered(text: str) -> str | None:
     """The first line of text retro.py's OPTION reads as an option, a numbered line, or None"""
-    option = triage_states.script().retro_module().OPTION
+    option = triage.retro_module().OPTION
     return next((line for line in text.splitlines() if option.match(line)), None)
 
 
@@ -316,7 +318,7 @@ def ask_body(request: AskRequest, facts: Facts | None, agents: bool) -> str:
             lines.append("Relay not counted: format")
         else:
             lines.append(f"Relay not counted: zone {request.zone} needs your own reply")
-    pull = facts is not None and facts.pull and facts.head is not None
+    pull = facts is not None and facts.kind is Kind.PULL and facts.head is not None
     if request.proposal is not None:
         lines.append(request.proposal.strip())
         if pull and facts is not None and facts.head is not None and facts.checks is not None:
@@ -347,7 +349,7 @@ def repeat_of(body: str, rows: Sequence[Row], bot: str | None) -> str | None:
     question between, withdrawn questions left out), whose answer took the recommended option, at
     the same head (none on both, on an issue); None when it asks something new. A question with no
     zone line is never a repeat"""
-    rt = triage_states.script().retro_module()
+    rt = triage.retro_module()
     if rt.zone_of(body) is None:
         return None
     bots = frozenset() if bot is None else frozenset({bot, bot.removesuffix("[bot]")})
@@ -382,7 +384,7 @@ def _checks_refusals(what: str, facts: Facts) -> list[Refusal]:
     """CHECKS_PENDING and CHECKS_FAILED (#1028): a question on a pull request waits until every
     check on its head finished, and a failed check is handled before asking"""
     checks = facts.checks
-    if not facts.pull or checks is None:
+    if facts.kind is not Kind.PULL or checks is None:
         return []
     cli = cli_command()
     if checks.pending:
@@ -443,10 +445,10 @@ def ask(
                     f"uv run --no-project python <pr-triage>/scripts/pr_gate.py {facts.number}",
                 )
             )
-    number, pull = (0, False) if facts is None else (facts.number, facts.pull)
+    number, pull = (0, False) if facts is None else (facts.number, facts.kind is Kind.PULL)
     found.extend(body_refusals(what, body, number, pull, hub))
     collect(*found)
-    head = None if facts is None or not facts.pull else facts.head
+    head = None if facts is None or facts.kind is not Kind.PULL else facts.head
     extra: tuple[tuple[str, object], ...] = (("label_added", not request.dry_run), ("head", head))
     if request.dry_run:
         say(body)
@@ -456,9 +458,9 @@ def ask(
         say(url)
         return Done(url, False, False, extra=extra)
     assert facts is not None
-    url = hub.comment(facts.number, facts.pull, body)
+    url = hub.comment(facts.number, facts.kind is Kind.PULL, body)
     try:
-        hub.add_label(facts.number, facts.pull, NEEDS_DECISION)
+        hub.add_label(facts.number, facts.kind is Kind.PULL, NEEDS_DECISION)
     except ReleaseError as exc:
         raise Written(f"{what}: the question posted at {url}, and adding {NEEDS_DECISION} failed: {exc}", url) from None
     say(url)
@@ -571,17 +573,17 @@ def decide(
     if any(r is not None for r in arguments):  # every independent rule in one call (S-150-8)
         collect(*found)
     until = now().astimezone(dt.UTC) + dt.timedelta(hours=hub.veto_hours())
-    head = facts.head if request.zone == "accepted-spec" and facts.pull else None
+    head = facts.head if request.zone == "accepted-spec" and facts.kind is Kind.PULL else None
     body = decided_body(request.zone, until, request.to, request.text, request.why, request.not_taken, head)
-    found.extend(body_refusals(what, body, facts.number, facts.pull, hub))
+    found.extend(body_refusals(what, body, facts.number, facts.kind is Kind.PULL, hub))
     collect(*found)
     stamp = until.strftime("%Y-%m-%dT%H:%M:%SZ")
     if request.dry_run:
         say(body)
         return Done(None, True, False, (body,), (("label_added", False), ("until", stamp), ("head", head)))
-    url = hub.comment(facts.number, facts.pull, body)
+    url = hub.comment(facts.number, facts.kind is Kind.PULL, body)
     try:
-        hub.add_label(facts.number, facts.pull, DECIDED)
+        hub.add_label(facts.number, facts.kind is Kind.PULL, DECIDED)
     except ReleaseError as exc:
         raise Written(f"{what}: the decided comment posted at {url}, and adding {DECIDED} failed: {exc}", url) from None
     say(url)
@@ -701,16 +703,16 @@ def verdict(request: VerdictRequest, hub: Hub, say: Callable[[str], None]) -> Do
                 )
             )
     facts = hub.facts(request.number)
-    found.extend(body_refusals(what, body, facts.number, facts.pull, hub))
+    found.extend(body_refusals(what, body, facts.number, facts.kind is Kind.PULL, hub))
     collect(*found)  # every independent rule in one call (S-150-10)
     files = list(request.files)
     if request.dry_run:
         say(body)
         return Done(None, True, False, (body,), (("label_added", False), ("files", files)))
-    url = hub.comment(facts.number, facts.pull, body)
+    url = hub.comment(facts.number, facts.kind is Kind.PULL, body)
     if plan:
         try:
-            hub.add_label(facts.number, facts.pull, NEEDS_DECISION)
+            hub.add_label(facts.number, facts.kind is Kind.PULL, NEEDS_DECISION)
         except ReleaseError as exc:
             raise Written(
                 f"{what}: the proposed plan posted at {url}, and adding {NEEDS_DECISION} failed: {exc}", url

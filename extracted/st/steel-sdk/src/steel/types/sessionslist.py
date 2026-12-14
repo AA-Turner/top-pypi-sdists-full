@@ -13,6 +13,7 @@ __all__ = [
     "Session",
     "SessionDimensions",
     "SessionOptimizeBandwidth",
+    "SessionStealth",
     "SessionDebugConfig",
     "SessionDeviceConfig",
     "SessionStealthConfig",
@@ -43,6 +44,28 @@ class SessionOptimizeBandwidth(BaseModel):
     block_url_patterns: Optional[List[str]] = FieldInfo(alias="blockUrlPatterns", default=None)
 
 
+class SessionStealth(BaseModel):
+    """The stealth settings the session ran with.
+
+    `browserMode` says whether it used the Stealth browser.
+    """
+
+    auto_captcha_solving: bool = FieldInfo(alias="autoCaptchaSolving")
+    """
+    Solve CAPTCHAs as soon as they are detected; when false, start solving with the
+    solve endpoints. Applies only when `solveCaptcha` is on. Default true.
+    """
+
+    humanize_interactions: bool = FieldInfo(alias="humanizeInteractions")
+    """Move the mouse and type the way a person does. Default true."""
+
+    skip_fingerprint_injection: bool = FieldInfo(alias="skipFingerprintInjection")
+    """
+    Apply no fingerprint, and launch without stealth instead of in the Stealth
+    browser. Default false.
+    """
+
+
 class SessionDebugConfig(BaseModel):
     """Configuration for the debug URL and session viewer.
 
@@ -69,7 +92,7 @@ class SessionDeviceConfig(BaseModel):
 
 
 class SessionStealthConfig(BaseModel):
-    """Stealth configuration for the session"""
+    """Deprecated. Read `stealth` instead; this field is removed on 2027-03-09."""
 
     auto_captcha_solving: Optional[bool] = FieldInfo(alias="autoCaptchaSolving", default=None)
     """When true, captchas will be automatically solved when detected.
@@ -80,11 +103,11 @@ class SessionStealthConfig(BaseModel):
     humanize_interactions: Optional[bool] = FieldInfo(alias="humanizeInteractions", default=None)
     """
     This flag will make the browser act more human-like by moving the mouse in a
-    more natural way
+    more natural way. Defaults to true.
     """
 
     skip_fingerprint_injection: Optional[bool] = FieldInfo(alias="skipFingerprintInjection", default=None)
-    """This flag will skip the fingerprint generation for the session."""
+    """Skips fingerprint injection for the session."""
 
 
 class Session(BaseModel):
@@ -146,6 +169,12 @@ class Session(BaseModel):
 
     status: Literal["live", "released", "failed"]
     """Status of the session"""
+
+    stealth: SessionStealth
+    """The stealth settings the session ran with.
+
+    `browserMode` says whether it used the Stealth browser.
+    """
 
     timeout: int
     """Session timeout duration in milliseconds"""
@@ -222,7 +251,7 @@ class Session(BaseModel):
     """Indicates if captcha solving is enabled"""
 
     stealth_config: Optional[SessionStealthConfig] = FieldInfo(alias="stealthConfig", default=None)
-    """Stealth configuration for the session"""
+    """Deprecated. Read `stealth` instead; this field is removed on 2027-03-09."""
 
     user_agent: Optional[str] = FieldInfo(alias="userAgent", default=None)
     """User agent string used in the session"""

@@ -58,6 +58,109 @@ def setup_ssl_context():
     )
 
 
+# Largest response body accepted, after decompression. Real API responses are
+# a few MB at most; this guards against a small compressed response that
+# expands to gigabytes (a "decompression bomb"). Raise it if ever needed.
+MAX_RESPONSE_BYTES = 256 * 1024 * 1024
+
+
+def _too_large(limit):
+    size = f"{limit // (1024 * 1024)} MB" if limit >= 1024 * 1024 else f"{limit} bytes"
+    return WebRequestError(
+        f"Response larger than {size} after decompression; refusing to load "
+        f"it. If this is expected, raise "
+        f"tradingeconomics.functions.MAX_RESPONSE_BYTES."
+    )
+
+
+def decompressLimited(data, encoding, limit=None):
+    """
+    Decompress a gzip or deflate response body, stopping once the output
+    would exceed limit bytes (default MAX_RESPONSE_BYTES).
+
+    Raises WebRequestError if the decompressed body is larger than limit.
+    """
+    import zlib
+
+    if limit is None:
+        limit = MAX_RESPONSE_BYTES
+    # gzip: zlib with a gzip header; deflate: zlib-wrapped, as zlib.decompress
+    wbits = zlib.MAX_WBITS | 16 if encoding == "gzip" else zlib.MAX_WBITS
+
+    out = []
+    total = 0
+    pending = data
+    while pending:
+        d = zlib.decompressobj(wbits)
+        while True:
+            # Work in pieces of at most 1 MB, and never past the limit + 1
+            # byte, so memory stays close to the limit even for a bomb.
+            chunk = d.decompress(pending, min(1024 * 1024, limit - total + 1))
+            total += len(chunk)
+            if total > limit:
+                raise _too_large(limit)
+            out.append(chunk)
+            pending = d.unconsumed_tail
+            if d.eof:
+                break
+            # Input used up and no more output: done. If output came back,
+            # zlib may still hold more, so ask again (with b"" as input)
+            # rather than leaving it to an unlimited flush().
+            if not pending and not chunk:
+                break
+        tail = d.flush()
+        total += len(tail)
+        if total > limit:
+            raise _too_large(limit)
+        out.append(tail)
+        # A gzip body may hold several members back to back.
+        pending = d.unused_data if (encoding == "gzip" and d.eof) else b""
+    return b"".join(out)
+
+
+_TRUSTED_DOMAIN = "tradingeconomics.com"
+_LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
+_warned_hosts = set()
+
+
+def checkKeyDestination(url, secure_scheme, insecure_scheme):
+    """
+    Check a URL before a request that carries the API key is sent to it.
+
+    The key may only travel encrypted (https / wss). Unencrypted http / ws is
+    allowed only to this machine (localhost), for local test servers. A host
+    outside tradingeconomics.com gets a one-time warning, since it receives
+    the key; it is not blocked, as a proxy or staging server can be legitimate.
+
+    Raises WebRequestError if the URL would send the key unencrypted.
+    """
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower()
+    is_loopback = host in _LOOPBACK_HOSTS
+
+    if scheme != secure_scheme and not (scheme == insecure_scheme and is_loopback):
+        raise WebRequestError(
+            f"Refusing to connect to {scheme}://{host}: the API key is only sent "
+            f"over {secure_scheme}://. Check the TE_API_BASE_URL / TE_STREAM_URL "
+            f"environment variables or the URL you passed."
+        )
+
+    trusted = host == _TRUSTED_DOMAIN or host.endswith("." + _TRUSTED_DOMAIN)
+    if not trusted and not is_loopback and host not in _warned_hosts:
+        _warned_hosts.add(host)
+        warnings.warn(
+            f"Sending Trading Economics requests, including your API key, to "
+            f"{host}, which is not a tradingeconomics.com server. Check the "
+            f"TE_API_BASE_URL / TE_STREAM_URL environment variables if this is "
+            f"unexpected.",
+            UserWarning,
+            stacklevel=3,
+        )
+
+
 def credCheck(credentials):
     # pattern = re.compile("^:$")
     # if not(pattern.match(credentials)):
@@ -201,6 +304,8 @@ def dataRequest(api_request, output_type):
             api_request = "/" + api_request
         api_request = glob.API_BASE_URL + api_request
 
+    checkKeyDestination(api_request, "https", "http")
+
     # Build HTTP request and add authentication header if available
     request = Request(api_request)
     if hasattr(glob, "apikey") and glob.apikey:
@@ -212,15 +317,14 @@ def dataRequest(api_request, output_type):
         # Execute HTTP request and parse JSON response
         with urlopen(request) as response:
             code = response.getcode()
-            raw_data = response.read()
-            # Handle gzip/deflate compressed responses
+            # Read at most one byte past the limit, so an endless body stops too.
+            raw_data = response.read(MAX_RESPONSE_BYTES + 1)
+            if len(raw_data) > MAX_RESPONSE_BYTES:
+                raise _too_large(MAX_RESPONSE_BYTES)
+            # Handle gzip/deflate compressed responses, with a size limit
             content_encoding = response.headers.get("Content-Encoding", "")
-            if content_encoding == "gzip":
-                import gzip
-                raw_data = gzip.decompress(raw_data)
-            elif content_encoding == "deflate":
-                import zlib
-                raw_data = zlib.decompress(raw_data)
+            if content_encoding in ("gzip", "deflate"):
+                raw_data = decompressLimited(raw_data, content_encoding)
             # Determine charset from Content-Type header
             content_type = response.headers.get("Content-Type", "")
             charset = "utf-8"
@@ -315,6 +419,10 @@ def dataRequest(api_request, output_type):
             f"The server may be experiencing issues. Details: {str(e)}"
         )
 
+    except WebRequestError:
+        # Already a clear message (e.g. response too large): pass it on as is.
+        raise
+
     except Exception as e:
         # Catch-all for unexpected errors
         raise WebRequestError(f"Unexpected error during API request: {str(e)}")
@@ -339,45 +447,6 @@ def dataRequest(api_request, output_type):
     else:
         # This should not happen as non-2xx codes trigger HTTPError
         raise WebRequestError(f"Unexpected response code: {code}")
-
-
-def makeRequestAndParse(api_request, output_type):
-    code = None
-    webResults = None
-    try:
-        with urlopen(api_request) as response:
-            code = response.getcode()
-            webResults = json.loads(response.read().decode("utf-8"))
-    except ValueError:
-        if code != 200:
-            print(urlopen(api_request).read().decode("utf-8"))
-        else:
-            raise WebRequestError("Something went wrong. Error code = " + str(code))
-    if code == 200:
-        try:
-
-            if len(webResults) > 0:  # type: ignore
-                # names = ['country', 'category', 'historicalDataSymbol', 'lastUpdate']
-                # names2 = ['Country', 'Category', 'HistoricalDataSymbol', 'LastUpdate']
-                maindf = pd.DataFrame.from_records(webResults)  # type: ignore  # columns=names2
-
-            else:
-                raise ParametersError("No data available for the provided parameters.")
-            if output_type == None or output_type == "dict":
-                output = maindf.to_dict("dict")
-            elif output_type == "df":
-                output = maindf
-            elif output_type == "raw":
-                output = webResults
-            else:
-                raise ParametersError(
-                    "output_type options : df(default) for data frame or raw for unparsed results."
-                )
-            return output
-        except ValueError:
-            pass
-    else:
-        return ""
 
 
 def checkDates(baseLink, initDate=None, endDate=None):

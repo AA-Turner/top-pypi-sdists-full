@@ -15,8 +15,9 @@ import pytest
 from shipmill.cli import main
 from shipmill.errors import ReleaseError
 from shipmill.item_status import Ref, explain
+from shipmill.model import ItemRef
 from shipmill.status import Issue, Pull, Row, parse_issues, read_issues
-from shipmill.walk import HANDED, Hand, Handed, Head, Waited
+from shipmill.walk import HANDED, Hand, Handed, Head
 
 from .test_parked_due import ago, triaged
 from .test_status_item import NONE, Fake
@@ -37,9 +38,9 @@ def hands(path: Path) -> Path:
     and one with neither, which will be due"""
     Handed(
         {
-            "ISSUES NEW #5": Hand("s1", AT, idle=True, waits=Waited("o/lib", 12)),
+            "ISSUES NEW #5": Hand("s1", AT, idle=True, waits=ItemRef("o/lib", 12)),
             "ISSUES NEW #6": Hand("s1", AT, idle=True, wake=True),
-            "ISSUES NEW #7": Hand("s1", AT, idle=True, waits=Waited("o/r", 3), wake=True),
+            "ISSUES NEW #7": Hand("s1", AT, idle=True, waits=ItemRef("o/r", 3), wake=True),
             "PRS_OPEN #8": Hand("s1", AT, Head("a" * 40, None), idle=True),
         }
     ).save(path)
@@ -212,7 +213,7 @@ def test_s092_16_the_docs_say_what_spec_092s_docs_list_says(ws: ModuleType) -> N
     triage = ("skills", "github-issue-triage")
     for parked in ((*triage, "SKILL.md"), (*triage, "references", "triage-rubric.md")):
         assert "PARKED_DUE" in folded(*parked), parked
-    assert "PARKED_DUE" in folded(*triage, "scripts", "triage_state.py")
+    assert "PARKED_DUE" in folded("src", "shipmill", "state", "triage.py")  # triage_state.py's logic (S-148-5)
     for due in ((*triage, "references", "needs-decision.md"), ("skills", "github-pr-triage", "SKILL.md")):
         text = folded(*due)
         assert "idle_days" in text and "waits-on marker" in text and "needs-decision question" in text, due

@@ -4344,6 +4344,16 @@ async def lifespan(app: FastAPI):
     )
     app.state.finance_inbox_watcher = finance_inbox_watcher
 
+    from agntspace.automation.file_inboxes import FileInboxes
+    from agntspace.automation.inbox_setup import ManagedInboxes
+
+    _file_config = os.environ.get("AGNTSPACE_FILE_INBOX_CONFIG", "").strip()
+    app.state.file_inboxes = (
+        FileInboxes(Path(_file_config), settings.root_dir, settings_service, activity_logger)
+        if _file_config else
+        ManagedInboxes(settings.app_dir, settings.root_dir, settings_service, activity_logger)
+    )
+
     # One-time idempotent migration: move historical receipts out of
     # finance/inbox/ into finance/library/YYYY-MM/{txn_id}{ext} so the
     # vault state matches the post-2026-04 attachment layout. Bounded at
@@ -12427,6 +12437,7 @@ This skill was flagged as missing from **{agent_name}** during a health check.
             ("cron", cron),
             ("raw_watcher", raw_watcher),
             ("finance_inbox_watcher", finance_inbox_watcher),
+            ("file_inboxes", app.state.file_inboxes),
         ]
         _career_w = getattr(app.state, "career_inbox_watcher", None)
         if _career_w is not None:
@@ -13204,6 +13215,7 @@ This skill was flagged as missing from **{agent_name}** during a health check.
         except Exception:
             log.exception("fs_bridge stop failed")
     raw_watcher.stop()
+    app.state.file_inboxes.stop()
     _fin_w = getattr(app.state, "finance_inbox_watcher", None)
     if _fin_w is not None:
         try:
@@ -13684,6 +13696,9 @@ def create_app() -> FastAPI:
     app.include_router(audit_router, prefix="/api")
     app.include_router(activity_router, prefix="/api")
     app.include_router(bibliography_router, prefix="/api")
+    from agntspace.api.routes.file_inboxes import router as file_inboxes_router
+
+    app.include_router(file_inboxes_router, prefix="/api")
     app.include_router(guardian_router, prefix="/api")
     app.include_router(domains_router, prefix="/api")
     app.include_router(orchestrator_router, prefix="/api")

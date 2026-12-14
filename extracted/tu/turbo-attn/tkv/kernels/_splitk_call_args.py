@@ -285,6 +285,7 @@ class UnifiedSplitKBypassLaunchArgs:
             self.prescale_t,
             int(self.reduce_groups),
             self.plan,
+            float(getattr(ld, "q_scale", 1.0)),
             *(() if self.alibi_t is None else (self.alibi_t,)),
             *(
                 ()
@@ -498,6 +499,7 @@ class MtpUnifiedSplitKBypassLaunchArgs:
             self.lse_out,
             self.sink_t,
             self.prescale_t,
+            float(getattr(ld, "q_scale", 1.0)),
             *(() if self.alibi_t is None else (self.alibi_t,)),
             *(
                 ()

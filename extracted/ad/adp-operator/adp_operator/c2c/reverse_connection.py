@@ -1,14 +1,13 @@
 import json
 import logging
 import queue
-import select
 import socket
 import threading
 import uuid
 from typing import Iterator
 
 from adp_operator.c2c.bridge_stream import BridgeStreamPool
-from adp_operator.c2c.protocol import client_handshake, read_json_request, send_json
+from adp_operator.c2c.protocol import client_handshake, read_json_request, send_json, wait_readable
 from adp_operator.c2c.socket_channel import read_json_response_line, relay_sockets
 from adp_operator.c2c.capabilities import executor_has_capability
 
@@ -289,9 +288,7 @@ class ReverseConnection:
         buffer = bytearray()
         while not self._closed.is_set():
             try:
-                readable, _, _ = select.select(
-                    [self.connection], [], [], HEARTBEAT_TIMEOUT
-                )
+                readable = wait_readable(self.connection, HEARTBEAT_TIMEOUT)
             except OSError:
                 if self._closed.is_set():
                     return

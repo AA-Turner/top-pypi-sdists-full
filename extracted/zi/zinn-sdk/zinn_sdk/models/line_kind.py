@@ -4,6 +4,7 @@ from enum import StrEnum
 class LineKind(StrEnum):
     ADHOC_CHARGE = "adhoc_charge"
     AGED_DOMAIN = "aged_domain"
+    AGED_DOMAIN_TRANSFER = "aged_domain_transfer"
     AI_USAGE = "ai_usage"
     BOARDS_PLAN = "boards_plan"
     COMPUTE_OVERAGE = "compute_overage"

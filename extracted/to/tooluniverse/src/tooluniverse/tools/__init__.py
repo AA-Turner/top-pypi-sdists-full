@@ -1,7 +1,7 @@
 """
 ToolUniverse Tools
 
-Type-safe Python interface to 3073 scientific tools.
+Type-safe Python interface to 3081 scientific tools.
 Each tool is in its own module for minimal import overhead.
 
 Usage:
@@ -47,6 +47,8 @@ from .ADMETAI_predict_solubility_lipophilicity_hydration import (
 from .ADMETAI_predict_stress_response import ADMETAI_predict_stress_response
 from .ADMETAI_predict_toxicity import ADMETAI_predict_toxicity
 from .ADMETAnalyzerAgent import ADMETAnalyzerAgent
+from .AFLOW_get_material import AFLOW_get_material
+from .AFLOW_search_materials import AFLOW_search_materials
 from .AFND_search_hla_allele_frequencies import AFND_search_hla_allele_frequencies
 from .AHA_ACC_get_guideline import AHA_ACC_get_guideline
 from .AHA_ACC_search_guidelines import AHA_ACC_search_guidelines
@@ -1651,8 +1653,12 @@ from .MediaDive_get_ingredient import MediaDive_get_ingredient
 from .MediaDive_get_medium import MediaDive_get_medium
 from .MediaDive_search_ingredients import MediaDive_search_ingredients
 from .MediaDive_search_media import MediaDive_search_media
+from .MedicaidNADAC_get_acquisition_cost import MedicaidNADAC_get_acquisition_cost
+from .Medicaid_get_drug_spending import Medicaid_get_drug_spending
 from .MedicalLiteratureReviewer import MedicalLiteratureReviewer
 from .MedicalTermNormalizer import MedicalTermNormalizer
+from .Medicare_get_partb_drug_spending import Medicare_get_partb_drug_spending
+from .Medicare_get_partd_drug_spending import Medicare_get_partd_drug_spending
 from .MedlinePlus_connect_lookup_by_code import MedlinePlus_connect_lookup_by_code
 from .MedlinePlus_get_genetics_condition_by_name import (
     MedlinePlus_get_genetics_condition_by_name,
@@ -2227,6 +2233,8 @@ from .OrthoDB_get_orthologs import OrthoDB_get_orthologs
 from .OrthoDB_search_groups import OrthoDB_search_groups
 from .OutputSummarizationComposer import OutputSummarizationComposer
 from .OverallSummaryAgent import OverallSummaryAgent
+from .OxO_get_ontology_mappings import OxO_get_ontology_mappings
+from .OxO_search_ontology_mappings import OxO_search_ontology_mappings
 from .PANTHER_enrichment import PANTHER_enrichment
 from .PANTHER_gene_info import PANTHER_gene_info
 from .PANTHER_ortholog import PANTHER_ortholog
@@ -3670,6 +3678,8 @@ __all__ = [
     "ADMETAI_predict_stress_response",
     "ADMETAI_predict_toxicity",
     "ADMETAnalyzerAgent",
+    "AFLOW_get_material",
+    "AFLOW_search_materials",
     "AFND_search_hla_allele_frequencies",
     "AHA_ACC_get_guideline",
     "AHA_ACC_search_guidelines",
@@ -5022,8 +5032,12 @@ __all__ = [
     "MediaDive_get_medium",
     "MediaDive_search_ingredients",
     "MediaDive_search_media",
+    "MedicaidNADAC_get_acquisition_cost",
+    "Medicaid_get_drug_spending",
     "MedicalLiteratureReviewer",
     "MedicalTermNormalizer",
+    "Medicare_get_partb_drug_spending",
+    "Medicare_get_partd_drug_spending",
     "MedlinePlus_connect_lookup_by_code",
     "MedlinePlus_get_genetics_condition_by_name",
     "MedlinePlus_get_genetics_gene_by_name",
@@ -5446,6 +5460,8 @@ __all__ = [
     "OrthoDB_search_groups",
     "OutputSummarizationComposer",
     "OverallSummaryAgent",
+    "OxO_get_ontology_mappings",
+    "OxO_search_ontology_mappings",
     "PANTHER_enrichment",
     "PANTHER_gene_info",
     "PANTHER_ortholog",

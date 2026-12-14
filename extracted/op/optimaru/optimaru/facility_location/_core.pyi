@@ -119,6 +119,25 @@ class SolverConfig:
         """Every setting by group and name: the shape of a request's ``solver_parameters``."""
         ...
 
+    class Construction:
+        """``config.construction``: The first solution s0."""
+
+        portfolio: str
+        """The construction portfolio: "off" (default), "rotate" (start i of a multi-start
+        run uses construction i mod n) or "best" (every start runs every registered
+        construction and keeps the best). Without a registered construction it changes
+        nothing as long as the construction finishes within the time limit (under a
+        portfolio it stops there and places the rest without a scan: the result may
+        leave elements unassigned or break hard constraints). See
+        docs/extending.md, "Constructions of your own"."""
+        portfolio_seconds: float
+        """"best": the wall time all constructions of a start may take together. 0 = a
+        tenth of the time limit. "best" depends on the clock, so it is not reproducible for a
+        seed; "rotate" is, as long as the construction finishes within the time limit."""
+
+    construction: Construction
+    """The first solution s0."""
+
     class Stop:
         """``config.stop``: When the search stops: the first limit reached."""
 
@@ -185,6 +204,12 @@ class SolverConfig:
         surroundings in a single step; the closed one's consumers go to their nearest facility with
         room, and the facilities with room take the consumers nearer to them. Without it the search
         keeps the facilities it first settles on."""
+        open_facility: bool
+        """Enable OpenFacilityMove (default False): open a closed facility and let it take the
+        consumers nearer to it than to their facility while it has room, then let the facilities
+        that gave consumers away take theirs. No facility closes in the move, so it reaches a
+        solution with one facility more, which no other move does. Off by default: from nothing it
+        made the cost of a 50-facility, 200-consumer instance worse."""
 
     custom_moves: CustomMoves
     """A step's move: this use case's own moves, each with an equal part of their share of steps (one part stays with the small moves)."""

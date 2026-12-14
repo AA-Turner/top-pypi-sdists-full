@@ -92,6 +92,7 @@
 #endif
 #include <cuda_bf16.h>
 #include <cuda_runtime.h>
+#include "_tkv_pdl.cuh"
 #include <math_constants.h>
 
 #include "_tkv_aux_meta.h"
@@ -167,6 +168,8 @@ __global__ __launch_bounds__(kThreads) void tq_prefill_split_combine_kernel(
     const float* __restrict__ lse_base =
         lse_accum + (long long)tok * lse_stride_tok + (long long)head * lse_stride_head;
 
+    tkv_pdl_wait();
+
     // ── Pass 1: the row's LSEs, read from global memory once per CTA. ──
     for (int s = threadIdx.x; s < num_splits; s += kThreads) {
         lse_s[s] = lse_base[(long long)s * lse_stride_split];
@@ -214,6 +217,7 @@ __global__ __launch_bounds__(kThreads) void tq_prefill_split_combine_kernel(
         for (int d = threadIdx.x; d < head_dim; d += kThreads) {
             out_row[d] = __float2bfloat16(0.0f);
         }
+        tkv_pdl_launch_dependents();
         return;
     }
 
@@ -248,6 +252,7 @@ __global__ __launch_bounds__(kThreads) void tq_prefill_split_combine_kernel(
             }
         }
     }
+    tkv_pdl_launch_dependents();
 }
 
 }  // namespace

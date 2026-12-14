@@ -309,6 +309,25 @@ def test_resolve_workspace_default_mode_is_coding(tmp_path: Path) -> None:
     assert ws.policy.write == "allow"
 
 
+@pytest.mark.parametrize("mode", ["readonly", "coding"])
+def test_resolve_workspace_commands_follow_the_system_proxy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    # Settings → System proxy covers the shell too: on, commands get the
+    # machine's proxy the scrubbed environment would drop; off, none.
+    monkeypatch.setattr(
+        "urllib.request.getproxies", lambda: {"https": "http://127.0.0.1:7890"}
+    )
+    deployment = builder.Deployment(workspace=str(tmp_path))
+    monkeypatch.setenv("LOVIA_HTTP_TRUST_ENV", "1")
+    ws = builder.resolve_workspace(deployment, _ws_config(mode=mode))
+    assert ws is not None and ws.env is not None
+    assert ws.env["HTTPS_PROXY"] == "http://127.0.0.1:7890"
+    monkeypatch.setenv("LOVIA_HTTP_TRUST_ENV", "0")
+    ws = builder.resolve_workspace(deployment, _ws_config(mode=mode))
+    assert ws is not None and ws.env is None
+
+
 async def test_no_mode_reads_the_api_keys_of_a_home_inside_the_workspace(
     tmp_path: Path,
 ) -> None:
@@ -733,6 +752,43 @@ def test_main_port_in_use_is_an_error_without_a_banner(
     )
 
 
+def test_listen_stops_past_a_connection_asyncio_never_let_go(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # What Windows' proactor loop leaves when a reset connection's cleanup
+    # raises (python/cpython#160429): a client that never detaches, so
+    # asyncio's Server.wait_closed() waits for ever.
+    import threading
+
+    import uvicorn
+    from fastapi import FastAPI
+
+    class Leaked:
+        pass
+
+    leaked = Leaked()  # held here: the server keeps its clients weakly
+
+    async def leak_then_stop(self: uvicorn.Server) -> None:
+        self.servers[0]._clients.add(leaked)  # type: ignore[attr-defined]
+
+    monkeypatch.setattr(uvicorn.Server, "main_loop", leak_then_stop)
+    monkeypatch.setitem(sys.modules, "uvloop", None)  # asyncio's loop, as on Windows
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    served = threading.Thread(
+        target=cli._listen,
+        args=(FastAPI(),),
+        kwargs=dict(
+            host="127.0.0.1", port=port, root_path="", log_level="warning", banner=""
+        ),
+        daemon=True,
+    )
+    served.start()
+    served.join(10)
+    assert not served.is_alive()
+
+
 def test_reload_needs_app(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -759,16 +815,20 @@ def test_reload_hands_the_worker_what_it_rebuilds_the_app_from(
         "from lovia.testing import ScriptedProvider\n"
         "agent = Agent(name='r', model=ScriptedProvider([]))\n",
     )
-    run: dict[str, object] = {}
-    monkeypatch.setattr(uvicorn, "run", lambda app, **k: run.update(app=app, **k))
+    from lovia.web import _uvicorn
+
+    run: list[uvicorn.Config] = []
+    monkeypatch.setattr(_uvicorn, "run", run.append)
     monkeypatch.setenv(cli._RELOAD_ENV, "")  # restored after the test
+    (tmp_path / "src").mkdir()  # uvicorn drops a --reload-dir that isn't there
     argv = ["--app", "agentmod_reload:agent", "--host", "0.0.0.0", "--port", "9200"]
     argv += ["--title", "Dev", "--db", "chats.db", "--reload", "--reload-dir", "src"]
     assert cli.main(argv) == 0
-    assert run["app"] == "lovia.web.__main__:_reload_app"
-    assert run["factory"] is True and run["reload"] is True
-    assert run["reload_dirs"] == ["src"]
-    assert (run["host"], run["port"]) == ("0.0.0.0", 9200)
+    [config] = run
+    assert config.app == "lovia.web.__main__:_reload_app"
+    assert config.factory is True and config.should_reload
+    assert config.reload_dirs == [(tmp_path / "src").resolve()]
+    assert (config.host, config.port) == ("0.0.0.0", 9200)
     out = capsys.readouterr().out
     # Generated, announced and linked once, in the parent, before the workers
     # bind; the app's module is not printed.

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
-from shipmill import answer, cli_command
+from shipmill import answer, cli_command, model
 from shipmill.agent_marker import marked
 from shipmill.errors import ReleaseError
 from shipmill.label_registry import FOCUS as FOCUS_LABEL
@@ -23,6 +23,7 @@ from shipmill.label_registry import OPPORTUNITY as OPPORTUNITY_LABEL
 from shipmill.label_registry import PLANNED as PLANNED_LABEL
 from shipmill.label_registry import PROJECT as PROJECT_LABEL
 from shipmill.label_registry import look
+from shipmill.model import HEAD_HOLDER, Holder, Kind
 from shipmill.operations import Code, Done, Next, refuse
 
 CHECK_TITLE = "Check: "  # a check issue's title (spec 042, 106)
@@ -75,6 +76,7 @@ class Head:
     number: int
     state: str
     check: int | None
+    holder: Holder  # S-152-5: the line's word through model.HEAD_HOLDER, a JSON null as `none`
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,11 +109,12 @@ def read_projects(out: str) -> Projects:
             continue
         try:
             number, state, check = int(line["number"]), str(line["state"]), line["check"]
+            holder = HEAD_HOLDER["none" if line["holder"] is None else line["holder"]]  # S-152-6
         except KeyError, TypeError, ValueError:
             raise ReleaseError(
                 f"intake_state.py --projects printed a head without its fields: {text[:200]!r}"
             ) from None
-        heads[number] = Head(number, state, None if check is None else int(check))
+        heads[number] = Head(number, state, None if check is None else int(check), holder)
     if slots is None:
         return Projects(heads)
     try:
@@ -207,7 +210,7 @@ def compose(
     verb = request.verb
     _maintainer(request.by, maintainers)
     where = f"project {verb}"
-    if item.pull:
+    if item.kind is Kind.PULL:
         raise refuse(Code.NOT_THIS_KIND, f"#{item.number} is a pull request; {where} moves an issue")
     if not item.open:
         raise refuse(Code.ITEM_CLOSED, f"#{item.number} is closed, so {where} moves nothing")
@@ -313,8 +316,8 @@ def write(step: Step, item: answer.Item, hub: Hub, dry_run: bool, say: Callable[
     """Create the label the move adds when the repository lacks it (#1828), then post the relay,
     then take needs-decision off when it answered a question, then the label or the close; with
     dry_run print each step and write nothing"""
-    names = {name.lower() for name in hub.repo_labels()} if step.add is not None else set()
-    missing = step.add if step.add is not None and step.add.lower() not in names else None  # GitHub ignores case
+    names = model.Labels.of(hub.repo_labels()) if step.add is not None else model.Labels()
+    missing = step.add if step.add is not None and step.add not in names else None  # GitHub ignores case
     if dry_run:
         lines = [f"label: create `{missing}`"] if missing is not None else []
         lines.append(step.body)
@@ -392,10 +395,10 @@ def compose_check(
     if "\n" in title or "\r" in title:
         raise refuse(Code.BAD_ARGUMENTS, "project check's --title holds several lines; a title is one line")
     check = _text("--check-file", request.check)
-    if item.pull or not item.open:
+    if item.kind is Kind.PULL or not item.open:
         raise refuse(
             Code.NOT_THIS_KIND,
-            f"#{item.number} is {'a pull request' if item.pull else 'closed'}, so it gets no check issue",
+            f"#{item.number} is {'a pull request' if item.kind is Kind.PULL else 'closed'}, so it gets no check issue",
         )
     head = projects().heads.get(item.number)
     if head is None:
@@ -472,8 +475,8 @@ def compose_opportunity(
         raise refuse(
             Code.NOT_THIS_KIND, f"#{item.number} isn't labelled `{OPPORTUNITY_LABEL}`, so {where} moves nothing"
         )
-    if item.pull or not item.open:
-        what = "a pull request" if item.pull else "closed"
+    if item.kind is Kind.PULL or not item.open:
+        what = "a pull request" if item.kind is Kind.PULL else "closed"
         raise refuse(Code.NOT_THIS_KIND, f"#{item.number} is {what}, so {where} moves nothing")
     planned = PLANNED_LABEL in item.labels
     accepted = answer.Request(

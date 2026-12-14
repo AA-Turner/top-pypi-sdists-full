@@ -16,7 +16,7 @@ class Provider(BaseProvider):
     """Provider class for Conoha"""
 
     @staticmethod
-    def get_nameservers() -> list[str]:
+    def get_ns_domains() -> list[str]:
         return ["conoha.io"]
 
     @staticmethod
@@ -217,7 +217,7 @@ class Provider(BaseProvider):
 
     def _record_payload(self, rtype, name, content):
         priority = self._get_lexicon_option("priority")
-        ttl = self._get_lexicon_option("ttl")
+        ttl = self._get_lexicon_ttl()
         return {
             "name": self._fqdn_name(name) if name else None,
             "type": rtype,

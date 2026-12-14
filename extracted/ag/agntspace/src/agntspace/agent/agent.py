@@ -4695,6 +4695,10 @@ class Agent:
                             return
                     # Genuinely no tool path (chit-chat / general knowledge /
                     # model declined to search) — plain conversational streaming.
+                    # One keyword is enough to keep the tools (2026-12-14):
+                    # _relevant_tools_for_turn already applied that bar, so a
+                    # ledger question with one finance keyword arrives here
+                    # with list_line_items in _relevant_names.
                     if set(_relevant_names) & valid_tools:
                         # The message is about a tool this turn can offer
                         # (2026-11-21). It goes to the tool loop below. Plain
@@ -4714,11 +4718,7 @@ class Agent:
                         # Tell the model not to attempt tool calls in text —
                         # the system prompt mentions tools but we're streaming
                         # without tool support now.
-                        _effective_system = (_effective_system or "") + (
-                            "\n\nIMPORTANT: You cannot call tools right now. "
-                            "Do NOT output JSON, tool_code, or any tool call syntax. "
-                            "Respond conversationally in plain natural language only."
-                        )
+                        _effective_system = (_effective_system or "") + "\n\n" + self._local_no_tools_note()
 
             if tool_defs and self._tool_executor:
                 # Tool-enabled path: run tool loop non-streaming, then stream the final answer
@@ -6900,17 +6900,59 @@ class Agent:
         """The tools this message is about, for a LOCAL turn: keyword matches
         first, then the semantic candidates (any language). ``[]`` for a cloud
         model, which is offered every tool anyway.
+
+        When no namespace reaches the budget's two-keyword bar, one keyword is
+        enough (``local_tools.tool_loop_tool_names``). This is the one place
+        both chat paths ask, for local MODE and for a local model picked for a
+        single conversation alike. On 2026-12-14 the fix lived only in
+        ``chat_stream``'s local-mode branch: a conversation pinned to
+        qwen2.5:14b on a server in cloud mode never reached it, got the static
+        allowlist without ``list_line_items``, answered "I'll use the
+        list_line_items tool", and stopped. With an empty relevant set the
+        zero-tool reply review did not run either.
         """
         if not text or not tool_defs or not self._turn_is_local(model):
             return []
-        from agntspace.llm.local_tools import relevant_tool_names
+        from agntspace.llm.local_tools import relevant_tool_names, tool_loop_tool_names
 
         config = self._local_tool_config()
-        keyword = relevant_tool_names(text, self._namespace_resolver(), config, tool_defs)
+        resolver = self._namespace_resolver()
+        keyword = relevant_tool_names(text, resolver, config, tool_defs)
+        if not keyword:
+            keyword = tool_loop_tool_names(text, resolver, config, tool_defs)
         semantic = await self._semantic_tool_index().candidates(
             text, tool_defs, config.get("semantic_candidates") if isinstance(config, dict) else None,
         )
         return list(dict.fromkeys(keyword + semantic))
+
+    # Used when prompt.yaml has no ``no_tools_note``.
+    _NO_TOOLS_NOTE_DEFAULT = (
+        "IMPORTANT: You cannot call tools right now. Do NOT output JSON, "
+        "tool_code, or any tool call syntax. Respond conversationally in plain "
+        "natural language only. Nothing runs after this reply, so never say you "
+        "will check, look up, search, fetch or do something: either answer from "
+        "what you were given or say plainly that you could not look it up."
+    )
+
+    def _local_no_tools_note(self) -> str:
+        """The system note for a local turn streamed without tools.
+
+        Strategy text, so it lives in ``local-intents/config/prompt.yaml``
+        (``no_tools_note``). It forbids promising an action, because this turn
+        has none: on 2026-12-14 the old note said only "respond
+        conversationally", and the model answered a ledger question with "I'll
+        check your finance ledger" — a promise nothing would keep (Rule 16).
+        """
+        loader = getattr(self, "_skill_loader", None)
+        if loader is not None and hasattr(loader, "load_skill_config_file"):
+            try:
+                block = loader.load_skill_config_file("local-intents", "prompt.yaml")
+            except Exception:
+                block = None
+            note = block.get("no_tools_note") if isinstance(block, dict) else None
+            if isinstance(note, str) and note.strip():
+                return note.strip()
+        return self._NO_TOOLS_NOTE_DEFAULT
 
     def _namespace_resolver(self) -> Any:
         """The tool-namespace resolver the registry was given at boot, or None."""

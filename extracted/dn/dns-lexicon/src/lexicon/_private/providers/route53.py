@@ -67,7 +67,7 @@ class Provider(BaseProvider):
     """Provide AWS Route 53 implementation of Lexicon Provider interface."""
 
     @staticmethod
-    def get_nameservers() -> list[re.Pattern]:
+    def get_ns_domains() -> list[re.Pattern]:
         return [re.compile(r"^awsdns-\d+\.\w+$")]
 
     @staticmethod
@@ -179,7 +179,7 @@ class Provider(BaseProvider):
             raise AuthenticationError("No domain found")
 
     def _change_record_sets(self, action, rtype, name, content):
-        ttl = self._get_lexicon_option("ttl")
+        ttl = self._get_lexicon_ttl()
         resource_records = []
         if isinstance(content, list):
             for i in content:

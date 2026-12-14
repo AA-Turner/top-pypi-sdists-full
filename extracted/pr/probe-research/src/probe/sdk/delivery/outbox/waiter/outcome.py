@@ -85,6 +85,8 @@ class WaitResult:
     #: For `DATA_REFUSED`: the run read's `ingest.refusals` of this attempt, each with its kind,
     #: counts and the server's sentence (`message.text`).
     refusals: list = field(default_factory=list)
+    #: For `NO_SENDER`: why no Probe service took the drain (`detached.get_why_not_taken`), None when unknown (T2b).
+    no_sender_why: str | None = None
 
     @property
     def is_delivered(self) -> bool:

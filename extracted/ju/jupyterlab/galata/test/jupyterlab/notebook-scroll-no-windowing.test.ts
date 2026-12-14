@@ -370,11 +370,13 @@ test.describe('Notebook scroll on execution (no windowing)', () => {
     await page.mouse.wheel(0, 600);
 
     // Let the scroll settle before taking the reference measurement
+    // eslint-disable-next-line playwright/no-wait-for-timeout
     await page.waitForTimeout(500);
     const referenceBox = (await thirdCell!.boundingBox())!;
 
     await execution;
     // Allow the layout to settle after the last output arrived
+    // eslint-disable-next-line playwright/no-wait-for-timeout
     await page.waitForTimeout(500);
 
     // The position the user scrolled to should have been kept while the
@@ -491,8 +493,10 @@ test.describe('Notebook scroll over long outputs (no windowing)', () => {
     // Scroll piece by piece checking that there is no jump
     while (previousOffset > 75) {
       await page.mouse.wheel(0, -100);
-      // Explicit wait because mouse wheel does not wait for scrolling.
-      await page.waitForTimeout(150);
+      // poll until the scroll triggered by the wheel event has been applied.
+      await expect
+        .poll(() => outer.evaluate(node => node.scrollTop))
+        .not.toBe(previousOffset);
       const offset = await outer.evaluate(node => node.scrollTop);
       const diff = previousOffset - offset;
       // The scroll should be by about 100px, but because wheel event

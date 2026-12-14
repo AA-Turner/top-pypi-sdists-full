@@ -69,6 +69,11 @@ router = APIRouter(prefix="/finance", tags=["finance"])
 # ────────────────────────────────────────────────────────────────────
 # Service handles
 # ────────────────────────────────────────────────────────────────────
+# "Every row" for a ledger read whose caller needs the full filtered set (a
+# detail page's totals). A literal 10000 here silently capped those totals.
+_NO_LIMIT = 10**9  # arch:bounded-by-domain — sentinel meaning no limit
+
+
 def _ledger(request: Request):
     svc = getattr(request.app.state, "finance_ledger", None)
     if svc is None:
@@ -4942,6 +4947,50 @@ _FINANCE_SUMMARY_LOCK = asyncio.Lock()
 _FINANCE_ANALYTICS_CACHE: dict[tuple, dict] = {}
 _FINANCE_ANALYTICS_LOCK = asyncio.Lock()
 
+# The other dashboard views (aggregations, recurring, insights, follow-ups)
+# and the duplicate audit: one cache keyed by the ledger revision plus the
+# user's calendar day (several views answer relative to today). A view is
+# rebuilt only when the ledger changed, the day turned, or the TTL ceiling
+# passed (which bounds what a non-ledger input, such as the project list,
+# can leave stale). Same invalidation entry point as the summary.
+_FINANCE_VIEW_CACHE: dict[tuple, dict] = {}
+_FINANCE_VIEW_LOCKS: dict[tuple, asyncio.Lock] = {}
+_FINANCE_VIEW_TTL = 60.0
+
+
+async def _revision_cached(request: Request, key: tuple, build: Any) -> Any:
+    """Return ``await build()``, reused while the ledger revision and the
+    local day are unchanged. Concurrent callers for one key build once. A
+    ledger without a revision (in-memory) always builds."""
+    from agntspace.infra.timezone import local_today
+
+    ledger = _ledger(request)
+    revision_fn = getattr(ledger, "cache_revision", None)
+    revision = await revision_fn() if revision_fn is not None else None
+    if revision is None:
+        return await build()
+    full_key = (app_cache_key(request.app), *key)
+
+    def _fresh(stamp: tuple) -> Any:
+        hit = _FINANCE_VIEW_CACHE.get(full_key)
+        if hit and hit["stamp"] == stamp and _time_finance.monotonic() - hit["ts"] < _FINANCE_VIEW_TTL:
+            return hit
+        return None
+
+    hit = _fresh((revision, local_today()))
+    if hit is not None:
+        return hit["data"]
+    # A lock per event loop: tests run several loops in one process.
+    lock = _FINANCE_VIEW_LOCKS.setdefault((id(asyncio.get_running_loop()), full_key), asyncio.Lock())
+    async with lock:
+        stamp = (await revision_fn(), local_today())
+        hit = _fresh(stamp)
+        if hit is not None:
+            return hit["data"]
+        data = await build()
+        _FINANCE_VIEW_CACHE[full_key] = {"ts": _time_finance.monotonic(), "stamp": stamp, "data": data}
+        return data
+
 
 def invalidate_finance_summary_cache(request: Request) -> None:
     """Drop EVERY period entry for this app from the summary cache so
@@ -4968,6 +5017,8 @@ def invalidate_finance_summary_cache(request: Request) -> None:
         _FINANCE_SUMMARY_CACHE.pop(key, None)
     for key in [k for k in _FINANCE_ANALYTICS_CACHE if k[0] == app_id]:
         _FINANCE_ANALYTICS_CACHE.pop(key, None)
+    for key in [k for k in _FINANCE_VIEW_CACHE if k[0] == app_id]:
+        _FINANCE_VIEW_CACHE.pop(key, None)
 
 
 @router.get("/summary")
@@ -5412,6 +5463,23 @@ async def finance_aggregations(
     period: str = "",
     months_back: int = 12,
 ) -> dict:
+    """Per-project + per-category + monthly spend rollup, reused per ledger
+    revision (see ``_build_finance_aggregations`` for the shape)."""
+    key = (
+        "aggregations",
+        (period or "").strip().lower() or "all",
+        max(1, min(months_back, 24)),
+    )
+    return await _revision_cached(
+        request, key, lambda: _build_finance_aggregations(request, period, months_back),
+    )
+
+
+async def _build_finance_aggregations(
+    request: Request,
+    period: str = "",
+    months_back: int = 12,
+) -> dict:
     """Per-project + per-category + 12-month spend rollup for the dashboard.
 
     Returns three orthogonal slices:
@@ -5450,10 +5518,11 @@ async def finance_aggregations(
     # (Rule 20; a personal ledger never approaches this bound).
     # Spend rows only: these are CONSUMPTION breakdowns (money-flow axis) —
     # income, transfers and loan payments live in the flows/cash-flow views.
+    from agntspace.finance.ledger import load_verified
     from agntspace.finance.types import is_spend_type as _is_spend
 
     all_verified = [
-        t for t in await ledger.list_transactions(status="verified", limit=1_000_000)
+        t for t in await load_verified(ledger)
         if _is_spend(getattr(t, "txn_type", None))
     ]
 
@@ -5821,6 +5890,12 @@ async def finance_follow_ups(request: Request) -> dict:
     ``action_url`` deep-link that opens the relevant view filtered
     accordingly.
     """
+    return await _revision_cached(
+        request, ("follow-ups",), lambda: _build_finance_follow_ups(request),
+    )
+
+
+async def _build_finance_follow_ups(request: Request) -> dict:
     from datetime import UTC, datetime, timedelta
     from decimal import Decimal
 
@@ -5845,10 +5920,14 @@ async def finance_follow_ups(request: Request) -> dict:
     # Spend rows only — an income or transfer row legitimately has no
     # category/project, and nagging the user to categorize their salary
     # is noise, not a follow-up.
+    from agntspace.finance.ledger import load_verified
     from agntspace.finance.types import is_spend_type as _is_spend_fu
 
+    # The WHOLE verified ledger: this read was capped at the newest 2,000
+    # rows, so every count below stopped at the cap (Rule 20). It is the
+    # same revision-cached snapshot the rest of the dashboard walks.
     verified = [
-        t for t in await ledger.list_transactions(status="verified", limit=2000)
+        t for t in await load_verified(ledger)
         if _is_spend_fu(getattr(t, "txn_type", None))
     ]
     unattributed_examples: list[dict] = []
@@ -6199,6 +6278,7 @@ async def finance_project_detail(
     project_slug: str,
     months_back: int = 12,
     txn_limit: int = 50,
+    offset: int = 0,
 ) -> dict:
     """One-shot project-detail endpoint for /finance/projects/{slug}.
 
@@ -6226,12 +6306,13 @@ async def finance_project_detail(
     ledger = _ledger(request)
     months_back = max(1, min(months_back, 24))
     txn_limit = max(1, min(txn_limit, 500))
+    offset = max(0, offset)
 
     # All verified txns for this project (no date filter — full history)
     project_txns = await ledger.list_transactions(
         status="verified",
         project_slug=project_slug,
-        limit=10000,
+        limit=_NO_LIMIT,
     )
 
     # Drafts stay out of verified spend. They are listed so a project that
@@ -6239,7 +6320,7 @@ async def finance_project_detail(
     draft_txns = await ledger.list_transactions(
         status="draft",
         project_slug=project_slug,
-        limit=10000,
+        limit=_NO_LIMIT,
     )
 
     # Linked budgets — ANY budget targeting this project_slug
@@ -6353,7 +6434,7 @@ async def finance_project_detail(
 
     # ── Recent transactions (newest-first, capped) ───────────────
     project_txns.sort(key=lambda t: (t.txn_date or "", t.txn_id), reverse=True)
-    recent_out = [_project_cost_row(t) for t in project_txns[:txn_limit]]
+    recent_out = [_project_cost_row(t) for t in project_txns[offset:offset + txn_limit]]
     by_document_type = _project_document_totals(project_txns)
 
     draft_txns.sort(key=lambda t: (t.txn_date or "", t.txn_id), reverse=True)
@@ -6377,7 +6458,7 @@ async def finance_project_detail(
         "has_budget": len(budgets_out) > 0,
         "transactions": recent_out,
         "total_transactions": len(project_txns),
-        "has_more_transactions": len(project_txns) > txn_limit,
+        "has_more_transactions": offset + len(recent_out) < len(project_txns),
         "by_document_type": by_document_type,
         "pending": pending_out,
         "pending_total": len(draft_txns),
@@ -6413,33 +6494,40 @@ async def finance_recurring(
         (default 3 — below this is just two coincidences).
       - ``day_tolerance``: stdev floor for "stable interval" classification.
     """
+    from agntspace.finance.ledger import load_verified
     from agntspace.finance.recurring import days_until, detect_recurring_charges
     from agntspace.finance.types import is_spend_type as _is_spend
 
     ledger = _ledger(request)
-    # A recurring INCOME (salary) is real but is not a "recurring charge" —
-    # spend rows only, same axis as every other consumption surface.
-    verified = [
-        t for t in await ledger.list_transactions(status="verified", limit=1_000_000)
-        if _is_spend(getattr(t, "txn_type", None))
-    ]
-    detected = detect_recurring_charges(
-        verified,
-        min_occurrences=max(2, min_occurrences),
-        day_tolerance=max(1, day_tolerance),
-    )
-    charges = [r.to_dict() for r in detected]
-    # Add days_until_next for the UI's "due in N days" badge
-    for c in charges:
-        c["days_until_next"] = days_until(c["predicted_next_date"])
-    return {
-        "items": charges,
-        "total": len(charges),
-        "params": {
-            "min_occurrences": min_occurrences,
-            "day_tolerance": day_tolerance,
-        },
-    }
+
+    async def _build() -> dict:
+        # A recurring INCOME (salary) is real but is not a "recurring charge" —
+        # spend rows only, same axis as every other consumption surface.
+        verified = [
+            t for t in await load_verified(ledger)
+            if _is_spend(getattr(t, "txn_type", None))
+        ]
+        # Pure CPU over the whole ledger: off the event loop.
+        detected = await asyncio.to_thread(
+            detect_recurring_charges,
+            verified,
+            min_occurrences=max(2, min_occurrences),
+            day_tolerance=max(1, day_tolerance),
+        )
+        charges = [r.to_dict() for r in detected]
+        # Add days_until_next for the UI's "due in N days" badge
+        for c in charges:
+            c["days_until_next"] = days_until(c["predicted_next_date"])
+        return {
+            "items": charges,
+            "total": len(charges),
+            "params": {
+                "min_occurrences": min_occurrences,
+                "day_tolerance": day_tolerance,
+            },
+        }
+
+    return await _revision_cached(request, ("recurring", min_occurrences, day_tolerance), _build)
 
 
 # ────────────────────────────────────────────────────────────────────
@@ -6456,20 +6544,11 @@ async def finance_insights(request: Request) -> dict:
     importance (warns first, info last).
     """
     from agntspace.finance.insights import compute_insights
+    from agntspace.finance.ledger import load_verified
     from agntspace.finance.recurring import detect_recurring_charges
     from agntspace.finance.types import is_spend_type as _is_spend
 
     ledger = _ledger(request)
-    # Monthly insights speak about SPENDING — the money-flow axis keeps
-    # income/transfer/loan rows out (yearly cash-flow insights live in
-    # /analytics, which sees all types).
-    verified = [
-        t for t in await ledger.list_transactions(status="verified", limit=1_000_000)
-        if _is_spend(getattr(t, "txn_type", None))
-    ]
-
-    # Recurring charges feed the recurring-subscription insight
-    recurring = detect_recurring_charges(verified, min_occurrences=3)
 
     # Known project slugs — for the "quiet project" insight. Derive from
     # the projects service when wired (so the heuristic doesn't fire on
@@ -6486,15 +6565,35 @@ async def finance_insights(request: Request) -> dict:
         except Exception:
             log.debug("project list failed; skipping quiet_project insight")
 
-    insights = compute_insights(
-        verified,
-        recurring_charges=recurring,
-        project_slugs_known=project_slugs_known or None,
+    async def _build() -> dict:
+        # Monthly insights speak about SPENDING — the money-flow axis keeps
+        # income/transfer/loan rows out (yearly cash-flow insights live in
+        # /analytics, which sees all types).
+        verified = [
+            t for t in await load_verified(ledger)
+            if _is_spend(getattr(t, "txn_type", None))
+        ]
+
+        def _compute() -> list:
+            # Recurring charges feed the recurring-subscription insight
+            recurring = detect_recurring_charges(verified, min_occurrences=3)
+            return compute_insights(
+                verified,
+                recurring_charges=recurring,
+                project_slugs_known=project_slugs_known or None,
+            )
+
+        # Pure CPU over the whole ledger: off the event loop.
+        insights = await asyncio.to_thread(_compute)
+        return {
+            "items": [i.to_dict() for i in insights],
+            "total": len(insights),
+        }
+
+    # The project list is not in the ledger, so it is part of the key.
+    return await _revision_cached(
+        request, ("insights", tuple(sorted(project_slugs_known))), _build,
     )
-    return {
-        "items": [i.to_dict() for i in insights],
-        "total": len(insights),
-    }
 
 
 # ────────────────────────────────────────────────────────────────────
@@ -6640,6 +6739,7 @@ async def finance_category_detail(
     category_slug: str,
     months_back: int = 12,
     txn_limit: int = 50,
+    offset: int = 0,
 ) -> dict:
     """One-shot category-detail endpoint for /finance/categories/{slug}.
 
@@ -6667,21 +6767,20 @@ async def finance_category_detail(
     ledger = _ledger(request)
     months_back = max(1, min(months_back, 24))
     txn_limit = max(1, min(txn_limit, 500))
+    offset = max(0, offset)
 
-    # Category lives on line items, so we filter txns post-hoc by
-    # presence of an item matching this slug. The list_transactions
-    # `category_slug` filter exists but item amounts vs txn totals
-    # require post-fetch math anyway, so pull verified once and walk.
-    all_verified = await ledger.list_transactions(status="verified", limit=10000)
-
+    # Category lives on line items: the ledger selects, in SQL, the
+    # transactions with at least one line in this category ("(uncategorized)"
+    # = a line with none), with no cap. The sums below then count only the
+    # matching lines. This used to load every verified transaction (capped
+    # at 10,000) and filter here.
     def _item_matches(item: Any) -> bool:
         slug = item.category_slug or "(uncategorized)"
         return slug == category_slug
 
-    def _txn_matches(t: Any) -> bool:
-        return any(_item_matches(item) for item in (t.items or ()))
-
-    matching_txns = [t for t in all_verified if _txn_matches(t)]
+    matching_txns = await ledger.list_transactions(
+        status="verified", category_slug=category_slug, limit=_NO_LIMIT,
+    )
 
     # Linked budgets — any budget targeting this category slug
     all_budgets = await ledger.list_budgets()
@@ -6828,7 +6927,7 @@ async def finance_category_detail(
 
     # ── Recent transactions (newest-first, capped) ───────────────
     matching_txns.sort(key=lambda t: (t.txn_date or "", t.txn_id), reverse=True)
-    recent = matching_txns[:txn_limit]
+    recent = matching_txns[offset:offset + txn_limit]
     recent_out = [
         {
             "txn_id": t.txn_id,
@@ -6860,7 +6959,7 @@ async def finance_category_detail(
         "has_budget": len(budgets_out) > 0,
         "transactions": recent_out,
         "total_transactions": len(matching_txns),
-        "has_more_transactions": len(matching_txns) > txn_limit,
+        "has_more_transactions": offset + len(recent) < len(matching_txns),
     }
 
 
@@ -6890,6 +6989,7 @@ async def finance_merchant_detail(
     merchant_slug: str,
     months_back: int = 12,
     txn_limit: int = 50,
+    offset: int = 0,
 ) -> dict:
     """One-shot merchant-detail endpoint for /finance/merchants/{slug}.
 
@@ -6916,6 +7016,7 @@ async def finance_merchant_detail(
     ledger = _ledger(request)
     months_back = max(1, min(months_back, 24))
     txn_limit = max(1, min(txn_limit, 500))
+    offset = max(0, offset)
 
     merchant = await merchants_svc.get(merchant_slug)
     if merchant is None:
@@ -6927,7 +7028,7 @@ async def finance_merchant_detail(
     merchant_txns = await ledger.list_transactions(
         status="verified",
         merchant_slug=merchant_slug,
-        limit=10000,
+        limit=_NO_LIMIT,
     )
 
     # ── Summary totals ───────────────────────────────────────────
@@ -7028,7 +7129,7 @@ async def finance_merchant_detail(
 
     # ── Recent transactions (newest-first, capped) ───────────────
     merchant_txns.sort(key=lambda t: (t.txn_date or "", t.txn_id), reverse=True)
-    recent = merchant_txns[:txn_limit]
+    recent = merchant_txns[offset:offset + txn_limit]
     recent_out = [
         {
             "txn_id": t.txn_id,
@@ -7078,7 +7179,7 @@ async def finance_merchant_detail(
         "top_projects": top_projects,
         "transactions": recent_out,
         "total_transactions": len(merchant_txns),
-        "has_more_transactions": len(merchant_txns) > txn_limit,
+        "has_more_transactions": offset + len(recent) < len(merchant_txns),
     }
 
 
@@ -7118,12 +7219,20 @@ def _duplicate_audit_cfg(request: Request) -> dict:
 
 
 async def _compute_duplicate_audit(request: Request):
+    """The audit plus the suppressions, reused per ledger revision: every
+    page of /duplicates and every resolve used to re-run the whole audit.
+    Suppressions and evidence live in the ledger database, so a change to
+    either moves the revision."""
     from agntspace.finance.duplicate_audit import run_duplicate_audit
 
     ledger = _ledger(request)
-    result = await run_duplicate_audit(ledger, _duplicate_audit_cfg(request))
-    suppressions = await ledger.list_duplicate_suppressions()
-    return result, suppressions
+
+    async def _build():
+        result = await run_duplicate_audit(ledger, _duplicate_audit_cfg(request))
+        suppressions = await ledger.list_duplicate_suppressions()
+        return result, suppressions
+
+    return await _revision_cached(request, ("duplicate-audit",), _build)
 
 
 def _serialize_group(g, suppressed_keys: set[str]) -> dict:

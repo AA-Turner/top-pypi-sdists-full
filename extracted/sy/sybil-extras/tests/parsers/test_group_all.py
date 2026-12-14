@@ -6,7 +6,7 @@ import textwrap
 import time
 import uuid
 import weakref
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -30,9 +30,10 @@ from sybil_extras.languages import (
 )
 from sybil_extras.parsers.rest.group_all import GroupAllParser
 from sybil_extras.parsers.rest.thread_safe_skip import ThreadSafeSkipParser
+from tests._typing import is_object_list
 
 
-def test_skip_next_non_code_example_is_consumed(tmp_path: Path) -> None:
+def test_skip_next_non_code_example_is_consumed(*, tmp_path: Path) -> None:
     """A non-code example consumes ``skip: next`` before grouping."""
     content = textwrap.dedent(
         text="""\
@@ -337,7 +338,7 @@ def test_thread_safety(*, language: MarkupLanguage, tmp_path: Path) -> None:
 
     examples: list[Example] = list(document.examples())
 
-    def evaluate(ex: Example) -> None:
+    def evaluate(ex: Example, /) -> None:
         """Evaluate the example."""
         ex.evaluate()
 
@@ -559,7 +560,7 @@ def test_finalize_waits_for_code_blocks(
     # Without the fix, the finalize marker could complete before code blocks
     # are collected, resulting in an empty or partial group.
     # With the fix, the finalize marker waits for all code blocks.
-    def evaluate(ex: Example) -> None:
+    def evaluate(ex: Example, /) -> None:
         """Evaluate the example."""
         ex.evaluate()
 
@@ -610,7 +611,7 @@ def test_custom_parser_with_string_parsed_value(
     # but with a source lexeme (so they get collected by GroupAllParser).
     # This simulates custom parsers that don't follow the Lexeme convention.
     def custom_parser_with_string_parsed(
-        document: Document,
+        document: Document, /
     ) -> Iterable[Region]:
         """A parser that creates examples with string parsed values."""
         # Find two positions in the document for our custom regions
@@ -650,8 +651,11 @@ def test_custom_parser_with_string_parsed_value(
         example.evaluate()
 
     # Verify the custom blocks were collected and combined correctly
-    assert len(document.namespace["blocks"]) == 1
-    combined: object = document.namespace["blocks"][0]
+    namespace: Mapping[str, object] = document.namespace
+    blocks = namespace["blocks"]
+    assert is_object_list(blocks)
+    assert len(blocks) == 1
+    combined = blocks[0]
     assert isinstance(combined, str)
     assert "custom_block_1" in combined
     assert "custom_block_2" in combined
@@ -693,7 +697,9 @@ def test_examples_without_source_lexeme(
     # Create a custom parser that yields a region without a source lexeme.
     # This simulates parsers that create examples which should not be
     # collected by the group-all parser.
-    def custom_parser_without_source(document: Document) -> Iterable[Region]:
+    def custom_parser_without_source(
+        document: Document, /
+    ) -> Iterable[Region]:
         """A parser that creates an example without a source lexeme."""
         # Place the region at the end of the document to avoid overlap
         # with the code block.

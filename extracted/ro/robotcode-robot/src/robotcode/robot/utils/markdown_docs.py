@@ -18,9 +18,11 @@ __all__ = [
     "LinkResolver",
     "ReferenceTarget",
     "anchor_link_resolver",
+    "code_lines_before_headings",
     "code_span",
     "code_span_variables",
     "escape_link_text",
+    "escape_text",
     "extract_reference_definitions",
     "heading_anchors",
     "iter_headings",
@@ -34,6 +36,7 @@ __all__ = [
     "section_anchors",
     "shift_headings",
     "slugify",
+    "unescape_text",
     "unique_reference_labels",
 ]
 
@@ -60,7 +63,7 @@ class ReferenceTarget(NamedTuple):
 LinkResolver = Callable[[str, str], Optional[str]]
 
 # indented more than three spaces a fence belongs to a list item
-_RE_FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
+_RE_FENCE = re.compile(r"^\s*(`{3,}(?!.*`)|~{3,})")
 _RE_ATX_HEADING = re.compile(r"^( {0,3})(#{1,6})(?=\s|$)(.*)$")
 _RE_HEADING_TITLE = re.compile(r"^ {0,3}(#{1,6})\s+(.+?)(?:\s+#+)?\s*$")
 _RE_ADMONITION = re.compile(r"^(\s*(?:>\s*)+)\[!([A-Za-z]+)\][ \t]*(.*?)\s*$")
@@ -147,6 +150,36 @@ def escape_link_text(text: str) -> str:
     return _RE_LINK_TEXT_SPECIAL.sub(r"\\\1", text)
 
 
+_RE_TEXT_SPECIAL = re.compile(
+    r"""
+  \\(?=[!-/:-@\[-`{-~]|\Z)     # a backslash before ASCII punctuation or at the end
+| [<\#`]                       # always
+| (?<!\s)\* | \*(?!\s)         # a star, unless it has space on both sides
+| (?<![^\W_])_ | _(?![^\W_])   # an underscore, unless it is inside a word
+| &(?=\#?\w+;)                 # what reads as an entity
+| \](?=\()                     # what reads as an inline link
+| ~(?=~) | (?<=~)~             # what reads as strikethrough
+""",
+    re.VERBOSE,
+)
+_RE_ESCAPED_VARIABLE = re.compile(r"(?<!\\)((?:\\\\)+)\$")
+_RE_MARKDOWN_ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
+
+
+def escape_text(text: str) -> str:
+    """Escape what Markdown would read as markup in text that is meant as text, only where
+    it would change the text: `snake_case`, `${list}[0]` and `2 * 3` stay as they are.
+
+    An odd number of backslashes before `$` is an escaped variable and stays one."""
+    text = _RE_TEXT_SPECIAL.sub(r"\\\g<0>", text)
+    return _RE_ESCAPED_VARIABLE.sub(lambda m: m.group(1) + ("\\$" if len(m.group(1)) % 4 else "$"), text)
+
+
+def unescape_text(text: str) -> str:
+    """The text that Markdown shows for `text`, without its escapes."""
+    return _RE_MARKDOWN_ESCAPE.sub(r"\1", text)
+
+
 def anchor_link_resolver(kind: str, name: str) -> Optional[str]:
     """A `LinkResolver` for pages that show a whole library: keywords and
     sections have a heading there. The heading of a type can carry a number,
@@ -198,6 +231,19 @@ def iter_headings(text: str) -> Iterator[Tuple[int, str]]:
         match = None if in_code else _RE_HEADING_TITLE.match(line)
         if match:
             yield len(match.group(1)), match.group(2)
+
+
+def code_lines_before_headings(text: str) -> List[List[str]]:
+    """For every ATX heading, the lines of code blocks since the heading before it, stripped."""
+    result: List[List[str]] = []
+    lines: List[str] = []
+    for line, in_code in _iter_lines(text):
+        if in_code:
+            lines.append(line.strip())
+        elif _RE_HEADING_TITLE.match(line):
+            result.append(lines)
+            lines = []
+    return result
 
 
 def heading_anchors(text: str) -> List[Tuple[int, str, str]]:
@@ -522,8 +568,11 @@ def _iter_text_lines(text: str) -> Iterator[Tuple[str, bool]]:
 
 
 def code_span(text: str) -> str:
-    """`text` as inline code, with a fence longer than any run of backticks in it."""
-    fence = "`" * (max((len(run) for run in _RE_BACKTICKS.findall(text)), default=0) + 1)
+    """`text` as inline code, with the shortest fence that no run of backticks in it has."""
+    runs = {len(run) for run in _RE_BACKTICKS.findall(text)}
+    fence = "`"
+    while len(fence) in runs:
+        fence += "`"
     padding = " " if text.startswith("`") or text.endswith("`") else ""
     return f"{fence}{padding}{text}{padding}{fence}"
 
@@ -538,7 +587,8 @@ def _code_span_variables_in(text: str) -> str:
         # variables that follow each other directly share one code span: `${TEMPDIR}${/}`
         while (following := search_variable(text[end:], "$", ignore_errors=True)).start == 0:
             end += following.end
-        result.append(text[: match.start] + code_span(text[match.start : end]))
+        # inside code an escape would show
+        result.append(text[: match.start] + code_span(unescape_text(text[match.start : end])))
         text = text[end:]
     result.append(text)
     return "".join(result)

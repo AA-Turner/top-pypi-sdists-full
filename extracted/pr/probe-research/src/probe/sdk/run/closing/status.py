@@ -182,7 +182,7 @@ class StatusMixin:
         if data:
             self._data = data
         if status in _TERMINAL_STATUSES:
-            self._closed_status = status
+            self._closed_status = self._sent_verdict = status
             # This process ended the run (written, or journaled to land): tell
             # the session's daemon. Fire-and-forget, never raises.
             from ..launch import daemon_channel

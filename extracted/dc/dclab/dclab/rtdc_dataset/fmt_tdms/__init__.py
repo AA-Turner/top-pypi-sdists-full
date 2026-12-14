@@ -3,13 +3,29 @@ import copy
 import pathlib
 import time
 from typing import TYPE_CHECKING
+import warnings
 
+import numpy as np
+
+from ... import definitions as dfn
 from ...external.packaging import parse as parse_version
+from ...util import hashobj, hashfile
 
+from ..config import Configuration
+from ..core import RTDCBase
+
+from . import naming
 from .exc import ContourIndexingError  # noqa:F401
 from .exc import InvalidTDMSFileFormatError  # noqa:F401
 from .exc import IncompleteTDMSFileFormatError
 from .exc import InvalidVideoFileError  # noqa:F401
+from .exc import UnequalFeatureLengthsWarning
+
+#: Minimum version of npTDMS required for the .tdms file format
+NPTDMS_MIN_VERSION = "1.13.0"
+#: Message of the exception raised when opening a .tdms file and
+#: `NPTDMS_AVAILABLE` is False
+NPTDMS_ERROR = "Package `nptdms` required for TDMS format!"
 
 if TYPE_CHECKING:
     # Type checkers assume that the optional dependencies are available.
@@ -25,23 +41,20 @@ else:
     except ModuleNotFoundError:
         NPTDMS_AVAILABLE = False
     else:
-        if parse_version(nptdms.__version__) < parse_version("0.23.0"):
-            raise ValueError("Please install nptdms>=0.23.0")
-        NPTDMS_AVAILABLE = True
-        from .event_contour import ContourColumn
-        from .event_image import ImageColumn
-        from .event_mask import MaskColumn
-        from .event_trace import TraceColumn
-
-import numpy as np
-
-from ... import definitions as dfn
-from ...util import hashobj, hashfile
-
-from ..config import Configuration
-from ..core import RTDCBase
-
-from . import naming
+        if (parse_version(nptdms.__version__)
+                < parse_version(NPTDMS_MIN_VERSION)):
+            # Do not raise an exception here, because that would break
+            # `import dclab` for all users with an old version of npTDMS.
+            NPTDMS_AVAILABLE = False
+            NPTDMS_ERROR = (
+                f"Package `nptdms>={NPTDMS_MIN_VERSION}` required for TDMS "
+                f"format, but version {nptdms.__version__} is installed!")
+        else:
+            NPTDMS_AVAILABLE = True
+            from .event_contour import ContourColumn
+            from .event_image import ImageColumn
+            from .event_mask import MaskColumn
+            from .event_trace import TraceColumn
 
 
 class RTDC_TDMS(RTDCBase):
@@ -63,8 +76,7 @@ class RTDC_TDMS(RTDCBase):
             Path to the experimental dataset (main .tdms file)
         """
         if not NPTDMS_AVAILABLE:
-            raise ModuleNotFoundError(
-                "Package `nptdms` required for TDMS format!")
+            raise ModuleNotFoundError(NPTDMS_ERROR)
         # Initialize RTDCBase
         super().__init__(*args, **kwargs)
 
@@ -321,25 +333,51 @@ class RTDC_TDMS(RTDCBase):
         """Initializes the current RT-DC dataset with a tdms file.
         """
         tdms_file = nptdms.TdmsFile(str(tdms_filename))
+        # Information about channels in an incompletely written last
+        # segment (e.g. if the measurement was aborted).
+        channel_statuses = tdms_file.file_status.channel_statuses or {}
         # time is always there
         table = "Cell Track"
         # Edit naming.dclab2tdms to add features
         for arg in naming.tdms2dclab:
             try:
-                data = tdms_file[table][arg].data
+                channel = tdms_file[table][arg]
             except KeyError:
                 pass
             else:
+                data = channel.data
                 if data is None or len(data) == 0:
                     # Ignore empty features. npTDMS treats empty
                     # features in the following way:
                     # - in nptdms 0.8.2, `data` is `None`
                     # - in nptdms 0.9.0, `data` is an array of length 0
                     continue
+                status = channel_statuses.get(channel.path)
+                if (status is not None
+                        and status.read_length < status.expected_length):
+                    # npTDMS<1.9 filled missing data of an incomplete
+                    # last segment with zeros, npTDMS>=1.9 only returns
+                    # the data in the file. Keep the zeros, so that all
+                    # features have the same length.
+                    missing = status.expected_length - status.read_length
+                    data = np.concatenate(
+                        [data, np.zeros(missing, dtype=data.dtype)])
                 self._events[naming.tdms2dclab[arg]] = data
         if len(self._events) == 0:
             raise IncompleteTDMSFileFormatError(
                 f"No usable feature data found in '{tdms_filename}'!")
+        lengths = {feat: len(data) for feat, data in self._events.items()}
+        size = min(lengths.values())
+        longer = sorted(feat for feat in lengths if lengths[feat] > size)
+        if longer:
+            # Only keep the events for which all features are available.
+            warnings.warn(
+                f"The features in '{tdms_filename}' have different lengths! "
+                f"Cropping the features {', '.join(longer)} to the "
+                f"{size} events for which all features are available.",
+                UnequalFeatureLengthsWarning)
+            for feat in longer:
+                self._events[feat] = self._events[feat][:size]
 
         self.config, config_paths = self.extract_tdms_config(
             self.path,

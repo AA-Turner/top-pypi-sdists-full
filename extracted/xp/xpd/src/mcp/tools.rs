@@ -4,15 +4,15 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
 use rmcp::ErrorData as McpError;
 use rmcp::RoleServer;
-use rmcp::handler::server::tool::schema_for_type;
+use rmcp::handler::server::tool::schema_for_input;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, CreateTaskResult, InputRequiredResult,
-    InputResponses, ListToolsResult, Tool, ToolAnnotations,
+    CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, CreateTaskResult,
+    InputRequiredResult, InputResponses, JsonObject, ListToolsResult, Tool, ToolAnnotations,
 };
 use rmcp::service::RequestContext;
 use rmcp::task_manager::{TaskExit, TaskManager, TaskOptions};
@@ -29,7 +29,7 @@ use crate::fix_plan::plan::{AnswerBundle, PlanAnswer, PlanBundle, collect_plans}
 use crate::fix_plan::plan_apply::{ApplyPlanReport, apply_answers};
 use crate::fix_safety::Applicability;
 use crate::index::{self, CallableKind, Entry, Kind};
-use crate::local_index::{IndexOptions, IndexSummary};
+use crate::local_index::{IndexOptions, IndexSummary, Visibility};
 use crate::map::{CodebaseMap, MapOptions};
 use crate::mcp::root::{ProjectPolicy, ProjectRoot, RootResolution};
 use crate::python_ast::{dotted, imports_of};
@@ -133,12 +133,27 @@ struct FindInput {
     /// Filter or list symbols by canonical workflow role (e.g. `splitters`, `linear-models`, `scalers`, `forecasting`, `evaluation`).
     #[serde(default)]
     role: Option<String>,
+    /// Search indexed definitions by code similarity to a Python snippet (requires sidecar code vectors).
+    #[serde(default)]
+    code: Option<String>,
+    /// Find indexed definitions nearest in implementation to this indexed symbol name.
+    #[serde(default)]
+    similar_to: Option<String>,
+    /// Find nearest semantic near-duplicate symbol pairs across loaded sidecar code vectors (`all` or `cross-module`).
+    #[serde(default)]
+    duplicates: Option<index::DuplicateScope>,
+    /// Minimum cosine similarity in `(0.0, 1.0]` for `duplicates` (defaults to `0.85`).
+    #[serde(default)]
+    min_similarity: Option<f32>,
     /// Maximum results per kind (defaults to 5 symbols, 3 rules, and 3 recipes).
     #[serde(default)]
     limit: Option<usize>,
     /// Include category labels on exact lookup entries.
     #[serde(default)]
     include_categories: bool,
+    /// When true and the client supports SEP-2663 tasks, run asynchronously and return a task handle.
+    #[serde(default)]
+    background: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -210,6 +225,9 @@ struct IndexInput {
     /// When true, also write companion `EmbeddingGemma` vectors next to the generated JSON index.
     #[serde(default)]
     write_vectors: bool,
+    /// Override private-symbol indexing (defaults to `true` for local paths and `false` for `.venv` packages).
+    #[serde(default)]
+    include_private: Option<bool>,
     /// When true and the client supports SEP-2663 tasks, run asynchronously and return a task handle.
     #[serde(default)]
     background: bool,
@@ -479,6 +497,13 @@ impl FindEntryJson {
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
+struct SimilarPairJson {
+    left: FindEntryJson,
+    right: FindEntryJson,
+    similarity: f32,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
 struct FindResponse {
     mode: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -489,6 +514,8 @@ struct FindResponse {
     rules: Vec<FindEntryJson>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     recipes: Vec<FindEntryJson>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pairs: Vec<SimilarPairJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     package_policy: Option<String>,
 }
@@ -540,11 +567,30 @@ fn edits_files_annotations() -> ToolAnnotations {
     edits_files_annotations_with_title("Apply Parameterized Fix Plans")
 }
 
+fn input_schema<T: JsonSchema + 'static>() -> Arc<JsonObject> {
+    schema_for_input::<T>().expect("valid MCP tool input schema")
+}
+
+fn all_tools() -> &'static [Tool] {
+    static TOOLS: OnceLock<Vec<Tool>> = OnceLock::new();
+    TOOLS.get_or_init(|| {
+        let mut tools = lint_and_edit_tools();
+        tools.extend(discovery_and_verify_tools());
+        tools
+    })
+}
+
 /// Builds the `tools/list` catalog with JSON Schema 2020-12 input and output schemas.
 pub(crate) fn list_tools() -> ListToolsResult {
-    let mut tools = lint_and_edit_tools();
-    tools.extend(discovery_and_verify_tools());
-    ListToolsResult::with_all_items(tools)
+    let mut result = ListToolsResult::with_all_items(all_tools().to_vec());
+    result.ttl_ms = Some(super::STATIC_CACHE_TTL_MS);
+    result.cache_scope = Some(CacheScope::Public);
+    result
+}
+
+/// Looks up one static tool definition by name for `ServerHandler::get_tool`.
+pub(crate) fn get_tool(name: &str) -> Option<Tool> {
+    all_tools().iter().find(|tool| tool.name == name).cloned()
 }
 
 fn lint_and_edit_tools() -> Vec<Tool> {
@@ -555,7 +601,7 @@ fn lint_and_edit_tools() -> Vec<Tool> {
              antipatterns (`optimize`), test-hardening issues (`harden`), and workspace bloat \
              (`untangle`) without editing files. Returns structured diagnostics with fixability \
              and plan-kind metadata.",
-            schema_for_type::<CheckInput>(),
+            input_schema::<CheckInput>(),
         )
         .with_title("Lint Code")
         .with_output_schema::<CheckReportJson>()
@@ -566,7 +612,7 @@ fn lint_and_edit_tools() -> Vec<Tool> {
              configured non-Python files inside the project root. Never deletes files or \
              definitions (`untangle/orphaned-module` and `untangle/unreferenced` require \
              `fix_plan` plus `fix_apply_plan` with `confirm_delete: true`).",
-            schema_for_type::<FixInput>(),
+            input_schema::<FixInput>(),
         )
         .with_title("Apply Automatic Fixes")
         .with_output_schema::<CheckReportJson>()
@@ -575,7 +621,7 @@ fn lint_and_edit_tools() -> Vec<Tool> {
             "fix_plan",
             "Extract typed-hole fix plans and RefactorBriefs with static AST and workspace \
              evidence without editing files.",
-            schema_for_type::<FixPlanInput>(),
+            input_schema::<FixPlanInput>(),
         )
         .with_title("Extract Parameterized Fix Plans")
         .with_output_schema::<PlanBundle>()
@@ -585,7 +631,7 @@ fn lint_and_edit_tools() -> Vec<Tool> {
             "Apply answered fix plans atomically through xpd's libcst validator and rollback \
              journal. Deletion plans (`untangle/orphaned-module`, `untangle/unreferenced`) require \
              explicit `confirm_delete: true`.",
-            schema_for_type::<FixApplyPlanInput>(),
+            input_schema::<FixApplyPlanInput>(),
         )
         .with_title("Apply Parameterized Fix Plans")
         .with_output_schema::<ApplyPlanReport>()
@@ -596,7 +642,7 @@ fn lint_and_edit_tools() -> Vec<Tool> {
              git regression deltas. Returns `strict_clean`, severity totals, regressions, and \
              structured `next` (`tool`, `arguments`, `then`) driving the full cleanup loop until \
              `next` is null.",
-            schema_for_type::<AuditInput>(),
+            input_schema::<AuditInput>(),
         )
         .with_title("Audit Code Health and Regressions")
         .with_output_schema::<AuditReport>()
@@ -611,17 +657,20 @@ fn discovery_and_verify_tools() -> Vec<Tool> {
             "Build a deterministic structural map of Python modules, resolved imports/importers, \
              entrypoints, oversized modules, orphaned modules, cycles, and duplicate clones \
              without importing Python.",
-            schema_for_type::<MapInput>(),
+            input_schema::<MapInput>(),
         )
         .with_title("Map Python Codebase Structure")
         .with_output_schema::<CodebaseMap>()
         .with_annotations(reads_annotations("Map Python Codebase Structure")),
         Tool::new(
             "index",
-            "Index a local Python package/file or an installed `.venv` package into a schema-v2 \
-             sidecar under `.xpd/indexes/` so `find` and `untangle/default-argument` discover its \
-             API without importing target code.",
-            schema_for_type::<IndexInput>(),
+            "Index a local Python package/file (including single-underscore private definitions by \
+             default; override with `include_private`) or an installed `.venv` package into a \
+             schema-v2 sidecar under `.xpd/indexes/`, optionally writing companion `EmbeddingGemma` \
+             text and code vectors (`write_vectors: true`) so `find` (`query`, `code`, \
+             `similar_to`) and `untangle/default-argument` discover APIs and clones without \
+             importing target code.",
+            input_schema::<IndexInput>(),
         )
         .with_title("Index Python Package API")
         .with_output_schema::<IndexSummary>()
@@ -631,9 +680,12 @@ fn discovery_and_verify_tools() -> Vec<Tool> {
         Tool::new(
             "find",
             "Search bundled and project-local (`.xpd/indexes/`) Python APIs, rules, and house-style \
-             recipes by plain-language task or workflow role, or look up an exact dotted symbol \
-             signature, members, and guarding rules without importing Python.",
-            schema_for_type::<FindInput>(),
+             recipes by plain-language task (`query`) or workflow role (`role`), find nearest \
+             definitions by code similarity (`code` snippet, `similar_to` symbol name, or \
+             `duplicates` (`\"all\"` / `\"cross-module\"`) pairwise sweep over sidecar code \
+             vectors), or look up an exact dotted symbol signature, members, and guarding rules \
+             (`exact: true`) without importing Python.",
+            input_schema::<FindInput>(),
         )
         .with_title("Find Library APIs, Rules, and Recipes")
         .with_output_schema::<FindResponse>()
@@ -642,7 +694,7 @@ fn discovery_and_verify_tools() -> Vec<Tool> {
             "catalog",
             "List and filter bundled and project lint rules by package, rule selector, severity, \
              or category, optionally including full Markdown rule documentation.",
-            schema_for_type::<CatalogInput>(),
+            input_schema::<CatalogInput>(),
         )
         .with_title("List and Filter Lint Rules")
         .with_output_schema::<CatalogResponse>()
@@ -652,7 +704,7 @@ fn discovery_and_verify_tools() -> Vec<Tool> {
             "Run two Python scripts (or one script against a `--since` git commit) in isolated \
              Python processes using the project's venv and prove their `result` DataFrame, Series, \
              array, or Polars contract output is equivalent.",
-            schema_for_type::<EquivInput>(),
+            input_schema::<EquivInput>(),
         )
         .with_title("Prove Refactor Equivalence")
         .with_output_schema::<EquivResponse>()
@@ -665,7 +717,7 @@ fn discovery_and_verify_tools() -> Vec<Tool> {
              index's parameter list. Fail on unknown names and ** arguments. Reject a keyword \
              matching a positional-only parameter if the signature has no **kwargs. Run before \
              `equiv`. Runs no project code and imports no library.",
-            schema_for_type::<DiscoveryGateInput>(),
+            input_schema::<DiscoveryGateInput>(),
         )
         .with_title("Check Discovery API Calls")
         .with_output_schema::<DiscoveryProof>()
@@ -730,7 +782,7 @@ pub(crate) async fn call_tool(
                 RootStep::Ready(r) => r,
                 RootStep::NeedInput(res) => return Ok(CallToolResponse::InputRequired(res)),
             };
-            run_find(&root, input).await
+            run_find(&root, input, &context, tasks).await
         }
         "catalog" => {
             let input: CatalogInput = parse_args(args)?;
@@ -864,9 +916,14 @@ async fn run_check(
         context,
         tasks,
         move || {
-            let (_ws, report) =
-                run_lint_mode(root_path, None, &filters, &path_bufs, FixMode::Apply(None))?;
-            Ok(report.to_structured(allowed))
+            let (_ws, report) = run_lint_mode(
+                root_path.clone(),
+                None,
+                &filters,
+                &path_bufs,
+                FixMode::Apply(None),
+            )?;
+            Ok(report.to_structured(allowed, &root_path))
         },
     )
     .await
@@ -905,13 +962,13 @@ async fn run_fix(
         tasks,
         move || {
             let (_ws, report) = run_lint_mode(
-                root_path,
+                root_path.clone(),
                 None,
                 &filters,
                 &path_bufs,
                 FixMode::Apply(Some(allowed)),
             )?;
-            Ok(report.to_structured(allowed))
+            Ok(report.to_structured(allowed, &root_path))
         },
     )
     .await
@@ -951,12 +1008,18 @@ async fn run_index(
         None => None,
     };
     let root_path = root.path().to_path_buf();
+    let visibility = match input.include_private {
+        Some(true) => Visibility::IncludePrivate,
+        Some(false) => Visibility::PublicOnly,
+        None => Visibility::Auto,
+    };
     let options = IndexOptions {
         target: sanitized_target,
         package: input.package,
         version: input.version,
         out: sanitized_out,
         write_vectors: input.write_vectors,
+        visibility,
     };
     run_blocking_or_task(
         if input.background {
@@ -1034,7 +1097,12 @@ async fn run_map(
     .await
 }
 
-async fn run_find(root: &ProjectRoot, input: FindInput) -> Result<CallToolResponse, McpError> {
+async fn run_find(
+    root: &ProjectRoot,
+    input: FindInput,
+    context: &RequestContext<RoleServer>,
+    tasks: &Arc<TaskManager>,
+) -> Result<CallToolResponse, McpError> {
     let role = match input.role.as_deref() {
         Some(raw) => {
             if let Some(parsed) = WorkflowRole::parse(raw) {
@@ -1052,27 +1120,154 @@ async fn run_find(root: &ProjectRoot, input: FindInput) -> Result<CallToolRespon
         }
         None => None,
     };
-    if input.exact && input.query.as_deref().is_none_or(str::is_empty) {
+    let has_query = input.query.as_deref().is_some_and(|q| !q.is_empty());
+    let has_code = input.code.as_deref().is_some_and(|c| !c.trim().is_empty());
+    let has_similar = input
+        .similar_to
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+    let has_duplicates = input.duplicates.is_some();
+    if usize::from(has_query)
+        + usize::from(has_code)
+        + usize::from(has_similar)
+        + usize::from(has_duplicates)
+        > 1
+    {
+        return Err(McpError::invalid_params(
+            "xpd-mcp: validation error: provide at most one of `query`, `code`, `similar_to`, or `duplicates`",
+            None,
+        ));
+    }
+    if input.min_similarity.is_some() && !has_duplicates {
+        return Err(McpError::invalid_params(
+            "xpd-mcp: validation error: `min_similarity` requires `duplicates`",
+            None,
+        ));
+    }
+    if let Some(threshold) = input.min_similarity
+        && !(threshold.is_finite() && threshold > 0.0 && threshold <= 1.0)
+    {
+        return Err(McpError::invalid_params(
+            "xpd-mcp: validation error: `min_similarity` must be a finite number in (0.0, 1.0]",
+            None,
+        ));
+    }
+    if (has_code || has_similar || has_duplicates)
+        && (input.exact
+            || input.kind.is_some()
+            || input.category.is_some()
+            || role.is_some()
+            || input.include_categories)
+    {
+        return Err(McpError::invalid_params(
+            "xpd-mcp: validation error: `code`, `similar_to`, and `duplicates` cannot be combined with `exact`, `kind`, `category`, `role`, or `include_categories`",
+            None,
+        ));
+    }
+    if input.exact && !has_query {
         return Err(McpError::invalid_params(
             "xpd-mcp: validation error: `exact: true` requires a non-empty `query`",
             None,
         ));
     }
-    if input.query.as_deref().is_none_or(str::is_empty) && role.is_none() {
+    if input.exact
+        && (input.package.is_some()
+            || input.kind.is_some()
+            || input.category.is_some()
+            || role.is_some()
+            || input.limit.is_some())
+    {
         return Err(McpError::invalid_params(
-            "xpd-mcp: validation error: provide `query` or `role`",
+            "xpd-mcp: validation error: `exact: true` cannot be combined with `package`, `kind`, `category`, `role`, or `limit`",
             None,
         ));
     }
+    if !has_query && !has_code && !has_similar && !has_duplicates && role.is_none() {
+        return Err(McpError::invalid_params(
+            "xpd-mcp: validation error: provide `query`, `code`, `similar_to`, `duplicates`, or `role`",
+            None,
+        ));
+    }
+    let mode = if input.background {
+        ExecutionMode::Background
+    } else {
+        ExecutionMode::Sync
+    };
     let root_path = root.path().to_path_buf();
-    let res = tokio::task::spawn_blocking(move || execute_find(&root_path, input, role))
-        .await
-        .map_err(|err| McpError::internal_error(err.to_string(), None))?;
-    Ok(CallToolResponse::Complete(result_to_tool(res)?))
+    run_blocking_or_task(mode, "Searching xpd indexes", context, tasks, move || {
+        execute_find(&root_path, input, role)
+    })
+    .await
+}
+
+fn symbol_find_response(
+    root: &Path,
+    mode: &'static str,
+    mut found: index::Matches,
+) -> FindResponse {
+    annotate_installed_from(root, &mut found);
+    FindResponse {
+        mode,
+        entry: None,
+        symbols: found
+            .symbols
+            .into_iter()
+            .map(|entry| FindEntryJson::from_entry(entry, EntryDetail::Summary))
+            .collect(),
+        rules: Vec::new(),
+        recipes: Vec::new(),
+        pairs: Vec::new(),
+        package_policy: found.package_policy.map(str::to_owned),
+    }
+}
+
+fn duplicate_find_response(
+    entries: &index::Library,
+    package: Option<&str>,
+    scope: index::DuplicateScope,
+    min_similarity: Option<f32>,
+    limit: Option<usize>,
+) -> Result<FindResponse> {
+    let found = index::find_duplicate_symbols(entries, package, scope, min_similarity, limit)?;
+    let pairs = found
+        .into_iter()
+        .map(|pair| SimilarPairJson {
+            left: FindEntryJson::from_entry(pair.left, EntryDetail::Summary),
+            right: FindEntryJson::from_entry(pair.right, EntryDetail::Summary),
+            similarity: pair.similarity,
+        })
+        .collect();
+    Ok(FindResponse {
+        mode: "duplicates",
+        entry: None,
+        symbols: Vec::new(),
+        rules: Vec::new(),
+        recipes: Vec::new(),
+        pairs,
+        package_policy: None,
+    })
 }
 
 fn execute_find(root: &Path, input: FindInput, role: Option<WorkflowRole>) -> Result<FindResponse> {
     let entries = index::load_with_discovered_at(root, &[])?;
+    if let Some(snippet) = input.code.as_deref().filter(|s| !s.trim().is_empty()) {
+        let found = index::find_by_code(&entries, snippet, input.package.as_deref(), input.limit)?;
+        return Ok(symbol_find_response(root, "code", found));
+    }
+    if let Some(symbol) = input.similar_to.as_deref().filter(|s| !s.trim().is_empty()) {
+        let found =
+            index::find_similar_symbol(&entries, symbol, input.package.as_deref(), input.limit)?;
+        return Ok(symbol_find_response(root, "similar", found));
+    }
+    if let Some(scope) = input.duplicates {
+        return duplicate_find_response(
+            &entries,
+            input.package.as_deref(),
+            scope,
+            input.min_similarity,
+            input.limit,
+        );
+    }
     let try_exact = input.exact
         || (input.package.is_none()
             && input.kind.is_none()
@@ -1096,6 +1291,7 @@ fn execute_find(root: &Path, input: FindInput, role: Option<WorkflowRole>) -> Re
                 symbols: Vec::new(),
                 rules: Vec::new(),
                 recipes: Vec::new(),
+                pairs: Vec::new(),
                 package_policy: None,
             });
         }
@@ -1141,6 +1337,7 @@ fn execute_find(root: &Path, input: FindInput, role: Option<WorkflowRole>) -> Re
         symbols: show(Kind::Symbol, found.symbols),
         rules: show(Kind::Rule, found.rules),
         recipes: show(Kind::Recipe, found.recipes),
+        pairs: Vec::new(),
         package_policy: found.package_policy.map(str::to_owned),
     })
 }

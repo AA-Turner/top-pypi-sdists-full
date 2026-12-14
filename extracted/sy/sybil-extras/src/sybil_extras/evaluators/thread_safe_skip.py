@@ -17,6 +17,7 @@ the result cached so concurrent evaluators all see the same decision.
 import threading
 import weakref
 from dataclasses import dataclass
+from typing import override
 from unittest import SkipTest
 
 from beartype import beartype
@@ -24,7 +25,8 @@ from sybil import Document, Example
 from sybil.evaluators.skip import If, Skipper
 from sybil.example import NotEvaluated
 from sybil.region import Region
-from typing_extensions import override
+
+from sybil_extras.evaluators._example_source import Parsed
 
 
 @beartype
@@ -46,7 +48,7 @@ class _Decision:
     skip_reason: str
 
 
-@dataclass
+@dataclass(frozen=True, kw_only=True)
 class _SkipDirective:
     """Resolved metadata about a ``skip`` directive in a document."""
 
@@ -54,25 +56,65 @@ class _SkipDirective:
     action: str
     reason: str | None
     sequence_error: ValueError | None
-    decision: _Decision | None
     decision_lock: "threading.Lock"
 
 
+@dataclass(frozen=True)
+class _Include:
+    """Examples are included by default."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class _SkipNext:
+    """Apply one directive to the next non-directive region."""
+
+    directive: _SkipDirective
+
+
+@dataclass(frozen=True, kw_only=True)
+class _SkipRange:
+    """Apply a directive until a valid end marker."""
+
+    directive: _SkipDirective
+
+
+_SkipState = _Include | _SkipNext | _SkipRange
+
+
+def _state_after_directive(*, directive: _SkipDirective) -> _SkipState:
+    """Apply a validated skip directive to the sequence."""
+    if directive.action == "next":
+        return _SkipNext(directive=directive)
+    if directive.action == "start":
+        return _SkipRange(directive=directive)
+    return _Include()
+
+
 @beartype
-@dataclass
+@dataclass(frozen=True)
 class _DocumentPlan:
     """Per-document skip plan built from regions in source order."""
 
     directive_for_region: dict[int, _SkipDirective]
     skip_directive_for_region: dict[int, _SkipDirective]
+    decisions: dict[int, _Decision]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _ParsedSkipDirective:
+    """The action and reason produced by Sybil's skip parser."""
+
+    action: str
+    reason: str | None
 
 
 @beartype
 def _parsed_skip_directive(
-    *, value: tuple[str, str | None]
-) -> tuple[str, str | None]:
-    """Type the pair produced by Sybil's skip parser."""
-    return value
+    *, region: Parsed[tuple[str, str | None]]
+) -> _ParsedSkipDirective:
+    """Name the fields from Sybil's skip parser."""
+    action, reason = region.parsed
+    return _ParsedSkipDirective(action=action, reason=reason)
 
 
 @beartype
@@ -85,8 +127,9 @@ class ThreadSafeSkipper(Skipper):
     decisions are routed through this class's plan-based logic.
     """
 
-    def __init__(self, directive: str) -> None:
-        """
+    def __init__(self, *, directive: str) -> None:
+        """Initialize the thread safe skipper.
+
         Args:
             directive: The directive name (e.g. ``"skip"``).
         """
@@ -96,7 +139,7 @@ class ThreadSafeSkipper(Skipper):
         )
         self._lock = threading.RLock()
 
-    def _plan_for(self, document: Document) -> _DocumentPlan:
+    def _plan_for(self, *, document: Document) -> _DocumentPlan:
         """Return the plan for ``document``, building it under lock."""
         with self._lock:
             plan = self._plans.get(key=document)
@@ -131,76 +174,69 @@ class ThreadSafeSkipper(Skipper):
             return ValueError("Cannot have condition on 'skip: end'")
         return None
 
-    def _build_plan(self, document: Document) -> _DocumentPlan:
+    def _build_plan(self, *, document: Document) -> _DocumentPlan:
         """Walk ``document.regions`` and resolve each region's skip
         state.
         """
         plan = _DocumentPlan(
             directive_for_region={},
             skip_directive_for_region={},
+            decisions={},
         )
-        last_action: str | None = None
-        pending_next: _SkipDirective | None = None
-        active_start: _SkipDirective | None = None
+        state: _SkipState = _Include()
 
         for _, region in document.regions:
             if region.evaluator is not self:
-                if pending_next is not None:
-                    plan.directive_for_region[id(region)] = pending_next
-                    pending_next = None
-                    last_action = "start" if active_start is not None else None
-                elif active_start is not None:
-                    plan.directive_for_region[id(region)] = active_start
+                if not isinstance(state, _Include):
+                    plan.directive_for_region[id(region)] = state.directive
+                    if isinstance(state, _SkipNext):
+                        state = _Include()
                 continue
 
-            action, reason = _parsed_skip_directive(value=region.parsed)
+            parsed = _parsed_skip_directive(region=region)
+            sequence_error = self._validate_skip_action(
+                action=parsed.action,
+                reason=parsed.reason,
+                last_action=(
+                    None
+                    if isinstance(state, _Include)
+                    else state.directive.action
+                ),
+            )
             entry = _SkipDirective(
                 region=region,
-                action=action,
-                reason=reason,
-                sequence_error=None,
-                decision=None,
+                action=parsed.action,
+                reason=parsed.reason,
+                sequence_error=sequence_error,
                 decision_lock=threading.Lock(),
             )
             plan.skip_directive_for_region[id(region)] = entry
-            entry.sequence_error = self._validate_skip_action(
-                action=action,
-                reason=reason,
-                last_action=last_action,
-            )
-            if entry.sequence_error is not None:
+            if sequence_error is not None:
                 continue
 
-            last_action = action
-            if action == "next":
-                pending_next = entry
-            elif action == "start":
-                active_start = entry
-            else:
-                # ``end`` cancels both an open ``start`` interval and
-                # any pending ``next`` directive that has not yet been
-                # consumed by a non-skip example, matching the upstream
-                # ``Skipper.remove`` call which clears per-document
-                # state.
-                active_start = None
-                pending_next = None
-                last_action = None
+            state = _state_after_directive(directive=entry)
 
         return plan
 
     def _resolve_decision(
-        self, *, directive: _SkipDirective, document: Document
+        self,
+        *,
+        plan: _DocumentPlan,
+        directive: _SkipDirective,
+        document: Document,
     ) -> _Decision:
         """Evaluate ``directive``'s reason against
         ``document.namespace``.
         """
+        key = id(directive.region)
         with directive.decision_lock:
-            if directive.decision is not None:
-                return directive.decision
+            cached = plan.decisions.get(key)
+            if cached is not None:
+                return cached
             decision = self._compute_decision(
                 directive=directive, document=document
             )
-            directive.decision = decision
+            plan.decisions[key] = decision
             return decision
 
     @staticmethod
@@ -221,8 +257,8 @@ class ThreadSafeSkipper(Skipper):
             namespace["if_"] = If(default_reason=condition)
         # Evaluating skip expressions is this feature's public contract; the
         # expression receives only the document's explicit namespace.
-        result = eval(text, namespace)  # noqa: S307  # pylint: disable=eval-used
-        if result:
+        result: object = eval(text, globals=namespace)  # noqa: S307  # pylint: disable=eval-used
+        if bool(result):
             return _Decision(kind="raise", skip_reason=str(object=result))
         return _Decision(kind="fall_through", skip_reason="")
 
@@ -246,7 +282,7 @@ class ThreadSafeSkipper(Skipper):
         if directive is None:
             raise NotEvaluated
         decision = self._resolve_decision(
-            directive=directive, document=example.document
+            plan=plan, directive=directive, document=example.document
         )
         if decision.kind == "fall_through":
             raise NotEvaluated

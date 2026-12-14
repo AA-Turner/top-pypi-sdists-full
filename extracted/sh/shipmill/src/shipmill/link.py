@@ -3,16 +3,20 @@ between issues and pull requests, and removes it. It runs github-issue-triage's 
 unlink, the one implementation of a link's two forms (GitHub's native relation and a strict
 Depends on line), its cycle refusal, and the product's routing (spec 038), from the checkout, so a
 link written here and one a skill script writes are the same link. A reference is `#N`, the
-checkout's own repo, or `owner/repo#N`.
+checkout's own repo, or `owner/repo#N`. chains.py's logic is the package's
+shipmill.scripts.chains since spec 148, and run_chains calls it in process.
 
 Spec 126 (#2377): `shipmill link --migrate [--dry-run]` gives every strict Depends on line of the
 repo's open issues the blocked-by relation it lacks, through the same chains.py link, and sets the
 `text-wait` label from what is left (D-149)."""
 
+import contextlib
+import io
 import json
 import re
 import subprocess
 import sys
+import traceback
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -20,10 +24,12 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Protocol
 
-from shipmill import cli_command, label_registry, triage_states
+from shipmill import cli_command, label_registry, model, script_commands
 from shipmill.bundle import skills_dir
 from shipmill.errors import ReleaseError
+from shipmill.model import ItemRef
 from shipmill.operations import Code, refuse
+from shipmill.state import triage
 
 OWN = re.compile(r"#(?P<number>[1-9]\d*)")
 FULL = re.compile(r"(?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(?P<number>[1-9]\d*)")
@@ -33,32 +39,18 @@ CODED_LINE = re.compile(r"^[A-Z][A-Z_]*: ")  # chains.py's refusal line: `error:
 ChainsRunner = Callable[[list[str], Path], subprocess.CompletedProcess[str]]
 
 
-@dataclass(frozen=True, slots=True)
-class LinkRef:
-    """An issue or pull request as owner/name#N"""
-
-    repo: str
-    number: int
-
-    @classmethod
-    def parse(cls, text: str, origin: str | None) -> LinkRef:
-        """`#N` of the checkout's origin, or `owner/repo#N`; anything else is refused, naming it"""
-        given = text.strip()
-        if (own := OWN.fullmatch(given)) is not None:
-            if origin is None:
-                raise ReleaseError(f"{text!r} names no repo and the checkout has no GitHub origin: write owner/repo#N")
-            return cls(origin, int(own["number"]))
-        if (full := FULL.fullmatch(given)) is not None:
-            return cls(full["repo"], int(full["number"]))
-        raise ReleaseError(f"{text!r} is no reference: write #N or owner/repo#N")
-
-    def __str__(self) -> str:
-        return f"{self.repo}#{self.number}"
-
-    @property
-    def key(self) -> tuple[str, int]:
-        """One item however its owner and repo are cased, as GitHub reads them"""
-        return (self.repo.lower(), self.number)
+def parse(text: str, origin: str | None) -> ItemRef:
+    """`#N` of the checkout's origin, or `owner/repo#N`; anything else is refused, naming it.
+    S-153-1, S-153-8: OWN and FULL stay this command's boundary, with its own refusals, and the
+    reference is a `model.ItemRef`"""
+    given = text.strip()
+    if OWN.fullmatch(given) is not None:
+        if origin is None:
+            raise ReleaseError(f"{text!r} names no repo and the checkout has no GitHub origin: write owner/repo#N")
+        return ItemRef.parse(given, home=origin)
+    if FULL.fullmatch(given) is not None:
+        return ItemRef.parse(given)
+    raise ReleaseError(f"{text!r} is no reference: write #N or owner/repo#N")
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,8 +59,8 @@ class LinkRequest:
     child), and how"""
 
     remove: bool
-    item: LinkRef
-    other: LinkRef
+    item: ItemRef
+    other: ItemRef
     child: bool
     product: bool = False
     no_text: bool = False
@@ -84,11 +76,29 @@ class LinkRequest:
 
 
 def run_chains(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
+    """The command `python chains.py <words>` as LinkRequest.command spells it, run in process
+    (spec 148, S-148-9): shipmill.scripts.chains' main with the words after the script and cwd as
+    the checkout whose config its writes follow, what it printed and its exit code returned as the
+    process's were. No file is loaded, no process started for it, and the current folder stays"""
+    from shipmill.scripts import chains  # loads triage_state.py: only when a link runs
+
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            code = chains.main(cmd[2:], checkout=cwd)
+        except SystemExit as exc:
+            code = script_commands.exit_code(exc.code)
+        except OSError:  # gh or uvx missing: as the child ended, its traceback on stderr and exit 1
+            traceback.print_exc()
+            code = 1
+    return subprocess.CompletedProcess(cmd, code, out.getvalue(), err.getvalue())
 
 
 def chains_script() -> Path:
-    return skills_dir() / "github-issue-triage" / "scripts" / "chains.py"
+    """The script a link's command names, as `python chains.py` would run it: run_chains runs its
+    logic in process, and a runner given in its place gets the command as it was. Its path is the
+    command table's (#2879)"""
+    return skills_dir() / script_commands.COMMANDS[script_commands.SCRIPT]["chains"]
 
 
 def run_link(request: LinkRequest, root: Path, runner: ChainsRunner = run_chains) -> int:
@@ -151,13 +161,13 @@ LINKS = 100
 KINDS_CHUNK = 100  # items named by lines and hold sentences, read in one query each
 UNREADABLE_TYPES = frozenset({"NOT_FOUND", "FORBIDDEN"})  # no such item, or no access to it
 
-type Key = tuple[str, int]  # LinkRef.key
+type Key = tuple[str, int]  # ItemRef.key
 type Variables = Mapping[str, str | int]
 # One GraphQL query through `shipmill gh api graphql`: its response, errors and all; a failure
 # with no GraphQL response raises ReleaseError
 type Graphql = Callable[[str, Variables], dict[str, Any]]
 # Adds (True) or removes (False) text-wait on an issue through `shipmill gh`; ReleaseError on failure
-type Labeller = Callable[[LinkRef, bool], None]
+type Labeller = Callable[[ItemRef, bool], None]
 
 RELATED = "pageInfo { hasNextPage } nodes { number repository { nameWithOwner } }"
 OPEN_ISSUES = f"""
@@ -210,11 +220,11 @@ class Found(StrEnum):
 @dataclass(frozen=True, slots=True)
 class OpenIssue:
     """An open issue of the checkout's repo: its body, labels, the items its blocked-by relations
-    and sub-issues record (each as LinkRef.key), and its comments' bodies, oldest first"""
+    and sub-issues record (each as ItemRef.key), and its comments' bodies, oldest first"""
 
-    ref: LinkRef
+    ref: ItemRef
     body: str
-    labels: frozenset[str]
+    labels: model.Labels
     blockers: frozenset[Key]
     children: frozenset[Key]
     comments: tuple[str, ...]
@@ -225,11 +235,11 @@ class MigrateHub(Protocol):
 
     def open_issues(self) -> list[OpenIssue]: ...
 
-    def kinds(self, refs: Sequence[LinkRef]) -> dict[Key, Found]: ...
+    def kinds(self, refs: Sequence[ItemRef]) -> dict[Key, Found]: ...
 
-    def link(self, issue: LinkRef, target: LinkRef) -> subprocess.CompletedProcess[str]: ...
+    def link(self, issue: ItemRef, target: ItemRef) -> subprocess.CompletedProcess[str]: ...
 
-    def label(self, issue: LinkRef, add: bool) -> None: ...
+    def label(self, issue: ItemRef, add: bool) -> None: ...
 
 
 def _errors(response: dict[str, Any], what: str) -> None:
@@ -239,7 +249,7 @@ def _errors(response: dict[str, Any], what: str) -> None:
         raise ReleaseError(f"reading {what}: {first.get('message') or errors[0]}")
 
 
-def _connection(node: dict[str, Any], field: str, ref: LinkRef) -> list[dict[str, Any]]:
+def _connection(node: dict[str, Any], field: str, ref: ItemRef) -> list[dict[str, Any]]:
     """A connection's nodes; one with more than a page fails rather than read short"""
     found = node.get(field)
     if not isinstance(found, dict):
@@ -251,7 +261,7 @@ def _connection(node: dict[str, Any], field: str, ref: LinkRef) -> list[dict[str
 
 
 def _keys(nodes: list[dict[str, Any]]) -> frozenset[Key]:
-    return frozenset((str(n["repository"]["nameWithOwner"]).lower(), int(n["number"])) for n in nodes)
+    return frozenset(ItemRef(str(n["repository"]["nameWithOwner"]), int(n["number"])).key for n in nodes)
 
 
 @dataclass(frozen=True, slots=True)
@@ -290,8 +300,8 @@ class GhMigrateHub:
             variables = {**variables, "cursor": cursor}
 
     def _issue(self, node: dict[str, Any]) -> OpenIssue:
-        ref = LinkRef(self.repo, int(node["number"]))
-        labels = frozenset(str(n["name"]) for n in _connection(node, "labels", ref))
+        ref = ItemRef(self.repo, int(node["number"]))
+        labels = model.Labels.of(str(n["name"]) for n in _connection(node, "labels", ref))
         comments = node["comments"]
         bodies = [str(c["body"] or "") for c in comments["nodes"]]
         if comments["pageInfo"]["hasNextPage"]:
@@ -305,7 +315,7 @@ class GhMigrateHub:
             tuple(bodies),
         )
 
-    def _more_comments(self, ref: LinkRef, cursor: str) -> list[str]:
+    def _more_comments(self, ref: ItemRef, cursor: str) -> list[str]:
         owner, name = self._owner_name()
         bodies: list[str] = []
         seen = {cursor}
@@ -324,9 +334,9 @@ class GhMigrateHub:
                 raise ReleaseError(f"reading the comments of {ref}: the page cursor did not advance")
             seen.add(cursor)
 
-    def kinds(self, refs: Sequence[LinkRef]) -> dict[Key, Found]:
+    def kinds(self, refs: Sequence[ItemRef]) -> dict[Key, Found]:
         found: dict[Key, Found] = {}
-        first: dict[Key, LinkRef] = {}
+        first: dict[Key, ItemRef] = {}
         for ref in refs:
             first.setdefault(ref.key, ref)  # each item once, as first spelled
         ordered = list(first.values())
@@ -350,11 +360,11 @@ class GhMigrateHub:
                 found[ref.key] = Found.UNREADABLE if i in unreadable or node is None else _kind(node)
         return found
 
-    def link(self, issue: LinkRef, target: LinkRef) -> subprocess.CompletedProcess[str]:
+    def link(self, issue: ItemRef, target: ItemRef) -> subprocess.CompletedProcess[str]:
         request = LinkRequest(False, issue, target, False)
         return self.chains(request.command(sys.executable, chains_script()), self.root)
 
-    def label(self, issue: LinkRef, add: bool) -> None:
+    def label(self, issue: ItemRef, add: bool) -> None:
         self.labeller(issue, add)
 
 
@@ -373,7 +383,7 @@ class _Skip:
 @dataclass(frozen=True, slots=True)
 class _Pair:
     line: int
-    target: LinkRef
+    target: ItemRef
 
 
 @dataclass(slots=True)
@@ -392,16 +402,23 @@ class _Tally:
         )
 
 
-def _target(match: re.Match[str], home: LinkRef) -> LinkRef:
+def _repo(match: re.Match[str], home: ItemRef) -> str:
+    """The repo of a reference triage_state.py's DEPENDENCY matched, home's for a plain #M"""
+    return f"{match['owner']}/{match['name']}" if match["owner"] is not None else home.repo
+
+
+def _target(match: re.Match[str], home: ItemRef) -> ItemRef:
     """A reference triage_state.py's DEPENDENCY matched, a plain #M of home's repo"""
-    repo = f"{match['owner']}/{match['name']}" if match["owner"] is not None else home.repo
-    return LinkRef(repo, int(match["num"]))
+    return ItemRef(_repo(match, home), int(match["num"]))
 
 
 def _lines(ts: ModuleType, issue: OpenIssue) -> list[_Skip | _Pair]:
     """S-126-1, S-126-3: each strict Depends on line's references, and the lines the migration
-    can't carry: a malformed one, one with a {Bk} placeholder, and a pull request's URL"""
+    can't carry: a malformed one, one with a {Bk} placeholder, and a pull request's URL. S-153-8:
+    a #0, which DEPENDENCY reads and no ItemRef holds, is skipped as no issue it can read, once
+    per issue, as before"""
     found: list[_Skip | _Pair] = []
+    zeros: set[str] = set()
     for n, _, refs, malformed in ts.depends_lines(issue.body):
         if malformed:
             found.append(_Skip(n, "a malformed line (MALFORMED_DEPENDS)"))
@@ -410,8 +427,17 @@ def _lines(ts: ModuleType, issue: OpenIssue) -> list[_Skip | _Pair]:
             found.append(_Skip(n, "a {Bk} placeholder (UNFILLED)"))
             continue
         for match in ts.DEPENDENCY.finditer(refs):
+            pull = "/pull/" in match.group(0)
+            if int(match["num"]) < 1:
+                repo = _repo(match, issue.ref)
+                if pull:
+                    found.append(_Skip(n, f"{repo}#0 is a pull request, which takes no relation (S-017-9)"))
+                elif repo.casefold() not in zeros:
+                    zeros.add(repo.casefold())
+                    found.append(_Skip(n, f"{repo}#0 is no issue it can read"))
+                continue
             target = _target(match, issue.ref)
-            if "/pull/" in match.group(0):
+            if pull:
                 found.append(_Skip(n, f"{target} is a pull request, which takes no relation (S-017-9)"))
             else:
                 found.append(_Pair(n, target))
@@ -419,19 +445,23 @@ def _lines(ts: ModuleType, issue: OpenIssue) -> list[_Skip | _Pair]:
 
 
 def _line_keys(ts: ModuleType, issue: OpenIssue) -> set[Key]:
-    """Every item a Depends on line of the issue names, as triage_state.py's dependency_refs reads them"""
+    """Every item a Depends on line of the issue names, as triage_state.py's dependency_refs reads
+    them; a #0 names none (S-153-8)"""
     owner, _, name = issue.ref.repo.partition("/")
-    return {(f"{o}/{n}".lower(), k) for o, n, k in ts.dependency_refs({"body": issue.body}, (owner, name))}
+    named = ts.dependency_refs({"body": issue.body}, (owner, name))
+    return {ItemRef(f"{o}/{n}", k).key for o, n, k in named if k >= 1}
 
 
-def _prose(ts: ModuleType, issue: OpenIssue) -> list[LinkRef]:
+def _prose(ts: ModuleType, issue: OpenIssue) -> list[ItemRef]:
     """S-126-4: the items a hold sentence of the issue's comments names (W3, triage_state.py's
     hold_refs) that neither a Depends on line nor a relation of it records"""
     owner, _, name = issue.ref.repo.partition("/")
     comments = {"nodes": [{"body": body} for body in issue.comments]}
     named = ts.hold_refs({"number": issue.ref.number, "comments": comments}, (owner, name))
     recorded = _line_keys(ts, issue) | issue.blockers | issue.children
-    found = {ref.key: ref for ref in (LinkRef(f"{o}/{n}", k) for o, n, k in named) if ref.key not in recorded}
+    # a #0 names no issue, so never an open one to print (S-153-8)
+    refs = (ItemRef(f"{o}/{n}", k) for o, n, k in named if k >= 1)
+    found = {ref.key: ref for ref in refs if ref.key not in recorded}
     return sorted(found.values(), key=lambda ref: ref.key)
 
 
@@ -445,7 +475,8 @@ def unrecorded(ts: ModuleType, issue: OpenIssue, recorded: set[Key]) -> list[str
             found.append(line)
             continue
         for match in ts.DEPENDENCY.finditer(refs):
-            if "/pull/" in match.group(0) or _target(match, issue.ref).key not in recorded:
+            # a #0 is never recorded (S-153-8)
+            if "/pull/" in match.group(0) or int(match["num"]) < 1 or _target(match, issue.ref).key not in recorded:
                 found.append(line)
                 break
     return found
@@ -471,7 +502,7 @@ def _loop(graph: Mapping[Key, set[Key]], issue: Key, target: Key) -> list[Key] |
     return [issue, *path, issue]
 
 
-def _spelled(key: Key, refs: Mapping[Key, LinkRef]) -> str:
+def _spelled(key: Key, refs: Mapping[Key, ItemRef]) -> str:
     return str(refs[key]) if key in refs else f"{key[0]}#{key[1]}"
 
 
@@ -484,7 +515,7 @@ def migrate(hub: MigrateHub, dry_run: bool) -> int:
     from what is left on each issue it read (S-126-7), and the summary. With dry_run it reads the
     same and writes nothing (S-126-5). Exit 0, or 1 at the first write that failed for a reason
     other than a refusal of the relation, naming it (S-126-6)"""
-    ts = triage_states.script()
+    ts = triage
     issues = sorted(hub.open_issues(), key=lambda issue: issue.ref.number)
     plans = {issue.ref.key: _lines(ts, issue) for issue in issues}
     prose = {issue.ref.key: _prose(ts, issue) for issue in issues}
@@ -500,7 +531,7 @@ def migrate(hub: MigrateHub, dry_run: bool) -> int:
     carried = {issue.ref.key: TEXT_WAIT in issue.labels for issue in issues}
     tally = _Tally()
 
-    def skip(issue: LinkRef, line: int, why: str) -> None:
+    def skip(issue: ItemRef, line: int, why: str) -> None:
         print(f"skipped: {issue} line {line}: {why}")
         tally.skipped += 1
 

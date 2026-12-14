@@ -12,7 +12,7 @@ from sarj_python_lint.rules._ast_names import root_name as _root_name
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
 
     from sarj_python_lint._file_context import PythonFileContext
@@ -301,6 +301,7 @@ class ResourceProvenance:
             (isinstance(parent, ast.Attribute) and parent.value is node)
             or (isinstance(parent, ast.Call) and parent.func is node)
             or (isinstance(parent, ast.ExceptHandler) and parent.type is node)
+            or (isinstance(parent, ast.Tuple) and _except_type(self.parents.get(parent), parent))
             or (isinstance(parent, ast.ClassDef) and node in parent.bases)
             or (isinstance(parent, ast.Subscript) and parent.value is node)
             or (isinstance(parent, ast.arg | ast.AnnAssign) and parent.annotation is node)
@@ -491,6 +492,10 @@ class ResourceProvenance:
         return False
 
 
+def _except_type(handler: ast.AST | None, node: ast.expr) -> bool:
+    return isinstance(handler, ast.ExceptHandler) and handler.type is node
+
+
 def _owner_import_targets(node: ast.Import | ast.ImportFrom, module: str) -> dict[str, str]:
     if isinstance(node, ast.ImportFrom):
         return _owner_from_targets(node, module)
@@ -513,7 +518,7 @@ def _owner_from_targets(node: ast.ImportFrom, module: str) -> dict[str, str]:
     return targets
 
 
-def _owner_attribute_targets(node: ast.Attribute, origins: dict[str, set[str]]) -> frozenset[str]:
+def _owner_attribute_targets(node: ast.Attribute, origins: Mapping[str, set[str]]) -> frozenset[str]:
     parts: list[str] = []
     current: ast.expr = node
     while isinstance(current, ast.Attribute):

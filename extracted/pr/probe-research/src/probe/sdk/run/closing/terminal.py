@@ -152,6 +152,8 @@ class TerminalMixin:
                     admitted=True,
                 )
             self._closed_status = status
+            if not leased:
+                self._sent_verdict = status  # the PATCH kept its `status`: this is the run's verdict
         except Exception as exc:  # noqa: BLE001 -- a close never raises over its bookkeeping
             # Nowhere left to record the verdict: the server did not take the
             # data in time and the outbox cannot take the close (read-only,

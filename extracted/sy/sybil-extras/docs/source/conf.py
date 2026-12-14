@@ -8,15 +8,18 @@ from packaging.version import Version
 from sphinx_pyproject import SphinxConfig
 
 _pyproject_file = Path(__file__).parent.parent.parent / "pyproject.toml"
+_config_overrides: dict[str, object] = {"version": None}
 _pyproject_config = SphinxConfig(
     pyproject_file=_pyproject_file,
-    config_overrides={"version": None},
+    config_overrides=_config_overrides,
 )
 
 project = _pyproject_config.name
 author = _pyproject_config.author
 
 extensions = [
+    "sphinx.ext.autodoc",
+    "sphinx.ext.coverage",
     "myst_parser",
     "sphinx.ext.intersphinx",
     "sphinx_copybutton",
@@ -126,3 +129,5 @@ rst_prolog = f"""
 .. |github-owner| replace:: adamtheturtle
 .. |github-repository| replace:: sybil-extras
 """
+
+coverage_modules = ["sybil_extras"]

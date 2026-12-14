@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import hashlib
 import logging
-import select
+import selectors
 import socket
 import tempfile
 import threading
@@ -15,8 +15,14 @@ from adp_operator.c2c.protocol import connection_closed, send_json
 
 
 CHANNEL_RECONNECT_DELAY = 0.2
-CHANNEL_SESSION_RETENTION = 60 * 60
+CHANNEL_SESSION_RETENTION = 5 * 60
+MAX_DETACHED_CHANNEL_SESSIONS = 256
+CHANNEL_SESSION_ENDED = "channel_session_ended"
 CHANNEL_REQUEST_TIMEOUT = 30.0
+
+
+class ChannelSessionBusyError(ConnectionError):
+    pass
 
 
 def _is_unix_socket_available() -> bool:
@@ -62,23 +68,26 @@ def _relay_until_disconnect(
     right: socket.socket,
 ) -> str:
     """Relay bytes without closing either side and report which side failed."""
-    sockets = (left, right)
     try:
-        while True:
-            readable, _, _ = select.select(sockets, [], [])
-            for source in readable:
-                try:
-                    data = source.recv(65536)
-                except OSError:
-                    return "left" if source is left else "right"
-                if not data:
-                    return "left" if source is left else "right"
-                target = right if source is left else left
-                try:
-                    target.sendall(data)
-                except OSError:
-                    return "left" if target is left else "right"
-    except OSError:
+        with selectors.DefaultSelector() as selector:
+            selector.register(left, selectors.EVENT_READ)
+            selector.register(right, selectors.EVENT_READ)
+            while True:
+                readable = selector.select()
+                for key, _ in readable:
+                    source = key.fileobj
+                    try:
+                        data = source.recv(65536)
+                    except OSError:
+                        return "left" if source is left else "right"
+                    if not data:
+                        return "left" if source is left else "right"
+                    target = right if source is left else left
+                    try:
+                        target.sendall(data)
+                    except OSError:
+                        return "left" if target is left else "right"
+    except (OSError, ValueError):
         return "error"
 
 
@@ -94,15 +103,19 @@ def relay_sockets(left: socket.socket, right: socket.socket) -> None:
         except OSError:
             endpoints.append({"local": None, "remote": None})
     try:
-        while True:
-            readable, _, _ = select.select(sockets, [], [])
-            for source in readable:
-                data = source.recv(65536)
-                if not data:
-                    return
-                target = right if source is left else left
-                target.sendall(data)
-    except OSError as error:
+        with selectors.DefaultSelector() as selector:
+            selector.register(left, selectors.EVENT_READ)
+            selector.register(right, selectors.EVENT_READ)
+            while True:
+                readable = selector.select()
+                for key, _ in readable:
+                    source = key.fileobj
+                    data = source.recv(65536)
+                    if not data:
+                        return
+                    target = right if source is left else left
+                    target.sendall(data)
+    except (OSError, ValueError) as error:
         logging.warning(
             "[通道] 转发失败: left=%s right=%s error=%s",
             endpoints[0],
@@ -206,7 +219,13 @@ class UnixChannelProxy:
                         session_id,
                     )
                     reconnect = True
-                except Exception:
+                except Exception as error:
+                    if CHANNEL_SESSION_ENDED in str(error):
+                        logging.info(
+                            "[通道] %s 末端已结束，停止重连会话 %s",
+                            self.channel, session_id,
+                        )
+                        return
                     reconnect = True
                     logging.debug(
                         "[通道] %s 重连失败", self.channel, exc_info=True
@@ -540,7 +559,9 @@ class ChannelManager:
                 RuntimeError,
                 TimeoutError,
                 ValueError,
-            ):
+            ) as error:
+                if CHANNEL_SESSION_ENDED in str(error):
+                    raise
                 route = self._channel_route(identifier, force_probe=True)
                 route_state["route"] = route
                 return self._open_routed_channel_session(
@@ -665,28 +686,35 @@ def open_tcp_channel(
         if not isinstance(session_id, str) or not session_id:
             raise ValueError("channel_session_id 必须是非空字符串")
         session = _endpoint_channel_session(session_id, port)
+        try:
+            disconnected = session.attach(
+                connection,
+                acknowledge=lambda: send_json(connection, {
+                    "type": "channel_ack",
+                    "channel": message["channel"],
+                    "channel_session_id": session_id,
+                    "status": "ok",
+                }),
+            )
+        except ChannelSessionBusyError:
+            raise
+        except BaseException:
+            _discard_endpoint_channel_session(session_id, session, "relay_error")
+            raise
+        if disconnected != "left":
+            _discard_endpoint_channel_session(session_id, session, disconnected)
+        return
+    upstream = socket.create_connection(("127.0.0.1", port), timeout=5)
+    try:
+        upstream.settimeout(None)
         send_json(connection, {
             "type": "channel_ack",
             "channel": message["channel"],
-            "channel_session_id": session_id,
             "status": "ok",
         })
-        disconnected = session.attach(connection)
-        if disconnected != "left":
-            with _endpoint_channel_sessions_lock:
-                current = _endpoint_channel_sessions.get(session_id)
-                if current is session:
-                    _endpoint_channel_sessions.pop(session_id, None)
-            session.close()
-        return
-    upstream = socket.create_connection(("127.0.0.1", port), timeout=5)
-    upstream.settimeout(None)
-    send_json(connection, {
-        "type": "channel_ack",
-        "channel": message["channel"],
-        "status": "ok",
-    })
-    relay_sockets(connection, upstream)
+        relay_sockets(connection, upstream)
+    finally:
+        upstream.close()
 
 
 def request_channel(
@@ -723,65 +751,154 @@ class _EndpointChannelSession:
         self.upstream = socket.create_connection(("127.0.0.1", port), timeout=5)
         self.upstream.settimeout(None)
         self.lock = threading.Lock()
+        self.relay_lock = threading.Lock()
         self.attached = False
         self.last_detached = time.monotonic()
         self.closed = False
 
-    def attach(self, connection: socket.socket) -> str:
-        with self.lock:
-            if self.closed:
-                raise ConnectionError("通道末端会话已关闭")
-            self.attached = True
+    def attach(self, connection: socket.socket, acknowledge=None) -> str:
+        if not self.relay_lock.acquire(blocking=False):
+            raise ChannelSessionBusyError("通道末端会话已有活动连接")
+        try:
+            with self.lock:
+                if self.closed:
+                    raise ConnectionError("通道末端会话已关闭")
+                self.attached = True
             try:
+                if acknowledge is not None:
+                    acknowledge()
                 return _relay_until_disconnect(connection, self.upstream)
             finally:
-                self.attached = False
-                self.last_detached = time.monotonic()
+                with self.lock:
+                    self.attached = False
+                    self.last_detached = time.monotonic()
+        finally:
+            self.relay_lock.release()
 
     def close(self) -> None:
         with self.lock:
             if self.closed:
                 return
             self.closed = True
-            try:
-                self.upstream.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-            self.upstream.close()
+        try:
+            self.upstream.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        self.upstream.close()
 
 
 _endpoint_channel_sessions: dict[str, _EndpointChannelSession] = {}
+_ended_channel_sessions: dict[str, float] = {}
 _endpoint_channel_sessions_lock = threading.Lock()
+_endpoint_channel_sweeper_started = False
 
 
-def _endpoint_channel_session(session_id: str, port: int) -> _EndpointChannelSession:
+def _reap_endpoint_channel_sessions() -> None:
     now = time.monotonic()
     expired = []
     with _endpoint_channel_sessions_lock:
-        for current_id, current in tuple(_endpoint_channel_sessions.items()):
-            if (
-                not current.attached
-                and now - current.last_detached > CHANNEL_SESSION_RETENTION
-            ):
-                expired.append(_endpoint_channel_sessions.pop(current_id))
+        for session_id, ended_at in tuple(_ended_channel_sessions.items()):
+            if now - ended_at > CHANNEL_SESSION_RETENTION:
+                _ended_channel_sessions.pop(session_id, None)
+        detached = sorted(
+            (session.last_detached, session_id, session)
+            for session_id, session in _endpoint_channel_sessions.items()
+            if not session.attached
+        )
+        excess = max(0, len(detached) - MAX_DETACHED_CHANNEL_SESSIONS)
+        for index, (last_detached, session_id, session) in enumerate(detached):
+            if index >= excess and now - last_detached <= CHANNEL_SESSION_RETENTION:
+                continue
+            if _endpoint_channel_sessions.get(session_id) is session:
+                _endpoint_channel_sessions.pop(session_id)
+                expired.append(session)
+        active = len(_endpoint_channel_sessions) - (len(detached) - len(expired))
+        total = len(_endpoint_channel_sessions)
+    for session in expired:
+        session.close()
+    if expired:
+        logging.info(
+            "[通道] 回收断线会话: closed=%s retained=%s active=%s",
+            len(expired), total, active,
+        )
+
+
+def _sweep_endpoint_channel_sessions() -> None:
+    while True:
+        time.sleep(30)
+        _reap_endpoint_channel_sessions()
+        with _endpoint_channel_sessions_lock:
+            total = len(_endpoint_channel_sessions)
+            attached = sum(session.attached for session in _endpoint_channel_sessions.values())
+        fd_directory = "/proc/self/fd" if os.path.isdir("/proc/self/fd") else "/dev/fd"
+        try:
+            descriptors = os.listdir(fd_directory)
+            fd_count = len(descriptors)
+            max_fd = max((int(fd) for fd in descriptors if fd.isdigit()), default=-1)
+        except OSError:
+            fd_count = max_fd = -1
+        logging.info(
+            "[通道] 末端会话资源: pid=%s fd_count=%s max_fd=%s "
+            "sessions=%s attached=%s detached=%s",
+            os.getpid(), fd_count, max_fd, total, attached, total - attached,
+        )
+
+
+def _endpoint_channel_session(session_id: str, port: int) -> _EndpointChannelSession:
+    global _endpoint_channel_sweeper_started
+    _reap_endpoint_channel_sessions()
+    with _endpoint_channel_sessions_lock:
+        if session_id in _ended_channel_sessions:
+            raise ConnectionError(CHANNEL_SESSION_ENDED)
         session = _endpoint_channel_sessions.get(session_id)
-        if session is None:
-            session = _EndpointChannelSession(session_id, port)
-            _endpoint_channel_sessions[session_id] = session
-        elif session.port != port:
+        if session is not None and session.port != port:
             raise ConnectionError("通道末端会话端口不匹配")
-    for current in expired:
-        current.close()
+    if session is None:
+        candidate = _EndpointChannelSession(session_id, port)
+        with _endpoint_channel_sessions_lock:
+            session = _endpoint_channel_sessions.get(session_id)
+            ended = session_id in _ended_channel_sessions
+            if session is None and not ended:
+                session = candidate
+                _endpoint_channel_sessions[session_id] = session
+        if session is not candidate:
+            candidate.close()
+        if ended:
+            raise ConnectionError(CHANNEL_SESSION_ENDED)
+        if session.port != port:
+            raise ConnectionError("通道末端会话端口不匹配")
+    with _endpoint_channel_sessions_lock:
+        if not _endpoint_channel_sweeper_started:
+            _endpoint_channel_sweeper_started = True
+            threading.Thread(
+                target=_sweep_endpoint_channel_sessions,
+                name="c2c-channel-session-sweeper",
+                daemon=True,
+            ).start()
     return session
 
 
 def close_endpoint_channel_session(session_id: str) -> bool:
     with _endpoint_channel_sessions_lock:
+        _ended_channel_sessions[session_id] = time.monotonic()
         session = _endpoint_channel_sessions.pop(session_id, None)
     if session is None:
         return False
     session.close()
     return True
+
+
+def _discard_endpoint_channel_session(
+    session_id: str, session: _EndpointChannelSession, reason: str,
+) -> None:
+    with _endpoint_channel_sessions_lock:
+        current = _endpoint_channel_sessions.get(session_id)
+        if current is session:
+            _endpoint_channel_sessions.pop(session_id)
+        if current is None or current is session:
+            _ended_channel_sessions[session_id] = time.monotonic()
+    session.close()
+    logging.info("[通道] 末端会话结束: session_id=%s reason=%s", session_id, reason)
 
 
 def read_json_response_line(connection: socket.socket) -> dict:

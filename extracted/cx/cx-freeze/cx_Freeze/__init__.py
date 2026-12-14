@@ -10,6 +10,7 @@ from __future__ import annotations
 import sys
 from importlib.metadata import version
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import setuptools
 
@@ -21,6 +22,9 @@ from cx_Freeze.executable import Executable, validate_executables
 from cx_Freeze.finder import ModuleFinder
 from cx_Freeze.freezer import Freezer
 from cx_Freeze.module import ConstantsModule, Module
+
+if TYPE_CHECKING:
+    from cx_Freeze._typing import Executables
 
 __all__ = [
     "ConstantsModule",
@@ -75,9 +79,12 @@ def setup(**attrs) -> setuptools.Distribution:  # noqa: D103
     command_options = attrs.setdefault("command_options", {})
     options = attrs.pop("options", {})
     update_command_options(command_options, pyproject_options, options)
-    executables = attrs.setdefault("executables", [])
+    executables: Executables | None = attrs.pop("executables", [])
     if pyproject_executables:
+        if executables is None:
+            executables = []
         executables.extend(pyproject_executables)
+    attrs["executables"] = executables
     return setuptools.setup(**attrs)
 
 
@@ -88,7 +95,7 @@ def plugin_install(dist: setuptools.Distribution) -> None:
     """Use a setuptools extension to customize Distribution options."""
     if getattr(dist, "executables", None) is None:
         return
-    executables = dist.executables  # ty: ignore[unresolved-attribute]
+    executables = dist.executables  # ty: ignore[missing-attribute]
     validate_executables(dist, "executables", executables)
 
     # Enable package discovery for src-layout
@@ -110,7 +117,7 @@ def plugin_install(dist: setuptools.Distribution) -> None:
     # Add build_exe as subcommand of setuptools build (plugin)
     build = dist.get_command_obj("build")
     build.user_options.insert(1, ("build-exe=", None, "[REMOVED]"))
-    build.build_exe = None  # ty: ignore[unresolved-attribute]
+    build.build_exe = None  # ty: ignore[missing-attribute]
     build.sub_commands = [  # ty: ignore[invalid-attribute-access]
         *build.sub_commands,
         ("build_exe", None),

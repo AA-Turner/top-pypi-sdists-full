@@ -65,10 +65,23 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+
+async def load_verified(ledger: object) -> tuple:
+    """Every verified transaction, newest first: the shared revision-cached
+    snapshot when the ledger has one, else a plain query (fakes in tests)."""
+    snapshot = getattr(ledger, "verified_snapshot", None)
+    if snapshot is not None:
+        return tuple(await snapshot())
+    return tuple(await ledger.list_transactions(status="verified", limit=1_000_000))  # type: ignore[attr-defined]
+
 # Sentinel payment filter: "still owed" = unpaid OR partially paid. Module-level
 # so the @staticmethod clause builder and the public `FinanceLedger.UNSETTLED`
 # attribute can never drift apart.
 _UNSETTLED = "__unsettled__"
+
+# Category filter value meaning "a line with no category". The same label
+# the dashboard and the category drill-down show for those lines.
+UNCATEGORIZED_FILTER = "(uncategorized)"  # arch:deterministic — filter sentinel, not strategy
 
 # Line-level project provenance this engine wrote itself. Excluded from the
 # training read (Rule 27d) — a learner fed its own output makes a wrong
@@ -489,6 +502,14 @@ class FinanceLedger:
         self._db_read = db_read if db_read is not None else db
         self._lock = asyncio.Lock()
         self._initialized = False
+
+        # The whole verified ledger, loaded once per ledger revision and shared
+        # by every aggregate reader in this process (dashboard routes, the
+        # finance_summary tool, the # Finances prompt block). Before it, each
+        # dashboard visit loaded all verified rows five times over, on the
+        # event loop (audit 2026-12-13, finding 3).
+        self._snapshot: tuple[object, float, tuple[Transaction, ...]] | None = None
+        self._snapshot_lock = asyncio.Lock()
 
         # In-memory fallback when no DB (test fixtures, degraded mode).
         # Same shape as the SQLite tables — keys are the primary-key columns.
@@ -1214,15 +1235,24 @@ class FinanceLedger:
         if merchant_slug:
             clauses.append("t.merchant_slug = ?")
             params.append(merchant_slug)
+        # Line-item filters are uncorrelated IN-subqueries, not correlated
+        # EXISTS: SQLite answered the EXISTS form by walking the item index
+        # once per transaction (1.17 s to count one project on a 6,075-row
+        # ledger) and the IN form with one index probe (0.013 s).
         if project_slug:
-            clauses.append("(t.project_slug = ? OR EXISTS ("
-                           "SELECT 1 FROM finance_line_items i "
-                           "WHERE i.txn_id = t.txn_id AND i.project_slug = ?))")
+            clauses.append("(t.project_slug = ? OR t.txn_id IN ("
+                           "SELECT i.txn_id FROM finance_line_items i "
+                           "WHERE i.project_slug = ?))")
             params.append(project_slug)
             params.append(project_slug)
-        if category_slug:
-            clauses.append("EXISTS (SELECT 1 FROM finance_line_items i "
-                           "WHERE i.txn_id = t.txn_id AND i.category_slug = ?)")
+        if category_slug == UNCATEGORIZED_FILTER:
+            # The sentinel the category drill-down uses for lines with no
+            # category; it is never a stored slug.
+            clauses.append("t.txn_id IN (SELECT i.txn_id FROM finance_line_items i "
+                           "WHERE COALESCE(i.category_slug, '') = '')")
+        elif category_slug:
+            clauses.append("t.txn_id IN (SELECT i.txn_id FROM finance_line_items i "
+                           "WHERE i.category_slug = ?)")
             params.append(category_slug)
         if currency:
             clauses.append("t.currency = ?")
@@ -1974,7 +2004,8 @@ class FinanceLedger:
                     return False
             if category_slug:
                 items = self._mem_items.get(r["txn_id"], [])
-                if not any(item.get("category_slug") == category_slug for item in items):
+                wanted = "" if category_slug == UNCATEGORIZED_FILTER else category_slug
+                if not any((item.get("category_slug") or "") == wanted for item in items):
                     return False
             if needle:
                 txn_id_match = needle in (r.get("txn_id", "") or "").lower()
@@ -2177,7 +2208,84 @@ class FinanceLedger:
             return None
         async with self._db.execute("PRAGMA data_version") as cursor:
             row = await cursor.fetchone()
-        return int(row[0]), self._db.total_changes
+        if self._db_read is None or self._db_read is self._db:
+            return int(row[0]), self._db.total_changes
+        # With a separate read connection, its data_version moves on every
+        # COMMIT by any other connection, this ledger's writer included.
+        # total_changes alone moves at statement time, before the commit, so
+        # a reader that cached under it could keep a pre-commit view; adding
+        # the reader's data_version means the commit itself changes the token.
+        async with self._db_read.execute("PRAGMA data_version") as cursor:
+            read_row = await cursor.fetchone()
+        return int(row[0]), self._db.total_changes, int(read_row[0])
+
+    # A ceiling on how long a snapshot may be reused even when the revision
+    # has not moved: a write rolled back on the single-connection path leaves
+    # total_changes advanced and the token unchanged.
+    _SNAPSHOT_MAX_AGE = 300.0  # arch:deterministic — cache safety ceiling, not strategy
+
+    async def verified_snapshot(self) -> tuple[Transaction, ...]:
+        """Every verified transaction, in ``list_transactions`` order (newest
+        first), loaded at most once per ledger revision.
+
+        Shared by every reader that walks the whole verified ledger, so a
+        dashboard visit costs one load, and a visit with no ledger write since
+        the last one costs none. The rows are frozen dataclasses, safe to
+        share. In-memory ledgers (no revision) load fresh every time. A failed
+        load returns ``()`` and is not cached.
+        """
+        if not self._initialized:
+            await self.initialize()
+        revision = await self.cache_revision()
+        if revision is None:
+            return tuple(await self.list_transactions(status="verified", limit=10**9))
+        loop = asyncio.get_running_loop()
+        cached = self._snapshot
+        if cached is not None and cached[0] == revision and loop.time() - cached[1] < self._SNAPSHOT_MAX_AGE:
+            return cached[2]
+        async with self._snapshot_lock:
+            revision = await self.cache_revision()
+            cached = self._snapshot
+            if cached is not None and cached[0] == revision and loop.time() - cached[1] < self._SNAPSHOT_MAX_AGE:
+                return cached[2]
+            txns = await self._load_verified_off_loop()
+            if txns is not None:
+                self._snapshot = (revision, loop.time(), txns)
+            return txns or ()
+
+    async def _load_verified_off_loop(self) -> tuple[Transaction, ...] | None:
+        """The ``list_transactions(status="verified")`` query without a limit,
+        with the object building moved off the event loop. The queries already
+        run on aiosqlite's thread; building ~13k frozen dataclasses was the
+        larger share of the cost and ran on the loop. None on failure."""
+        clauses, params = self._build_filter_clauses(
+            since="", until="", merchant_slug="", project_slug="",
+            category_slug="", status="verified", currency="", search="",
+        )
+        sql = (
+            f"SELECT * FROM finance_transactions t "  # noqa: S608 — fixed clauses, params bound
+            f"WHERE {' AND '.join(clauses)} "
+            f"ORDER BY t.txn_date DESC, t.created_at DESC"
+        )
+        try:
+            cur = await self._db_read.execute(sql, tuple(params))
+            cur.row_factory = _dict_row_factory
+            rows = await cur.fetchall()
+            await cur.close()
+            items_by_txn = await self._load_items_batched([r["txn_id"] for r in rows])
+        except Exception as exc:
+            self._last_error = f"snapshot: {type(exc).__name__}: {exc}"
+            self._last_error_ts = _now_iso()
+            log.exception("Failed to load the verified ledger")
+            return None
+
+        def _build() -> tuple[Transaction, ...]:
+            return tuple(
+                self._row_to_transaction(row, items_by_txn.get(row["txn_id"], []))
+                for row in rows
+            )
+
+        return await asyncio.to_thread(_build)
 
     async def update_line_item(
         self,

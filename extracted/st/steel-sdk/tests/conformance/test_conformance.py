@@ -1030,6 +1030,7 @@ def test_sessions_create_full() -> None:
             },
             session_id="182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
             solve_captcha=True,
+            stealth=True,
             stealth_config={
                 "auto_captcha_solving": True,
                 "humanize_interactions": True,
@@ -1804,6 +1805,34 @@ def test_sessions_live_details_escaped() -> None:
         return client.sessions.live_details("a b/c?d#e%f+g&h=i é")
 
     conform("sessions.live_details/escaped", make, call)
+
+
+def test_sessions_live_stream_full() -> None:
+    def call(client: Steel) -> object:
+        return client.sessions.live_stream("182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e")
+
+    conform("sessions.live_stream/full", make, call)
+
+
+def test_sessions_live_stream_required() -> None:
+    def call(client: Steel) -> object:
+        return client.sessions.live_stream("182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e")
+
+    conform("sessions.live_stream/required", make, call)
+
+
+def test_sessions_live_stream_nulls() -> None:
+    def call(client: Steel) -> object:
+        return client.sessions.live_stream("182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e")
+
+    conform("sessions.live_stream/nulls", make, call)
+
+
+def test_sessions_live_stream_escaped() -> None:
+    def call(client: Steel) -> object:
+        return client.sessions.live_stream("a b/c?d#e%f+g&h=i é")
+
+    conform("sessions.live_stream/escaped", make, call)
 
 
 def test_sessions_logs_full() -> None:

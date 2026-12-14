@@ -42,6 +42,7 @@
 #endif
 #include <cuda_bf16.h>
 #include <cuda_runtime.h>
+#include "_tkv_pdl.cuh"
 
 #include "_tkv_aux_meta.h"
 
@@ -133,6 +134,7 @@ __global__ void tq_gather_and_dequant_mla_kernel(
         cent_smem[i] = k_centroids[i];
     }
     __syncthreads();
+    tkv_pdl_wait();
 
     // ── Resolve (block_id, slot_id) for this token ───────────────────
     // Mirrors vllm-fork/csrc/cache_kernels.cu:957–974 + our Python
@@ -195,6 +197,7 @@ __global__ void tq_gather_and_dequant_mla_kernel(
             }
         }
     }
+    tkv_pdl_launch_dependents();
 }
 
 

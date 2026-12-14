@@ -7,6 +7,7 @@ from sybil.testing import check_lexer
 
 from sybil_extras.parsers.norg.codeblock import NorgVerbatimRangedTagLexer
 from sybil_extras.parsers.norg.lexers import DirectiveInNorgCommentLexer
+from tests._typing import source_lexeme
 
 
 def test_directive_with_argument() -> None:
@@ -92,7 +93,7 @@ def test_directive_region_excludes_preceding_blank_lines() -> None:
     source_text = "Introduction\n\n\n  .skip: next\n"
     document = Document(text=source_text, path="sample.norg")
 
-    (region,) = list(lexer(document=document))
+    (region,) = list(lexer(document))
 
     assert region.start == source_text.index("  .skip")
     assert source_text[region.start : region.end] == "  .skip: next"
@@ -114,12 +115,12 @@ def test_verbatim_ranged_tag_lexer_no_mapping() -> None:
     # Get the regions manually since check_lexer doesn't handle Lexeme
     # objects properly
     document = Document(text=source_text, path="sample.txt")
-    regions = list(lexer(document=document))
+    regions = list(lexer(document))
     assert len(regions) == 1
     region = regions[0]
     assert expected_text == document.text[region.start : region.end]
     assert region.lexemes["language"] == "python"
-    assert region.lexemes["source"].text == "x = 1\n"
+    assert source_lexeme(region=region).text == "x = 1\n"
 
 
 def test_verbatim_ranged_tag_lexer_with_mapping() -> None:
@@ -139,12 +140,12 @@ def test_verbatim_ranged_tag_lexer_with_mapping() -> None:
     expected_text = "@code python\nx = 1\n@end"
 
     document = Document(text=source_text, path="sample.txt")
-    regions = list(lexer(document=document))
+    regions = list(lexer(document))
     assert len(regions) == 1
     region = regions[0]
     assert expected_text == document.text[region.start : region.end]
     assert region.lexemes["arguments"] == "python"
-    assert region.lexemes["source"].text == "x = 1\n"
+    assert source_lexeme(region=region).text == "x = 1\n"
 
 
 def test_verbatim_ranged_tag_lexer_no_language() -> None:
@@ -165,13 +166,13 @@ def test_verbatim_ranged_tag_lexer_no_language() -> None:
     expected_text = "@code\nx = 1\n@end"
 
     document = Document(text=source_text, path="sample.txt")
-    regions = list(lexer(document=document))
+    regions = list(lexer(document))
     assert len(regions) == 1
     region = regions[0]
     assert expected_text == document.text[region.start : region.end]
     # Language is empty string when not specified
     assert region.lexemes["language"] == ""
-    assert region.lexemes["source"].text == "x = 1\n"
+    assert source_lexeme(region=region).text == "x = 1\n"
 
 
 def test_verbatim_ranged_tag_lexer_no_newline_after_opening() -> None:
@@ -184,9 +185,9 @@ def test_verbatim_ranged_tag_lexer_no_newline_after_opening() -> None:
     source_text = "@code python\n@end"
 
     document = Document(text=source_text, path="sample.txt")
-    regions = list(lexer(document=document))
+    regions = list(lexer(document))
     assert len(regions) == 1
     region = regions[0]
     assert region.lexemes["language"] == "python"
     # Empty source since @end is right after the newline
-    assert region.lexemes["source"].text == ""
+    assert source_lexeme(region=region).text == ""

@@ -158,6 +158,7 @@ if typing.TYPE_CHECKING:
     from .get_issue_message_response_body import GetIssueMessageResponseBody
     from .get_issue_messages_response_body import GetIssueMessagesResponseBody
     from .get_issue_response_body import GetIssueResponseBody
+    from .get_issue_slas_response_body import GetIssueSlasResponseBody
     from .get_issue_statuses_response_body import GetIssueStatusesResponseBody
     from .get_issue_survey_responses_response_body import GetIssueSurveyResponsesResponseBody
     from .get_issue_threads_response_body import GetIssueThreadsResponseBody
@@ -172,7 +173,9 @@ if typing.TYPE_CHECKING:
     from .get_me_response_body import GetMeResponseBody
     from .get_milestone_response_body import GetMilestoneResponseBody
     from .get_project_response_body import GetProjectResponseBody
+    from .get_qa_scores_response_body import GetQaScoresResponseBody
     from .get_route_redirects_response_body import GetRouteRedirectsResponseBody
+    from .get_slas_response_body import GetSlasResponseBody
     from .get_survey_response_body import GetSurveyResponseBody
     from .get_survey_responses_response_body import GetSurveyResponsesResponseBody
     from .get_surveys_response_body import GetSurveysResponseBody
@@ -253,6 +256,7 @@ if typing.TYPE_CHECKING:
     from .pagination import Pagination
     from .project import Project
     from .publish_knowledge_base_theme_response_body import PublishKnowledgeBaseThemeResponseBody
+    from .qa_score import QaScore
     from .redact_message_response_body import RedactMessageResponseBody
     from .request_article_review_data import RequestArticleReviewData
     from .request_article_review_response_body import RequestArticleReviewResponseBody
@@ -279,6 +283,7 @@ if typing.TYPE_CHECKING:
     from .send_customer_portal_invitation_response_body import SendCustomerPortalInvitationResponseBody
     from .set_feature_request_portal_visibility_response_body import SetFeatureRequestPortalVisibilityResponseBody
     from .skipped_issue import SkippedIssue
+    from .sla_record import SlaRecord
     from .sla_times import SlaTimes
     from .slack_info import SlackInfo
     from .slack_message_info import SlackMessageInfo
@@ -508,6 +513,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "GetIssueMessageResponseBody": ".get_issue_message_response_body",
     "GetIssueMessagesResponseBody": ".get_issue_messages_response_body",
     "GetIssueResponseBody": ".get_issue_response_body",
+    "GetIssueSlasResponseBody": ".get_issue_slas_response_body",
     "GetIssueStatusesResponseBody": ".get_issue_statuses_response_body",
     "GetIssueSurveyResponsesResponseBody": ".get_issue_survey_responses_response_body",
     "GetIssueThreadsResponseBody": ".get_issue_threads_response_body",
@@ -522,7 +528,9 @@ _dynamic_imports: typing.Dict[str, str] = {
     "GetMeResponseBody": ".get_me_response_body",
     "GetMilestoneResponseBody": ".get_milestone_response_body",
     "GetProjectResponseBody": ".get_project_response_body",
+    "GetQaScoresResponseBody": ".get_qa_scores_response_body",
     "GetRouteRedirectsResponseBody": ".get_route_redirects_response_body",
+    "GetSlasResponseBody": ".get_slas_response_body",
     "GetSurveyResponseBody": ".get_survey_response_body",
     "GetSurveyResponsesResponseBody": ".get_survey_responses_response_body",
     "GetSurveysResponseBody": ".get_surveys_response_body",
@@ -603,6 +611,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "Pagination": ".pagination",
     "Project": ".project",
     "PublishKnowledgeBaseThemeResponseBody": ".publish_knowledge_base_theme_response_body",
+    "QaScore": ".qa_score",
     "RedactMessageResponseBody": ".redact_message_response_body",
     "RequestArticleReviewData": ".request_article_review_data",
     "RequestArticleReviewResponseBody": ".request_article_review_response_body",
@@ -629,6 +638,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "SendCustomerPortalInvitationResponseBody": ".send_customer_portal_invitation_response_body",
     "SetFeatureRequestPortalVisibilityResponseBody": ".set_feature_request_portal_visibility_response_body",
     "SkippedIssue": ".skipped_issue",
+    "SlaRecord": ".sla_record",
     "SlaTimes": ".sla_times",
     "SlackInfo": ".slack_info",
     "SlackMessageInfo": ".slack_message_info",
@@ -882,6 +892,7 @@ __all__ = [
     "GetIssueMessageResponseBody",
     "GetIssueMessagesResponseBody",
     "GetIssueResponseBody",
+    "GetIssueSlasResponseBody",
     "GetIssueStatusesResponseBody",
     "GetIssueSurveyResponsesResponseBody",
     "GetIssueThreadsResponseBody",
@@ -896,7 +907,9 @@ __all__ = [
     "GetMeResponseBody",
     "GetMilestoneResponseBody",
     "GetProjectResponseBody",
+    "GetQaScoresResponseBody",
     "GetRouteRedirectsResponseBody",
+    "GetSlasResponseBody",
     "GetSurveyResponseBody",
     "GetSurveyResponsesResponseBody",
     "GetSurveysResponseBody",
@@ -977,6 +990,7 @@ __all__ = [
     "Pagination",
     "Project",
     "PublishKnowledgeBaseThemeResponseBody",
+    "QaScore",
     "RedactMessageResponseBody",
     "RequestArticleReviewData",
     "RequestArticleReviewResponseBody",
@@ -1003,6 +1017,7 @@ __all__ = [
     "SendCustomerPortalInvitationResponseBody",
     "SetFeatureRequestPortalVisibilityResponseBody",
     "SkippedIssue",
+    "SlaRecord",
     "SlaTimes",
     "SlackInfo",
     "SlackMessageInfo",

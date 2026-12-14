@@ -1,4 +1,4 @@
-"""Platform-operator commands, hidden behind CMPND_CLI_ADMIN=1.
+"""Platform-operator commands, listed for a key from ``cmpnd login --admin``.
 
 `cmpnd admin org create|invite|set-owner|list|show|set-limit|set-github-login|elect-owner`
 is the closed-beta org bootstrap and steward surface:
@@ -21,11 +21,14 @@ toggles the server's runtime flags. `cmpnd admin feedback …` lists the feedbac
 team and acknowledges it. `cmpnd admin trace-storage show` reads whether the install is ready
 for the trace storage swap release. These hit
 /api/v1/admin/* and require an API key carrying the admin:* scopes — the server
-is the real authority. The CMPND_CLI_ADMIN env gate only keeps these out of customers' --help; it grants nothing.
+is the real authority. The CLI lists the group only while the stored key in use
+came from ``cmpnd login --admin``; that keeps it out of customers' --help and
+grants nothing.
 """
 
 from __future__ import annotations
 
+import sys
 from argparse import ArgumentParser, ArgumentTypeError, _SubParsersAction
 from typing import Any
 from urllib.parse import quote
@@ -34,7 +37,7 @@ from .. import api_client, credentials, deprecation, pagination
 
 
 def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
-    parser = subparsers.add_parser("admin", help="Platform-operator commands (CMPND_CLI_ADMIN)")
+    parser = subparsers.add_parser("admin", help="Platform-operator commands (after `cmpnd login --admin`)")
     sub = parser.add_subparsers(dest="action")
 
     _register_org(sub)
@@ -235,13 +238,19 @@ def _register_user(sub: _SubParsersAction[ArgumentParser]) -> None:
     _user_id_arg(activity)
     activity.set_defaults(func=handle_user_activity)
 
-    billing = usub.add_parser("billing", help="A user's subscription, and simulated subscriptions outside production")
+    billing = usub.add_parser("billing", help="A user's subscription, refunds and simulations")
     bsub = billing.add_subparsers(dest="user_billing_action")
     billing_show = bsub.add_parser(
         "show", help="Show the user's subscription for each org they pay for, with Stripe's ids"
     )
     _user_id_arg(billing_show)
     billing_show.set_defaults(func=handle_user_billing_show)
+    billing_refund = bsub.add_parser("refund", help="Refund the remaining payment on a paid Pro invoice")
+    _user_id_arg(billing_refund)
+    billing_refund.add_argument("invoice_id", metavar="INVOICE_ID", help="Stripe invoice id beginning with in_")
+    billing_refund.add_argument("--reason", required=True, help="Reason to record in the operator audit")
+    billing_refund.add_argument("--yes", action="store_true", help="Confirm the quoted refund amount without a prompt")
+    billing_refund.set_defaults(func=handle_user_billing_refund)
     billing_simulate = bsub.add_parser(
         "simulate",
         help="Put the user's orgs into a subscription state without Stripe. Serve offers this only outside production",
@@ -684,6 +693,32 @@ def handle_user_show(client: api_client.ApiClient, args: Any) -> Any:
 
 def handle_user_billing_show(client: api_client.ApiClient, args: Any) -> Any:
     return client.get(f"/api/v1/admin/users/{args.id}/billing")
+
+
+def handle_user_billing_refund(client: api_client.ApiClient, args: Any) -> Any:
+    root = f"/api/v1/admin/users/{quote(args.id, safe='')}/billing"
+    preview = client.get(f"{root}/invoices/{quote(args.invoice_id, safe='')}/refund-preview")
+    amount, currency = preview["amount"], preview["currency"]
+    if not args.yes:
+        display_amount = (
+            f"{amount // 100}.{amount % 100:02d} USD"
+            if currency == "usd"
+            else f"{amount} {currency.upper()} minor units"
+        )
+        action = f"Refund {display_amount} from invoice {args.invoice_id} for user {args.id} in org {preview['org_id']}"
+        if not sys.stdin.isatty():
+            raise api_client.CliError(f"{action}. Re-run with --yes to confirm.")
+        if input(f"{action}. Continue? [y/N] ").strip().lower() not in {"y", "yes"}:
+            raise api_client.CliError("Refund cancelled.")
+    return client.post(
+        f"{root}/refunds",
+        json={
+            "invoice_id": args.invoice_id,
+            "reason": args.reason,
+            "expected_amount": amount,
+            "expected_currency": currency,
+        },
+    )
 
 
 def handle_user_billing_simulate(client: api_client.ApiClient, args: Any) -> Any:

@@ -73,6 +73,7 @@ def load_local_tool_config(skill_loader: Any = None) -> dict:
 def relevant_tool_names(
     text: str, resolver: Any, config: dict | None,
     tool_defs: list[dict] | None = None,
+    *, min_hits: int | None = None,
 ) -> list[str]:
     """Tools of the namespaces ``text`` is about, best namespace first.
 
@@ -95,6 +96,9 @@ def relevant_tool_names(
     runs, how many keywords a namespace must match, how many namespaces, how
     many tools each may bring. Returns ``[]`` on any problem, which leaves the
     budget exactly as it was.
+
+    ``min_hits`` replaces the YAML's ``min_keyword_hits`` for one call (see
+    ``tool_loop_tool_names``).
     """
     if not text or resolver is None or not isinstance(config, dict):
         return []
@@ -104,7 +108,9 @@ def relevant_tool_names(
     try:
         top_k = int(block.get("top_k", 2) or 0)
         per_ns = int(block.get("max_tools_per_namespace", 6) or 0)
-        min_hits = max(1, int(block.get("min_keyword_hits", 2) or 1))
+        if min_hits is None:
+            min_hits = int(block.get("min_keyword_hits", 2) or 1)
+        min_hits = max(1, int(min_hits))
         if top_k <= 0 or per_ns <= 0:
             return []
         matched = {
@@ -127,6 +133,42 @@ def relevant_tool_names(
     except Exception:
         log.debug("local tool budget: namespace relevance failed", exc_info=True)
         return []
+
+
+def tool_loop_tool_names(
+    text: str, resolver: Any, config: dict | None,
+    tool_defs: list[dict] | None = None,
+) -> list[str]:
+    """Tools a message names, for the local "keep the tool loop?" decision.
+
+    ``relevant_tool_names`` ranks what goes into a local budget and wants two
+    keyword hits, because a budget slot is scarce. Deciding whether a turn may
+    use tools at all is a different question with a different cost. A local
+    turn that matches no intent and is judged to be about no tool is streamed
+    with the instruction "you cannot call tools right now", and on 2026-12-14
+    "can you see for how much i have bought vattenreningsanläggning RFA 600?"
+    went exactly that way: one finance keyword ("bought"), every tool below
+    the semantic floor (best 0.43 against 0.47), so the model, told it had no
+    tools, answered "I'll check your finance ledger" and the turn ended. A
+    model that holds the tools can still decline them (measured on
+    qwen2.5:14b, six of six small-talk messages made no call); a model that
+    holds none can only refuse or promise.
+
+    The threshold is ``relevant_namespaces.keep_tool_loop_min_keyword_hits``
+    in ``local_tools.yaml``. Missing or 0 returns ``[]``: the old behaviour.
+    """
+    if not isinstance(config, dict):
+        return []
+    block = config.get("relevant_namespaces")
+    if not isinstance(block, dict):
+        return []
+    try:
+        threshold = int(block.get("keep_tool_loop_min_keyword_hits", 0) or 0)
+    except (TypeError, ValueError):
+        return []
+    if threshold <= 0:
+        return []
+    return relevant_tool_names(text, resolver, config, tool_defs, min_hits=threshold)
 
 
 def is_local(model: str | None, router: Any = None) -> bool:

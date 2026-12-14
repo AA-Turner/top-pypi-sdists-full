@@ -379,7 +379,8 @@ class CredentialsMixin:
     def _learn_identity(self) -> None:
         """Start the one background lookup of who this client's credential
         belongs to, if a refresh could ever be asked of it. Idempotent; called
-        when a heartbeat or the exporter starts, never at construction."""
+        when a heartbeat or the exporter starts (a sandboxed job's backlog wake
+        starts its exporter at construction, N1); it runs in the background."""
         if self._credential_source is None:
             return
         with self._credential_lock:

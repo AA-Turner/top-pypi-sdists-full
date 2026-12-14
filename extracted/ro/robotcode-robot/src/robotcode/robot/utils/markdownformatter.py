@@ -5,7 +5,7 @@ import re
 from abc import ABC, abstractmethod
 from typing import Any, Callable, Final, Iterator, List, Optional, Tuple
 
-from .markdown_docs import escape_link_text
+from .markdown_docs import code_span, escape_link_text, escape_text
 
 # Gets a name in single backticks of documentation in Robot Framework's format and
 # returns the target of a link to it, or `None` if it stays inline code.
@@ -13,7 +13,23 @@ NameLinker = Callable[[str], Optional[str]]
 
 # a name in single backticks, not code in double backticks
 _RE_NAME: Final["re.Pattern[str]"] = re.compile(r"(?<!`)`([^`]+)`(?!`)")
-_RE_NAME_PLACEHOLDER: Final["re.Pattern[str]"] = re.compile("\ue000(\\d+)\ue001")
+_RE_CODE_SPAN: Final["re.Pattern[str]"] = re.compile(
+    r"""
+\\.                     # what Markdown reads as an escaped character
+| (?<!`) (`+) (?!`)      # a run of backticks (group 1)
+  ([^\ue000]+?)          # anything but code that is already held (group 2)
+  (?<!`) \1 (?!`)        # up to the next run of the same length
+""",
+    re.VERBOSE,
+)
+# the documentation's own characters that the conversion uses
+_RE_OWN_MARKERS: Final["re.Pattern[str]"] = re.compile("[\ue000\ue002\ue003]")
+# what is no text: held code (group 1) and the syntax the formatter writes itself (group 2)
+_RE_NOT_TEXT: Final["re.Pattern[str]"] = re.compile("(\ue000\\d+\ue001)|\ue002(.*?)\ue003")
+# what starts a Markdown block: a quote, a list or a reference definition (group 1), a numbered list (groups 2 and 3)
+_RE_BLOCK_START: Final["re.Pattern[str]"] = re.compile(r"^(?:(>|[+-](?=\s|$)|\[(?=[^\]]*\]:))|(\d{1,9})([.)])(?=\s|$))")
+_RE_THREE_BACKTICKS: Final["re.Pattern[str]"] = re.compile("(?<!`)```(?!`)")
+_RE_LONG_BACKTICKS: Final["re.Pattern[str]"] = re.compile("`{3,}")
 
 
 class Formatter(ABC):
@@ -44,7 +60,7 @@ class MarkDownFormatter:
     def __init__(self, name_linker: Optional[NameLinker] = None) -> None:
         """`name_linker` turns names in single backticks into links, as Libdoc links them.
 
-        Headings and preformatted text keep their names.
+        Headings keep their names, in preformatted text they lose their backticks.
         """
         self._results: List[str] = []
         line_formatter = _line_formatter if name_linker is None else LineFormatter(name_linker)
@@ -112,7 +128,7 @@ class HeaderFormatter(SingleLineFormatter):
         if m is not None:
             level, text = m.groups()
 
-            return "%s %s\n" % ("#" * (len(level) + 1), text)
+            return "%s %s\n" % ("#" * (len(level) + 1), _format_heading(text))
         return ""
 
 
@@ -144,14 +160,17 @@ class LinkFormatter:
         return pre + self._get_link(url)
 
     def _get_image(self, src: str, title: Optional[str] = None) -> str:
-        return f"![{title or src}]({self._unquote_hash(src)})"
+        return _syntax(f"![{escape_text(title or src)}]({self._target(src)})")
 
     def _get_link(self, href: str, content: Optional[str] = None) -> str:
-        return f"[{content or href}]({self._unquote_hash(href)})"
+        return _syntax("[") + (content or href) + _syntax(f"]({self._target(href)})")
 
-    def _unquote_hash(self, target: str) -> str:
-        # `#` is escaped in the whole line before links are formatted, a link target needs it as it is
-        return target.replace("\\#", "#")
+    def _target(self, target: str) -> str:
+        target = target.replace("<", "\\<")
+        # Markdown takes a target with spaces only in angle brackets
+        if " " in target:
+            return "<" + target.replace(">", "\\>") + ">"
+        return target
 
     def _quot(self, attr: str) -> str:
         return attr if '"' not in attr else attr.replace('"', "&quot;")
@@ -169,30 +188,74 @@ class LinkFormatter:
             content = self._get_image(content, link)
         elif self._is_image(link):
             return self._get_image(link, content)
-        if link.startswith("\\#"):
+        if link.startswith("#"):
             link = link.lower()
         return self._get_link(link, content)
 
     def remove_link(self, text: str) -> str:
         # 2nd, 4th, etc. token contains link, others surrounding content
         tokens = self._link.split(text)
-        if len(tokens) > 1:
-            formatters: Iterator[Callable[[str], Any]] = itertools.cycle([self._remove_link])
-            return "".join(f(t) for f, t in zip(formatters, tokens))
-        return text
+        formatters: Iterator[Callable[[str], str]] = itertools.cycle((str, self._remove_link))
+        return "".join(f(t) for f, t in zip(formatters, tokens))
 
     def _remove_link(self, text: str) -> str:
-        if "|" not in text:
-            return text
-
         link, content = (t.strip() for t in text.split("|", 1))
-        if self._is_image(content):
-            return self._get_image(content, link)
-
-        return content
+        return content or link
 
     def _is_image(self, text: str) -> bool:
         return text.startswith("data:image/") or text.lower().endswith(self._image_exts)
+
+
+def _code_text(text: str) -> str:
+    """The text of code as a reader copies it: as written, only links and names lose their markup,
+    which Libdoc does not show either."""
+    return _RE_NAME.sub(r"\1", LinkFormatter().remove_link(text))
+
+
+def _hold(held: List[str], text: str) -> str:
+    """Puts text behind a placeholder, so that the other formatting cannot change it."""
+    held.append(text)
+    return f"\ue000{len(held) - 1}\ue001"
+
+
+def _hold_own_markers(line: str, held: List[str]) -> str:
+    return _RE_OWN_MARKERS.sub(lambda m: _hold(held, m.group(0)), line)
+
+
+def _restore(line: str, held: List[str]) -> str:
+    # backwards, the documentation's own characters can be part of held code
+    for index, text in reversed(list(enumerate(held))):
+        line = line.replace(f"\ue000{index}\ue001", text)
+    return line
+
+
+def _syntax(text: str) -> str:
+    """Marks what the formatter writes itself, the escape of the text leaves it alone."""
+    return f"\ue002{text}\ue003"
+
+
+def _escape_line(line: str) -> str:
+    result: List[str] = []
+    position = 0
+    for match in _RE_NOT_TEXT.finditer(line):
+        result.append(escape_text(line[position : match.start()]))
+        result.append(match.group(1) or match.group(2))
+        position = match.end()
+    result.append(escape_text(line[position:]))
+    return "".join(result)
+
+
+def _escape_block_start(match: re.Match[str]) -> str:
+    return f"\\{match.group(1)}" if match.group(1) else f"{match.group(2)}\\{match.group(3)}"
+
+
+def _format_heading(text: str) -> str:
+    """Robot Framework formats nothing in a heading, what Markdown would read as markup is text there."""
+    held: List[str] = []
+    text = _hold_own_markers(text, held)
+    if "`" in text:
+        text = _RE_CODE_SPAN.sub(lambda m: m.group(0) if m.group(1) is None else _hold(held, m.group(0)), text)
+    return _restore(_escape_line(text), held)
 
 
 class LineFormatter:
@@ -238,49 +301,42 @@ _                          # end of italic
 
         self._name_linker = name_linker
         self._formatters: List[Tuple[str, Callable[[str], str]]] = [
-            ("<", self._quote_lower_then),
-            ("#", self._quote_hash),
             ("*", self._format_bold),
             ("_", self._format_italic),
-            ("``", self._format_code),
             ("", LinkFormatter().format_link),
         ]
 
     def format(self, line: str) -> str:
-        links: List[str] = []
-        if self._name_linker is not None and "`" in line:
-            # before the other formatting, which makes ``code`` the same code span as a `name`
-            line = _RE_NAME.sub(lambda m: self._link_name(m, links), line)
+        held: List[str] = []
+        line = _hold_own_markers(line, held)
+        if "`" in line:
+            # what Robot Framework reads as code decides first, then what else Markdown reads as code
+            line = self._code.sub(lambda m: m.group(1) + _hold(held, code_span(_code_text(m.group(3)))), line)
+            line = _RE_CODE_SPAN.sub(lambda m: self._hold_span(m, held), line)
         for marker, formatter in self._formatters:
             if marker in line:
                 line = formatter(line)
-        if links:
-            line = _RE_NAME_PLACEHOLDER.sub(lambda m: links[int(m.group(1))], line)
-        return line
+        # last, so that all that is left of the line is text
+        line = _RE_BLOCK_START.sub(_escape_block_start, _escape_line(line))
+        return _restore(line, held)
 
-    def _link_name(self, match: re.Match[str], links: List[str]) -> str:
-        assert self._name_linker is not None
-        target = self._name_linker(match.group(1))
-        if target is None:
-            return match.group(0)
-        # the link waits behind a placeholder, so the other formatting cannot change it
-        links.append(f"[{escape_link_text(match.group(1))}]({target})")
-        return f"\ue000{len(links) - 1}\ue001"
-
-    def _quote_lower_then(self, line: str) -> str:
-        return line.replace("<", "\\<")
-
-    def _quote_hash(self, line: str) -> str:
-        return line.replace("#", "\\#")
+    def _hold_span(self, match: re.Match[str], held: List[str]) -> str:
+        text, fence, span = match.group(0, 1, 2)
+        if fence is None:
+            return text
+        # for Robot Framework this is no code, but Markdown shows it as code
+        if len(fence) > 1:
+            return _hold(held, text)
+        target = None if self._name_linker is None else self._name_linker(span)
+        if target is not None:
+            return _hold(held, f"[{escape_link_text(span)}]({target})")
+        return _hold(held, code_span(_code_text(span)))
 
     def _format_bold(self, line: str) -> str:
-        return self._bold.sub("\\1**\\3**", line)
+        return self._bold.sub(f"\\1{_syntax('**')}\\3{_syntax('**')}", line)
 
     def _format_italic(self, line: str) -> str:
-        return self._italic.sub("\\1*\\3*", line)
-
-    def _format_code(self, line: str) -> str:
-        return self._code.sub("\\1`\\3`", line)
+        return self._italic.sub(f"\\1{_syntax('*')}\\3{_syntax('*')}", line)
 
 
 _line_formatter = LineFormatter()
@@ -291,8 +347,16 @@ class PreformattedFormatter(Formatter):
         return line.startswith("| ") or line == "|"
 
     def format(self, lines: List[str]) -> str:
-        lines = [LinkFormatter().remove_link(line[2:]) for line in lines]
-        return "```text\n" + "\n".join(lines) + "\n```\n"
+        text = "\n".join(self._format_line(line[2:]) for line in lines)
+        # a line of backticks must not end the block
+        fence = "`" * max((len(run) + 1 for run in _RE_LONG_BACKTICKS.findall(text)), default=3)
+        return f"{fence}text\n{text}\n{fence}\n"
+
+    def _format_line(self, line: str) -> str:
+        # the whole block is code, so double backticks have nothing left to say
+        line = _code_text(LineFormatter._code.sub(r"\1\3", line))
+        # a backtick can't be escaped, Libdoc shows three in a row as one
+        return _RE_THREE_BACKTICKS.sub("`", line)
 
 
 class ParagraphFormatter(Formatter):

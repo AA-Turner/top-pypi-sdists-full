@@ -8,12 +8,12 @@ that carries it, or that it closed without one (#2001). It only reads (S-088-12)
 import datetime as dt
 import json
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
-from shipmill import doctor, label_registry
+from shipmill import doctor, label_registry, model
 from shipmill import start as predicate
 from shipmill.agents import Filler, Login
 from shipmill.autonomy import HOLD_LABEL, Autonomy, Source, StageKind, StageLevel
@@ -38,7 +38,7 @@ from shipmill.item_links import (
     waiters,
 )
 from shipmill.land_window import LandWindow
-from shipmill.model import Condition, Holder, ItemRef, Kind, Step, Who
+from shipmill.model import GOAL_HOLDER, HEAD_HOLDER, Condition, Holder, ItemRef, Kind, Step, Who
 from shipmill.policy import Policy
 from shipmill.pr_plan import _gate as _pr_gate
 from shipmill.status import (
@@ -145,7 +145,7 @@ class PullDetail:
 
     checks: tuple[Check, ...]
     review: str
-    labels: tuple[str, ...]
+    labels: model.Labels
     # #2271: a spec pull request whose answer doesn't take every recommendation (D-49), read
     # only for the item `status --item` explains (read_spec_answer)
     revise: bool = False
@@ -160,7 +160,7 @@ def parse_pull_detail(text: str) -> PullDetail:
 
 def pull_detail(raw: dict[str, Any]) -> PullDetail:
     checks = [Check(*check_of(c)) for c in raw.get("statusCheckRollup") or ()]
-    labels = tuple(str(label["name"]) for label in raw.get("labels") or ())
+    labels = model.Labels.of(str(label["name"]) for label in raw.get("labels") or ())
     return PullDetail(tuple(checks), str(raw.get("reviewDecision") or ""), labels)
 
 
@@ -452,7 +452,7 @@ def kept_waits(condition: str) -> Condition:
     )
 
 
-def accepts(facts: Facts, issue: Issue) -> str | None:
+def accepts(facts: Rowed, issue: Issue) -> str | None:
     """S-094-6: the verdict the maintainer accepts or declines on the issue: a plan, or an
     opportunity issue itself (labelled opportunity or goal-plan, #1643); None for any other,
     and for an opportunity accepted by the goal its accept names (#2009, #2068): its goal, or
@@ -675,7 +675,7 @@ class GoalState:
     """S-106-25: one goal's state as intake_state.py --goals reads it, or a goal proposal's"""
 
     state: str
-    holder: str
+    holder: Holder  # S-152-3: the row's word through model.GOAL_HOLDER
     goal: str | None = None
     number: int | None = None  # a goal proposal's issue
     by: str | None = None  # its horizon
@@ -690,6 +690,7 @@ class HeadState:
     state: str
     check: int | None
     held: str | None  # a held head's reason: "label" (labelled held) or "check" (no check issue)
+    holder: Holder  # S-152-5: the row's word through model.HEAD_HOLDER
     checked: bool = False  # a closing head whose check issue is closed: the check ran
 
 
@@ -703,12 +704,37 @@ class Projects:
     overdue: tuple[str, ...]
 
 
-def parts_of(facts: Facts, state: str) -> list[str]:
+class ReadRow(Protocol):
+    """A watch_state.py row as the row readers read it: a status Row or a gate Finding"""
+
+    @property
+    def state(self) -> str: ...
+    @property
+    def detail(self) -> str: ...
+
+
+class Rowed(Protocol):
+    """What the row readers read: the rows of a read, a status read's facts or the listing's
+    walk rows (S-141-1)"""
+
+    @property
+    def rows(self) -> Sequence[ReadRow]: ...
+
+
+def parts_of(facts: Rowed, state: str) -> list[str]:
     return [part for r in facts.rows if r.state == state for part in r.detail.split("; ") if part]
 
 
 def unreadable(state: str, part: str) -> ReleaseError:
     return ReleaseError(f"watch_state.py's {state} row is unreadable: {part!r}")
+
+
+def holder_of(table: Mapping[str, Holder], state: str, part: str, word: str) -> Holder:
+    """S-152-6: a row's holder word as the Holder its table maps it to; a word the table lacks
+    is the row's unreadable part"""
+    if word not in table:
+        raise unreadable(state, part)
+    return table[word]
 
 
 def goal_states(facts: Facts) -> tuple[dict[str, GoalState], dict[int, GoalState]]:
@@ -719,16 +745,18 @@ def goal_states(facts: Facts) -> tuple[dict[str, GoalState], dict[int, GoalState
     for part in parts_of(facts, GOAL_STATE):
         if (found := GOAL_PART.fullmatch(part)) is not None:
             on = int(found["on"]) if found["on"] else None
-            goals[found["goal"]] = GoalState(found["state"], found["holder"], found["goal"], None, found["by"], on)
+            holder = holder_of(GOAL_HOLDER, GOAL_STATE, part, found["holder"])
+            goals[found["goal"]] = GoalState(found["state"], holder, found["goal"], None, found["by"], on)
         elif (proposal := PROPOSAL_PART.fullmatch(part)) is not None:
             number = int(proposal["number"])
-            proposals[number] = GoalState("GOAL_PROPOSED", proposal["holder"], number=number)
+            holder = holder_of(GOAL_HOLDER, GOAL_STATE, part, proposal["holder"])
+            proposals[number] = GoalState("GOAL_PROPOSED", holder, number=number)
         else:
             raise unreadable(GOAL_STATE, part)
     return goals, proposals
 
 
-def plan_states(facts: Facts) -> dict[int, re.Match[str]]:
+def plan_states(facts: Rowed) -> dict[int, re.Match[str]]:
     """S-106-25: each open plan's answer date, or the plan that replaced it, from the watch's
     PLAN_STATE row"""
     found: dict[int, re.Match[str]] = {}
@@ -740,7 +768,7 @@ def plan_states(facts: Facts) -> dict[int, re.Match[str]]:
     return found
 
 
-def answer_dates(facts: Facts) -> dict[int, str]:
+def answer_dates(facts: Rowed) -> dict[int, str]:
     """S-094-17: each goal plan's answer date, "YYYY-MM-DD", from its own PLAN_STATE part when
     that is PLAN_OPEN or PLAN_OVERDUE, edited after its accept or not; a plan replaced or sent
     back has none, nor has one the row doesn't name (held, hold met, accepted, or left out of an
@@ -748,7 +776,7 @@ def answer_dates(facts: Facts) -> dict[int, str]:
     return {n: plan["date"] for n, plan in plan_states(facts).items() if plan["state"] is not None}
 
 
-def held_opportunities(facts: Facts) -> list[str]:
+def held_opportunities(facts: Rowed) -> list[str]:
     """#2068: the OPPORTUNITY_STATE parts a read holds without that row: the PLANS row's
     GOAL_PROPOSAL_DUE and NEEDS_GOAL parts. GOAL_PROPOSED comes from the row alone, which the
     --open-items read carries too (#2098): intake_state.py reads it only for an opportunity
@@ -763,7 +791,7 @@ def held_opportunities(facts: Facts) -> list[str]:
     ]
 
 
-def opportunity_states(facts: Facts) -> dict[int, re.Match[str]]:
+def opportunity_states(facts: Rowed) -> dict[int, re.Match[str]]:
     """#2009: each accepted opportunity's state by the goal its accept names, from the watch's
     OPPORTUNITY_STATE row (an --item or --open-items read's, #2098), or, for one that row
     doesn't name, from the PLANS row (#2068, held_opportunities); no read of its own"""
@@ -819,8 +847,9 @@ def projects(facts: Facts) -> Projects:
     for part in parts_of(facts, PROJECT_STATE):
         if (head := HEAD_PART.fullmatch(part)) is not None:
             check = int(head["check"]) if head["check"] else None
+            holder = holder_of(HEAD_HOLDER, PROJECT_STATE, part, head["holder"])
             heads[int(head["number"])] = HeadState(
-                int(head["number"]), head["state"], check, head["held"], head["checked"] is not None
+                int(head["number"]), head["state"], check, head["held"], holder, head["checked"] is not None
             )
         elif (count := ACTIVE_PART.fullmatch(part)) is not None:
             active = (int(count["active"]), int(count["limit"]))
@@ -861,14 +890,14 @@ def goal_condition(facts: Facts, goal: GoalState) -> Condition:
     if goal.state in ("GOAL_MET", "GOAL_DROPPED"):
         said = GOAL_BUCKETS[goal.state]
         return Condition(f"{said}: the direction records it {said}", Who.EVENT, "nothing", where=Holder.NOBODY)
-    if goal.state == "GOAL_WRITTEN" and goal.holder == "maintainer" and goal.on is not None:
+    if goal.state == "GOAL_WRITTEN" and goal.holder is Holder.MAINTAINER and goal.on is not None:
         return Condition(
             f"written: its plan #{goal.on} waits on your answer",
             Who.MAINTAINER,
             f"answer plan #{goal.on}; {status} {goal.on} says what holds it",
             step=Step.ACCEPT,
         )
-    if goal.state == "GOAL_WRITTEN" and goal.holder == "none":  # #1905: no plan is due
+    if goal.state == "GOAL_WRITTEN" and goal.holder is Holder.NOBODY:  # #1905: no plan is due
         return Condition(
             "written: no plan is due",
             Who.EVENT,
@@ -879,7 +908,7 @@ def goal_condition(facts: Facts, goal: GoalState) -> Condition:
         return Condition(
             "written: a plan is due", Who.AGENT, "a product intake pass proposes its plan", step=Step.INTAKE
         )
-    if goal.holder == "maintainer":  # planned, its check holds: the Met edit is the maintainer's to merge
+    if goal.holder is Holder.MAINTAINER:  # planned, its check holds: the Met edit is the maintainer's to merge
         return Condition(
             "planned: its check holds, and the goal met waits on your merge",
             Who.MAINTAINER,
@@ -1488,7 +1517,7 @@ def rehanded(facts: Facts, row: Row, base: str) -> Condition:
     )
 
 
-def idle_waits(facts: Facts, number: int) -> str | None:
+def idle_waits(facts: Facts, number: int) -> ItemRef | None:
     """#1981: the item, owner/name#N, the gate's idle hand on the item waits on: the one its
     subject's newest waits-on marker by the bot named when the gate marked it idle (D-111), as
     its GATE_IDLE row names it; None without one, with no gate or under a hold (as
@@ -1502,24 +1531,23 @@ def idle_waits(facts: Facts, number: int) -> str | None:
     for r in facts.rows:
         found = IDLE_WAITS.search(r.detail) if r.state == GATE_IDLE and names(r, number) else None
         if found is not None:
-            own, _, n = found["ref"].rpartition("#")
-            mine = own.casefold() == facts.repo.casefold()
+            ref = ItemRef.parse(found["ref"])  # S-153-4: parsed once, where the row is read
+            mine = ref.repo.casefold() == facts.repo.casefold()
             opened = {i.number for i in facts.issues if i.state not in CLOSED_STATES and not i.closed}
-            if not mine or (int(n) != number and int(n) in opened | {p.number for p in facts.pulls}):
-                return found["ref"]
+            if not mine or (ref.number != number and ref.number in opened | {p.number for p in facts.pulls}):
+                return ref
     return None
 
 
-def idle_wait(facts: Facts, on: str) -> Condition:
+def idle_wait(facts: Facts, on: ItemRef) -> Condition:
     """#1981: what an idle item whose hand waits on another item says: it waits on that item,
     held where that item is, and the gate hands it again once that item changes (D-111)"""
-    own, _, n = on.rpartition("#")
-    mine = own.casefold() == facts.repo.casefold()
+    mine = on.repo.casefold() == facts.repo.casefold()
     clears = f"{on} changing, which hands it again"
     return Condition(
         f"waits on {on}, as the agent's hold on it says",
         Who.EVENT,
-        f"{clears}; {facts.command} status --item {n} says what holds it" if mine else clears,
+        f"{clears}; {facts.command} status --item {on.number} says what holds it" if mine else clears,
         where=None if mine else Holder.ELSEWHERE,
     )
 
@@ -1705,7 +1733,7 @@ def landing_conditions(facts: Facts, ready: Sequence[OpenPull], window: LandWind
     """#2309: the open, non-draft pull requests that close the item, as its own read gives them,
     each read as an issue's open pull request is, then, for one of this repo, what holds its
     merge (pull_conditions), from the state that read gave: no read of its own"""
-    home = ItemRef(facts.repo, 0)
+    home = facts.repo
     found = []
     for p in ready:
         shown = p.ref.shown(home)
@@ -1815,11 +1843,11 @@ def check_holds(facts: Facts, head: HeadState) -> list[Condition]:
     return hold_conditions(facts, check.note, Holder.POSTPONED if check.note.startswith(CHILDREN) else None)
 
 
-def check_waits(facts: Facts, head: HeadState) -> tuple[str, ...]:
+def check_waits(facts: Facts, head: HeadState) -> tuple[ItemRef, ...]:
     """#2188: the references of the open items a closing head's check waits on, the ones its
     head_condition names; none for another head, a check that ran, or one the facts don't hold"""
     check = None if head.state != "PROJECT_CLOSING" or head.checked else blocked_check(facts, head)
-    return () if check is None else tuple(w["ref"] for w in open_waits(check.note))
+    return () if check is None else tuple(ItemRef.parse(w["ref"]) for w in open_waits(check.note))
 
 
 def state_conditions(facts: Facts, issue: Issue) -> list[Condition]:
@@ -2009,10 +2037,11 @@ def read_state(facts: Facts, issue: Issue) -> list[Condition]:
     return []
 
 
-def pull_waits(facts: Facts, number: int) -> tuple[str, ...]:
+def pull_waits(facts: Facts, number: int) -> tuple[ItemRef, ...]:
     """S-041-22: the items still open that the pull request's Depends on lines name, as
-    watch_state.py's PRS_PARKED row lists them (WAITS_ON), owner/name#N"""
-    return next((on for n, on in parked(facts.rows).waits if n == number), ())
+    watch_state.py's PRS_PARKED row lists them (WAITS_ON); S-153-4: parsed where the row is read"""
+    on = next((on for n, on in parked(facts.rows).waits if n == number), ())
+    return tuple(ItemRef.parse(r) for r in on)
 
 
 def parked_for_maintainer(facts: Facts, number: int) -> str | None:
@@ -2040,7 +2069,7 @@ def pull_holds(facts: Facts) -> Holds:
         on = pull_waits(facts, p.number)
         if on:
             ref = ItemRef(facts.repo, p.number)
-            found[ref.key] = (ref, "BLOCKED", tuple(ItemRef.parse(r) for r in on), None)  # no title read
+            found[ref.key] = (ref, "BLOCKED", on, None)  # no title read
     return found
 
 
@@ -2086,7 +2115,7 @@ def pull_conditions(
             f"waits on {ref} (open)",
             Who.EVENT,
             f"{ref} closing or merging",
-            where=None if ref.rpartition("#")[0].casefold() == facts.repo.casefold() else Holder.ELSEWHERE,
+            where=None if ref.repo.casefold() == facts.repo.casefold() else Holder.ELSEWHERE,
         )
         for ref in pull_waits(facts, pull.number)
     ]
@@ -2229,6 +2258,14 @@ class Merger:
         return self.error
 
 
+VERDICT_ASKS = "needs-decision:"  # S-141-12: a pr_gate.py verdict line that asks the maintainer
+
+
+def verdict_of(verdicts: Mapping[int, Sequence[str]] | None, number: int) -> Sequence[str] | None:
+    """S-141-12: pr_gate.py's lines for a pull request of the listing, None when unread"""
+    return None if verdicts is None else verdicts.get(number)
+
+
 def unread_merge(why: str) -> Merger:
     return Merger(None, f"unread: {why}", error=why)
 
@@ -2264,12 +2301,21 @@ def _zones(detected: Sequence[Detected]) -> tuple[str, ...]:
     return tuple(f"{z.zone.value}: {z.reason}" for z in detected)
 
 
-def who_merges(facts: Facts, number: int, draft: bool, labels: Sequence[str], read: MergeRead) -> Merger:
+def who_merges(
+    facts: Facts,
+    number: int,
+    draft: bool,
+    labels: model.Labels,
+    read: MergeRead,
+    verdict: Sequence[str] | None = None,
+) -> Merger:
     """S-104-4: the first row of spec 104's table that applies, by the rules the merge itself is
     held by (S-030-13, S-030-23, D-54): the zones read at origin/HEAD (S-104-5), and the land
     level as `shipmill autonomy` reads it there, under the hold the rows show (D-51). A draft
     needs no read; a checkout that can't read the levels, or a classify read that fails, says
-    why (S-104-6)"""
+    why (S-104-6). S-141-12: verdict, pr_gate.py's lines for it when read (None: unread), decides
+    the ask row: it applies while the item is labelled needs-decision or the verdict prints a
+    `needs-decision:` line, and a zone at ask alone then reads the row after it"""
     if draft:
         return Merger(Who.PERSON, "its author, once they mark it ready (D-67)")
     unread = base_unread(facts, number)
@@ -2291,8 +2337,10 @@ def who_merges(facts: Facts, number: int, draft: bool, labels: Sequence[str], re
         reads = f"{maintainer} only, by hand ({'; '.join(never)}): {command}"
         return Merger(Who.MAINTAINER, reads, never, command)
     asks = _zones([z for z in base.zones if z.level is Level.ASK])
-    if asks or DECISION_LABEL in (label.lower() for label in labels):
-        why = "; ".join(asks) if asks else f"labelled {DECISION_LABEL}"
+    labelled = DECISION_LABEL in labels
+    asking = labelled or any(line.strip().startswith(VERDICT_ASKS) for line in verdict or ())
+    if (asks or labelled) if verdict is None else asking:
+        why = "; ".join(asks) if asks else f"labelled {DECISION_LABEL}" if labelled else "pr_gate.py asks"
         return Merger(Who.MAINTAINER, f"a gate session, once you answer its question ({why})", asks)
     levels = stage_levels(base.policy.autonomy, facts.environments, facts.rows)
     land = next(level for level in levels if level.stage == StageKind.LAND)
@@ -2311,6 +2359,7 @@ def explain(
     window: LandWindow | None,
     reach: Reach | None = None,
     merge_read: MergeRead | None = None,
+    verdicts: Mapping[int, Sequence[str]] | None = None,
 ) -> Explanation:
     """S-088-1 to S-088-11: the item's bucket and conditions; every open item names one (S-088-4);
     with reach, S-088-13 to S-088-16: its step, what waits on it, and what its pull requests close"""
@@ -2335,7 +2384,9 @@ def explain(
     if pull is not None and detail is not None:
         conditions += pull_conditions(facts, pull, detail, window, workflows=reach is not None)  # #2712
         if merge_read is not None:  # S-104-6: a pull request item's own merge: line
-            merge = who_merges(facts, pull.number, pull.draft, detail.labels, merge_read)
+            merge = who_merges(
+                facts, pull.number, pull.draft, detail.labels, merge_read, verdict_of(verdicts, pull.number)
+            )
         if reach is not None and reach.read.title is not None:  # S-104-10: its own entry in --json's pulls
             checks = tuple((c.name, c.state) for c in detail.checks)
             own = OpenPull(
@@ -2356,13 +2407,19 @@ def explain(
                 "no reason read: the gate's next tick reads it again", Who.AGENT, "the next gate tick", step=Step.TRIAGE
             )
         )
-    links = None if reach is None else _links(facts, ItemRef(facts.repo, ref.number), reach, merge_read)
+    links = None if reach is None else _links(facts, ItemRef(facts.repo, ref.number), reach, merge_read, verdicts)
     answer = None if detail is None else detail.answer
     found = tuple(dict.fromkeys(conditions))
     return Explanation(facts.repo, ref.number, kind, shown, found, links, merge, own, answer, start)
 
 
-def _links(facts: Facts, item: ItemRef, reach: Reach, merge_read: MergeRead | None = None) -> Links:
+def _links(
+    facts: Facts,
+    item: ItemRef,
+    reach: Reach,
+    merge_read: MergeRead | None = None,
+    verdicts: Mapping[int, Sequence[str]] | None = None,
+) -> Links:
     """S-088-14: the walk's waiters and this repo's BLOCKED notes together, each of this repo
     with the picture's bucket; S-104-8: and the waiters the product's search finds in its other
     repos; S-104-1, S-104-2: each of them the item's step, trusted body, or own hold names, a
@@ -2389,7 +2446,9 @@ def _links(facts: Facts, item: ItemRef, reach: Reach, merge_read: MergeRead | No
     merges: dict[tuple[str, int], Merger] = {}
     if merge_read is not None:  # S-104-4: under each pr: line; a pull request of another repo has no levels here
         merges = {
-            p.ref.key: who_merges(facts, p.ref.number, p.draft, p.labels, merge_read)
+            p.ref.key: who_merges(
+                facts, p.ref.number, p.draft, p.labels, merge_read, verdict_of(verdicts, p.ref.number)
+            )
             if p.ref.repo.casefold() == facts.repo.casefold()
             else unread_merge(f"{p.ref} is a pull request of {p.ref.repo}: run status from a checkout of {p.ref.repo}")
             for p in reach.read.pulls

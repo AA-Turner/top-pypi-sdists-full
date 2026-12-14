@@ -57,6 +57,7 @@ module leaf(input logic [4:0] a, b, input logic [1:0] op,
     z *= second;
     z -= first;
     y >>= op;
+    if ($signed(first) >= $signed(second) && first != second) y = first;
     if (first < second) z[{3'b0, op}] = ^(first + second);
     if (a ==? 5'b1?0xz) z = first;
   end
@@ -959,6 +960,19 @@ end;
 
     def test_systemverilog(self):
         self.check_determinism("sv", SYSTEMVERILOG)
+
+    def test_systemverilog_zero_iteration_sequential_loops(self):
+        self.check_determinism("sv", """
+module top(input logic clk, reset, data, output logic sampled, output wire flag);
+  logic bits [-2:2];
+  integer index;
+  always @(posedge clk or posedge reset)
+    if (reset) for (index = 1; index < 0; index++) bits[index] <= 0;
+    else for (index = 1; index < 0; index++) bits[index] <= data;
+  assign flag = bits[-1];
+  always_ff @(posedge clk) sampled <= data;
+endmodule
+""")
 
     def test_systemverilog_multi_initial_registers(self):
         self.check_determinism("sv", """

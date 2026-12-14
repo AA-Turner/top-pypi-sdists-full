@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 import threading
+from contextvars import ContextVar
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from typing import Any, Callable
 
 from .... import errors
+from ....delivery.transport.deadlines import deadline_scope
 from ...hashing import fingerprint
 from probe.sdk.artifact.storage_handlers.multipart.doors import _grant
 from probe.sdk.artifact.storage_handlers.multipart.staging import _check_staged
@@ -17,6 +19,9 @@ _MAX_REFUSED_SLICES = 3
 #: Part URLs asked for per request (the server's own cap).
 _PART_URL_BATCH = 100
 
+
+#: True inside `upload_now` before a kill (`KILL_AT_ENV`): a part in flight stops at the deadline, mid-body.
+should_cut_mid_part: ContextVar[bool] = ContextVar("probe_multipart_cut_mid_part", default=False)
 
 _HASHING: dict[str, dict] = {}
 _HASHING_LOCK = threading.Lock()
@@ -78,6 +83,8 @@ def _send_parts(
     refusing the signed URLs (`UploadRefused`, #2075): `_MAX_REFUSED_SLICES`
     slices in a row that sent nothing make it permanent and the drain records the
     reference row instead of retrying for the 7 days after the first create."""
+    # Only `upload_now` before a kill cuts a part mid-body at ``deadline``; every other caller lets one finish.
+    cut_at = deadline if should_cut_mid_part.get() else None
     part_size = int(state["part_size"])
     path = state["staged_path"]
     for start in range(0, len(numbers), _PART_URL_BATCH):
@@ -94,20 +101,30 @@ def _send_parts(
             if time.monotonic() >= deadline:
                 return False
             number = int(part["part_number"])
-            client.transport.put_part(
-                part["url"],
-                path,
-                offset=(number - 1) * part_size,
-                length=int(part["size"]),
-                # A keyed upload's key (research-os T13 step 4): sent verbatim, never logged.
-                headers=part.get("upload_headers") or None,
-            )
+            with deadline_scope(cut_at):
+                client.transport.put_part(
+                    part["url"],
+                    path,
+                    offset=(number - 1) * part_size,
+                    length=int(part["size"]),
+                    # A keyed upload's key (research-os T13 step 4): sent verbatim, never logged.
+                    headers=part.get("upload_headers") or None,
+                )
             return True
 
-        with ThreadPoolExecutor(max_workers=PARALLEL_PARTS, thread_name_prefix="probe-part") as pool:
+        pool = ThreadPoolExecutor(max_workers=PARALLEL_PARTS, thread_name_prefix="probe-part")
+        try:
             outcomes = [pool.submit(put, part) for part in grant.get("parts") or ()]
+            if cut_at is not None:
+                # A part stalled in a socket wait (its timeout was set when it started) is not waited for past the
+                # cut: the caller still has the server upload to settle before the kill.
+                wait(outcomes, timeout=max(0.0, cut_at - time.monotonic()))
+                if not all(f.done() for f in outcomes):
+                    raise errors.DeadlineExceeded("upload: a part was still in flight at the deadline")
             failures = [f.exception() for f in outcomes if f.exception() is not None]
             sent = sum(1 for f in outcomes if f.exception() is None and f.result())
+        finally:
+            pool.shutdown(wait=cut_at is None, cancel_futures=True)
         if sent and state.get("refused_slices"):
             state["refused_slices"] = 0
             save()

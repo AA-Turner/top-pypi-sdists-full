@@ -14,7 +14,7 @@ import time
 from collections.abc import Callable, Iterator
 
 from probe.foundation.service_api.vocabularies import RelayFailure
-from .request import ApiCall, FileBody
+from .request import ApiCall, FileBody, get_fenced_headers
 from .streams import HeldStreams
 from .targets import AllowedTargets
 from .upstream import (  # noqa: F401 -- _get_proxy_mounts: read here by its tests
@@ -81,7 +81,13 @@ class Relay:
         return future
 
     def _submit_to_lane(self, call: ApiCall, progress: Callable[[int], bool]) -> concurrent.futures.Future:
-        """`_send` on the call's lane once a slot admits it; a full lane answers at once (never sent)."""
+        """`_send` on the call's lane once a slot admits it; a full lane answers at once (never sent). A call
+        already past its caller's deadline is answered `expired` before it takes a slot a live call needs."""
+        if self._is_expired(call):
+            call.close()
+            expired: concurrent.futures.Future = concurrent.futures.Future()
+            expired.set_result(self._answer_expired())
+            return expired
         slots = self._slots[call.lane]
         if not slots.acquire(blocking=False):
             call.close()
@@ -136,17 +142,29 @@ class Relay:
 
     # -- one request ---------------------------------------------------------
 
+    @staticmethod
+    def _is_expired(call: ApiCall) -> bool:
+        return call.expires_at is not None and time.monotonic() >= call.expires_at
+
+    def _answer_expired(self) -> dict:
+        self._count("expired")
+        return {"failed": RelayFailure.EXPIRED, "message": "the caller's deadline passed while it waited"}
+
     def _send(self, call: ApiCall, progress: Callable[[int], bool]) -> dict:
         try:
-            if call.expires_at is not None and time.monotonic() >= call.expires_at:
-                self._count("expired")
-                return {"failed": RelayFailure.EXPIRED, "message": "the caller's deadline passed while it waited"}
+            if self._is_expired(call):
+                return self._answer_expired()
             if call.is_fenced:
                 self._count("fenced")
+                call.headers = get_fenced_headers(call.headers)
             if not self.targets.is_allowed(call.url, is_fenced=call.is_fenced):
                 self._count("refused")
                 return {"failed": RelayFailure.REFUSED,
                         "message": "a caller in a sandbox reaches only the Probe API and the storage it hands out"}
+            refusal = self.targets.check_key(call.url, call.headers, is_fenced=call.is_fenced)
+            if refusal is not None:
+                self._count("refused")
+                return {"failed": RelayFailure.REFUSED, "message": refusal}
             return self._exchange(call, progress)
         except Exception as exc:  # noqa: BLE001 -- one bad call never stops the relay
             self._count("failed")
@@ -205,7 +223,8 @@ class Relay:
         else:
             body = bytes(held)
             answer["body"] = base64.b64encode(body).decode("ascii")
-            self.targets.record_answer(call.url, response.status_code, response.headers.get("content-type", ""), body)
+            self.targets.record_answer(call.method, call.url, response.status_code,
+                                       response.headers.get("content-type", ""), body)
         return answer
 
     def _count(self, what: str) -> None:

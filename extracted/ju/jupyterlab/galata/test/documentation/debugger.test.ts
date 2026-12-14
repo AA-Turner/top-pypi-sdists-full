@@ -49,7 +49,7 @@ test.describe('Debugger', () => {
     await createNotebook(page);
 
     await page.debugger.switchOn();
-    await page.waitForCondition(() => page.debugger.isOpen());
+    await page.sidebar.openTab('jp-debugger-sidebar');
     await page.sidebar.setWidth(251, 'right');
 
     expect(
@@ -63,13 +63,10 @@ test.describe('Debugger', () => {
     await createNotebook(page);
 
     await page.debugger.switchOn();
-    await page.waitForCondition(() => page.debugger.isOpen());
+    await page.sidebar.openTab('jp-debugger-sidebar');
     await page.sidebar.setWidth(251, 'right');
 
     await setBreakpoint(page);
-
-    // Wait for breakpoint to finish appearing
-    await page.waitForTimeout(150);
 
     const breakpointIcon = page
       .locator('.jp-NotebookPanel-notebook')
@@ -79,6 +76,7 @@ test.describe('Debugger', () => {
       .nth(2)
       .locator('span.cm-breakpoint-icon');
 
+    // Wait for breakpoint to finish appearing
     await breakpointIcon.waitFor();
     expect(
       await page.screenshot({
@@ -119,7 +117,7 @@ test.describe('Debugger', () => {
     await createNotebook(page);
 
     await page.debugger.switchOn();
-    await page.waitForCondition(() => page.debugger.isOpen());
+    await page.sidebar.openTab('jp-debugger-sidebar');
     await page.sidebar.setWidth(251, 'right');
 
     await setBreakpoint(page);
@@ -145,7 +143,7 @@ test.describe('Debugger', () => {
     await createNotebook(page);
 
     await page.debugger.switchOn();
-    await page.waitForCondition(() => page.debugger.isOpen());
+    await page.sidebar.openTab('jp-debugger-sidebar');
     await page.sidebar.setWidth(251, 'right');
 
     await expect(
@@ -231,7 +229,7 @@ test.describe('Debugger', () => {
 
     const sidebar = page.locator('[data-id="jp-debugger-sidebar"]');
     await sidebar.waitFor();
-    await sidebar.click();
+    await page.sidebar.openTab('jp-debugger-sidebar');
     await page.sidebar.setWidth(251, 'right');
 
     // Inject mouse pointer
@@ -255,7 +253,7 @@ test.describe('Debugger', () => {
     await createNotebook(page);
 
     await page.debugger.switchOn();
-    await page.waitForCondition(() => page.debugger.isOpen());
+    await page.sidebar.openTab('jp-debugger-sidebar');
     await page.sidebar.setWidth(275, 'right');
 
     await setBreakpoint(page);
@@ -317,6 +315,7 @@ test.describe('Debugger', () => {
       await inspector.waitFor();
       await expect(inspector.locator('canvas')).not.toHaveCount(0);
       // The table of the inspected variable is painted on the next frames.
+      // eslint-disable-next-line playwright/no-wait-for-timeout
       await page.waitForTimeout(200);
 
       expect(
@@ -350,7 +349,7 @@ test.describe('Debugger', () => {
     await createNotebook(page);
 
     await page.debugger.switchOn();
-    await page.waitForCondition(() => page.debugger.isOpen());
+    await page.sidebar.openTab('jp-debugger-sidebar');
     await page.sidebar.setWidth(275, 'right');
 
     await setBreakpoint(page);
@@ -383,7 +382,7 @@ test.describe('Debugger', () => {
     await createNotebook(page);
 
     await page.debugger.switchOn();
-    await page.waitForCondition(() => page.debugger.isOpen());
+    await page.sidebar.openTab('jp-debugger-sidebar');
     await page.sidebar.setWidth(275, 'right');
 
     await setBreakpoint(page);
@@ -424,7 +423,7 @@ test.describe('Debugger', () => {
         await createNotebook(page);
 
         await page.debugger.switchOn();
-        await page.waitForCondition(() => page.debugger.isOpen());
+        await page.sidebar.openTab('jp-debugger-sidebar');
         await page.sidebar.setWidth(275, 'right');
 
         await setBreakpoint(page);
@@ -469,7 +468,7 @@ test.describe('Debugger', () => {
         await createNotebook(page);
 
         await page.debugger.switchOn();
-        await page.waitForCondition(() => page.debugger.isOpen());
+        await page.sidebar.openTab('jp-debugger-sidebar');
 
         await page.notebook.setCell(
           0,

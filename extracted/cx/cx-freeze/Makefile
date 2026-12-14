@@ -22,8 +22,10 @@ pylint:
 .PHONY: clean
 clean: uninstall
 	@$(MAKE) -C doc clean
-	@rm -f .coverage* || true
-	@rm -rf build dist wheelhouse
+	@rm -rf build dist wheelhouse .coverage*
+	@rm -f src/*/bases/*-cpython-3* src/*/legacy/*-cpython-3*
+	@find . -type d -name "__pycache__" -exec rm -rf {} +
+	@find . -type f -name "*.py[co]" -delete
 	@prek cache clean -q
 
 .PHONY: install
@@ -65,26 +67,27 @@ wheel:
 	./ci/build-wheel.sh --install
 
 .PHONY: tests
-tests: wheel
+tests:
 	./ci/install-tools.sh --tests
+	@rm -rf build dist wheelhouse
+	./ci/build-wheel.sh --install
 	cp pyproject.toml "$(COV_TMPDIR)"/
 	cp -a samples "$(COV_TMPDIR)"/
 	cp -a tests "$(COV_TMPDIR)"/
 	cp -a wheelhouse "$(COV_TMPDIR)"/
-	cd "$(COV_TMPDIR)" && pytest -rpfEsXx -nauto tests/test_*.py || true
-	cd "$(COV_TMPDIR)" && pytest -rpfEsXx -nauto --dist=loadfile tests/stdlib/test_*.py || true
+	cd "$(COV_TMPDIR)" && pytest -rpfEsXx -nauto --dist=loadfile tests/test_*.py tests/stdlib/test_*.py || true
 	cd "$(COV_TMPDIR)" && pytest -rpfEsXx -nauto --dist=loadfile tests/hooks/test_*.py || true
 
 .PHONY: cov
-cov: wheel
+cov:
 	./ci/install-tools.sh --tests
-	@rm -rf build/coverage_html_report
+	@rm -rf build dist wheelhouse
+	./ci/build-wheel.sh --install
 	cp pyproject.toml "$(COV_TMPDIR)"/
 	cp -a samples "$(COV_TMPDIR)"/
 	cp -a tests "$(COV_TMPDIR)"/
 	cp -a wheelhouse "$(COV_TMPDIR)"/
-	cd "$(COV_TMPDIR)" && coverage run -m pytest -rpfEsXx -nauto tests/test_*.py || true
-	cd "$(COV_TMPDIR)" && coverage run -m pytest -rpfEsXx -nauto --dist=loadfile tests/stdlib/test_*.py || true
+	cd "$(COV_TMPDIR)" && coverage run -m pytest -rpfEsXx -nauto --dist=loadfile tests/test_*.py tests/stdlib/test_*.py || true
 	cd "$(COV_TMPDIR)" && coverage run -m pytest -rpfEsXx -nauto --dist=loadfile --durations=20 tests/hooks/test_*.py || true
 	coverage combine --keep --quiet -a "$(COV_TMPDIR)"/
 	coverage report

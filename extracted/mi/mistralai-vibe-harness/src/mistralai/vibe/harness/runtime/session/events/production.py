@@ -56,7 +56,7 @@ from ....app_server.session import (
 from ....app_server.session.models import content as session_content
 from ....app_server.session.models.content import TextContentBlock
 from ....core import protocol as core_protocol
-from ....core._native import core_tool_names, direct_tool_key, direct_tool_keys
+from ....core._native import HarnessSession
 from ....core.protocol import (
     AgentCompletionCandidateDiscardedObservation,
     AgentLLMCallAction,
@@ -77,7 +77,6 @@ from ....core.protocol import (
     PostLlmCallHookAction,
     PreAgentTurnHookAction,
     ProvidedToolCallAction,
-    ReasoningPart,
     RuntimeBuiltinToolCallAction,
     SessionTransition,
     ToolDiscoveryFinishedObservation,
@@ -102,6 +101,7 @@ from ...capabilities.callbacks import describe_tool_from_revisions
 from ...content import is_runtime_meta_key, to_session_content
 from ..commands import ContextMessage
 from ..continuation import SHOWN_NOTICES_ANNOTATION
+from ..preview import first_prompt_preview
 from ..state import (
     CompletedRuntimeTurn,
     FailedRuntimeTurn,
@@ -154,12 +154,16 @@ def project_transition(
     live_completions: Mapping[str, CompletionEventState] | None = None,
     held_notification_ids: Set[str] = frozenset(),
     inspection: core_protocol.SessionInspection,
+    core: HarnessSession,
 ) -> None:
     """Update producer state and append one ordered durable event batch.
 
     `held_notification_ids` are the notifications the Runtime held for this Turn's start:
     public history showed each one when it arrived (see `project_held_input`), so Core
     receiving it now adds nothing.
+
+    `core` is the Core Session that made the transition: it names the tools of a model
+    call that opens and of a call Core refused, from the configuration it holds.
 
     `inspection` is Core's state after the transition. When its usage or context size differs
     from the values last published, the batch carries a `session_usage_updated` right after
@@ -330,6 +334,7 @@ def project_transition(
                 events.extend(
                     _project_core_settled_call(
                         state,
+                        core,
                         observation,
                         call,
                         message_action_id=model_call_message_actions[observation.call_id],
@@ -425,7 +430,7 @@ def project_transition(
             and completion_entry_key not in state.event_producer.open_entries
             and action.action_id not in state.event_producer.completion_events
         ):
-            event = _open_completion_entry(state, pending, action, emitted_at)
+            event = _open_completion_entry(state, core, pending, action, emitted_at)
             if event is not None:
                 events.append(event)
         elif (
@@ -861,8 +866,8 @@ def build_rewind_events(
     emitted_at: int,
 ) -> list[SessionEvent]:
     """Record an in-place rewind: the removal of every entry from `from_index` on, a
-    `rollback` checkpoint, then the Session with `preview`, the text of the last assistant
-    message kept, so no reader keeps a preview from a removed reply. Last, Core's usage from
+    `rollback` checkpoint, then the Session with `preview`, the first prompt the rewind keeps,
+    so no reader keeps a preview from a removed prompt. Last, Core's usage from
     `inspection` of the rewound Core, when it changed: Core drops the context size it measured
     on the conversation the rewind removed. One batch, so no reader sees one without the other.
 
@@ -964,6 +969,7 @@ def _build_turn_started_events(
         fallback_id=f"history:{observation.turn_id}:user",
     )
     pending_ids = producer.pending_turn_history_entry_ids.pop(observation.turn_id, [])
+    _record_first_prompt(state, entry)
     producer.active_turn = ProducerTurnState(
         turn_id=observation.turn_id,
         started_at=emitted_at,
@@ -1085,11 +1091,13 @@ def _build_steering_received_events(
         emitted_at,
         fallback_id=f"history:{observation.turn_id}:steer:{index}",
     )
+    _record_first_prompt(state, entry)
     _append_turn_entry(state, observation.turn_id, entry.id)
-    return [
+    events: list[SessionEvent] = [
         HistoryEntryAddedEvent(entry=entry),
         *_context_entries(state, observation.turn_id, user_message, emitted_at),
     ]
+    return events
 
 
 def _context_entries(
@@ -1212,6 +1220,7 @@ def _build_input_history_entry(
 
 def _open_completion_entry(
     state: RuntimeSessionState,
+    core: HarnessSession,
     pending: PendingAction,
     action: LLMCallActionVariant,
     emitted_at: int,
@@ -1253,34 +1262,31 @@ def _open_completion_entry(
         raise RuntimeError("Harness agent completion is missing its Turn ID")
     if state.event_producer.completion_events:
         raise RuntimeError("Harness cannot allocate concurrent agent completion history")
-    config_json = state.config.model_dump_json(exclude_none=True)
     state.event_producer.completion_events[action.action_id] = CompletionEventState(
         action_id=action.action_id,
         turn_id=action.turn_id,
         base_index=state.event_producer.next_history_index,
         created_at=emitted_at,
-        core_tool_names=core_tool_names(config_json),
-        public_tool_names=_public_tool_names(state, pending, config_json),
+        core_tool_names=core.core_tool_names(),
+        public_tool_names=_public_tool_names(state, core, pending),
     )
     return None
 
 
 def _public_tool_names(
-    state: RuntimeSessionState, pending: PendingAction, config_json: str
+    state: RuntimeSessionState, core: HarnessSession, pending: PendingAction
 ) -> dict[str, PublicToolName]:
     """By model-facing name, the history name and kind of each tool the model call offers.
 
-    Names history keeps as the model sends them, as a `builtin`, are left out. Core reads
-    the config once for every offered tool.
+    Names history keeps as the model sends them, as a `builtin`, are left out. Core names
+    every offered tool in one call.
     """
 
     if not isinstance(pending, PendingLLMAction):
         return {}
     model_names = [tool.function.name for tool in pending.request.tools]
     named: dict[str, PublicToolName] = {}
-    for model_name, key_json in zip(
-        model_names, direct_tool_keys(config_json, model_names), strict=True
-    ):
+    for model_name, key_json in zip(model_names, core.direct_tool_keys(model_names), strict=True):
         name, kind = _name_routed_call(state, model_name, key_json)
         if (name, kind) != (model_name, "builtin"):
             named[model_name] = PublicToolName(name=name, kind=kind)
@@ -1346,21 +1352,18 @@ def _complete_assistant_entries(
     for entry in entries:
         _append_turn_entry(state, completion.turn_id, entry.id)
     cancelled_results = _cancelled_tool_call_results(state, completion.turn_id, entries, emitted_at)
-    content = to_session_content(
-        [
-            part
-            for part in observation.candidate.message.content
-            if not isinstance(part, ReasoningPart | ModelToolCallPart)
-        ]
-    )
-    state.event_producer.session_preview = "\n".join(
-        block.text for block in content if isinstance(block, TextContentBlock)
-    )
     return (
         [HistoryEntryCompletedEvent(entry=entry) for entry in entries],
         list(cancelled_results),
         kept_entry_ids,
     )
+
+
+def _record_first_prompt(state: RuntimeSessionState, entry: HistoryEntry) -> None:
+    """Make the user message in `entry` the Session's preview when it holds text and none is set."""
+    producer = state.event_producer
+    if not producer.session_preview:
+        producer.session_preview = first_prompt_preview([entry])
 
 
 def _keep_live_tool_call_entries(
@@ -1808,6 +1811,7 @@ def _open_tool_entries_before(
 
 def _project_core_settled_call(
     state: RuntimeSessionState,
+    core: HarnessSession,
     observation: ToolExecutionFinishedObservation,
     call: ModelToolCallPart,
     *,
@@ -1826,7 +1830,7 @@ def _project_core_settled_call(
     if not isinstance(observation.result, ToolFailureResult):
         return []
     arguments = call.arguments
-    name, tool_kind = _name_refused_call(state, call.name)
+    name, tool_kind = _name_refused_call(state, core, call.name)
     return _add_finished_tool_entries(
         state,
         # Keyed by the model message, not the turn: a provider may reuse a call id
@@ -1844,7 +1848,9 @@ def _project_core_settled_call(
     )
 
 
-def _name_refused_call(state: RuntimeSessionState, model_name: str) -> tuple[str, ToolKind]:
+def _name_refused_call(
+    state: RuntimeSessionState, core: HarnessSession, model_name: str
+) -> tuple[str, ToolKind]:
     """Name a call Core refused, or one not routed yet, the way history names it when it runs.
 
     Core routes the model's name to a tool; the call takes that tool's full ID and
@@ -1852,14 +1858,14 @@ def _name_refused_call(state: RuntimeSessionState, model_name: str) -> tuple[str
     required and has no value for "unknown", so it is labelled `builtin`.
     """
 
-    key_json = direct_tool_key(state.config.model_dump_json(exclude_none=True), model_name)
+    (key_json,) = core.direct_tool_keys([model_name])
     return _name_routed_call(state, model_name, key_json)
 
 
 def _name_routed_call(
     state: RuntimeSessionState, model_name: str, key_json: str | None
 ) -> tuple[str, ToolKind]:
-    """Name a call by `key_json`, the `direct_tool_key` Core gives its model-facing name."""
+    """Name a call by `key_json`, the key Core gives its model-facing name."""
 
     if key_json is None:
         return model_name, "builtin"

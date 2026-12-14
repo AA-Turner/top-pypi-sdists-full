@@ -83,7 +83,7 @@ def wait_for_stored_data(
         moved_at = answered_at = clock()
         stored_most = _get_stored(ingest)  # the most any read showed stored: a read behind it is not progress
         is_answered = True  # the last read answered: what it shows of the store is current
-        while not _has_reached(ingest, target):
+        while not has_reached(ingest, target):
             now = clock()
             if deadline is not None and now >= deadline:
                 # With the stall rule on, the caller set no limit: this one is D28's, a throwaway disk's
@@ -136,7 +136,7 @@ def _raise_for_refusals(ingest: dict, run_ref: str, write_epoch: int | None) -> 
         raise DeliveryIncomplete(WaitResult(outcome=WaitOutcome.DATA_REFUSED, run_ref=run_ref, refusals=refusals))
 
 
-def _has_reached(ingest: dict, target: Any) -> bool:
+def has_reached(ingest: dict, target: Any) -> bool:
     """Is every message accepted up to ``target`` applied (stored or refused)?"""
     if not isinstance(target, int):
         return bool(ingest.get("is_caught_up", True))  # nothing was accepted, or an odd answer

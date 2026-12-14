@@ -61,6 +61,40 @@ class TestDuckDBAdapter(unittest.TestCase):
         self.assertNotEqual(connection.handle, None)
         connector.connect.assert_called_once()
 
+    def _add_query_opens_transaction(self, disable_transactions):
+        profile_cfg = {
+            "outputs": {
+                "test": {
+                    "type": "duckdb",
+                    "path": ":memory:",
+                    "disable_transactions": disable_transactions,
+                }
+            },
+            "target": "test",
+        }
+        project_cfg = {
+            "name": "X",
+            "version": "0.1",
+            "profile": "test",
+            "project-root": "/tmp/dbt/does-not-exist",
+            "config-version": 2,
+        }
+        config = config_from_parts_or_dicts(project_cfg, profile_cfg, cli_vars={})
+        adapter = DuckDBAdapter(config, mock.MagicMock())
+        DuckDBConnectionManager.close_all_connections()
+        try:
+            with adapter.connection_named("add_query"):
+                connection, _ = adapter.connections.add_query("select 1")
+                return connection.transaction_open
+        finally:
+            DuckDBConnectionManager.close_all_connections()
+
+    def test_add_query_begins_a_transaction(self):
+        self.assertTrue(self._add_query_opens_transaction(disable_transactions=False))
+
+    def test_add_query_does_not_begin_a_transaction_with_disable_transactions(self):
+        self.assertFalse(self._add_query_opens_transaction(disable_transactions=True))
+
     def test_cancel_open_connections_empty(self):
         self.assertEqual(len(list(self.adapter.cancel_open_connections())), 0)
 
@@ -80,12 +114,19 @@ class TestDuckDBAdapter(unittest.TestCase):
             get_cols.assert_not_called()
             alter.assert_not_called()
 
-    def test_existing_key_constraints_are_loaded_once_per_schema(self):
-        foo = DuckDBRelation.create(database="db", schema="main", identifier="foo")
-        bar = DuckDBRelation.create(database="db", schema="main", identifier="bar")
+    def test_make_match_ignores_the_case_of_unquoted_parts(self):
+        # setUp quotes the schema and not the identifier
+        events = DuckDBRelation.create(database="db", schema="Staging", identifier="events")
+        self.assertEqual(self.adapter._make_match([events], "db", "Staging", "Events"), [events])
+        self.assertEqual(self.adapter._make_match([events], "db", "Staging", "orders"), [])
+
+    def test_existing_key_constraints_are_loaded_once_across_schemas(self):
+        foo = DuckDBRelation.create(database="db", schema="bronze", identifier="foo")
+        bar = DuckDBRelation.create(database="db", schema="silver", identifier="bar")
+        baz = DuckDBRelation.create(database="db", schema="gold", identifier="baz")
         constraints = [
-            ("foo", "PRIMARY KEY"),
-            ("bar", "FOREIGN KEY"),
+            ("db", "bronze", "foo", "PRIMARY KEY", None),
+            ("db", "silver", "bar", "FOREIGN KEY", "parent"),
         ]
 
         with mock.patch.object(
@@ -104,6 +145,10 @@ class TestDuckDBAdapter(unittest.TestCase):
                 self.adapter._existing_key_constraint_types(bar),
                 {ConstraintType.foreign_key},
             )
+            self.assertEqual(
+                self.adapter._existing_key_constraint_types(baz),
+                set(),
+            )
             self.assertEqual(execute.call_count, 2)
 
     def test_existing_key_constraints_skip_non_native_catalog(self):
@@ -119,33 +164,111 @@ class TestDuckDBAdapter(unittest.TestCase):
             execute.assert_called_once()
             self.assertNotIn("duckdb_constraints()", execute.call_args.args[0])
 
-    def test_foreign_key_lock_skips_remote_metadata_queries(self):
-        model = mock.MagicMock()
-        model.database = "db"
-        model.schema = "main"
-        model.identifier = "table"
-        model.contract.enforced = False
-        self.config.credentials.remote = mock.MagicMock()
-        with mock.patch.object(self.adapter, "execute") as execute:
-            self.assertFalse(self.adapter._acquire_foreign_key_lock(model))
-            execute.assert_not_called()
+    def test_foreign_key_lock_skips_tests(self):
+        for resource_type in ("test", "unit_test"):
+            node = mock.MagicMock()
+            node.resource_type = resource_type
+            node.database = "db"
+            node.schema = "main_dbt_test__audit"
+            node.identifier = "not_null_model_id"
+            node.contract.enforced = False
+            with mock.patch.object(self.adapter, "execute") as execute:
+                self.assertFalse(self.adapter._acquire_foreign_key_lock(node))
+                execute.assert_not_called()
 
-    def test_existing_key_constraints_escape_catalog_names(self):
+    def test_existing_key_constraints_handles_quoted_catalog_names(self):
         relation = DuckDBRelation.create(
-            database="d'b", schema="s'chema", identifier="table"
+            database="d'b", schema="s'chema", identifier="t'able"
         )
         with mock.patch.object(
             self.adapter,
             "execute",
             side_effect=[
                 (None, [("d'b", "duckdb")]),
+                (None, [("d'b", "s'chema", "t'able", "PRIMARY KEY", None)]),
+            ],
+        ) as execute:
+            self.assertEqual(
+                self.adapter._existing_key_constraint_types(relation),
+                {ConstraintType.primary_key},
+            )
+            self.assertEqual(execute.call_count, 2)
+
+    def test_foreign_key_dependents_uses_cached_snapshot_and_orders_deepest_first(self):
+        parent = DuckDBRelation.create(database="db", schema="main", identifier="parent")
+        constraints = [
+            ("db", "main", "parent", "PRIMARY KEY", None),
+            ("db", "main", "child", "FOREIGN KEY", "parent"),
+            ("db", "main", "grandchild", "FOREIGN KEY", "child"),
+            ("db", "main", "grandchild", "FOREIGN KEY", "parent"),
+        ]
+        with mock.patch.object(
+            self.adapter,
+            "execute",
+            side_effect=[
+                (None, [("db", "duckdb")]),
+                (None, constraints),
+            ],
+        ) as execute:
+            self.assertTrue(self.adapter._is_foreign_key_target(parent))
+            self.assertEqual(
+                self.adapter.foreign_key_dependents(parent),
+                [
+                    ("grandchild", 2, "child"),
+                    ("grandchild", 2, "parent"),
+                    ("child", 1, "parent"),
+                ],
+            )
+            self.assertEqual(execute.call_count, 2)
+
+    def test_acquire_foreign_key_lock_records_declared_foreign_keys(self):
+        child = mock.MagicMock()
+        child.database = "db"
+        child.schema = "main"
+        child.identifier = "child"
+        child.contract.enforced = True
+        child.constraints = [
+            ModelLevelConstraint(
+                type=ConstraintType.foreign_key,
+                columns=["parent_id"],
+                to='"db"."main"."parent"',
+                to_columns=["id"],
+            )
+        ]
+        child.columns = {
+            "other_id": mock.MagicMock(
+                constraints=[
+                    ColumnLevelConstraint(
+                        type=ConstraintType.foreign_key,
+                        expression='"main"."other" (id)',
+                    )
+                ]
+            )
+        }
+        parent = DuckDBRelation.create(database="db", schema="main", identifier="parent")
+        other = DuckDBRelation.create(database="db", schema="main", identifier="other")
+
+        with mock.patch.object(
+            self.adapter,
+            "execute",
+            side_effect=[
+                (None, [("db", "duckdb")]),
                 (None, []),
             ],
         ) as execute:
-            self.assertEqual(self.adapter._existing_key_constraint_types(relation), set())
-            constraint_sql = execute.call_args_list[1].args[0]
-            self.assertIn("d''b", constraint_sql)
-            self.assertIn("s''chema", constraint_sql)
+            holds_lock = self.adapter._acquire_foreign_key_lock(child)
+            try:
+                self.assertTrue(holds_lock)
+            finally:
+                if holds_lock:
+                    self.adapter._foreign_key_lock.release()
+            self.assertTrue(self.adapter._is_foreign_key_target(parent))
+            self.assertTrue(self.adapter._is_foreign_key_target(other))
+            self.assertEqual(
+                self.adapter.foreign_key_dependents(parent),
+                [("child", 1, "other"), ("child", 1, "parent")],
+            )
+            self.assertEqual(execute.call_count, 2)
 
     def test_existing_key_constraints_require_fully_qualified_relation(self):
         relation = DuckDBRelation.create(database="db", identifier="table")
@@ -169,20 +292,6 @@ class TestDuckDBAdapter(unittest.TestCase):
             self.assertFalse(self.adapter._acquire_foreign_key_lock(model))
             execute.assert_called_once()
             self.assertNotIn("duckdb_constraints()", execute.call_args.args[0])
-
-    def test_key_constraints_skip_lock_on_remote(self):
-        model = mock.MagicMock()
-        model.database = "db"
-        model.schema = "main"
-        model.identifier = "model"
-        model.contract.enforced = True
-        model.constraints = [mock.MagicMock(type=ConstraintType.primary_key)]
-        model.columns = {}
-        self.config.credentials.remote = mock.MagicMock()
-
-        with mock.patch.object(self.adapter, "execute") as execute:
-            self.assertFalse(self.adapter._acquire_foreign_key_lock(model))
-            execute.assert_not_called()
 
     def test_render_column_foreign_key_omits_database(self):
         constraint = ColumnLevelConstraint(
@@ -360,6 +469,23 @@ class TestDuckDBAdapterIsDucklake(unittest.TestCase):
         
         self.assertFalse(result)
 
+    def test_is_ducklake_with_typed_attachment(self):
+        """Test is_ducklake returns True for an attachment declared with type: ducklake."""
+        profile_cfg = self.base_profile_cfg.copy()
+        profile_cfg["outputs"]["test"]["attach"] = [
+            {
+                "alias": "ducklake_db",
+                "path": "/path/to/metadata.ducklake",
+                "type": "ducklake",
+                "options": {"data_path": "/path/to/data"},
+            }
+        ]
+
+        adapter = self._get_adapter(profile_cfg)
+        relation = DuckDBRelation.create(database="ducklake_db", schema="test_schema", identifier="test_table")
+
+        self.assertTrue(adapter.is_ducklake(relation))
+
     def test_is_ducklake_with_mixed_attachments(self):
         """Test is_ducklake correctly identifies ducklake among mixed attachments."""
         profile_cfg = self.base_profile_cfg.copy()
@@ -486,3 +612,518 @@ class TestDuckDBAdapterIsDucklake(unittest.TestCase):
 
         result = adapter.is_ducklake(relation)
         self.assertTrue(result)
+
+
+class TestDuckDBAdapterCatalogCapabilities(unittest.TestCase):
+    def setUp(self):
+        set_from_args(Namespace(STRICT_MODE=True), {})
+
+        self.base_profile_cfg = {
+            "outputs": {
+                "test": {
+                    "type": "duckdb",
+                    "path": ":memory:",
+                }
+            },
+            "target": "test",
+        }
+
+        project_cfg = {
+            "name": "X",
+            "version": "0.1",
+            "profile": "test",
+            "project-root": "/tmp/dbt/does-not-exist",
+            "quoting": {
+                "identifier": False,
+                "schema": True,
+            },
+            "config-version": 2,
+        }
+
+        self.project_cfg = project_cfg
+        self.mock_mp_context = mock.MagicMock()
+
+    def _get_adapter(self, profile_cfg):
+        config = config_from_parts_or_dicts(self.project_cfg, profile_cfg, cli_vars={})
+        return DuckDBAdapter(config, self.mock_mp_context)
+
+    def _relation(self, database):
+        return DuckDBRelation.create(
+            database=database, schema="test_schema", identifier="test_table"
+        )
+
+    def _assert_capabilities(self, adapter, relation, **expected):
+        self.assertEqual(adapter.catalog_supports_rename(relation), expected["rename"])
+        self.assertEqual(
+            adapter.catalog_supports_drop_cascade(relation), expected["drop_cascade"]
+        )
+        self.assertEqual(
+            adapter.catalog_supports_transactions(relation), expected["transactions"]
+        )
+        self.assertEqual(
+            adapter.catalog_supports_foreign_keys(relation.database),
+            expected["foreign_keys"],
+        )
+        self.assertEqual(
+            adapter.catalog_rebuilds_indexes_on_alter(relation),
+            expected["rebuild_indexes"],
+        )
+
+    def test_duckdb_catalog_defaults(self):
+        adapter = self._get_adapter(self.base_profile_cfg)
+        with mock.patch.object(
+            adapter, "execute", return_value=(None, [("memory", "duckdb")])
+        ):
+            self._assert_capabilities(
+                adapter,
+                self._relation("memory"),
+                rename=True,
+                drop_cascade=True,
+                transactions=True,
+                foreign_keys=True,
+                rebuild_indexes=True,
+            )
+
+    def test_ducklake_catalog_defaults_from_profile(self):
+        profile_cfg = self.base_profile_cfg.copy()
+        profile_cfg["outputs"]["test"]["attach"] = [
+            {"alias": "lake", "path": "ducklake:sqlite:storage/metadata.sqlite"}
+        ]
+        adapter = self._get_adapter(profile_cfg)
+
+        self._assert_capabilities(
+            adapter,
+            self._relation("lake"),
+            rename=False,
+            drop_cascade=False,
+            transactions=True,
+            foreign_keys=False,
+            rebuild_indexes=False,
+        )
+
+    def test_ducklake_catalog_defaults_from_live_type(self):
+        adapter = self._get_adapter(self.base_profile_cfg)
+        with mock.patch.object(
+            adapter, "execute", return_value=(None, [("lake", "ducklake")])
+        ):
+            self._assert_capabilities(
+                adapter,
+                self._relation("lake"),
+                rename=False,
+                drop_cascade=False,
+                transactions=True,
+                foreign_keys=False,
+                rebuild_indexes=False,
+            )
+
+    def test_athena_catalog_defaults_from_live_type(self):
+        adapter = self._get_adapter(self.base_profile_cfg)
+        rel = self._relation("ath")
+        with (
+            mock.patch.object(adapter, "execute", return_value=(None, [("ath", "athena")])),
+            mock.patch.object(adapter.connections, "get_if_exists", return_value=mock.Mock()),
+        ):
+            self._assert_capabilities(
+                adapter,
+                rel,
+                rename=False,
+                drop_cascade=False,
+                transactions=False,
+                foreign_keys=False,
+                rebuild_indexes=False,
+            )
+            self.assertTrue(adapter.catalog_supports_native_partitioned_by(rel))
+            self.assertTrue(adapter.uses_remote_temp_schema(rel))
+
+    def test_motherduck_managed_ducklake_hint_wins_over_live_type(self):
+        # MotherDuck-managed DuckLake catalogs report as "motherduck" in
+        # duckdb_databases(); the is_ducklake profile hint identifies them.
+        profile_cfg = self.base_profile_cfg.copy()
+        profile_cfg["outputs"]["test"]["attach"] = [
+            {"alias": "md_lake", "path": "md:md_lake", "is_ducklake": True}
+        ]
+        adapter = self._get_adapter(profile_cfg)
+        with mock.patch.object(
+            adapter, "execute", return_value=(None, [("md_lake", "motherduck")])
+        ):
+            self._assert_capabilities(
+                adapter,
+                self._relation("md_lake"),
+                rename=False,
+                drop_cascade=False,
+                transactions=True,
+                foreign_keys=False,
+                rebuild_indexes=False,
+            )
+
+    def test_other_catalog_type_defaults(self):
+        adapter = self._get_adapter(self.base_profile_cfg)
+        with mock.patch.object(
+            adapter, "execute", return_value=(None, [("pg", "postgres")])
+        ):
+            self._assert_capabilities(
+                adapter,
+                self._relation("pg"),
+                rename=True,
+                drop_cascade=True,
+                transactions=True,
+                foreign_keys=False,
+                rebuild_indexes=False,
+            )
+
+    def test_unknown_catalog_defaults(self):
+        adapter = self._get_adapter(self.base_profile_cfg)
+        with mock.patch.object(adapter, "execute", return_value=(None, [])):
+            self._assert_capabilities(
+                adapter,
+                self._relation("missing"),
+                rename=True,
+                drop_cascade=True,
+                transactions=True,
+                foreign_keys=False,
+                rebuild_indexes=False,
+            )
+
+    def test_attachment_capability_overrides(self):
+        profile_cfg = self.base_profile_cfg.copy()
+        profile_cfg["outputs"]["test"]["attach"] = [
+            {
+                "alias": "ext",
+                "path": "host=localhost dbname=ext",
+                "type": "postgres",
+                "capabilities": {"supports_rename": False, "supports_transactions": False},
+            }
+        ]
+        adapter = self._get_adapter(profile_cfg)
+        with mock.patch.object(
+            adapter, "execute", return_value=(None, [("ext", "postgres")])
+        ):
+            self._assert_capabilities(
+                adapter,
+                self._relation("ext"),
+                rename=False,
+                drop_cascade=True,
+                transactions=False,
+                foreign_keys=False,
+                rebuild_indexes=False,
+            )
+
+    def test_primary_database_capability_overrides(self):
+        profile_cfg = self.base_profile_cfg.copy()
+        profile_cfg["outputs"]["test"]["capabilities"] = {"supports_drop_cascade": False}
+        adapter = self._get_adapter(profile_cfg)
+        with mock.patch.object(
+            adapter, "execute", return_value=(None, [("memory", "duckdb")])
+        ):
+            self._assert_capabilities(
+                adapter,
+                self._relation("memory"),
+                rename=True,
+                drop_cascade=False,
+                transactions=True,
+                foreign_keys=True,
+                rebuild_indexes=True,
+            )
+
+    def test_capabilities_case_insensitive_database(self):
+        profile_cfg = self.base_profile_cfg.copy()
+        profile_cfg["outputs"]["test"]["attach"] = [
+            {"alias": "Lake", "path": "ducklake:sqlite:storage/metadata.sqlite"}
+        ]
+        adapter = self._get_adapter(profile_cfg)
+        relation = self._relation("LAKE")
+
+        self.assertTrue(adapter.is_ducklake(relation))
+        self._assert_capabilities(
+            adapter,
+            relation,
+            rename=False,
+            drop_cascade=False,
+            transactions=True,
+            foreign_keys=False,
+            rebuild_indexes=False,
+        )
+
+    def test_capabilities_none_relation(self):
+        adapter = self._get_adapter(self.base_profile_cfg)
+
+        self.assertTrue(adapter.catalog_supports_rename(None))
+        self.assertTrue(adapter.catalog_supports_drop_cascade(None))
+        self.assertTrue(adapter.catalog_supports_transactions(None))
+        self.assertFalse(adapter.catalog_rebuilds_indexes_on_alter(None))
+
+    def test_capabilities_relation_without_database(self):
+        adapter = self._get_adapter(self.base_profile_cfg)
+        relation = self._relation(None)
+
+        self.assertTrue(adapter.catalog_supports_rename(relation))
+        self.assertTrue(adapter.catalog_supports_drop_cascade(relation))
+        self.assertTrue(adapter.catalog_supports_transactions(relation))
+        self.assertFalse(adapter.catalog_rebuilds_indexes_on_alter(relation))
+
+
+class TestUsesRemoteTempSchema(unittest.TestCase):
+    """Remote temp staging (#952): MotherDuck catalogs use it by default,
+    other catalogs opt in with the uses_remote_temp_schema capability."""
+
+    def setUp(self):
+        set_from_args(Namespace(STRICT_MODE=True), {})
+
+        self.base_profile_cfg = {
+            "outputs": {
+                "test": {
+                    "type": "duckdb",
+                    "path": ":memory:",
+                }
+            },
+            "target": "test",
+        }
+
+        self.project_cfg = {
+            "name": "X",
+            "version": "0.1",
+            "profile": "test",
+            "project-root": "/tmp/dbt/does-not-exist",
+            "quoting": {
+                "identifier": False,
+                "schema": True,
+            },
+            "config-version": 2,
+        }
+        self.mock_mp_context = mock.MagicMock()
+
+    def _get_adapter(self, profile_cfg):
+        config = config_from_parts_or_dicts(self.project_cfg, profile_cfg, cli_vars={})
+        return DuckDBAdapter(config, self.mock_mp_context)
+
+    def _profile_with_attach(self, attach):
+        import copy
+
+        profile_cfg = copy.deepcopy(self.base_profile_cfg)
+        profile_cfg["outputs"]["test"]["attach"] = attach
+        return profile_cfg
+
+    def _mock_catalog_types(self, adapter, rows):
+        # The catalog-type default queries duckdb_databases() over a live
+        # connection; stub both the query and the connection check.
+        return mock.patch.multiple(
+            adapter,
+            execute=mock.MagicMock(return_value=(None, rows)),
+        ), mock.patch.object(adapter.connections, "get_if_exists", return_value=mock.MagicMock())
+
+    def _relation(self, database):
+        return DuckDBRelation.create(database=database, schema="main", identifier="inc_model")
+
+    def test_local_catalog_uses_local_temp_tables(self):
+        adapter = self._get_adapter(self.base_profile_cfg)
+        execute_patch, conn_patch = self._mock_catalog_types(adapter, [("memory", "duckdb")])
+        with execute_patch, conn_patch:
+            self.assertFalse(adapter.uses_remote_temp_schema(self._relation("memory")))
+
+    def test_motherduck_primary_database_uses_remote_temp_schema(self):
+        import copy
+
+        profile_cfg = copy.deepcopy(self.base_profile_cfg)
+        profile_cfg["outputs"]["test"]["path"] = "md:my_db"
+        adapter = self._get_adapter(profile_cfg)
+
+        # No live connection: the MotherDuck default resolves from the profile.
+        self.assertTrue(adapter.uses_remote_temp_schema(self._relation("my_db")))
+
+    def test_motherduck_attachment_uses_remote_temp_schema(self):
+        profile_cfg = self._profile_with_attach([{"alias": "md_cat", "path": "md:analytics"}])
+        adapter = self._get_adapter(profile_cfg)
+
+        self.assertTrue(adapter.uses_remote_temp_schema(self._relation("md_cat")))
+        # a local relation in the same profile still stages locally
+        execute_patch, conn_patch = self._mock_catalog_types(adapter, [("memory", "duckdb")])
+        with execute_patch, conn_patch:
+            self.assertFalse(adapter.uses_remote_temp_schema(self._relation("memory")))
+
+    def test_attachment_opt_in_uses_remote_temp_schema(self):
+        profile_cfg = self._profile_with_attach(
+            [
+                {
+                    "alias": "remote_cat",
+                    "path": "/path/to/remote.duckdb",
+                    "capabilities": {"uses_remote_temp_schema": True},
+                }
+            ]
+        )
+        adapter = self._get_adapter(profile_cfg)
+
+        self.assertTrue(adapter.uses_remote_temp_schema(self._relation("remote_cat")))
+
+    def test_primary_database_opt_in_via_top_level_capabilities(self):
+        import copy
+
+        profile_cfg = copy.deepcopy(self.base_profile_cfg)
+        profile_cfg["outputs"]["test"]["capabilities"] = {"uses_remote_temp_schema": True}
+        adapter = self._get_adapter(profile_cfg)
+
+        self.assertTrue(adapter.uses_remote_temp_schema(self._relation("memory")))
+
+    def test_motherduck_opt_out_via_capabilities(self):
+        profile_cfg = self._profile_with_attach(
+            [
+                {
+                    "alias": "md_cat",
+                    "path": "md:analytics",
+                    "capabilities": {"uses_remote_temp_schema": False},
+                }
+            ]
+        )
+        adapter = self._get_adapter(profile_cfg)
+
+        self.assertFalse(adapter.uses_remote_temp_schema(self._relation("md_cat")))
+
+    def test_mixed_case_catalog_name_resolves(self):
+        profile_cfg = self._profile_with_attach(
+            [
+                {
+                    "alias": "Remote_Cat",
+                    "path": "/path/to/remote.duckdb",
+                    "capabilities": {"uses_remote_temp_schema": True},
+                },
+                {"alias": "MD_Cat", "path": "md:analytics"},
+            ]
+        )
+        adapter = self._get_adapter(profile_cfg)
+
+        self.assertTrue(adapter.uses_remote_temp_schema(self._relation("remote_cat")))
+        self.assertTrue(adapter.uses_remote_temp_schema(self._relation("MD_CAT")))
+
+    def test_attachment_without_opt_in_uses_local_temp_tables(self):
+        profile_cfg = self._profile_with_attach(
+            [{"alias": "remote_cat", "path": "/path/to/remote.duckdb"}]
+        )
+        adapter = self._get_adapter(profile_cfg)
+        execute_patch, conn_patch = self._mock_catalog_types(adapter, [("remote_cat", "duckdb")])
+        with execute_patch, conn_patch:
+            self.assertFalse(adapter.uses_remote_temp_schema(self._relation("remote_cat")))
+
+    def test_ducklake_catalog_uses_local_temp_tables(self):
+        profile_cfg = self._profile_with_attach(
+            [{"alias": "lake", "path": "ducklake:sqlite:storage/metadata.sqlite"}]
+        )
+        adapter = self._get_adapter(profile_cfg)
+        execute_patch, conn_patch = self._mock_catalog_types(adapter, [("lake", "ducklake")])
+        with execute_patch, conn_patch:
+            self.assertFalse(adapter.uses_remote_temp_schema(self._relation("lake")))
+
+    def test_motherduck_managed_ducklake_uses_remote_temp_schema(self):
+        # MotherDuck-ness wins over the ducklake kind default: writes still
+        # land in MotherDuck, which cannot read from a local temp table.
+        profile_cfg = self._profile_with_attach(
+            [{"alias": "md_lake", "path": "md:my_lake", "is_ducklake": True}]
+        )
+        adapter = self._get_adapter(profile_cfg)
+
+        self.assertTrue(adapter.uses_remote_temp_schema(self._relation("md_lake")))
+
+    def test_motherduck_catalog_type_uses_remote_temp_schema(self):
+        # A MotherDuck catalog attached outside the profile is still
+        # recognized by its catalog type.
+        adapter = self._get_adapter(self.base_profile_cfg)
+        execute_patch, conn_patch = self._mock_catalog_types(adapter, [("md_cat", "motherduck")])
+        with execute_patch, conn_patch:
+            self.assertTrue(adapter.uses_remote_temp_schema(self._relation("md_cat")))
+
+    def test_relation_without_database(self):
+        adapter = self._get_adapter(self.base_profile_cfg)
+        relation = DuckDBRelation.create(database=None, schema="main", identifier="inc_model")
+        self.assertFalse(adapter.uses_remote_temp_schema(relation))
+        self.assertFalse(adapter.uses_remote_temp_schema(None))
+
+    def test_cleanup_drops_remote_temp_relation_for_opted_in_catalog(self):
+        profile_cfg = self._profile_with_attach(
+            [
+                {
+                    "alias": "remote_cat",
+                    "path": "/path/to/remote.duckdb",
+                    "capabilities": {"uses_remote_temp_schema": True},
+                }
+            ]
+        )
+        adapter = self._get_adapter(profile_cfg)
+
+        class FakeModel:
+            database = "remote_cat"
+            identifier = "inc_model"
+
+            def get_materialization(self):
+                return "incremental"
+
+        config = mock.MagicMock()
+        config.model = FakeModel()
+        with mock.patch.object(adapter, "drop_relation") as drop:
+            adapter._clean_up_temp_relation_for_incremental(config)
+
+        drop.assert_called_once()
+        dropped = drop.call_args.args[0]
+        self.assertEqual(dropped.database, "remote_cat")
+        self.assertEqual(dropped.schema, "dbt_temp")
+        self.assertTrue(dropped.identifier.startswith("inc_model__"))
+
+    def test_cleanup_skips_local_catalog(self):
+        adapter = self._get_adapter(self.base_profile_cfg)
+
+        class FakeModel:
+            database = "memory"
+            identifier = "inc_model"
+
+            def get_materialization(self):
+                return "incremental"
+
+        config = mock.MagicMock()
+        config.model = FakeModel()
+        execute_patch, conn_patch = self._mock_catalog_types(adapter, [("memory", "duckdb")])
+        with execute_patch, conn_patch, mock.patch.object(adapter, "drop_relation") as drop:
+            adapter._clean_up_temp_relation_for_incremental(config)
+
+        drop.assert_not_called()
+
+
+class TestInitializeDbRemoteTempSchema(unittest.TestCase):
+    """initialize_db pre-creates dbt_temp only where remote staging can use it."""
+
+    def _initialize_db(self, creds, conn):
+        from dbt.adapters.duckdb.environments import Environment
+
+        with mock.patch("dbt.adapters.duckdb.environments.duckdb.connect", return_value=conn):
+            return Environment.initialize_db(creds)
+
+    def test_read_only_motherduck_attachment_gets_no_temp_schema(self):
+        from dbt.adapters.duckdb.credentials import DuckDBCredentials
+
+        creds = DuckDBCredentials.from_dict(
+            {
+                "path": ":memory:",
+                "attach": [{"alias": "md_cat", "path": "md:analytics", "read_only": True}],
+            }
+        )
+        conn = mock.MagicMock()
+
+        self.assertIs(self._initialize_db(creds, conn), conn)
+        create_schema_calls = [
+            call for call in conn.execute.call_args_list if "CREATE SCHEMA" in str(call)
+        ]
+        self.assertEqual(create_schema_calls, [])
+
+    def test_unwritable_temp_schema_does_not_fail_connection_setup(self):
+        # A server-side read-only share (md:sample_data) cannot be detected
+        # from the profile; failing to create dbt_temp there must not break
+        # connection setup for models that never write to it.
+        from dbt.adapters.duckdb.credentials import DuckDBCredentials
+
+        creds = DuckDBCredentials.from_dict({"path": "md:sample_data"})
+        conn = mock.MagicMock()
+
+        def execute(sql, *args, **kwargs):
+            if "CREATE SCHEMA" in sql:
+                raise RuntimeError("read-only database")
+
+        conn.execute.side_effect = execute
+        with mock.patch("dbt.adapters.duckdb.environments.logger") as logger:
+            self.assertIs(self._initialize_db(creds, conn), conn)
+        logger.warning.assert_called_once()

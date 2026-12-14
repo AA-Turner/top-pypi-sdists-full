@@ -266,7 +266,7 @@ keywords = [
     "agentic",
 ]
 requires-python = ">=3.11"
-version = "1.4.1"
+version = "1.4.2"
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Programming Language :: Python",
@@ -320,7 +320,7 @@ acp = [
     "uvicorn>=0.51.0,<1",
 ]
 ag-ui = ["ag-ui-protocol>=1.0,<2"]
-openai = ["openai>=3.45.0,<4"]
+openai = ["openai>=3.46.0,<4"]
 anthropic = ["anthropic>=2.17.0,<3"]
 gemini = [
     "google-genai>=3.2,<4",

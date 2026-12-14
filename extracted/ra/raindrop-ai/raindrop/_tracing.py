@@ -709,6 +709,25 @@ def foreign_client_seen() -> bool:
     return _foreign_client_seen
 
 
+# Routing attributes each span was stamped with, kept outside the span's
+# bounded attributes: on a full span opentelemetry-sdk >=1.46 rejects the new
+# key (older versions evicted the oldest), so the stamp can be missing from
+# ``span.attributes``. The export guard and ``finalize_export_spans`` read it
+# from here instead.
+_span_routing: "weakref.WeakKeyDictionary[Any, Dict[str, str]]" = (
+    weakref.WeakKeyDictionary()
+)
+_span_routing_lock = threading.Lock()
+
+
+def _routing_attributes(span: Any) -> Dict[str, str]:
+    try:
+        with _span_routing_lock:
+            return dict(_span_routing.get(span) or {})
+    except TypeError:
+        return {}
+
+
 def stamp_span(span: Any, project_id: str | None, auth_hint: str | None) -> None:
     """Stamp a span with its owning client's routing attributes.
 
@@ -722,12 +741,19 @@ def stamp_span(span: Any, project_id: str | None, auth_hint: str | None) -> None
     outside any bound context.
     """
     try:
+        routing: Dict[str, str] = {}
         if project_id:
-            span.set_attribute(PROJECT_ID_SPAN_ATTRIBUTE, project_id)
+            routing[PROJECT_ID_SPAN_ATTRIBUTE] = project_id
         if auth_hint and (
             _foreign_client_seen or auth_hint != pipeline_owner_hint()
         ):
-            span.set_attribute(AUTH_HINT_SPAN_ATTRIBUTE, auth_hint)
+            routing[AUTH_HINT_SPAN_ATTRIBUTE] = auth_hint
+        if not routing:
+            return
+        with _span_routing_lock:
+            _span_routing.setdefault(span, {}).update(routing)
+        for key, value in routing.items():
+            span.set_attribute(key, value)
     except Exception:
         # Telemetry must never crash the host app.
         pass
@@ -991,6 +1017,15 @@ def finalize_export_spans(spans: Sequence[Any]) -> Sequence[Any]:
             with_tools = None
         if with_tools is not None:
             attributes = with_tools
+        routing = _routing_attributes(span)
+        if routing:
+            current = (
+                attributes
+                if attributes is not None
+                else dict(getattr(span, "attributes", None) or {})
+            )
+            if any(current.get(key) != value for key, value in routing.items()):
+                attributes = {**current, **routing}
         if attributes is None:
             result.append(span)
             continue
@@ -1125,7 +1160,9 @@ class _GuardedSpanExporter:
             # Replay spans belong to the eval store and use its Query SDK credential.
             if attrs.get("raindrop.eval_correlation_id"):
                 continue
-            hint = attrs.get(AUTH_HINT_SPAN_ATTRIBUTE)
+            hint = _routing_attributes(span).get(
+                AUTH_HINT_SPAN_ATTRIBUTE, attrs.get(AUTH_HINT_SPAN_ATTRIBUTE)
+            )
             if require_positive:
                 keep = hint == self._owner_auth_hint
             else:

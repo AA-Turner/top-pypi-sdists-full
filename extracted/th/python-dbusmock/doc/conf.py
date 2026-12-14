@@ -28,24 +28,35 @@ extensions = [
     "autoapi.extension",
 ]
 
-templates_path = ["_templates"]
+# `name` in docstrings links to that Python object; use ``name`` for other literals
+default_role = "py:obj"
+
+# External types in signatures and base classes; intersphinx could resolve them, but would need network access
+nitpick_ignore = [
+    ("py:class", "dbus.Bus"),
+    ("py:class", "dbus.bus.Connection"),
+    ("py:class", "dbus.connection.Connection"),
+    ("py:class", "dbus.proxies.ProxyObject"),
+    ("py:class", "pathlib.Path"),
+    ("py:class", "subprocess.Popen"),
+    ("py:obj", "dbus.service.Object"),
+    ("py:obj", "enum.Enum"),
+    ("py:obj", "unittest.TestCase"),
+]
+
 exclude_patterns = []
 
 # -- Options for HTML output -------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#options-for-html-output
 
 html_theme = "sphinx_rtd_theme"
-html_static_path = ["_static"]
 
-
-apidoc_module_dir = "../dbusmock"
-apidoc_output_dir = "."
-apidoc_separate_modules = True
-apidoc_excluded_paths = ["tests"]
 
 autoapi_dirs = ["../dbusmock"]
 autoapi_type = "python"
 autoapi_member_order = "bysource"
+# index.rst links to the dbusmock package directly; avoid an extra index page
+autoapi_add_toctree_entry = False
 autoapi_options = [
     "members",
     "undoc-members",

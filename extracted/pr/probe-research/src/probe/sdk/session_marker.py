@@ -2152,11 +2152,14 @@ def get_every_page_deny(session_id: "str | None") -> str:
 
 #: What the papers hook answers a paper-type web search it holds (`papers_hook.py`):
 #: at most once per `PAPER_FIND_WINDOW_S`, and never after `probe paper find` ran
-#: inside it. Richard approved the wording 2026-10-12.
+#: inside it. Richard approved the wording 2026-10-12. Its last sentence (C1): a sandbox
+#: that may not write the drop folder gets exit 69 from every `probe`; Probe's hosted MCP
+#: needs no local service, and a held search runs when asked again (the hold stamp).
 PAPER_SEARCH_HOLD = (
     "Probe searches research papers, so this web search was held. Run "
     '`probe paper find "<the question as a sentence>"` first. After that, web searches run '
-    f"normally for {PAPER_FIND_WINDOW_S // 60} minutes."
+    f"normally for {PAPER_FIND_WINDOW_S // 60} minutes. If your sandbox stops `probe paper find` "
+    "(exit 69), use the `find_papers` tool of Probe's MCP server if you have it, else run this web search again."
 )
 
 
@@ -2741,14 +2744,6 @@ def _plain_dry_run(args: "list[str]") -> bool:
     return False
 
 
-def _is_agent_recorded(session_id: str, state: str) -> bool:
-    """Is this chat inline: the agent records Probe itself (`on` in the agent profile, `/probe inline`
-    in the daemon profile)?"""
-    if state != STATE_FULL:
-        return False
-    return session_profile(session_id) != RECORDER_DAEMON or is_inline(session_id, state)
-
-
 def compute_refusal(args: "list[str]", session_id: "str | None" = None,
                     state: "str | None" = None) -> "str | None":
     """`COMPUTE_DIRECTED_DENY` for a `COMPUTE_CHANGES` command run without `--directed` outside an inline
@@ -2759,7 +2754,7 @@ def compute_refusal(args: "list[str]", session_id: "str | None" = None,
     if key is None or not changes or carries_directed(args) or not session_id:
         return None
     state = state if state is not None else session_state(session_id)
-    if state is None or _is_agent_recorded(session_id, state):
+    if state is None or (state == STATE_FULL and get_agent_access(session_id, state).is_recording):
         return None
     return COMPUTE_DIRECTED_DENY.format(matched="probe " + key)
 
@@ -2817,7 +2812,7 @@ def switch_refusal(args: "list[str]", deny: str = INLINE_SWITCH_DENY,
 
     `session state <target> --directed` runs (the person asked); without the
     flag it is refused with `deny`, unless `session_id` is in auto
-    (`is_auto_chat`: the agent sets it by the work); `session state` alone only
+    (`get_agent_access`: the agent sets it by the work); `session state` alone only
     prints it. `toggle`, `track` and `untrack` flip it, so they never run from an agent.
     """
     matched = moves_switch(args)
@@ -2827,7 +2822,7 @@ def switch_refusal(args: "list[str]", deny: str = INLINE_SWITCH_DENY,
         return SWITCH_FLIP_DENY.format(matched=matched)
     if get_switch_target(args) is None or carries_directed(args):
         return None
-    if session_id and is_auto_chat(session_id):
+    if session_id and get_agent_access(session_id).can_move_switch:
         return None
     return deny.format(matched=matched)
 
@@ -2986,7 +2981,7 @@ DENY_REASON_OFF = (
 #: The two above in an auto chat (`is_auto_chat`), where the agent sets the state itself (probe auto mode).
 DENY_REASON_AUTO_OFF = (
     "Probe is off for this chat (auto mode), so `{matched}` was refused before it ran. If this is ML work, "
-    "run `probe session state on` (or `read` to only look something up) and retry; if not, leave Probe alone."
+    "run `probe session state on` (or `read` for lookups) in its own call, then retry; otherwise leave Probe alone."
 )
 DENY_REASON_AUTO_READ = (
     "Probe is read-only for this chat (auto mode), so `{matched}` was refused before it ran. If this work "
@@ -3659,7 +3654,7 @@ def read_worker_stamp(session_id: str) -> "dict | None":
         return None
     try:
         at = float(data.get("at"))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # OverflowError: an int too big for a float
         return None
     return {"state": data["state"], "at": at} if math.isfinite(at) else None
 
@@ -3750,20 +3745,118 @@ def daemon_status(
     return (DAEMON_LIVE, None)
 
 
-def agent_writes_freely(session_id: str, state: "str | None" = None) -> bool:
+def agent_writes_freely(session_id: str, state: "str | None" = None, profile: "str | None" = None) -> bool:
     """May the AGENT make ambient writes in this session right now?
 
-    `full`, and `daemon` whose lease is not live (degraded). Not `read-only`,
-    not `off`, not `daemon` with a live lease -- there the daemon records and the
-    agent writes only what the researcher asks for (`--directed`) and what a run
-    launch needs.
+    `full` the agent records (`is_agent_recording`), and in a chat outside the daemon profile a `daemon`
+    whose lease is not live (degraded). Not `read-only`, not `off`, not `daemon` with a live lease, nor
+    a daemon-profile `daemon` at all, nor a daemon-profile `full` with no open inline stretch: its
+    profile keeps the team's records the daemon's (both gates' `daemon_profile_allows`) until the
+    researcher's `/probe inline`; `--directed` and a run launch still run. `profile`: the chat's plugin profile
+    when the caller knows it (the lean hook), else its `.profile` mark.
     """
     if state is None:
         state = session_state(session_id)
     if state == STATE_FULL:
-        return True
+        return is_agent_recording(session_id, state, profile)
+    if (profile or session_profile(session_id)) == RECORDER_DAEMON:
+        return False
     status = daemon_status(session_id, state)
     return status is not None and status[0] == DAEMON_DEGRADED
+
+
+def is_agent_recording(session_id: str, state: "str | None" = None, profile: "str | None" = None) -> bool:
+    """Does the agent record this chat itself, so no daemon profile reserves anything? An open inline
+    stretch (`is_inline`, a read-only one too), or a `full` outside the daemon profile. A daemon-profile
+    `full` with no open stretch is closed (anthrogen T15 D7b): only the researcher opens inline (#2323), or
+    the chat's start when no person attends it (`seed_started`, Q3 audit 12-13)."""
+    if state is None:
+        state = session_state(session_id)
+    return is_inline(session_id, state) or (
+        state == STATE_FULL and (profile or session_profile(session_id)) != RECORDER_DAEMON)
+
+
+#: `probe session status`'s `next_step` for a daemon-profile `full` with no open inline stretch (anthrogen
+#: T15 D7b): no daemon records it and the agent may not, until inline opens. `_AUTO`: the chat is in auto.
+INLINE_NOT_OPEN = ("No daemon records this chat and inline was never opened, so your Probe writes are refused. "
+                   "Ask the researcher to type `/probe inline`.")
+INLINE_NOT_OPEN_AUTO = ("No daemon records this chat and inline was never opened, so your Probe writes are "
+                        "refused. Run `probe session state inline`.")
+
+
+class AgentAccess:
+    """What the agent may do in a chat (`get_agent_access`)."""
+
+    __slots__ = ("is_recording", "can_write", "can_move_switch", "next_step")
+
+    def __init__(self, is_recording: bool, can_write: bool, can_move_switch: bool,
+                 next_step: "str | None" = None) -> None:
+        #: The agent records the chat itself (`is_agent_recording`): no daemon profile reserves anything.
+        self.is_recording = is_recording
+        #: Ambient writes run (`agent_writes_freely`): `probe session status`'s `writes_allowed`.
+        self.can_write = can_write
+        #: `session state <target>` runs without `--directed` (`is_auto_chat`): `probe session status`'s `auto`.
+        self.can_move_switch = can_move_switch
+        #: The one step that opens a closed `full` (`INLINE_NOT_OPEN`), else None.
+        self.next_step = next_step
+
+
+def get_agent_access(session_id: str, state: "str | None" = None, profile: "str | None" = None) -> AgentAccess:
+    """THE rule for "may this chat's agent write, and move its switch": `probe session status`, the CLI's write
+    gate, the guard hook and `probe session state` all read it, so they never disagree (anthrogen T15). `state`:
+    the stored one, read when None. `profile`: the chat's plugin profile when the caller knows it (the lean
+    hook, `RECORDER_DAEMON`, though its `.profile` write failed), else its mark. A state with no source file
+    reads explicit (`state_source`), so it is the researcher's: the agent moves it only with `--directed`.
+    Written by ACCESS_RULE_VERSION: a hook whose copy is older than the CLI that last ran in the chat asks
+    that CLI (`is_access_rule_newer`)."""
+    if state is None:
+        state = session_state(session_id)
+    is_recording = is_agent_recording(session_id, state, profile)
+    can_move = bool(session_id) and is_auto_chat(session_id)
+    next_step = None
+    if state == STATE_FULL and not is_recording:
+        next_step = INLINE_NOT_OPEN_AUTO if can_move else INLINE_NOT_OPEN
+    # A `full`'s writes are its recording, read once, so `writes_allowed` and `next_step` never disagree.
+    can_write = is_recording if state == STATE_FULL else agent_writes_freely(session_id, state, profile)
+    return AgentAccess(is_recording, can_write, can_move, next_step)
+
+
+#: The version of `get_agent_access`'s rule: raise it with any change to what it answers for files on disk.
+#: The CLI stamps it in each chat it runs in (`stamp_access_rule`, `<sid>.rule`), and a hook whose copy of
+#: this file is older asks that CLI (`probe session status --json`) instead of guessing (D6, audit 12-13):
+#: the plugin and the CLI update apart.
+ACCESS_RULE_VERSION = 1
+ACCESS_RULE_SUFFIX = ".rule"
+
+
+def get_access_rule_path(session_id: str) -> Path:
+    return state_path(session_id).with_suffix(ACCESS_RULE_SUFFIX)
+
+
+def read_access_rule(session_id: str) -> int:
+    """The newest rule version a CLI stamped in this chat; 0 when none or unreadable."""
+    try:
+        text = get_access_rule_path(session_id).read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return 0
+    return int(text) if text.isascii() and text.isdigit() else 0
+
+
+def stamp_access_rule(session_id: "str | None") -> bool:
+    """The CLI, before a command in a chat: stamp this copy's ACCESS_RULE_VERSION, raising it only (an older
+    CLI on the same machine never hides a newer one). True when it wrote; never raises."""
+    try:
+        if not valid_session_id(session_id) or read_access_rule(session_id) >= ACCESS_RULE_VERSION:
+            return False
+        return _publish_atomically(get_access_rule_path(session_id), "%d\n" % ACCESS_RULE_VERSION)
+    except Exception:  # noqa: BLE001 -- a stamp never costs the command
+        return False
+
+
+def is_access_rule_newer(session_id: str) -> bool:
+    """Was this chat last judged by a CLI whose rule is newer than this copy's? Then this copy's
+    `get_agent_access` may answer what that CLI would not: ask it."""
+    return valid_session_id(session_id) and read_access_rule(session_id) > ACCESS_RULE_VERSION
 
 
 #: How the agent reads a `[Probe]` message (a hint, an answer, the researcher's dashboard message): the DAEMON
@@ -4130,7 +4223,7 @@ def state_source(session_id: str, sessions: "Path | None" = None) -> str:
     try:
         raw = path.read_text(encoding="utf-8").strip()
         claimed = path.stat().st_mtime
-    except OSError:
+    except (OSError, ValueError):  # unreadable or not text: never called a default
         return SOURCE_EXPLICIT
     if raw != SOURCE_DEFAULT:
         return SOURCE_EXPLICIT
@@ -4141,9 +4234,9 @@ def state_source(session_id: str, sessions: "Path | None" = None) -> str:
     return SOURCE_EXPLICIT if moved > claimed + _SOURCE_SLACK_S else SOURCE_DEFAULT
 
 
-def _claim_default_source(session_id: str) -> bool:
-    """The seed claims `default` BEFORE it publishes the state, and only when no
-    source exists yet: an explicit writer that got there first keeps its claim."""
+def _claim_source(session_id: str, source: str) -> bool:
+    """Write `source` only when no source exists yet, so a writer that got there first keeps its claim:
+    the seed's `default`, claimed BEFORE it publishes the state, and `repair_switch`'s `explicit`."""
     path = state_source_path(session_id)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -4152,7 +4245,7 @@ def _claim_default_source(session_id: str) -> bool:
         return False
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as fh:
-            fh.write(SOURCE_DEFAULT + "\n")
+            fh.write(source + "\n")
         return True
     except OSError:
         return False
@@ -4664,7 +4757,8 @@ DECISIONS_FEATURE = "decisions"
 #: Added while the cache says the team has decisions off (D1), to the rules of a chat whose agent records Probe
 #: itself (DECISIONS_LINE_KINDS). Short: every team's note room pays for it (`get_team_note_room`).
 DECISIONS_OFF_RULES_LINE = (
-    "Decisions are off for this team: put choices and approvals in the experiment's note (`probe notes append`)."
+    "Decisions are off for this team: put choices and approvals in the experiment's or project's note "
+    "(`probe notes append`)."
 )
 #: How old the newest cached answer may be and still say decisions are off: older says nothing, so a team that
 #: turns decisions on is never told "off" for the cache's whole keep (TEAM_FEATURES_KEEP_S). What refreshes it: the
@@ -4674,9 +4768,20 @@ DECISIONS_OFF_MAX_AGE_S = 24 * 3600.0
 #: An entry stamped later than this past now (another clock, a bad one) never counts as the newest.
 TEAM_FEATURES_CLOCK_SKEW_S = 300.0
 #: The rules kinds (`_get_rules_kind`) that get it: never `daemon` (the daemon's writer records, and the write gate
-#: refuses the agent's `probe notes append`) nor `inline_read_only` (it records nothing); nor any chat whose state
-#: is read only or off, which a `full` chat can be (`_has_decisions_line`).
+#: refuses the agent's `probe notes append`) nor `inline_read_only` (it records nothing); nor any chat whose agent
+#: may not write now, which a `full` chat can be (`_has_decisions_line`).
 DECISIONS_LINE_KINDS = frozenset({"inline", "full"})
+#: Sent once in place of DECISIONS_OFF_RULES_LINE to a chat that holds that line, once a fresh answer says the team
+#: has decisions on (`_get_decisions_switch`; a day-old answer says nothing). No longer than that line
+#: (`get_team_note_room`).
+DECISIONS_BACK_RULES_LINE = (
+    "Decisions are on again for this team: record choices with `probe decision add`, not in a note."
+)
+#: Joined to the rules' delivery key (`<sid>.rules` `kind`) by the decisions line they carry
+#: (`_get_decisions_key`): a change of it owes the rules again, so learning the team's switch, or the agent gaining
+#: writes, after delivery sends the off line (B2c, B2d), and a fresh answer that they are on sends the correction.
+DECISIONS_OFF_KEY = "+decisions-off"
+DECISIONS_BACK_KEY = "+decisions-back"
 
 
 def get_team_features_path() -> Path:
@@ -4725,9 +4830,15 @@ def _get_active_credentials() -> "list[tuple[str, str]]":
     url = row.get("base_url")
     base = url if isinstance(url, str) and url.strip() else DEFAULT_SERVER
     pairs = [(base, row.get(name)) for name in ("token", "companion_token")]
-    if os.environ.get("PROBE_TOKEN"):
-        pairs.append((os.environ.get("PROBE_BASE_URL") or base, os.environ["PROBE_TOKEN"]))
+    if _get_env_token():
+        pairs.append((os.environ.get("PROBE_BASE_URL") or base, _get_env_token()))
     return [(server, token) for server, token in pairs if isinstance(token, str) and token]
+
+
+def _get_env_token() -> str:
+    """PROBE_TOKEN as the CLI reads it (`settings.read_env_token`): stripped, as a Secret from a file keeps its
+    newline, so the cache key matches the one the CLI wrote; "" when unset or blank."""
+    return (os.environ.get("PROBE_TOKEN") or "").strip()
 
 
 def has_project_previews() -> bool:
@@ -4745,24 +4856,42 @@ def has_project_previews() -> bool:
     return False
 
 
+def _get_cli_credentials() -> "list[tuple[str, str]]":
+    """The server and credentials the chat's `probe` calls go out with: PROBE_TOKEN alone when set, as the CLI
+    picks it over the saved login (`settings.resolve`), whose team may differ (B2a); else the saved ones. A
+    PROBE_TOKEN that is the saved login's own key on its server is that login, daemon key's answers included."""
+    pairs = _get_active_credentials()
+    if not _get_env_token():
+        return pairs
+    server, token = pairs[-1]
+    saved = pairs[:-1]
+    is_saved_login = any(key == token and get_key_server(at) == get_key_server(server) for at, key in saved)
+    return pairs if is_saved_login else pairs[-1:]
+
+
 def has_decisions_off(now: "float | None" = None) -> bool:
-    """Does the cache say the active context's team has decisions off? The newest entry that lists the team's
-    switches answers, whichever of the chat's keys wrote it, and only while it is under DECISIONS_OFF_MAX_AGE_S;
-    a missing, old or unreadable entry says nothing."""
+    """Does the cache say the team the chat's CLI writes to has decisions off (`_get_decisions_switch`)?"""
+    return _get_decisions_switch(now) is False
+
+
+def _get_decisions_switch(now: "float | None" = None) -> "bool | None":
+    """Is the decisions switch on for the team the chat's CLI writes to (`_get_cli_credentials`)? The newest entry
+    that lists the team's switches answers, whichever of those keys wrote it, and only while it is under
+    DECISIONS_OFF_MAX_AGE_S; a missing, old or unreadable entry says nothing (None)."""
     try:
         entries = _load_team_features_file()
-        keys = [get_team_features_key(base, token) for base, token in _get_active_credentials()]
+        keys = [get_team_features_key(base, token) for base, token in _get_cli_credentials()]
     except Exception:  # noqa: BLE001 -- the rules still go out, without the line
-        return False
+        return None
     at_now = time.time() if now is None else now
     listed = [entry for entry in (entries.get(key) for key in keys)
               if isinstance(entry, dict) and isinstance(entry.get("features"), list)
               and (_finite(entry.get("at")) or 0.0) <= at_now + TEAM_FEATURES_CLOCK_SKEW_S]
     if not listed:
-        return False
+        return None
     newest = max(listed, key=lambda entry: _finite(entry.get("at")) or 0.0)
     age = max(0.0, at_now - (_finite(newest.get("at")) or 0.0))  # within the skew: just written
-    return age < DECISIONS_OFF_MAX_AGE_S and DECISIONS_FEATURE not in newest["features"]
+    return DECISIONS_FEATURE in newest["features"] if age < DECISIONS_OFF_MAX_AGE_S else None
 
 
 def save_team_feature(base_url: str, token: str, name: str, is_on: bool, now: "float | None" = None) -> bool:
@@ -4778,17 +4907,50 @@ def save_team_feature(base_url: str, token: str, name: str, is_on: bool, now: "f
     return save_team_features(base_url, token, sorted(features), now=now)
 
 
-def _has_decisions_line(kind: str, state: "str | None") -> bool:
-    """Does this chat get the decisions-off line? A kind that records itself, in a state that may write."""
-    return kind in DECISIONS_LINE_KINDS and state not in (STATE_READ_ONLY, STATE_OFF) and has_decisions_off()
+def _has_decisions_line(kind: str, state: "str | None", session_id: "str | None" = None) -> bool:
+    """Does this chat get the decisions-off line? One whose agent records decisions itself
+    (`_can_record_decisions`), on a team with decisions off."""
+    return kind in DECISIONS_LINE_KINDS and has_decisions_off() and _can_record_decisions(kind, state, session_id)
 
 
-def _get_team_lines(kind: str, state: "str | None") -> str:
-    """The rules lines the team's switches add (the cache) to a `kind` of rules in `state`: previews on,
-    decisions off (`_has_decisions_line`)."""
+def _can_record_decisions(kind: str, state: "str | None", session_id: "str | None") -> bool:
+    """Does this chat's agent record decisions itself now? A kind that records itself, in a state that may write,
+    whose agent may write now (`get_agent_access`, the gates' rule; no session: the kind and state decide). An
+    unreadable access says no: the rules still go out, without a decisions line."""
+    if kind not in DECISIONS_LINE_KINDS or state in (STATE_READ_ONLY, STATE_OFF):
+        return False
+    try:
+        return not session_id or get_agent_access(session_id, state).can_write
+    except Exception:  # noqa: BLE001 -- a hook never fails on it
+        return False
+
+
+def _get_decisions_key(saved_kind: "str | None", held: "str | None", base: str, kind: str, state: "str | None",
+                       session_id: str) -> str:
+    """Which decisions line a delivery of the `base` rules (`kind`) carries, as its key: the off line while this
+    chat gets it (`_has_decisions_line`); the correction (DECISIONS_BACK_RULES_LINE) once the chat `held` the off
+    line, whatever rules it got since, and a fresh answer says decisions are on and its agent records them; else
+    the line the saved delivery of these rules carried (a day-old answer, lost writes: the chat holds it already,
+    and the parts left are cut from the same text); else none."""
+    if _has_decisions_line(kind, state, session_id):
+        return DECISIONS_OFF_KEY
+    if (held == DECISIONS_OFF_KEY and _get_decisions_switch() is True
+            and _can_record_decisions(kind, state, session_id)):
+        return DECISIONS_BACK_KEY
+    for key in (DECISIONS_OFF_KEY, DECISIONS_BACK_KEY):
+        if saved_kind == base + key:
+            return key
+    return ""
+
+
+def _get_team_lines(decisions_key: str = "") -> str:
+    """The rules lines the team's switches add (the cache): previews on, and the decisions line `decisions_key`
+    names (`_get_decisions_key`)."""
     lines = [PREVIEWS_RULES_LINE] if has_project_previews() else []
-    if _has_decisions_line(kind, state):
+    if decisions_key == DECISIONS_OFF_KEY:
         lines.append(DECISIONS_OFF_RULES_LINE)
+    elif decisions_key == DECISIONS_BACK_KEY:
+        lines.append(DECISIONS_BACK_RULES_LINE)
     return "".join("\n" + line + "\n" for line in lines)
 
 
@@ -4800,7 +4962,8 @@ def get_team_note_room() -> int:
     longest = max(len(DAEMON_RULES), len(NO_DAEMON_FULL_RULES), *(
         len(get_inline_rules(is_read_only=is_read_only, has_bridge=has_bridge))
         for is_read_only in (False, True) for has_bridge in (False, True)))
-    team_lines = len("\n" + PREVIEWS_RULES_LINE + "\n") + len("\n" + DECISIONS_OFF_RULES_LINE + "\n")
+    decisions_line = max(len(DECISIONS_OFF_RULES_LINE), len(DECISIONS_BACK_RULES_LINE))
+    team_lines = len("\n" + PREVIEWS_RULES_LINE + "\n") + len("\n\n") + decisions_line
     return RULES_MAX_CHARS - longest - team_lines - len(heading)
 
 
@@ -4836,15 +4999,14 @@ def make_rules_text(session_id: "str | None" = None, state: "str | None" = None,
     (`has_decisions_off`), in a chat whose agent records (DECISIONS_LINE_KINDS). The rules follow the chat's
     state (`_get_rules_kind`), so an inline or daemonless chat never gets `probe ask`; without a session, the
     daemon's. `has_bridge`: as `get_inline_rules`."""
-    return _make_rules_text_for(_get_rules_kind(session_id, state) if session_id else "daemon", has_bridge, state)
+    kind = _get_rules_kind(session_id, state) if session_id else "daemon"
+    decisions_key = DECISIONS_OFF_KEY if _has_decisions_line(kind, state, session_id) else ""
+    return _make_rules_text_for(kind, has_bridge, decisions_key)
 
 
-def _make_rules_text_for(kind: str, has_bridge: bool, state: "str | None" = None) -> str:
-    rules = _get_rules_body(kind, has_bridge) + _get_team_lines(kind, state)
-    try:
-        note = get_team_note_context_path().read_text(encoding="utf-8").strip()
-    except (OSError, UnicodeDecodeError):
-        note = ""
+def _make_rules_text_for(kind: str, has_bridge: bool, decisions_key: str = "") -> str:
+    rules = _get_rules_body(kind, has_bridge) + _get_team_lines(decisions_key)
+    note = _load_team_note()
     if not note:
         return rules.rstrip("\n")
     document = str(get_team_note_document())
@@ -4854,32 +5016,59 @@ def _make_rules_text_for(kind: str, has_bridge: bool, state: "str | None" = None
     return rules + "\n" + piece
 
 
+def _load_team_note() -> str:
+    """The team note the rules end with; "" when there is none or it can't be read."""
+    try:
+        return get_team_note_context_path().read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
 def _get_rules_path(session_id: str) -> Path:
     return sessions_dir() / (session_id + RULES_SUFFIX)
 
 
-def _load_given_rules_state(session_id: str) -> "tuple[int, int | None, str | None]":
+def _load_given_rules_state(session_id: str) -> dict:
+    """`<sid>.rules`, each field checked: `next` (0), `of`, `kind`; `digest`, the text the parts were cut from
+    (`_get_text_digest`); `bridge`, the `has_bridge` they were cut with; `held`, the decisions line the chat was
+    last given whole (DECISIONS_OFF_KEY, DECISIONS_BACK_KEY), kept across rules kinds (an older record: its
+    `kind` says it). Absent or unreadable: None."""
     try:
         given = json.loads(_get_rules_path(session_id).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return 0, None, None
-    index = given.get("next") if isinstance(given, dict) else None
-    total = given.get("of") if isinstance(given, dict) else None
-    kind = given.get("kind") if isinstance(given, dict) else None
-    index = index if isinstance(index, int) and not isinstance(index, bool) and index >= 0 else 0
-    total = total if isinstance(total, int) and not isinstance(total, bool) else None
-    return index, total, kind if isinstance(kind, str) else None
+        given = {}
+    given = given if isinstance(given, dict) else {}
+    index, total, kind = given.get("next"), given.get("of"), given.get("kind")
+    kind = kind if isinstance(kind, str) else None
+    held = given.get("held") if "held" in given else next(
+        (key for key in (DECISIONS_OFF_KEY, DECISIONS_BACK_KEY) if kind and kind.endswith(key)), None)
+    return {
+        "next": index if isinstance(index, int) and not isinstance(index, bool) and index >= 0 else 0,
+        "of": total if isinstance(total, int) and not isinstance(total, bool) else None,
+        "kind": kind,
+        "digest": given.get("digest") if isinstance(given.get("digest"), str) else None,
+        "bridge": given.get("bridge") if isinstance(given.get("bridge"), bool) else None,
+        "held": held if held in (DECISIONS_OFF_KEY, DECISIONS_BACK_KEY) else None,
+    }
 
 
 def _load_given_rules(session_id: str) -> "tuple[int, int | None]":
-    index, total, _kind = _load_given_rules_state(session_id)
-    return index, total
+    given = _load_given_rules_state(session_id)
+    return given["next"], given["of"]
+
+
+def _get_text_digest(text: str) -> str:
+    """A short name for the text a delivery's parts are cut from; any str, lone surrogates too."""
+    import hashlib  # noqa: PLC0415 -- off the status line's path
+
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
 def _get_progress_for_kind(
     index: int, total: "int | None", saved_kind: "str | None", kind: str, *, is_by_hook: bool,
 ) -> "tuple[int, int | None]":
-    """Reset delivery progress whenever the active rules variant changed (e.g. daemon <-> inline)."""
+    """Reset delivery progress whenever the active rules variant changed (e.g. daemon <-> inline), or the
+    decisions line it carries did (`_get_decisions_key`): a part index counts only in the text it was cut from."""
     effective = saved_kind if saved_kind is not None else ("daemon" if is_by_hook else "previews")
     if effective != kind:
         return 0, None
@@ -4898,26 +5087,47 @@ def take_owed_rules(session_id: str, state: "str | None", instruction: "Path | s
     if not valid_session_id(session_id) or state in (None, STATE_OFF):
         return None
     is_by_hook = has_hook_stamp(instruction)
-    team_lines = "" if is_by_hook else _get_team_lines(_get_rules_kind(session_id, state), state).strip("\n")
+    rules_kind = _get_rules_kind(session_id, state)
+    # "previews": the stored kind of the team's lines alone, named before the decisions line joined them. The key
+    # says which decisions line rides along (`_get_decisions_key`), so a change of it owes the rules again.
+    base = rules_kind if is_by_hook else "previews"
+    given = _load_given_rules_state(session_id)
+    index, total, saved_kind = given["next"], given["of"], given["kind"]
+    decisions_key = _get_decisions_key(saved_kind, given["held"], base, rules_kind, state, session_id)
+    team_lines = "" if is_by_hook else _get_team_lines(decisions_key).strip("\n")
     if not is_by_hook and not team_lines:
         return None
-    # "previews": the stored kind of the team's lines alone, named before the decisions line joined them.
-    kind = _get_rules_kind(session_id, state) if is_by_hook else "previews"
-    index, total, saved_kind = _load_given_rules_state(session_id)
+    kind = base + decisions_key
     index, total = _get_progress_for_kind(index, total, saved_kind, kind, is_by_hook=is_by_hook)
     if total is not None and index >= total:
         return None
-    has_bridge = inline_bridge() if inline_bridge is not None and kind.startswith("inline") else True
+    # Only the hook's rules text reads it: a file agent's team lines never ask the CLI.
+    is_inline_by_hook = is_by_hook and rules_kind.startswith("inline")
+    is_mid_delivery = 0 < index < (total or 0) and given["bridge"] is not None
+    if is_mid_delivery:  # the parts left are cut as the first were: a flapping CLI check never re-cuts them
+        has_bridge = given["bridge"]
+    else:
+        has_bridge = inline_bridge() if inline_bridge is not None and is_inline_by_hook else True
     path = _get_rules_path(session_id)
     # Locked: parallel tool calls each run the hook, and two reading part 1 as next would send it twice.
     with _StateLock(session_id, path.with_suffix(RULES_SUFFIX + "-lock")):
-        index, _total, saved_kind = _load_given_rules_state(session_id)
-        index, _total = _get_progress_for_kind(index, _total, saved_kind, kind, is_by_hook=is_by_hook)
+        # Again under the lock, record and switch both: another hook may have delivered since the look above.
+        given = _load_given_rules_state(session_id)
+        index, _total, locked_kind, held = given["next"], given["of"], given["kind"], given["held"]
+        decisions_key = _get_decisions_key(locked_kind, held, base, rules_kind, state, session_id)
+        team_lines = "" if is_by_hook else _get_team_lines(decisions_key).strip("\n")
+        if not is_by_hook and not team_lines:
+            return None
+        kind = base + decisions_key
+        index, _total = _get_progress_for_kind(index, _total, locked_kind, kind, is_by_hook=is_by_hook)
         reserve = len(RULES_LEAD) + len(RULES_PART_OF) + len(RULES_MORE) + 8
-        parts = split_parts(
-            _make_rules_text_for(kind, has_bridge, state) if is_by_hook else team_lines,
-            RULES_PART_CHARS - reserve,
-        )
+        whole_text = _make_rules_text_for(rules_kind, has_bridge, decisions_key) if is_by_hook else team_lines
+        parts = split_parts(whole_text, RULES_PART_CHARS - reserve)
+        # A part index counts only in the text it was cut from: an edit mid-delivery (the team note at the end, a
+        # team line) starts over, so nothing is skipped.
+        text_digest = _get_text_digest(whole_text)
+        if 0 < index < (_total or 0) and given["digest"] not in (None, text_digest):
+            index = 0
         if index >= len(parts):
             return None
         if is_whole:
@@ -4931,7 +5141,13 @@ def take_owed_rules(session_id: str, state: "str | None", instruction: "Path | s
         text = lead + "\n\n" + "".join(parts[index:last]).strip("\n")
         if not is_whole and len(text) > room:
             return None
-        if not _publish_atomically(path, json.dumps({"next": last, "of": len(parts), "kind": kind}) + "\n"):
+        # `held` once the part with the decisions line is given (none: the line left, `held` stays).
+        line = {DECISIONS_OFF_KEY: DECISIONS_OFF_RULES_LINE, DECISIONS_BACK_KEY: DECISIONS_BACK_RULES_LINE}
+        line_at = next((at for at, piece in enumerate(parts) if line.get(decisions_key, "\0") in piece), None)
+        held = decisions_key if line_at is not None and line_at < last else held
+        record = {"next": last, "of": len(parts), "kind": kind, "digest": text_digest, "bridge": has_bridge,
+                  "held": held}
+        if not _publish_atomically(path, json.dumps(record) + "\n"):
             return None
     return text
 
@@ -4997,6 +5213,9 @@ INLINE_SHOWN_SUFFIX = ".inline-shown"
 INLINE_FROM = (STATE_DAEMON, STATE_READ_ONLY, STATE_OFF)
 #: The marker `reason` of a stretch a spent daemon allowance opened (`inline_on_budget`, `_publish_budget_marker`).
 BUDGET_INLINE_REASON = "budget_exhausted"
+#: The marker `reason` of a stretch a headless chat opened at its start (`seed_started`, Q3 audit 12-13): its
+#: harness says no person is present, so nobody could type `/probe inline`.
+HEADLESS_INLINE_REASON = "headless"
 INLINE_DISPLAY = INLINE_STATE_DISPLAY[STATE_FULL]
 #: The skills an inline agent records by (the main agent's versions), shipped as
 #: plain files in the lean plugin's `inline/` folder (`make sync-daemon-plugin`;
@@ -5106,8 +5325,8 @@ def inline_marker(session_id: str) -> "dict | None":
         if data["mode"] not in (STATE_FULL, STATE_READ_ONLY):
             return None
         marker["mode"] = data["mode"]
-    if data.get("reason") == BUDGET_INLINE_REASON:
-        marker["reason"] = BUDGET_INLINE_REASON
+    if data.get("reason") in (BUDGET_INLINE_REASON, HEADLESS_INLINE_REASON):
+        marker["reason"] = data["reason"]
     if "until" in data:
         until = _finite(data.get("until"))
         if until is None or until < since:
@@ -5222,6 +5441,21 @@ def seed_inline(session_id: str, default: "str | None" = None, now: "float | Non
         return False
 
 
+def repair_switch(session_id: "str | None") -> bool:
+    """Give a chat's stored switch the source file today's client writes (anthrogen T15): a missing
+    `.state-source` becomes `explicit`, what `state_source` already reads for it. Never an inline marker:
+    only the researcher opens inline (D7b, #2323). True when it wrote; never raises. The CLI and the guard
+    hook run it before they judge a command, so no person runs anything."""
+    try:
+        if not valid_session_id(session_id) or state_source_path(session_id).exists() or (
+                session_state(session_id) is None):
+            return False
+        with _StateLock(session_id):  # a switch forgotten meanwhile is undecided: its next seed claims `default`
+            return session_state(session_id) is not None and _claim_source(session_id, SOURCE_EXPLICIT)
+    except Exception:  # noqa: BLE001 -- a repair never costs the command or the hook
+        return False
+
+
 def inline_on_budget(session_id: str, expected_state: str, now: "float | None" = None) -> bool:
     """Trusted daemon handoff after a structured monthly-quota refusal.
 
@@ -5256,13 +5490,18 @@ def inline_on_budget(session_id: str, expected_state: str, now: "float | None" =
         return True
 
 
-def seed_started(session_id: str, default: str, where: str, agent: "str | None" = None) -> bool:
+def seed_started(session_id: str, default: str, where: str, agent: "str | None" = None,
+                 headless: "dict | None" = None) -> bool:
     """Seed a chat Probe's hooks started (the session-start hook, `probe session initialize`): its state from
     `default` by who records (`seed_state`), its source by where that default came from (`seed_source(where)`).
     While the team's daemon allowance is spent a daemon seed starts inline (`get_budget_inline_state`), marker
-    first. True when this call seeded it."""
+    first. A chat no person attends (`headless`, `find_headless_start`) opens inline by itself, or takes the
+    switch of the chat it was started from (`_seed_headless_locked`). True when this call seeded it."""
     state = seed_state(session_id, default, agent)
     source = seed_source(where)
+    if headless is not None:
+        with _StateLock(session_id):
+            return _seed_headless_locked(session_id, state, source, headless)
     if get_budget_inline_state(session_id, state) is None:
         return set_session_state_if_absent(session_id, state, source=source)
     with _StateLock(session_id):
@@ -5283,6 +5522,66 @@ def _seed_started_locked(session_id: str, state: str, source: "str | None") -> b
     if not _publish_budget_marker(session_id, state, budget, None):
         return set_session_state_if_absent(session_id, state, source=source)
     if set_session_state_if_absent(session_id, budget, source=source):
+        return True
+    _remove_inline_marker(session_id)
+    return False
+
+
+def _seed_headless_locked(session_id: str, state: str, source: "str | None", headless: dict) -> bool:
+    """`seed_started` for a chat no person attends (Q3, audit 12-13), the chat's `_StateLock` held.
+
+    Started from inside another chat (`nested`): its switch, as `_seed_child_locked` takes it, when Probe reads
+    the parent's; else seeded as any chat, never opened by itself. Else, in the daemon profile, a seed that
+    records or reads opens inline at that level, as `/probe inline` would: nobody is there to type it. The agent
+    profile's own `full` already records."""
+    if session_state(session_id) is not None:
+        return False
+    parent = headless.get("parent")
+    parent_state = session_state(parent) if parent else None
+    if parent_state is not None:
+        return _seed_child_locked(session_id, state, source, parent, parent_state)
+    if parent or headless.get("nested"):
+        return _seed_started_locked(session_id, state, source)
+    if session_profile(session_id) != RECORDER_DAEMON or state not in (STATE_DAEMON, STATE_FULL, STATE_READ_ONLY):
+        return _seed_started_locked(session_id, state, source)
+    return _open_headless_locked(session_id, state, STATE_READ_ONLY if state == STATE_READ_ONLY else STATE_FULL,
+                                 source)
+
+
+def _seed_child_locked(session_id: str, state: str, source: "str | None", parent: str, parent_state: str) -> bool:
+    """A headless chat started from inside `parent` (R5, audit 12-13): the parent's stored state and its open
+    inline stretch, or the child's own state when its launch named one that records less (`PROBE_SESSION_STATE`
+    `off`, or `read-only` under a parent that isn't off): a daemon or quota handoff never takes it past the parent.
+    Never more writing than the parent has, decided before anything is published, and the agent moves the
+    child's switch only where the parent's agent may move the parent's: a closed chat can't write through a child."""
+    parent_access = get_agent_access(parent, parent_state)
+    if source == SOURCE_EXPLICIT and (state == STATE_OFF or (state == STATE_READ_ONLY and parent_state != STATE_OFF)):
+        seed, mode = state, None  # the child's own launch records less: kept (more is never the child's to take)
+    else:
+        seed = parent_state
+        mode = parent_state if parent_access.is_recording and parent_state in (STATE_FULL, STATE_READ_ONLY) else None
+    if not parent_access.can_move_switch:
+        source = SOURCE_EXPLICIT  # the parent's agent may not move its switch, so the child's may not either
+    if mode is not None:
+        return _open_headless_locked(session_id, parent_state, mode, source)
+    if get_agent_access(session_id, seed).can_write and not parent_access.can_write:
+        seed = STATE_READ_ONLY  # this chat's profile would write where the parent can't
+    return set_session_state_if_absent(session_id, seed, source=source)
+
+
+def _open_headless_locked(session_id: str, from_state: str, mode: str, source: "str | None") -> bool:
+    """Seed `mode` (`full` or `read-only`) as an open inline stretch from `from_state`, reason headless: the marker
+    first, as every inline move. Outside the daemon profile the state alone (no marker: nothing reserves it)."""
+    if session_profile(session_id) != RECORDER_DAEMON:
+        return set_session_state_if_absent(session_id, mode, source=source)
+    stale = inline_marker(session_id)
+    if stale is not None and "until" in stale and not _log_inline_interval(session_id, stale, stale["until"]):
+        return False  # overwriting it would hand that stretch back to the daemon
+    marker = {"from": from_state if from_state in INLINE_FROM else STATE_OFF, "since": time.time(), "mode": mode,
+              "reason": HEADLESS_INLINE_REASON}
+    if not _publish_atomically(inline_path(session_id), json.dumps(marker) + "\n"):
+        return set_session_state_if_absent(session_id, from_state, source=source)
+    if set_session_state_if_absent(session_id, mode, source=source):
         return True
     _remove_inline_marker(session_id)
     return False
@@ -5749,7 +6048,7 @@ def set_session_state_if_absent(
         return False
     if session_state(session_id) is not None:
         return False
-    claimed = source == SOURCE_DEFAULT and _claim_default_source(session_id)
+    claimed = source == SOURCE_DEFAULT and _claim_source(session_id, SOURCE_DEFAULT)
     seeded = _seed_state_unlocked(session_id, state)
     if seeded and source == SOURCE_EXPLICIT:
         _publish_atomically(state_source_path(session_id), SOURCE_EXPLICIT + "\n")
@@ -7435,8 +7734,13 @@ def _ancestors(pid: "int | None" = None) -> "list[tuple[int, str, str]]":
     return chain
 
 
+#: A release asset named for its target (`codex-x86_64-unknown-linux-musl`) is that harness's binary too.
+_TARGET_SUFFIX = ("-x86_64-", "-aarch64-", "-arm64-")
+
+
 def _titled(title: str, wanted: str) -> bool:
-    return os.path.basename(title) == wanted or title == wanted
+    base = os.path.basename(title)
+    return base == wanted or title == wanted or any(base.startswith(wanted + suffix) for suffix in _TARGET_SUFFIX)
 
 
 #: The machine's own pid namespace: the kernel gives it this fixed inode (PROC_PID_INIT_INO).
@@ -7721,6 +8025,16 @@ def harness_process(
     return None
 
 
+def _read_process_record(pid: int, start: str, harness: str) -> "str | None":
+    """The chat `harness`'s hook recorded for that exact process (`record_harness_process`), or None."""
+    try:
+        data = json.loads(_process_record_path(pid, start).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    session_id = data.get("session_id") if isinstance(data, dict) and data.get("harness") == harness else None
+    return session_id if valid_session_id(session_id) else None
+
+
 def _any_harness_process_record() -> bool:
     """Whether any harness process is recorded here (`record_harness_process`)."""
     try:
@@ -7754,6 +8068,117 @@ def harness_process_session(
     return None
 
 
+
+
+# ---------------------------------------------------------------------------
+# A CHAT NO PERSON ATTENDS (Q3, audit 12-13), read once, at its start.
+#
+# The harness decides "no person", never the agent: its registry row answers
+# `is_headless` (Claude Code's own attended variable, else `-p` / `--print`;
+# Codex's `exec`). A headless chat started from inside another chat (an agent
+# shelling out to `claude -p` or `codex exec`) is that chat's child: the
+# harness process was launched from the parent's shell, so its own launch
+# environment carries the parent's session variable (every harness puts it in
+# the shells it starts). Where that cannot be read (no /proc) the hook's own
+# environment names a parent of another harness; failing both, a harness
+# process above this one says there is a parent Probe cannot name.
+# ---------------------------------------------------------------------------
+
+
+def _read_argv(pid: int) -> "list[str]":
+    """A process's argv (Linux /proc, else one `ps`), or [] when unreadable. Off Linux the
+    command line is split at spaces, and only its leading flags are kept."""
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as fh:
+            return [part.decode("utf-8", "replace") for part in fh.read().split(b"\0") if part]
+    except OSError:
+        pass
+    if os.path.isdir("/proc/self"):
+        return []
+    import subprocess  # noqa: PLC0415 -- only off Linux
+
+    try:
+        out = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)],  # noqa: S603,S607
+                             capture_output=True, text=True, timeout=3, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    # Split at spaces, a prompt's words read as arguments, and a subcommand can't be told from a prompt's first
+    # word: keep only the leading flags (`claude -p` reads; `codex exec` off Linux reads as attended).
+    words = out.split()
+    first = next((at for at, word in enumerate(words[1:], 1) if not word.startswith("-")), len(words))
+    return words[:first]
+
+
+def _get_harness_titles(row: object) -> "tuple[str, ...]":
+    return tuple(t for t in (getattr(row, "binary", None), getattr(row, "process_title", None)) if t)
+
+
+def _find_harness_pid(harness: object, env: "dict | os._Environ") -> "int | None":
+    """The pid of the harness process running this hook: the variable it sets to its own pid
+    (`pid_env`) for a harness that sets one, else the nearest ancestor titled as it is."""
+    pid_env = getattr(harness, "pid_env", None)
+    if pid_env:
+        named = env.get(pid_env) or ""
+        return int(named) if named.isascii() and named.isdigit() and int(named) > 1 else None
+    titles = _get_harness_titles(harness)
+    for pid, _start, title in _ancestors():
+        if any(_titled(title, wanted) for wanted in titles):
+            return pid
+    return None
+
+
+def _find_process_harness(harnesses: "tuple | list", pid: int, title: str, launched: "dict | None") -> list:
+    """The harness row the process `pid` (titled `title`) runs, as a list of at most one: its title first, then the
+    pid a harness put in its shells' `pid_env` (Claude Code run as `node .../cli.js` sets `CLAUDE_PID`), as
+    `launched` carries it. A title wins: an inherited pid variable can name a process of another harness."""
+    for row in harnesses:
+        if any(_titled(title, wanted) for wanted in _get_harness_titles(row)):
+            return [row]
+    for row in harnesses:
+        pid_env = getattr(row, "pid_env", None)
+        if pid_env and launched and launched.get(pid_env) == str(pid):
+            return [row]
+    return []
+
+
+def find_headless_start(
+    session_id: str, harness: object, harnesses: "tuple | list", env: "dict | None" = None
+) -> "dict | None":
+    """From a hook at a chat's start: None when a person attends it (its harness's registry row,
+    `harness.is_headless`), else `{"parent": <chat id> | None, "nested": bool}`: the chat it was
+    started from, and whether it was started from inside one at all (`nested` with no `parent`: a
+    chat Probe cannot name). `harness` is the current registry row, `harnesses` every row. Never raises."""
+    try:
+        values = os.environ if env is None else env
+        pid = _find_harness_pid(harness, values)
+        argv = _read_argv(pid) if pid is not None else []
+        if not harness.is_headless(argv, values):
+            return None
+        own = getattr(harness, "session_env", None)
+        launched = process_environ(pid) if pid is not None else None
+        above = _ancestors(pid)[1:] if pid is not None else []
+        found = next(((row, above_pid, start) for above_pid, start, title in above for row in _find_process_harness(
+            harnesses, above_pid, title, launched)), None)
+        nearest = found[0] if found is not None else None
+        # The nearest harness above started this one: only its variable names the parent (an outer chat's
+        # is inherited through it). With none in sight, any harness's variable, in registry order.
+        if nearest is not None:
+            names = [nearest.session_env] if getattr(nearest, "session_env", None) else []
+        else:
+            names = [row.session_env for row in harnesses if getattr(row, "session_env", None)]
+        # The launch environment names the parent whatever its harness; the hook's own has this
+        # harness's variable set to this chat, so there only another harness's names one.
+        source, wanted = (launched, names) if launched is not None else (values, [n for n in names if n != own])
+        for name in wanted:
+            parent = source.get(name)
+            if parent != session_id and valid_session_id(parent):
+                return {"parent": parent, "nested": True}
+        recorded = _read_process_record(found[1], found[2], nearest.id) if found is not None else None
+        if recorded is not None and recorded != session_id:
+            return {"parent": recorded, "nested": True}  # a harness that exports no id (Kimi Code): its hook's record
+        return {"parent": None, "nested": nearest is not None}
+    except Exception:  # noqa: BLE001 -- a hook must never break; an unread start is attended
+        return None
 # ---------------------------------------------------------------------------
 # `.probe.config`, removed 2026-11-04: one notice when an old file is found
 # ---------------------------------------------------------------------------

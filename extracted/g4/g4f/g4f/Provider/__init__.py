@@ -36,6 +36,7 @@ class ProviderLoader:
         "CachedSearch",
         "Cerebras",
         "Claude",
+        "ClaudePlan",
         "Cloudflare",
         "CohereForAI_C4AI_Command",
         "Copilot",
@@ -263,7 +264,9 @@ class ProviderLoader:
             )
             cls.loaded[name].__name__ = name
             cls.loaded[name].url = "https://llm7.io"
-            cls.loaded[name].active_by_default = True
+            # Disabled: hidden from provider lists and skipped by AnyProvider.
+            cls.loaded[name].working = False
+            cls.loaded[name].active_by_default = False
             cls.loaded[name].default_model = "default"
             cls.loaded[name].models = ["default"]
             cls.loaded[name].add_user = False

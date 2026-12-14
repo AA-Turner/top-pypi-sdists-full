@@ -37,6 +37,8 @@ test.describe('Default', () => {
       '.lm-TabBar-tab:has([data-icon="ui-components:terminal"]) .lm-TabBar-tabLabel'
     );
     await terminalTabLabel.filter({ hasNotText: '...' }).waitFor();
+    // The prompt can appear after the title settles.
+    await expect(page.locator('.jp-Terminal-body')).toContainText('$');
 
     // Normalise the tab title to "Terminal 1" so the snapshot is consistent
     // across environments because locally it would show the user's shell prompt path,
@@ -74,6 +76,7 @@ test.describe('Default', () => {
     // the issue https://github.com/jupyterlab/jupyterlab/issues/18514
     // so for now to ease the snapshot updates we just wait for it to settle.
     await debuggerActive.waitFor();
+    // eslint-disable-next-line playwright/no-wait-for-timeout
     await page.waitForTimeout(1250);
     await debuggerActive.waitFor();
 
@@ -95,7 +98,7 @@ test.describe('Default', () => {
 
     await page.sidebar.setWidth();
 
-    await page.click('text=Tabs');
+    await page.menu.openLocator('Tabs');
 
     await page.locator('#jp-mainmenu-tabs').waitFor();
 
@@ -252,6 +255,7 @@ test.describe('Customized', () => {
     // the issue https://github.com/jupyterlab/jupyterlab/issues/18514
     // so for now to ease the snapshot updates we just wait for it to settle.
     await debuggerActive.waitFor();
+    // eslint-disable-next-line playwright/no-wait-for-timeout
     await page.waitForTimeout(1250);
     await debuggerActive.waitFor();
 
@@ -273,7 +277,7 @@ test.describe('Customized', () => {
 
     await page.sidebar.setWidth();
 
-    await page.click('text=Tabs');
+    await page.menu.openLocator('Tabs');
 
     await page.locator('#jp-mainmenu-tabs').waitFor();
 

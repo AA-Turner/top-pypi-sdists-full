@@ -314,6 +314,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         self._url_smart_network = 'admin/smart_network?form=game_accelerator&operation=loadDevice'
         self._url_easymesh_device_list = 'admin/easymesh_network?form=get_mesh_device_list_all&operation=read'
         self._url_easymesh_sclient_detail = 'admin/easymesh_network?form=mesh_sclient_detail&operation=read'
+        self._url_easymesh_device_manage = 'admin/easymesh_network?form=available_mesh_device_manage'
         self._url_onemesh_topology = 'admin/onemesh_network?form=mesh_topology&operation=read'
         self._url_openvpn = 'admin/openvpn?form=config&operation=read'
         self._url_pptpd = 'admin/pptpd?form=config&operation=read'
@@ -431,6 +432,17 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
 
     def reboot(self) -> None:
         self.request('admin/system?form=reboot', 'operation=write', True)
+
+    def reboot_mesh_node(self, mac: str) -> None:
+        """Reboot one EasyMesh node through the main router, as the web UI's mesh page does.
+
+        ``mac`` is the node's MAC in any common notation, e.g. ``MeshNode.macaddr`` from
+        ``get_mesh_nodes()``. The web UI shows a reboot action when the node reports
+        ``support_reboot`` (newer firmware); this method sends the form for any valid MAC.
+        Use ``reboot()`` for the main router itself. Raises ``ValueError`` for an invalid MAC.
+        """
+        self.request(self._url_easymesh_device_manage,
+                     urlencode({'operation': 'reboot', 'mac': str(EUI48(mac))}))
 
     def logout(self) -> None:
         self.request('admin/system?form=logout', 'operation=write', True)
@@ -1851,8 +1863,11 @@ class TplinkRouterV1_11(TplinkRouterJson):
 
     def authorize(self) -> None:
         """Authorize using simplified RSA-only authentication (no AES encryption)."""
-        if self._pwdNN == '':
-            self._request_pwd()
+        # These firmwares generate a new RSA key pair on every boot. A key cached
+        # from the previous session makes every login fail after a reboot, and each
+        # failed login counts toward the web UI lockout. login?form=keys is
+        # unauthenticated, so refresh it on every authorize (same as SG / C5400X).
+        self._request_pwd()
 
         # RSA encrypt password using existing utility
         encrypted_pwd = EncryptionWrapper.rsa_encrypt(self.password, self._pwdNN, self._pwdEE)
@@ -1869,13 +1884,21 @@ class TplinkRouterV1_11(TplinkRouterJson):
 
         try:
             data = response.json()
-            if not data.get('success'):
-                error_info = data.get(self._data_block, {})
+            if isinstance(data, dict) and not data.get('success'):
+                error_info = data.get(self._data_block) or {}
+                if not isinstance(error_info, dict):
+                    error_info = {}
+                # Some firmwares put errorcode at the top level and the lockout
+                # counters in data (same shape as TplinkRouterSG / #262).
+                errorcode = (data.get('errorcode')
+                             or error_info.get('errorcode')
+                             or 'unknown error')
+                parts = ['{}={}'.format(key, error_info[key])
+                         for key in ('failureCount', 'attemptsAllowed', 'remainTime')
+                         if key in error_info]
+                detail = ' ({})'.format(', '.join(parts)) if parts else ''
                 raise ClientException(
-                    'TplinkRouterV1_11 - {} - Login failed: {}'.format(
-                        self.__class__.__name__,
-                        error_info.get('errorcode', 'unknown error')
-                    )
+                    '{} - Login failed: {}{}'.format(self.__class__.__name__, errorcode, detail)
                 )
 
             self._stok = data[self._data_block]['stok']

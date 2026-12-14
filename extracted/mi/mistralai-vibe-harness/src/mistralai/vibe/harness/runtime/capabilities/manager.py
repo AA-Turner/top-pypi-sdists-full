@@ -36,6 +36,7 @@ from .models import (
     MistralConnectorSourceSnapshotResult,
     ModelAccess,
     PluginCapabilityConfiguration,
+    PluginMountTarget,
     ProvidedToolDefinition,
     ProvidedToolExecutionRoute,
     ProvidedToolNamespaceOwner,
@@ -265,10 +266,16 @@ class CapabilityManager:
         config_with_tools = base_config.model_copy(
             update={"capabilities": capabilities_without_hooks, "plugins": core_plugins}
         )
-        catalog = _HOOK_TOOL_CATALOG_ADAPTER.validate_json(
-            hook_tool_catalog(config_with_tools.model_dump_json())
-        )
         ordered_hooks = [*configuration.guardrails, *configuration.hooks]
+        # Only a hook that names tools reads the catalog; Core builds it from the whole
+        # configuration, which grows with every connector.
+        catalog = (
+            _HOOK_TOOL_CATALOG_ADAPTER.validate_json(
+                hook_tool_catalog(config_with_tools.model_dump_json())
+            )
+            if any(isinstance(hook.matcher, ToolNameHookMatcher) for hook in ordered_hooks)
+            else []
+        )
         hook_bindings = _build_core_hook_bindings(ordered_hooks, catalog)
         core_capabilities = capabilities_without_hooks.model_copy(
             update={
@@ -601,6 +608,27 @@ def _with_named_plugins_only(configuration: CapabilityConfiguration) -> Capabili
     )
 
 
+def requests_same_capabilities(
+    requested: CapabilityConfiguration, prepared: CapabilityConfiguration
+) -> bool:
+    """Whether `requested` asks for the capabilities `prepared` was prepared from.
+
+    `prepare` adds the plugins the plugin sources listed, keeps only the plugins `plugin_names`
+    names, and moves each one where the Host mounted it. So a declared plugin compares by its
+    name, version and mount ref, and the listed ones by the sources and key they came from.
+    """
+
+    return _request_shape(_with_named_plugins_only(requested)) == _request_shape(prepared)
+
+
+def _request_shape(
+    configuration: CapabilityConfiguration,
+) -> tuple[CapabilityConfiguration, list[PluginMountTarget]]:
+    listed = set(configuration.listed_plugins)
+    declared = [plugin.target for plugin in configuration.plugins if plugin.name not in listed]
+    return configuration.model_copy(update={"plugins": [], "listed_plugins": []}), declared
+
+
 def _with_plugin_connectors(
     configuration: CapabilityConfiguration, *, has_host: bool
 ) -> MistralConnectorConfiguration | None:
@@ -776,4 +804,9 @@ def _build_core_hook_bindings(
     return bindings
 
 
-__all__ = ["CapabilityManager", "PreparedCapabilities", "RecoveredSources"]
+__all__ = [
+    "CapabilityManager",
+    "PreparedCapabilities",
+    "RecoveredSources",
+    "requests_same_capabilities",
+]

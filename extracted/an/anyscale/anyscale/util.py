@@ -158,7 +158,7 @@ class SharedStorageType(str, Enum):
 
 class AnyscaleEndpointFormatter:
     def __init__(self, host: Optional[str] = None):
-        self.host = host or shared_anyscale_conf.ANYSCALE_HOST
+        self.host = host or shared_anyscale_conf.get_host()
 
     def get_endpoint(self, endpoint: str) -> str:
         return str(urljoin(self.host, endpoint))
@@ -171,7 +171,7 @@ class AnyscaleEndpointFormatter:
 
 
 def get_endpoint(endpoint: str, host: Optional[str] = None) -> str:
-    return str(urljoin(host or shared_anyscale_conf.ANYSCALE_HOST, endpoint))
+    return str(urljoin(host or shared_anyscale_conf.get_host(), endpoint))
 
 
 def send_json_request_raw(
@@ -878,7 +878,7 @@ def prepare_cloudformation_template(
     else:
         with open(f"{anyscale.conf.ROOT_DIR_PATH}/anyscale-cloud-setup.yaml") as f:
             body = f.read()
-        body = body.replace("$ALLOWED_ORIGIN", shared_anyscale_conf.ANYSCALE_CORS_ORIGIN)
+        body = body.replace("$ALLOWED_ORIGIN", shared_anyscale_conf.get_cors_origin())
 
     zone_ids_to_names = get_availability_zones(region, boto3_session)
     azs = sorted(zone_ids_to_names.values())

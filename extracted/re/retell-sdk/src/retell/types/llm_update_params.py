@@ -554,10 +554,7 @@ class GeneralToolTransferCallToolTransferOptionTransferOptionWarmTransfer(TypedD
     """
 
     opt_out_human_detection: bool
-    """If set to true, will not perform human detection for the transfer.
-
-    Default to false.
-    """
+    """If true, skips human detection during the transfer. Defaults to false."""
 
     private_handoff_option: GeneralToolTransferCallToolTransferOptionTransferOptionWarmTransferPrivateHandoffOption
     """
@@ -1726,6 +1723,7 @@ class ModelConfigCascadingModelConfigBackupBackupModelRef(TypedDict, total=False
             "gpt-5.5",
             "gpt-5.6-terra",
             "gpt-5.6-luna",
+            "gpt-6.3-astra",
             "gpt-6.2-astra",
             "gpt-6.2-sol",
             "gpt-6-astra",
@@ -1793,6 +1791,7 @@ class ModelConfigCascadingModelConfigPrimary(TypedDict, total=False):
             "gpt-5.5",
             "gpt-5.6-terra",
             "gpt-5.6-luna",
+            "gpt-6.3-astra",
             "gpt-6.2-astra",
             "gpt-6.2-sol",
             "gpt-6-astra",
@@ -1898,6 +1897,7 @@ class ModelConfigDuplexModelConfigBackend(TypedDict, total=False):
             "gpt-5.5",
             "gpt-5.6-terra",
             "gpt-5.6-luna",
+            "gpt-6.3-astra",
             "gpt-6.2-astra",
             "gpt-6.2-sol",
             "gpt-6-astra",
@@ -1959,6 +1959,7 @@ class ModelConfigDuplexModelConfigBackupBackupModelRef(TypedDict, total=False):
             "gpt-5.5",
             "gpt-5.6-terra",
             "gpt-5.6-luna",
+            "gpt-6.3-astra",
             "gpt-6.2-astra",
             "gpt-6.2-sol",
             "gpt-6-astra",
@@ -2402,10 +2403,7 @@ class StateToolTransferCallToolTransferOptionTransferOptionWarmTransfer(TypedDic
     """
 
     opt_out_human_detection: bool
-    """If set to true, will not perform human detection for the transfer.
-
-    Default to false.
-    """
+    """If true, skips human detection during the transfer. Defaults to false."""
 
     private_handoff_option: StateToolTransferCallToolTransferOptionTransferOptionWarmTransferPrivateHandoffOption
     """

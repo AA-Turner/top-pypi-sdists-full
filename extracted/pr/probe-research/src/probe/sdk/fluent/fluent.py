@@ -41,7 +41,7 @@ from ..settings.settings import Mode, resolve_mode
 from ..run.context.context import FailureContext
 from ..guard import (
     SDK_GUARD, drop_bad_argument, drop_unknown_arguments, enter_guard, guard_function, leave_guard, mark_guarded,
-    stop_if_critical,
+    stop_if_critical, stop_run,
 )
 from .config_args import RunConfigArgs
 from .capture_exclusions import settle_capture_exclusions
@@ -68,6 +68,7 @@ def init(
     client: Client | None = None,
     mode: str | None = None,
     reinit: str | bool | None = "default",
+    require_recording: bool = False,
     **kw: Any,
 ) -> "Run":
     """Open a run and bind it as the active one. Returns the run.
@@ -76,6 +77,9 @@ def init(
     offline with a warning naming `probe sync`, and anything else warns and binds a run that records nothing.
     It stops, before training starts, only for a CRITICAL one: no key or a refused key, no access, no project or
     one that does not exist, a client too old, or nowhere to save. ``PROBE_STRICT=1`` raises as before.
+    ``require_recording=True`` raises instead of recording offline or nothing (a wrong API address,
+    `InvalidEndpointError`, included, and ``PROBE_INIT_FALLBACK=offline`` too); a run that waits for an unreachable
+    Probe still opens deferred. ``mode="offline"``/``"disabled"`` (or ``PROBE_MODE``) is asked for, so it wins (C3).
 
     Takes the same arguments as :meth:`~probe.sdk.client.client.Client.run`
     (``experiment``, ``question``, ``name``, ``project``, ``source``, ``tags``,
@@ -165,6 +169,7 @@ def init(
     before = _find_open_here()  # this thread's run, on which a failure here counts (never another thread's)
     # Guarded inline, so a warning's stacklevel inside still reaches the script's line.
     token = enter_guard("probe.init")
+    required = is_recording_required.set(bool(require_recording))
     try:
         if token is not None and resolve_mode(mode) is not Mode.DISABLED:
             # An argument Probe does not take is dropped with a warning naming it; the run records (Revision 5).
@@ -257,11 +262,15 @@ def init(
                 given = held
     except Exception as exc:  # noqa: BLE001 -- the ladder ran inside the opener; this is what is left (D32)
         stop_if_critical(exc)  # inside an adapter's guard too, which judges mid-run (finding 1)
+        if require_recording:
+            stop_run(exc)  # opted in: a run that records offline or nothing raises instead (C3)
+            raise
         if token is None or not SDK_GUARD.should_swallow(exc, is_creating=True):
             raise
         SDK_GUARD.record_failure("probe.init", exc, run=_get_scope_run(before), stacklevel=3)
         return _keep_or_record_nothing(reinit, kw)
     finally:
+        is_recording_required.reset(required)
         leave_guard(token)
 
 
@@ -491,4 +500,4 @@ from probe.sdk.fluent.reinit import (  # noqa: E402 -- pieces need each other; t
     _replace_previous,
 )
 from probe.sdk.fluent.run_openers.offline import _init_offline  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.fluent.run_openers.online import _open_and_bind  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.fluent.run_openers.online import _open_and_bind, is_recording_required  # noqa: E402 -- pieces need each other; the front door loads this one first

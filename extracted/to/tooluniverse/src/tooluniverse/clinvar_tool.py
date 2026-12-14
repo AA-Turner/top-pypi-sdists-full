@@ -337,6 +337,58 @@ class ClinVarRESTTool(BaseTool):
             ],
         }
 
+    def _extract_genomic_locations(self, vdata: Dict[str, Any]) -> list:
+        """Surface per-assembly genomic coordinates (chr/start/stop/ref/alt).
+
+        Feature-DecC-1: NCBI esummary leaves the per-assembly ``ref``/``alt``
+        of each ``variation_loc`` empty for many variants, even though the
+        alleles are known and present in the sibling ``canonical_spdi`` field
+        (e.g. ``NC_000023.11:154031430:G:A``). A caller reading the obvious
+        location fields got blank alleles and had to parse SPDI by hand. The
+        canonical SPDI is expressed on GRCh38, so backfill the GRCh38 block's
+        empty alleles from it; other assemblies keep whatever NCBI gave.
+        """
+        locations: list = []
+        for vset in vdata.get("variation_set") or []:
+            if not isinstance(vset, dict):
+                continue
+            spdi = vset.get("canonical_spdi") or ""
+            spdi_ref = spdi_alt = None
+            spdi_parts = spdi.split(":")
+            if len(spdi_parts) == 4:
+                # SPDI is accession:position:deleted(ref):inserted(alt)
+                spdi_ref, spdi_alt = spdi_parts[2], spdi_parts[3]
+            for loc in vset.get("variation_loc") or []:
+                if not isinstance(loc, dict):
+                    continue
+                if not (loc.get("chr") or loc.get("start")):
+                    continue
+                assembly = loc.get("assembly_name") or ""
+                ref = loc.get("ref") or ""
+                alt = loc.get("alt") or ""
+                backfilled = False
+                if (
+                    not ref
+                    and not alt
+                    and assembly == "GRCh38"
+                    and spdi_ref is not None
+                ):
+                    ref, alt = spdi_ref, spdi_alt
+                    backfilled = True
+                entry = {
+                    "assembly": assembly,
+                    "chr": loc.get("chr", ""),
+                    "start": loc.get("start", ""),
+                    "stop": loc.get("stop", ""),
+                    "ref": ref,
+                    "alt": alt,
+                    "status": loc.get("status", ""),
+                }
+                if backfilled:
+                    entry["alleles_source"] = "canonical_spdi"
+                locations.append(entry)
+        return locations
+
     def _fetch_variant(self, variant_id: str) -> Dict[str, Any]:
         """Fetch a single variant by ID via esummary. Returns (variant_data, error_result) tuple-style dict.
 
@@ -707,6 +759,7 @@ class ClinVarSearchVariants(ClinVarRESTTool):
         # resolve it via NCBI's own gene database (which tracks "GBA" as an
         # alias of gene ID 2629, current official symbol "GBA1") instead of
         # hardcoding a growing alias list.
+        substituted_gene = None
         if "gene" in arguments and int(data["esearchresult"].get("count", 0)) == 0:
             resolved_gene = self._resolve_deprecated_gene_symbol(gene)
             if resolved_gene and resolved_gene.upper() != gene.upper():
@@ -721,6 +774,7 @@ class ClinVarSearchVariants(ClinVarRESTTool):
                 ):
                     result = resolved_result
                     data = result["data"]
+                    substituted_gene = resolved_gene
 
         # Fix-R9B-1: the [dis] field only matches ClinVar's own indexed
         # disease/phenotype name for a record, which frequently differs from
@@ -798,6 +852,20 @@ class ClinVarSearchVariants(ClinVarRESTTool):
             "query_translation": query_translation,
             "search_params": search_params,
         }
+        # The caller's `gene` is a deprecated/previous symbol that ClinVar's
+        # [gene] index no longer recognizes (e.g. "GBA" -> "GBA1"); the search
+        # above was silently rerun under the current official HGNC symbol that
+        # NCBI's gene database resolved it to. search_params still echoes what
+        # the caller asked for, so disclose the substitution here -- otherwise
+        # the variants below look like they belong to the requested symbol.
+        if substituted_gene is not None:
+            response_data["resolved_gene_symbol"] = substituted_gene
+            response_data["gene_symbol_note"] = (
+                f"'{arguments.get('gene')}' is not indexed in ClinVar's current "
+                f"[gene] field; it is a deprecated/previous symbol for the gene "
+                f"whose current official HGNC symbol is '{substituted_gene}'. The "
+                f"results below are for '{substituted_gene}'."
+            )
         # Whether `condition` acted as a disease filter on the count above is
         # part of what the count MEANS, so it belongs beside it at the top
         # level rather than inside a note the caller has to read to notice.
@@ -1088,6 +1156,7 @@ class ClinVarGetVariantDetails(ClinVarRESTTool):
             "location": variant_data.get("variation_set", [{}])[0]
             .get("variation_loc", [{}])[0]
             .get("band", ""),
+            "genomic_locations": self._extract_genomic_locations(variant_data),
             "variation_name": variant_data.get("variation_set", [{}])[0].get(
                 "variation_name", ""
             ),

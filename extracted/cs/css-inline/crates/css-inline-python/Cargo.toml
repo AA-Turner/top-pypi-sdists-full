@@ -1,24 +1,20 @@
 [package]
 name = "css-inline-python"
-version = "0.27.0"
+version = "0.28.0"
 authors.workspace = true
 edition = "2024"
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-include = ["src/lib.rs", "README.md", "CHANGELOG.md", "build.rs"]
+include = ["src/lib.rs", "README.md", "CHANGELOG.md"]
 readme = "README.md"
 
 [lib]
 name = "css_inline"
 crate-type = ["cdylib"]
 
-[build-dependencies]
-built = { version = "0.9.0", features = ["cargo-lock", "jiff"] }
-
 [dependencies]
-pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py311"] }
-pyo3-built = "0.6"
+pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py311", "experimental-async"] }
 rayon = "1"
 url = "2"
 
@@ -36,3 +32,4 @@ features = ["http", "file", "stylesheet-cache", "async"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pyo3-async-runtimes = { version = "0.30", features = ["tokio-runtime"] }
+tokio = { version = "1", default-features = false, features = ["rt"] }

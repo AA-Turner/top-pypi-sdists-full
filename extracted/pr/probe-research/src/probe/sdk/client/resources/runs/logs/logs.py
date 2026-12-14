@@ -66,7 +66,8 @@ class RunLogsMixin:
         ``path`` and moved onto it once whole: a download that fails leaves what was there."""
         query = {"write_epoch": write_epoch} if write_epoch is not None else None
         answer = self.transport.request(
-            "GET", f"/v1/runs/{quote(run, safe='')}/logs/{quote(stream, safe='')}/download", params=query, idempotent=True
+            "GET", f"/v1/runs/{quote(run, safe='')}/logs/{quote(stream, safe='')}/download", params=query, idempotent=True,
+            is_redirect_expected=True,
         )
         if not answer.is_redirect:
             raise errors.TransportError(f"GET the log download of {stream!r} answered {answer.status_code} without a link")

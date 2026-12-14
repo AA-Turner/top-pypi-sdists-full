@@ -131,8 +131,9 @@ TOOLS = {
                    {'type': 'object', 'properties': {'type': _STR, 'connector_id': _INT}, 'required': ['type'],
                     'additionalProperties': True}, ('POST', '/api/tools/run')),
     # ...and a VIEW in its own chat (viewspec.py, after Vercel's json-render): changes nothing outside the chat, so its door is the task's own read
-    'show': ('read', "Draws in this chat: charts, tables, number tiles, checklists, who can make which times, and controls whose pick comes "
-                     "back to you once, as his press. `files` hands him files or a folder you made: one artifact a call. A view never sends, pays or "
+    'show': ('read', "Draws in this chat: charts, tables, number tiles, checklists, who is free when, and controls whose pick comes back "
+                     "once, as his press. Given rows, type auto picks a view (guide: charts). "
+                     "`files` hands him files or a folder you made: one artifact a call. A view never sends, pays or "
                      "closes. " + SHOW_WHAT + " It is the one road onto his screen: a viewer or an app opened on the computer is not on it.",
              _S({'title': _STR, 'id': {**_STR, 'description': 'shown again under it, redrawn in place'},
                  **__import__('taskuary.viewspec', fromlist=['x']).element_fields(),
@@ -213,6 +214,12 @@ TOOLS = {
                  _S({'title': _STR, 'ask': _STR, 'kind': {'type': 'string', 'enum': ['general', 'coding']}, 'model': _STR, 'repo': _STR},
                     ('title', 'ask')), ('POST', '/api/agent/new-task')),
     # ...and a stronger model for one hard question (askstronger.py, the owner 2026-11-06: "if it needs it, it calls it")
+    'request_review': ('read', "Get an independent adversarial review of a difficult design, plan or code change. "
+                       "Give a public question and draft in context or up to 4 task text files (absolute paths, 64 KiB total). "
+                       "The reviewer reads fresh copies and cannot edit or approve. Revise or rebut, then optionally ask once more "
+                       "this turn with the revised work. The exchange appears in the task.",
+                       _S({'question': _STR, 'context': _STR, 'files': {'type': 'array', 'items': _STR}}, ('question',)),
+                       ('POST', '/api/agent/request-review')),
     'ask_stronger': ('read', "Ask a stronger model one question - a hard judgement, a tricky calculation. `context` "
                              "is all it sees; it has no tools and answers in words.",
                      _S({'question': _STR, 'context': _STR}, ('question',)), ('POST', '/api/agent/ask-stronger')),
@@ -1043,7 +1050,12 @@ def came(store, rids, said: str = None, base: dict = None, results: list = None)
         if st == 'withdrawn' or st == 'done' and card.VERBS.get(r.get('Status')) == 'no':
             return {'not_done': what, 'next': 'propose raises a new card where something of it still applies'}
         return {'done': what}
-    each = [one(r) for r in rows]
+    # ...AND WHAT TASKUARY CHANGED OF WHAT IT WAS GIVEN, beside each card's own (card.facts: a field left off, a default filled, a video made MP4)
+    def told(r, d):
+        if not (fs := card.facts(store, r['ReviewId'])): return d
+        k = 'done' if d.get('done') else 'not_done'
+        return {**d, k: f"{d[k]} Taskuary changed: {'; '.join(fs)}"}
+    each = [told(r, one(r)) for r in rows]
     # ...what the wait heard that is no card of this call's, after them: each event is one block under its time (events.render)
     more = ' '.join(x for x in str(said or '').split('\n\n') if x.strip() and not re.match(r'\[\d\d:\d\d\] Card rv\d+\b', x.strip()) and not (line and line in x))
     if not rows: return shaped(done=more or 'settled', review=rid)
@@ -1089,7 +1101,7 @@ def raised_says(store, out, rids=()) -> str:
 import contextvars as _cv
 SID = _cv.ContextVar('tool_sid', default='')     # ...the session a call runs for, where its road names it
 DEADLINE_ANY = 120.0
-DEADLINE = {'browser': 150.0, 'ask_stronger': 360.0, 'run_system': 300.0, 'set_up_meeting': 180.0}
+DEADLINE = {'browser': 150.0, 'ask_stronger': 360.0, 'request_review': 360.0, 'run_system': 300.0, 'set_up_meeting': 180.0}
 def within(go, secs: float):
     "go()'s answer, or None when it has none within `secs` - it runs on, on a thread of its own (this context copied), its answer dropped."
     import contextvars, threading
@@ -1792,7 +1804,7 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
         finally: AS_TYPED.reset(tok)
     if name == 'show':
         from . import viewspec
-        drawn = a.get('elements') is not None or a.get('type') is not None
+        drawn = a.get('elements') is not None or a.get('type') is not None or bool(a.get('rows'))
         if not a.get('files') and not drawn: raise ValueError('give `files` (full paths of pictures or pages you made) or a view (`type` and its contents)')
         # ...the files first: the chat reads a view's spec from its mark to the end of the answer (viewSpec.specIn)
         said = [show_files(store, tid, a['files'], roots=doors['own_roots'](tid) if 'own_roots' in doors else None)] if a.get('files') else []
@@ -1869,6 +1881,10 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
             except ValueError as e: raise ValueError(refusal(f'nothing was run - {e}', 'call routines with no name for the list')) from e
         return _out(workflows.lookup(store, str(a.get('routine') or '')))
     if name == 'remember': return doors['remember'](tid, str(a.get('note') or ''), str(a.get('subject') or ''), str(a.get('about') or ''), bool(a.get('signature')))['says']
+    if name == 'request_review':
+        out = doors[name](tid, str(a.get('question') or ''), str(a.get('context') or ''), a.get('files') or [])
+        if not out.get('ok'): raise ValueError(out['says'])
+        return _j(out)
     if name == 'ask_stronger':
         out = doors['ask_stronger'](tid, str(a.get('question') or ''), str(a.get('context') or ''))
         # ...no answer is a failure, never a result: "could not be started" read back as if it were the stronger model's word
@@ -2412,7 +2428,12 @@ def rpc(msg: dict, run, skip=(), tid=None, told: list = None, store=None) -> dic
         # ...as the data it is where it is JSON (scrub_json): read decoded, a value's line starts where it starts and its key is its label
         from .redact import scrub, scrub_json
         had = set(found_on(tid))
-        said, bad = reply(name, lambda: run(name, args), args)
+        ends = at_work(store, tid, name, args, p.get('_meta'))
+        try: said, bad = reply(name, lambda: run(name, args), args)
+        except BaseException as e:
+            if ends: ends(f'{type(e).__name__}: it was cut off before it answered', True)
+            raise
+        if ends: ends(said, bad)
         out = ok({'content': [{'type': 'text', 'text': scrub(said) if bad else scrub_json(said)},
                               *({'type': 'image', 'data': b, 'mimeType': m} for m, b in getattr(said, 'pictures', ()))], 'isError': bad})
         # ...AND A TOOL CALLED BY ITS NAME, UNFOUND, RAN AND IS LISTED FROM THEN ON (the owner, 2026-12-09): no find first, no round trip
@@ -2420,6 +2441,31 @@ def rpc(msg: dict, run, skip=(), tid=None, told: list = None, store=None) -> dic
         if found_on(tid) - had and told is not None: told.append({'jsonrpc': '2.0', 'method': 'notifications/tools/list_changed'})
         return out
     return err(-32601, f'method {m!r} is not served here')
+
+
+# A CALL FROM THE CLAUDE PANE IS A STEP FROM ITS START (docs/design/loop-truth.md, item 11): a pane's steps come from its CLI's own log, read as it
+# grows (chatlog.steps_of), and over MCP nothing marked a call of ours at work - a two-minute call stood as nothing at all. Written only where the
+# call is known by identity: its task, the one Claude pane on it (an ACP or chat session draws its own updates: never doubled) and the CLI's own
+# id for the call (`_meta`), under the very row the log writes for that id - so the log's later read is the same row. Never under a card that
+# waits, nor for a call whose card or question is what he sees (locked rule 3: the card alone).
+CALL_ID = 'claudecode/toolUseId'
+def at_work(store, tid, name: str, args, meta):
+    "The running step of call `name` on the Claude pane of task `tid` written now -> what writes its end (`ends(said, failed)`); None where it is not known."
+    call = str(meta.get(CALL_ID) or '') if isinstance(meta, dict) else ''
+    if not (store and call and str(tid or '').isdigit()) or carded(name, args) or name == 'hand_over': return None
+    from . import chatlog, terminal as term
+    on = [t for t in list(term.SESSIONS.values()) if getattr(t, 'task_id', None) == int(tid) and getattr(t, 'alive', False)]
+    if len(on) != 1 or type(on[0]) is not term.Term or term.is_acp(on[0]) or 'claude' not in str(getattr(on[0], 'cli', '')).lower(): return None
+    if _waiting(store, tid): return None
+    sid, ref = on[0].sid, f'call:{call}'
+    one = lambda **k: chatlog.one_step({'k': 'tool', 'name': f'mcp__{SERVER}__{name}', 'id': call, 'args': args if isinstance(args, dict) else {}, **k})
+    try: chatlog.step(store, int(tid), sid, ref, one(status='running'), state='running')
+    except Exception as e: logger.debug(f'task {tid}: the start of {name} was not written - {e}'); return None
+    def ends(said, bad):
+        st = 'failed' if bad else 'completed'
+        try: chatlog.step(store, int(tid), sid, ref, one(status=st, output=str(said or '')[:2000]), state=st)
+        except Exception as e: logger.debug(f'task {tid}: the end of {name} was not written - {e}')
+    return ends
 
 
 # A REFUSAL IS WHAT HAPPENED, THEN THE AGENT'S NEXT STEP ON A LINE OF ITS OWN (the UI judge, 2026-11-18): a failed step's row opens on "Why: <a

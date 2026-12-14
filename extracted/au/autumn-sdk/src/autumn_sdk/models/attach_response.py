@@ -1675,9 +1675,9 @@ class AttachResponseTypedDict(TypedDict):
     client_secret: NotRequired[Nullable[str]]
     r"""Only returned when redirect_mode is 'elements': the Stripe Checkout Session's client_secret to render with Stripe Elements, or null when no checkout was needed."""
     stripe_account_id: NotRequired[Nullable[str]]
-    r"""Only returned when redirect_mode is 'elements': the connected Stripe account to pass as Stripe.js's stripeAccount option, or null when your own Stripe secret key owns the session."""
+    r"""Only returned when redirect_mode is 'elements': the connected Stripe account to pass as Stripe.js's stripeAccount option. Null when your own Stripe secret key owns the session, or for Autumn platform orgs."""
     stripe_publishable_key: NotRequired[Nullable[str]]
-    r"""Only returned when redirect_mode is 'elements': Autumn's publishable key to load Stripe.js with when stripe_account_id is set, or null when you should use your own publishable key."""
+    r"""Only returned when redirect_mode is 'elements': Autumn's publishable key to load Stripe.js with when stripe_account_id is set. Null when your own Stripe secret key owns the session, or for Autumn platform orgs; the Stripe Elements guide lists which key to use then."""
     required_action: NotRequired[AttachRequiredActionTypedDict]
     r"""Details about any action required to complete the payment. Present when the payment could not be processed automatically."""
 
@@ -1701,10 +1701,10 @@ class AttachResponse(BaseModel):
     r"""Only returned when redirect_mode is 'elements': the Stripe Checkout Session's client_secret to render with Stripe Elements, or null when no checkout was needed."""
 
     stripe_account_id: OptionalNullable[str] = UNSET
-    r"""Only returned when redirect_mode is 'elements': the connected Stripe account to pass as Stripe.js's stripeAccount option, or null when your own Stripe secret key owns the session."""
+    r"""Only returned when redirect_mode is 'elements': the connected Stripe account to pass as Stripe.js's stripeAccount option. Null when your own Stripe secret key owns the session, or for Autumn platform orgs."""
 
     stripe_publishable_key: OptionalNullable[str] = UNSET
-    r"""Only returned when redirect_mode is 'elements': Autumn's publishable key to load Stripe.js with when stripe_account_id is set, or null when you should use your own publishable key."""
+    r"""Only returned when redirect_mode is 'elements': Autumn's publishable key to load Stripe.js with when stripe_account_id is set. Null when your own Stripe secret key owns the session, or for Autumn platform orgs; the Stripe Elements guide lists which key to use then."""
 
     required_action: Optional[AttachRequiredAction] = None
     r"""Details about any action required to complete the payment. Present when the payment could not be processed automatically."""

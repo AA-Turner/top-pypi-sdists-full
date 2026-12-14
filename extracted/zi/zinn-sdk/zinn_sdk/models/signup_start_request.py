@@ -26,12 +26,21 @@ class SignupStartRequest:
         intent (SignupStartRequestIntent | Unset):  Default: SignupStartRequestIntent.REGISTER.
         plan (str | Unset): The plan the person picked on the public site, carried to the dashboard. Default: ''.
         trial (str | Unset): The trial the person picked on the public site, carried to the dashboard. Default: ''.
+        product (str | Unset): The `/signup?product=` slug the visit arrived with (e.g. `zinn-agents`). Carried on the
+            confirm link so the first sign-in lands on that product's screen even when the mail is opened in another browser
+            or device. Default: ''.
         marketing_opt_out (bool | Unset): Ticked "do not send me marketing email"; stored on the account. Default:
             False.
         attribution (SignupStartRequestAttribution | Unset): Where the visitor came from, as the sign-up page's browser
             captured it (the `touch` shape of `/v1/me/acquisition-touch`, same kept keys; others are dropped). Kept on the
             sign-up so that when the confirm link is opened in another browser, which can only report Direct, the account
             still records this source.
+        turnstile_token (str | Unset): The Cloudflare Turnstile token. Required (when the `signup` human-check surface
+            is on) for a request whose browser `Origin` is a product site's own sign-up form (zinnsocial.com, ledger row
+            347); ignored for every other caller.
+        accept_refund_terms (bool | Unset): The visitor ticked "refunds are issued as account credit". Required `true`
+            for a request from a product site's own sign-up form (else `422 REFUND_TERMS_REQUIRED`); recorded on the account
+            the confirm link creates.
     """
 
     email: str
@@ -40,8 +49,11 @@ class SignupStartRequest:
     intent: SignupStartRequestIntent | Unset = SignupStartRequestIntent.REGISTER
     plan: str | Unset = ""
     trial: str | Unset = ""
+    product: str | Unset = ""
     marketing_opt_out: bool | Unset = False
     attribution: SignupStartRequestAttribution | Unset = UNSET
+    turnstile_token: str | Unset = UNSET
+    accept_refund_terms: bool | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         email = self.email
@@ -58,11 +70,17 @@ class SignupStartRequest:
 
         trial = self.trial
 
+        product = self.product
+
         marketing_opt_out = self.marketing_opt_out
 
         attribution: dict[str, Any] | Unset = UNSET
         if not isinstance(self.attribution, Unset):
             attribution = self.attribution.to_dict()
+
+        turnstile_token = self.turnstile_token
+
+        accept_refund_terms = self.accept_refund_terms
 
         field_dict: dict[str, Any] = {}
 
@@ -80,10 +98,16 @@ class SignupStartRequest:
             field_dict["plan"] = plan
         if trial is not UNSET:
             field_dict["trial"] = trial
+        if product is not UNSET:
+            field_dict["product"] = product
         if marketing_opt_out is not UNSET:
             field_dict["marketing_opt_out"] = marketing_opt_out
         if attribution is not UNSET:
             field_dict["attribution"] = attribution
+        if turnstile_token is not UNSET:
+            field_dict["turnstile_token"] = turnstile_token
+        if accept_refund_terms is not UNSET:
+            field_dict["accept_refund_terms"] = accept_refund_terms
 
         return field_dict
 
@@ -109,6 +133,8 @@ class SignupStartRequest:
 
         trial = d.pop("trial", UNSET)
 
+        product = d.pop("product", UNSET)
+
         marketing_opt_out = d.pop("marketing_opt_out", UNSET)
 
         _attribution = d.pop("attribution", UNSET)
@@ -118,6 +144,10 @@ class SignupStartRequest:
         else:
             attribution = SignupStartRequestAttribution.from_dict(_attribution)
 
+        turnstile_token = d.pop("turnstile_token", UNSET)
+
+        accept_refund_terms = d.pop("accept_refund_terms", UNSET)
+
         signup_start_request = cls(
             email=email,
             country=country,
@@ -125,8 +155,11 @@ class SignupStartRequest:
             intent=intent,
             plan=plan,
             trial=trial,
+            product=product,
             marketing_opt_out=marketing_opt_out,
             attribution=attribution,
+            turnstile_token=turnstile_token,
+            accept_refund_terms=accept_refund_terms,
         )
 
         return signup_start_request

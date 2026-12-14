@@ -128,6 +128,47 @@ class TestPerOrgKeys:
         assert credentials.stored_keys(self.EP) == []
 
 
+class TestAdminMark:
+    """A key minted by `cmpnd login --admin` carries a mark; the CLI lists `admin` from it."""
+
+    EP = "https://example.com"
+
+    def test_a_key_saved_with_the_mark_is_admin_while_in_use(self, config_dir):
+        credentials.save(self.EP, "cmpnd_op", org_id="o_home", admin=True)
+        assert credentials.in_use_is_admin(self.EP)
+        assert [k.admin for k in credentials.stored_keys(self.EP)] == [True]
+
+    def test_a_key_saved_without_the_mark_is_not_admin(self, config_dir):
+        credentials.save(self.EP, "cmpnd_plain", org_id="o_home")
+        assert not credentials.in_use_is_admin(self.EP)
+        assert [k.admin for k in credentials.stored_keys(self.EP)] == [False]
+
+    def test_resaving_the_org_without_the_mark_clears_it(self, config_dir):
+        credentials.save(self.EP, "cmpnd_op", org_id="o_home", admin=True)
+        credentials.save(self.EP, "cmpnd_plain", org_id="o_home")
+        assert not credentials.in_use_is_admin(self.EP)
+
+    def test_the_mark_follows_the_key_in_use(self, config_dir):
+        credentials.save(self.EP, "cmpnd_op", org_id="o_home", admin=True)
+        credentials.save(self.EP, "cmpnd_acme", org_id="o_acme")
+        assert not credentials.in_use_is_admin(self.EP)
+        credentials.switch(self.EP, "o_home")
+        assert credentials.in_use_is_admin(self.EP)
+
+    def test_the_mark_is_per_endpoint(self, config_dir):
+        credentials.save(self.EP, "cmpnd_op", org_id="o_home", admin=True)
+        assert not credentials.in_use_is_admin("http://localhost:8081")
+
+    def test_an_unresolved_key_keeps_its_mark_when_its_org_is_learned(self, config_dir):
+        credentials.save(self.EP, "cmpnd_op", admin=True)
+        assert credentials.in_use_is_admin(self.EP)
+        credentials.bind_unresolved(self.EP, "cmpnd_op", "o_home")
+        assert credentials.in_use_is_admin(self.EP)
+
+    def test_nothing_stored_is_not_admin(self, config_dir):
+        assert not credentials.in_use_is_admin(self.EP)
+
+
 class TestLegacyMigration:
     EP = "https://example.com"
 
@@ -251,3 +292,25 @@ class TestCorruptFile:
         # And we can still save over the top.
         credentials.save("https://example.com", "cmpnd_abc")
         assert credentials.load("https://example.com") == "cmpnd_abc"
+
+    def test_a_file_that_is_not_utf8_reads_as_empty(self, config_dir):
+        path = credentials.credentials_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"\xff\xfe\x00bad")
+        assert credentials.load("https://example.com") is None
+        assert not credentials.in_use_is_admin("https://example.com")
+        with pytest.raises(credentials.CredentialsUnreadable, match="Could not parse"):
+            credentials.stored_keys("https://example.com", strict=True)
+
+    def test_bad_bytes_inside_a_json_string_still_read_as_unparseable(self, config_dir):
+        # The damage sits inside a quoted value, where a lenient decode would
+        # parse. A strict reader must still refuse, and nothing rewrites the file.
+        path = credentials.credentials_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        damaged = b'{"endpoints": {"https://example.com": {"active": "o_1", "orgs": {"o_1": {"api_key": "k\xff"}}}}}'
+        path.write_bytes(damaged)
+        with pytest.raises(credentials.CredentialsUnreadable, match="Could not parse"):
+            credentials.stored_keys("https://example.com", strict=True)
+        assert credentials.load("https://example.com") is None
+        assert not credentials.in_use_is_admin("https://example.com")
+        assert path.read_bytes() == damaged

@@ -127,7 +127,16 @@ class PdlPlacement(BaseError):
         "PDL ops run on the host before the first top level device loop (entry) "
         "or after the last one (exit); hl.pdl_wait() only at entry, hl.prefetch_code() "
         "before a top level device loop, and at most one hl.pdl_launch_dependents() "
-        "between device loops in a kernel."
+        "between device loops in a kernel. Top level loops before hl.pdl_wait() "
+        "may only prefetch, and a loop must follow it."
+    )
+
+
+class PdlPreWaitLoop(PdlPlacement):
+    message = (
+        "A top level loop before hl.pdl_wait() runs before the wait, so it may "
+        "only prefetch (hl.prefetch at indices from kernel arguments, constexprs "
+        "and config values): {0}"
     )
 
 
@@ -434,7 +443,10 @@ class ReductionDimInvalidForShape(BaseError):
 
 
 class CantCombineTypesInControlFlow(BaseError):
-    message = "Cannot combine types for {0!r} in control flow: {1} and {2}"
+    message = "Cannot combine types for {0!r} in control flow: {1} and {2}{hint}"
+
+    def __init__(self, name: object, lhs: object, rhs: object, hint: str = "") -> None:
+        super().__init__(name, lhs, rhs, hint=f"\nHint: {hint}" if hint else "")
 
 
 class ErrorCompilingKernel(BaseError):
@@ -456,8 +468,8 @@ class CuteSassCheckFailed(BaseError):
 class _WrapException(BaseError):
     message = "{name}: {msg}"
 
-    def __init__(self, e: Exception) -> None:
-        super().__init__(name=type(e).__name__, msg=str(e))
+    def __init__(self, e: Exception, note: str = "") -> None:
+        super().__init__(name=type(e).__name__, msg=f"{e}{note}")
 
 
 class InvalidConfig(BaseError):
@@ -587,6 +599,25 @@ class FastMathUnused(BaseWarning):
         "(fp32 division is then within 2 ulp). If the kernel's consumers "
         "tolerate that, set @helion.kernel(fast_math=True) or HELION_FAST_MATH=1. "
         "Silence with ignore_warnings=[helion.exc.FastMathUnused]."
+    )
+
+
+class NestedTileUnderGridCollapse(BaseWarning):
+    message = (
+        "An `hl.tile` loop nested under a root `hl.grid` loop collapses to a "
+        "sequential in-kernel loop: the launch grid does not cover all "
+        "`hl.tile` iterations, and the tile iterations it misses run serially "
+        "inside each program. This forfeits parallelism when the grid "
+        "launches few programs that each run many tile iterations. If the "
+        "tile iterations are independent, flattening the iteration space "
+        "into one top-level `hl.tile` carrying the group axis as a size-one "
+        "dimension recovers it — at the cost of a mask on partially-filled "
+        "groups and a retune of the merged dimensions: `hl.tile([num_groups, "
+        "capacity, N], block_size=[1, None, None])` with the group index "
+        "from `tile_g.begin` (see examples/flex_attention.py, "
+        "examples/paged_attention.py, and examples/grouped_gemm_capacity.py "
+        "with its guide in docs/grouped_gemm_capacity.md). Silence with "
+        "ignore_warnings=[helion.exc.NestedTileUnderGridCollapse]."
     )
 
 

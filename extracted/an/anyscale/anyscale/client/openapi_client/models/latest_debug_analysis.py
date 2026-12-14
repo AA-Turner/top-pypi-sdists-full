@@ -36,17 +36,19 @@ class LatestDebugAnalysis(object):
         'entity_type': 'ObsAgentEntityType',
         'entity_id': 'str',
         'run': 'DebugRun',
-        'active_run': 'ActiveDebugRun'
+        'active_run': 'ActiveDebugRun',
+        'grouped_with': 'GroupedWith'
     }
 
     attribute_map = {
         'entity_type': 'entity_type',
         'entity_id': 'entity_id',
         'run': 'run',
-        'active_run': 'active_run'
+        'active_run': 'active_run',
+        'grouped_with': 'grouped_with'
     }
 
-    def __init__(self, entity_type=None, entity_id=None, run=None, active_run=None, local_vars_configuration=None):  # noqa: E501
+    def __init__(self, entity_type=None, entity_id=None, run=None, active_run=None, grouped_with=None, local_vars_configuration=None):  # noqa: E501
         """LatestDebugAnalysis - a model defined in OpenAPI"""  # noqa: E501
         if local_vars_configuration is None:
             local_vars_configuration = Configuration()
@@ -56,6 +58,7 @@ class LatestDebugAnalysis(object):
         self._entity_id = None
         self._run = None
         self._active_run = None
+        self._grouped_with = None
         self.discriminator = None
 
         self.entity_type = entity_type
@@ -64,6 +67,8 @@ class LatestDebugAnalysis(object):
             self.run = run
         if active_run is not None:
             self.active_run = active_run
+        if grouped_with is not None:
+            self.grouped_with = grouped_with
 
     @property
     def entity_type(self):
@@ -160,6 +165,29 @@ class LatestDebugAnalysis(object):
         """
 
         self._active_run = active_run
+
+    @property
+    def grouped_with(self):
+        """Gets the grouped_with of this LatestDebugAnalysis.  # noqa: E501
+
+        Set when this job has no analysis of its own because the alert trigger grouped it with an earlier job that failed the same way; its run is that job's analysis, and this object's run stays null. To analyse this job anyway, POST /debug_runs for it without rerun_of_run_id.  # noqa: E501
+
+        :return: The grouped_with of this LatestDebugAnalysis.  # noqa: E501
+        :rtype: GroupedWith
+        """
+        return self._grouped_with
+
+    @grouped_with.setter
+    def grouped_with(self, grouped_with):
+        """Sets the grouped_with of this LatestDebugAnalysis.
+
+        Set when this job has no analysis of its own because the alert trigger grouped it with an earlier job that failed the same way; its run is that job's analysis, and this object's run stays null. To analyse this job anyway, POST /debug_runs for it without rerun_of_run_id.  # noqa: E501
+
+        :param grouped_with: The grouped_with of this LatestDebugAnalysis.  # noqa: E501
+        :type: GroupedWith
+        """
+
+        self._grouped_with = grouped_with
 
     def to_dict(self):
         """Returns the model properties as a dict"""

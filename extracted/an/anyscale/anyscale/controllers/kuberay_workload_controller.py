@@ -31,6 +31,7 @@ class KuberayWorkloadController(BaseController):
         project_id: Optional[str],
         name: Optional[str],
         priority: Optional[int] = None,
+        in_place: bool = False,
     ) -> CreateWorkloadResponse:
         """Submit a KubeRay CR to run on the platform; returns the accepted workload.
 
@@ -43,6 +44,7 @@ class KuberayWorkloadController(BaseController):
             project_id=project_id,
             name=name,
             priority=priority,
+            in_place=in_place,
         )
         response: CreateWorkloadResponse = (
             self.api_client.create_workload_api_v2_kuberay_workloads_create_post(request).result

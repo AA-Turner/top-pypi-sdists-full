@@ -89,7 +89,9 @@ def sync_detailed(
 
      Checks the new address (well-formed, not reserved, not another account's, not itself undeliverable),
     then mails a six-digit code to it — only to it — and returns a signed `ticket` for the confirm step.
-    Nothing changes until the code comes back. Five codes per person per hour.
+    Nothing changes until the code comes back. Five new addresses per person per hour; a re-send to the
+    same address (up to three) does not spend one. When the current address was never confirmed (a typo
+    at sign-up) no code goes to it and `old_code_required` is false.
 
     Args:
         body (StartMyEmailChangeBody):
@@ -122,7 +124,9 @@ def sync(
 
      Checks the new address (well-formed, not reserved, not another account's, not itself undeliverable),
     then mails a six-digit code to it — only to it — and returns a signed `ticket` for the confirm step.
-    Nothing changes until the code comes back. Five codes per person per hour.
+    Nothing changes until the code comes back. Five new addresses per person per hour; a re-send to the
+    same address (up to three) does not spend one. When the current address was never confirmed (a typo
+    at sign-up) no code goes to it and `old_code_required` is false.
 
     Args:
         body (StartMyEmailChangeBody):
@@ -150,7 +154,9 @@ async def asyncio_detailed(
 
      Checks the new address (well-formed, not reserved, not another account's, not itself undeliverable),
     then mails a six-digit code to it — only to it — and returns a signed `ticket` for the confirm step.
-    Nothing changes until the code comes back. Five codes per person per hour.
+    Nothing changes until the code comes back. Five new addresses per person per hour; a re-send to the
+    same address (up to three) does not spend one. When the current address was never confirmed (a typo
+    at sign-up) no code goes to it and `old_code_required` is false.
 
     Args:
         body (StartMyEmailChangeBody):
@@ -181,7 +187,9 @@ async def asyncio(
 
      Checks the new address (well-formed, not reserved, not another account's, not itself undeliverable),
     then mails a six-digit code to it — only to it — and returns a signed `ticket` for the confirm step.
-    Nothing changes until the code comes back. Five codes per person per hour.
+    Nothing changes until the code comes back. Five new addresses per person per hour; a re-send to the
+    same address (up to three) does not spend one. When the current address was never confirmed (a typo
+    at sign-up) no code goes to it and `old_code_required` is false.
 
     Args:
         body (StartMyEmailChangeBody):

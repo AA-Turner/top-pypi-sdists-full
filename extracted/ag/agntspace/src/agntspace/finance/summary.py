@@ -19,9 +19,10 @@ at the boundary.
 
 from __future__ import annotations
 
+import asyncio
 from decimal import Decimal
 
-from .ledger import FinanceLedger, _period_includes_date
+from .ledger import FinanceLedger, _period_includes_date, load_verified
 from .types import (
     PaymentStatus,
     is_income_type,
@@ -239,86 +240,93 @@ async def build_spend_summary(
 
     # In-period verified transactions feed spend + categories + merchants.
     # Mirrors the dashboard's proven aggregation exactly so the tool, the prompt
-    # block, and the dashboard card can never disagree on a total. The high cap
-    # bounds a pathological all-time walk; a personal receipt ledger never
-    # approaches it, and ``coverage.count`` stays exact regardless.
-    all_verified = await ledger.list_transactions(status="verified", limit=1_000_000)
-    if period == "all":
-        # "all" means ALL verified spend, including undated rows (bulk imports
-        # often leave txn_date blank). _period_includes_date returns False for a
-        # blank date, so filtering here would silently drop those txns and make
-        # the spend count disagree with coverage.count (Rule 20). Include them.
-        txns = list(all_verified)
-    else:
-        txns = [t for t in all_verified if _period_includes_date(period, t.txn_date)]
+    # block, and the dashboard card can never disagree on a total. The whole
+    # verified ledger, shared per ledger revision with every other aggregate
+    # reader (one load per dashboard visit, none when nothing changed).
+    all_verified = await load_verified(ledger)
 
-    # Money-flow axis (2026-08-04): "spend" means CONSUMPTION — income,
-    # transfers between own accounts, and loan payments are excluded from
-    # every spend/category/merchant figure. They surface in `flows` instead,
-    # so "you spent 22M SEK" can never again mean "your mortgage exists".
-    spend_txns = [t for t in txns if is_spend_type(getattr(t, "txn_type", None))]
+    # The walk below is pure CPU over the whole ledger: a worker thread keeps
+    # the event loop free while it runs (this helper also feeds the chat
+    # prompt block on every turn).
+    def _compute() -> dict:
+        if period == "all":
+            # "all" means ALL verified spend, including undated rows (bulk imports
+            # often leave txn_date blank). _period_includes_date returns False for a
+            # blank date, so filtering here would silently drop those txns and make
+            # the spend count disagree with coverage.count (Rule 20). Include them.
+            txns = list(all_verified)
+        else:
+            txns = [t for t in all_verified if _period_includes_date(period, t.txn_date)]
 
-    by_currency: dict[str, Decimal] = {}
-    by_category: dict[str, Decimal] = {}
-    by_merchant: dict[str, Decimal] = {}
-    for txn in spend_txns:
-        cur = (txn.currency or "").upper() or "—"
-        try:
-            total = Decimal(txn.total or "0.00")
-        except Exception:
-            total = Decimal("0.00")
-        by_currency[cur] = by_currency.get(cur, Decimal("0")) + total
-        if txn.merchant_slug:
-            by_merchant[txn.merchant_slug] = (
-                by_merchant.get(txn.merchant_slug, Decimal("0")) + total
-            )
-        for item in (txn.items or ()):
-            cat = item.category_slug or "(uncategorized)"
+        # Money-flow axis (2026-08-04): "spend" means CONSUMPTION — income,
+        # transfers between own accounts, and loan payments are excluded from
+        # every spend/category/merchant figure. They surface in `flows` instead,
+        # so "you spent 22M SEK" can never again mean "your mortgage exists".
+        spend_txns = [t for t in txns if is_spend_type(getattr(t, "txn_type", None))]
+
+        by_currency: dict[str, Decimal] = {}
+        by_category: dict[str, Decimal] = {}
+        by_merchant: dict[str, Decimal] = {}
+        for txn in spend_txns:
+            cur = (txn.currency or "").upper() or "—"
             try:
-                amt = Decimal(item.amount or "0.00")
+                total = Decimal(txn.total or "0.00")
             except Exception:
-                amt = Decimal("0.00")
-            by_category[cat] = by_category.get(cat, Decimal("0")) + amt
+                total = Decimal("0.00")
+            by_currency[cur] = by_currency.get(cur, Decimal("0")) + total
+            if txn.merchant_slug:
+                by_merchant[txn.merchant_slug] = (
+                    by_merchant.get(txn.merchant_slug, Decimal("0")) + total
+                )
+            for item in (txn.items or ()):
+                cat = item.category_slug or "(uncategorized)"
+                try:
+                    amt = Decimal(item.amount or "0.00")
+                except Exception:
+                    amt = Decimal("0.00")
+                by_category[cat] = by_category.get(cat, Decimal("0")) + amt
 
-    return {
-        "period": period,
-        "spend": [
-            {
-                "currency": cur,
-                "total": f"{total:.2f}",
-                "txn_count": sum(
-                    1 for t in spend_txns if (t.currency or "").upper() == cur
-                ),
-            }
-            for cur, total in sorted(by_currency.items())
-        ],
-        "txn_count": len(spend_txns),
-        "top_categories": [
-            {"slug": cat, "total": f"{amt:.2f}"}
-            for cat, amt in sorted(by_category.items(), key=lambda kv: -kv[1])[:top_n]
-        ],
-        "top_merchants": [
-            {"slug": m, "total": f"{amt:.2f}"}
-            for m, amt in sorted(by_merchant.items(), key=lambda kv: -kv[1])[:top_n]
-        ],
-        "coverage": coverage,
-        "review": review,
-        # What is still OWED (2026-07-28). Computed from the SAME verified set,
-        # so the agent's "you owe 3 400 SEK", the prompt block's nudge and the
-        # dashboard can never quote different numbers (Rule 20 corollary).
-        # All-time, NOT period-filtered: a bill from March is still owed in
-        # July, and scoping it to the reporting window would silently under-
-        # report the debt — the one direction that must never happen.
-        "outstanding": aggregate_outstanding(all_verified, today=today),
-        # VAT / Swedish MOMS: the input VAT paid this period, by currency and by
-        # rate, plus the reverse-charge base (EU B2B invoices the buyer
-        # self-accounts). Shared helper so /summary, the finance_summary agent
-        # tool, and the # Finances prompt block all quote the SAME MOMS figure
-        # the dashboard shows (Rule 20 / Rule 25). Zero-noise when there's no VAT.
-        # Input VAT is a PURCHASE concept — spend rows only.
-        "vat": aggregate_vat(spend_txns),
-        # Cash flow (2026-08-04): income vs outflow vs net for the SAME period
-        # window, from the same txn set — the money-flow axis the spend figures
-        # deliberately exclude. Empty ledger → all-empty rows, has_income False.
-        "flows": aggregate_flows(txns),
-    }
+        return {
+            "period": period,
+            "spend": [
+                {
+                    "currency": cur,
+                    "total": f"{total:.2f}",
+                    "txn_count": sum(
+                        1 for t in spend_txns if (t.currency or "").upper() == cur
+                    ),
+                }
+                for cur, total in sorted(by_currency.items())
+            ],
+            "txn_count": len(spend_txns),
+            "top_categories": [
+                {"slug": cat, "total": f"{amt:.2f}"}
+                for cat, amt in sorted(by_category.items(), key=lambda kv: -kv[1])[:top_n]
+            ],
+            "top_merchants": [
+                {"slug": m, "total": f"{amt:.2f}"}
+                for m, amt in sorted(by_merchant.items(), key=lambda kv: -kv[1])[:top_n]
+            ],
+            "coverage": coverage,
+            "review": review,
+            # What is still OWED (2026-07-28). Computed from the SAME verified set,
+            # so the agent's "you owe 3 400 SEK", the prompt block's nudge and the
+            # dashboard can never quote different numbers (Rule 20 corollary).
+            # All-time, NOT period-filtered: a bill from March is still owed in
+            # July, and scoping it to the reporting window would silently under-
+            # report the debt — the one direction that must never happen.
+            "outstanding": aggregate_outstanding(all_verified, today=today),
+            # VAT / Swedish MOMS: the input VAT paid this period, by currency and by
+            # rate, plus the reverse-charge base (EU B2B invoices the buyer
+            # self-accounts). Shared helper so /summary, the finance_summary agent
+            # tool, and the # Finances prompt block all quote the SAME MOMS figure
+            # the dashboard shows (Rule 20 / Rule 25). Zero-noise when there's no VAT.
+            # Input VAT is a PURCHASE concept — spend rows only.
+            "vat": aggregate_vat(spend_txns),
+            # Cash flow (2026-08-04): income vs outflow vs net for the SAME period
+            # window, from the same txn set — the money-flow axis the spend figures
+            # deliberately exclude. Empty ledger → all-empty rows, has_income False.
+            "flows": aggregate_flows(txns),
+        }
+
+    return await asyncio.to_thread(_compute)

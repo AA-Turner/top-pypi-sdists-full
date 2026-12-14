@@ -10,6 +10,7 @@ from shipmill import item_list
 from shipmill.gate import Action, state_dir
 from shipmill.gitrepo import Git
 from shipmill.item_list import Blocker, Listed
+from shipmill.model import ItemRef
 from shipmill.walk import (
     CURSOR_OVERLAP,
     LISTED,
@@ -22,7 +23,6 @@ from shipmill.walk import (
     Pick,
     Pull,
     Swept,
-    Waited,
     WaitedItem,
     due_items,
     load_listed,
@@ -42,7 +42,7 @@ ERRORED = Hand("s", T0, ended=End.ERROR, errors=1, until=AFTER)
 
 def idle_on(number: int) -> Hand:
     """An idle hand waiting on #number of the repo"""
-    return Hand("s", T0, idle=True, waits=Waited(REPO, number))
+    return Hand("s", T0, idle=True, waits=ItemRef(REPO, number))
 
 
 def first_tick(git: Git, source: Listed4, keys: dict[str, Any]) -> None:
@@ -96,7 +96,7 @@ def test_s131_2_an_item_is_due_and_the_walk_reads_both_tiers(
 ) -> None:
     source = Listed4({}, listed=listing(*items))
     chosen = Pick(source.listing, mark_of(source, pick.get("at", T0)), always=pick.get("always", False))
-    waited = {Waited(REPO, 98): WaitedItem(AFTER, False)}
+    waited = {ItemRef(REPO, 98): WaitedItem(AFTER, False)}
     assert due_items(source.listed, chosen, Handed(hands), NOW, RETRY, 3, waited) == (7,), why
     found = walk(
         source,
@@ -192,7 +192,7 @@ def test_s131_9_the_list_read_gives_an_item_no_holder_step_kind_or_zone() -> Non
     labels = ("holder:agent", "step:build", "zone:scope", "bug")
     found = item_list.read(REPO, Pages([page([node(4, labels=labels, blockedBy={"nodes": []})], [])]))
     four = found.items[4]
-    assert four.labels == frozenset(labels)
+    assert four.labels.names == labels
     for attribute in ("holder", "step", "zone"):
         assert not hasattr(four, attribute), attribute
 

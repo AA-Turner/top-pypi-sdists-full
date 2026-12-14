@@ -4,7 +4,7 @@ FAILS returns the review to the queue wearing the error, so nothing looks finish
 never left the machine. The corrections feed LEARNED.md (an edit shows how the owner
 writes, a reject what should never have been drafted).
 """
-import contextlib, contextvars, hashlib, json, re, threading
+import contextlib, contextvars, hashlib, json, re, threading, time
 from .say import said as _said            # a failure written to the chat is said in his words (say.py)
 from pathlib import Path
 
@@ -798,7 +798,9 @@ def decide(store, rv: dict, verb_in: str, *a, **kw) -> dict:
     finally:
         if (rid := rv.get('ReviewId')) in _TELLING:
             with _RUNNING_LOCK: _TELLING.discard(rid); _RUNNING.discard(rid)
-            store._review_changed(rid)
+            from . import presswait
+            store._review_changed(rid); presswait.moved(store, rv.get('TaskId'), landed=not store.cx.in_transaction)
+RAISE_WAIT = 5        # seconds a press waits for the call raising its card to finish filing it (chatlog.raising)
 def _pressed(store, rv: dict, verb_in: str, *a, closes: bool = False, always: bool = False, **kw) -> dict:
     """_decide, and a press on a card whose call is gone wakes its agent once with what came of it (told).
     `closes`: Send and close - the task's close, through its one gate, as the send went (out['shut']).
@@ -812,8 +814,16 @@ def _pressed(store, rv: dict, verb_in: str, *a, closes: bool = False, always: bo
     # first, as his picker makes it, so the send leaves as the moved task's; one refused before anything went puts it back
     # ...HIS PRESS IS ONE TRANSACTION (the owner, 2026-12-09: "it should be one no?"): what it decides, records and ticks lands at once - an act that
     # leaves the computer runs between its claim and its result, each on the record as it happens (store.outside); his agent is told after it
-    from . import card, cardrow, presswait, workstreams
+    from . import card, chatlog, cardrow, presswait, workstreams
     tid, rid = rv.get('TaskId'), rv.get('ReviewId')
+    # ...A PRESS REACHES A CARD ONCE IT IS ON HIS SCREEN (locked rule 2; the blank-slate review, 2026-12-13): one its call is still raising has its
+    # review but neither its row nor its waiter yet - pressed by its id in that beat it ran AND woke the agent, and the call answered too. The
+    # beat is a call's own filing: the press waits it out, then is that call's answer, once
+    if tid and rid and chatlog.raising(store, tid, rid):
+        end = time.monotonic() + RAISE_WAIT
+        while chatlog.raising(store, tid, rid) and time.monotonic() < end: time.sleep(.01)
+        if chatlog.raising(store, tid, rid): return {'ok': False, 'status': rv.get('Status'), 'sent': None, 'send_error': 'its card is not on his screen yet - nothing was run'}
+        rv = store.get_review(rid) or rv
     with store.one_write():
         # ...DOES A CALL OF ITS AGENT WAIT AT THE CARD AS HE PRESSES: read off its row, in the write that settles it (cardrow.answer, below)
         # ...ITS ROW READ ONCE for the press (design-gaps 3: five reads of it a press): who waits at it, and the write that answers it
@@ -1173,9 +1183,9 @@ def _decide(store, rv: dict, verb_in: str, final_text: str = None, note: str = N
         finally:
             if rid not in _TELLING:
                 from . import presswait
-                # ...its press is over: the call held at its card looks now - once what it wrote is in (store.after_write): told inside his
-                # one transaction, the call read the card before the commit, saw it waiting, and nothing woke it again (CI, 2026-12-13)
-                _RUNNING.discard(rid); store.after_write(lambda: presswait.moved(store, rv.get('TaskId')))
+                # ...its press is over: the call held at its card looks now - and again once his one transaction has landed, where this is inside
+                # it (item 5 of the design review, 2026-12-13: woken before the commit, the call read the card still pending and slept to its timeout)
+                _RUNNING.discard(rid); presswait.moved(store, rv.get('TaskId'), landed=not store.cx.in_transaction)
             if runs: store.audit('review', rid, ACT_ENDED, actor)
     deliver = _envelope(rv)
     if (final or (cal and verb in ('approve', 'edit'))) and (rv.get('MessageId') or deliver):

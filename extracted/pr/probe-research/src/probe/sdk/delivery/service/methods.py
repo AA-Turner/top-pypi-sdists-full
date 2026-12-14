@@ -129,7 +129,7 @@ class SdkMethods:
 
         fingerprint, env = await _check(need_credentials, parameters)
         url = env.get("PROBE_BASE_URL")
-        if url and await _check(self._check_fenced, connection.peer_pid, unread=True) \
+        if url and await _is_caller_fenced(self._check_fenced, connection) \
                 and not await _check(callers.is_known_endpoint, url, {}, unread=False):
             # A fenced caller's key goes only where this machine's config sends its own (D26, M1): a
             # key it read from that config, held with an address of its own, would leave the fence.
@@ -150,7 +150,7 @@ class SdkMethods:
         call = need_api_call(parameters, connection.take_fds())
         try:  # its fds are this call's from here: closed by the relay once submitted, here before that
             call.caller_pid = connection.peer_pid
-            call.is_fenced = await _check(self._check_fenced, connection.peer_pid, unread=True)
+            call.is_fenced = await _is_caller_fenced(self._check_fenced, connection)
             if call.is_fenced:
                 call.env = {**drop_fence_endpoint_names(call.env), **get_network_env()}  # H-2: this service's own
             silent_s = get_silent_limit(call)
@@ -160,7 +160,8 @@ class SdkMethods:
         # Still queued once its answer would be out of time, it never goes out (`expired`): a caller answered
         # `timeout` below never sees its call sent after that (a margin for the two clocks' reads).
         queued_until = time.monotonic() + max(silent_s - EXPIRE_MARGIN_S, 0.0)
-        call.expires_at = queued_until if call.expires_at is None else min(call.expires_at, queued_until)
+        call.expires_at = min(moment for moment in (call.expires_at, connection.expires_at, queued_until)
+                              if moment is not None)
         loop = asyncio.get_running_loop()
         request_id = connection.request_id
         heard = [time.monotonic()]  # when the relay last reported progress (its thread writes it)
@@ -256,7 +257,9 @@ class SdkMethods:
                 checked = request
                 if request["env"].get(CALLER_FENCED_ENV) != "1" and self._check_fenced(pid):
                     checked = {**request, "env": {**drop_fence_endpoint_names(request["env"]), **get_network_env()}}
-                if not has_own_key(checked["env"]) and not is_base_url_allowed(checked["env"]):
+                # Every fenced child, whatever key it holds (D-N1-11): its key would go to that address too.
+                is_fenced_child = checked["env"].get(CALLER_FENCED_ENV) == "1"
+                if (is_fenced_child or not has_own_key(checked["env"])) and not is_base_url_allowed(checked["env"]):
                     return {"accepted": False, "reason": BackgroundRefusal.UNKNOWN_ENDPOINT}
                 return start(checked)
             finally:
@@ -331,6 +334,14 @@ def get_network_env() -> dict:
     import os
 
     return {name: value for name, value in os.environ.items() if is_fence_endpoint_name(name)}
+
+
+async def _is_caller_fenced(check_fenced: Callable[[int | None], bool], connection: Connection) -> bool:
+    """Is `connection`'s caller fenced: its connection says so (a drop folder request's always does, N1-3; a
+    sandbox on macOS shows in no process field), else `check_fenced(pid)`, off the loop."""
+    if getattr(connection, "is_fenced", None) is True:
+        return True
+    return await _check(check_fenced, connection.peer_pid, unread=True)
 
 
 def _strip_service_marks(request: dict) -> dict:

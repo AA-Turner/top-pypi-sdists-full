@@ -59,6 +59,11 @@ def _parse_response(
 
         return response_404
 
+    if response.status_code == 409:
+        response_409 = Error.from_dict(response.json())
+
+        return response_409
+
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
     else:
@@ -82,11 +87,15 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: OrderAgedDomainBody | Unset = UNSET,
 ) -> Response[Error | OrderAgedDomainResponse201]:
-    """Order an aged domain — opens a support ticket in the caller's org.
+    """Ask about a personally handled aged domain — opens a support ticket in the caller's org.
 
      s1006 (owner D44): no payment is taken here; the ticket carries the domain, price and metrics and
     staff complete the purchase. Requires `tickets.reply` in the org (the org comes from the caller's
-    scope or `X-Zinn-Org`). An unavailable domain is 404.
+    scope or `X-Zinn-Org`). An unavailable domain is 404. AGEDORDER r2 (2026-12-14): only for a domain
+    the checkout refuses as handled personally (`enquire_only`, or above the shop's self-serve ceiling);
+    every other domain is bought in the checkout (`POST /v1/carts/{id}/lines`, kind `aged_domain`) and
+    is refused here `409 refusal.agedDomains.useBuy`, so no ticket ever looks like an order that is not
+    one.
 
     Args:
         domain_id (UUID):
@@ -118,11 +127,15 @@ def sync(
     client: AuthenticatedClient | Client,
     body: OrderAgedDomainBody | Unset = UNSET,
 ) -> Error | OrderAgedDomainResponse201 | None:
-    """Order an aged domain — opens a support ticket in the caller's org.
+    """Ask about a personally handled aged domain — opens a support ticket in the caller's org.
 
      s1006 (owner D44): no payment is taken here; the ticket carries the domain, price and metrics and
     staff complete the purchase. Requires `tickets.reply` in the org (the org comes from the caller's
-    scope or `X-Zinn-Org`). An unavailable domain is 404.
+    scope or `X-Zinn-Org`). An unavailable domain is 404. AGEDORDER r2 (2026-12-14): only for a domain
+    the checkout refuses as handled personally (`enquire_only`, or above the shop's self-serve ceiling);
+    every other domain is bought in the checkout (`POST /v1/carts/{id}/lines`, kind `aged_domain`) and
+    is refused here `409 refusal.agedDomains.useBuy`, so no ticket ever looks like an order that is not
+    one.
 
     Args:
         domain_id (UUID):
@@ -149,11 +162,15 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: OrderAgedDomainBody | Unset = UNSET,
 ) -> Response[Error | OrderAgedDomainResponse201]:
-    """Order an aged domain — opens a support ticket in the caller's org.
+    """Ask about a personally handled aged domain — opens a support ticket in the caller's org.
 
      s1006 (owner D44): no payment is taken here; the ticket carries the domain, price and metrics and
     staff complete the purchase. Requires `tickets.reply` in the org (the org comes from the caller's
-    scope or `X-Zinn-Org`). An unavailable domain is 404.
+    scope or `X-Zinn-Org`). An unavailable domain is 404. AGEDORDER r2 (2026-12-14): only for a domain
+    the checkout refuses as handled personally (`enquire_only`, or above the shop's self-serve ceiling);
+    every other domain is bought in the checkout (`POST /v1/carts/{id}/lines`, kind `aged_domain`) and
+    is refused here `409 refusal.agedDomains.useBuy`, so no ticket ever looks like an order that is not
+    one.
 
     Args:
         domain_id (UUID):
@@ -183,11 +200,15 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: OrderAgedDomainBody | Unset = UNSET,
 ) -> Error | OrderAgedDomainResponse201 | None:
-    """Order an aged domain — opens a support ticket in the caller's org.
+    """Ask about a personally handled aged domain — opens a support ticket in the caller's org.
 
      s1006 (owner D44): no payment is taken here; the ticket carries the domain, price and metrics and
     staff complete the purchase. Requires `tickets.reply` in the org (the org comes from the caller's
-    scope or `X-Zinn-Org`). An unavailable domain is 404.
+    scope or `X-Zinn-Org`). An unavailable domain is 404. AGEDORDER r2 (2026-12-14): only for a domain
+    the checkout refuses as handled personally (`enquire_only`, or above the shop's self-serve ceiling);
+    every other domain is bought in the checkout (`POST /v1/carts/{id}/lines`, kind `aged_domain`) and
+    is refused here `409 refusal.agedDomains.useBuy`, so no ticket ever looks like an order that is not
+    one.
 
     Args:
         domain_id (UUID):

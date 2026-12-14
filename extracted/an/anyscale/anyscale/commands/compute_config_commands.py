@@ -482,7 +482,8 @@ def list_compute_configs(  # noqa: A001, PLR0913
             output_instance=lambda: ComputeConfigVersion(
                 name="my-compute-config:1",
                 id="cpt_abc123",
-                config=ComputeConfig(cloud="my-cloud"),
+                # `get` always reports a boolean here.
+                config=ComputeConfig(cloud="my-cloud", enable_cross_zone_scaling=False),
             ),
         ),
     ],

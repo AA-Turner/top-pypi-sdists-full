@@ -19,11 +19,15 @@ from langgraph.checkpoint.conformance.spec.test_delete_for_runs import (
 from langgraph.checkpoint.conformance.spec.test_delete_thread import (
     run_delete_thread_tests,
 )
+from langgraph.checkpoint.conformance.spec.test_delta_channel_history import (
+    run_delta_channel_history_tests,
+)
 from langgraph.checkpoint.conformance.spec.test_get_tuple import run_get_tuple_tests
 from langgraph.checkpoint.conformance.spec.test_list import run_list_tests
 from langgraph.checkpoint.conformance.spec.test_prune import run_prune_tests
 from langgraph.checkpoint.conformance.spec.test_put import run_put_tests
 from langgraph.checkpoint.conformance.spec.test_put_writes import run_put_writes_tests
+from langgraph.checkpoint.conformance.spec.test_transcript import run_transcript_tests
 
 # Maps capability to its runner function.
 _RUNNERS = {
@@ -35,6 +39,8 @@ _RUNNERS = {
     Capability.DELETE_FOR_RUNS: run_delete_for_runs_tests,
     Capability.COPY_THREAD: run_copy_thread_tests,
     Capability.PRUNE: run_prune_tests,
+    Capability.DELTA_CHANNEL_HISTORY: run_delta_channel_history_tests,
+    Capability.TRANSCRIPT: run_transcript_tests,
 }
 
 

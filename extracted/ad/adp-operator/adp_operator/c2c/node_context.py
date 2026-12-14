@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import queue
-import select
 import threading
 import time
 import uuid
@@ -16,7 +15,7 @@ from adp_operator.c2c.commands import C2CCommands
 from adp_operator.c2c.file_stream import file_sha256, send_file_contents
 from adp_operator.c2c.handlers.control import handle_kill
 from adp_operator.c2c.handlers.operator import handle_operator_request
-from adp_operator.c2c.protocol import send_json
+from adp_operator.c2c.protocol import send_json, wait_readable
 from adp_operator.c2c.probe import (
     make_probe,
     propagate_probe,
@@ -306,8 +305,7 @@ class C2CNodeTransport:
                     if not self.cleaning_up and self.cancelled():
                         self._begin_cleanup()
                         raise ConnectionAbortedError("C2C 上游连接已断开")
-                    readable, _, _ = select.select([connection], [], [], 0.1)
-                    if not readable:
+                    if not wait_readable(connection, 0.1):
                         continue
                     chunk = connection.recv(65536)
                     if not chunk:

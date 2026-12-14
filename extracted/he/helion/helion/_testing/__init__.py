@@ -404,6 +404,13 @@ def skipIfTileIR(reason: str) -> Callable[[Callable], Callable]:
     return skipIfFn(lambda: _get_backend() == "tileir", reason)
 
 
+def xfailIfTileIR(reason: str) -> Callable[[Callable], Callable]:
+    """Mark test xfail when the TileIR backend compiles it (not in ref eager mode)."""
+    return xfailIfFn(
+        lambda: _get_backend() == "tileir" and not in_ref_eager_mode(), reason
+    )
+
+
 def skipUnlessTritonBarriers(test: Callable) -> Callable:
     """Skip a test of the barriers Triton code generation emits unless the
     backend is Triton: TileIR does not legalize ``tl.debug_barrier``, and
@@ -1080,6 +1087,16 @@ def skipIfNotCUDA() -> Callable[[Callable], Callable]:
     return skipIfFn(
         lambda: not is_cuda(),
         reason="Test skipped: CUDA (NVIDIA GPU) is not available.",
+    )
+
+
+def skipUnlessCudaBuilt() -> Callable[[Callable], Callable]:
+    """Skip a test that traces a fake CUDA device (``cuda_metadata_trace``)
+    on a torch built without CUDA, such as the XPU and CPU wheels: views of a
+    fake CUDA tensor need the CUDA build's device guard."""
+    return unittest.skipUnless(
+        torch.backends.cuda.is_built(),
+        "traces a fake CUDA device, which this torch build lacks",
     )
 
 

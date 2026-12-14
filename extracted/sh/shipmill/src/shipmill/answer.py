@@ -14,22 +14,21 @@ naming another comment. Before any write, the comment is read back by the reader
 count it, so a drift fails here."""
 
 import datetime as dt
-import functools
-import importlib.util
-import sys
+import importlib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from types import ModuleType
 from typing import Any, Protocol
 
-from shipmill import cli_command
+from shipmill import cli_command, model
 from shipmill.agent_marker import marked
-from shipmill.bundle import skills_dir
-from shipmill.decision_label import _asked, _settled_by, _triage, live_indexes
+from shipmill.decision_label import _asked, _settled_by, live_indexes
 from shipmill.errors import ReleaseError
 from shipmill.label_registry import GOAL_PLAN, NEEDS_DECISION, OPPORTUNITY, PLANNED, PROJECT
+from shipmill.model import Kind as ItemKind
 from shipmill.operations import Code, Done, Next, Refusal, Written, collect, refuse
+from shipmill.state import triage
 
 # The labels' names are the registry's (spec 128)
 DECISION_LABEL = NEEDS_DECISION
@@ -40,8 +39,6 @@ ACCEPTED_LABEL = PLANNED
 MARKER = "Triage:"  # intake_state.py's default --marker, the prefix of a triage comment
 AGENT = "Claude Code"
 NEW_GOAL = "new"  # `--goal new`: `accept new goal`
-_INTAKE = ("product-intake", "scripts", "intake_state.py")
-_INTAKE_NAME = "shipmill_intake_state"
 # A send-back is an edit: its text may not start as another answer would read (intake_state.py)
 _OTHER_ANSWERS = ("accept", "decline", "hold until", "answer by")
 # #2625: a relay's hidden line naming the question comment it answers, retro.py's ANSWERS_MARK
@@ -89,17 +86,10 @@ _FLAGS: dict[tuple[Kind, str], frozenset[str]] = {
 }
 
 
-@functools.cache
 def _intake() -> ModuleType:
-    """The wheel's intake_state.py, loaded once"""
-    script = skills_dir().joinpath(*_INTAKE)
-    found = importlib.util.spec_from_file_location(_INTAKE_NAME, script)
-    if found is None or found.loader is None:
-        raise ReleaseError(f"can't load {script}")
-    module = importlib.util.module_from_spec(found)
-    sys.modules[_INTAKE_NAME] = module  # its dataclasses look their module up by name
-    found.loader.exec_module(module)
-    return module
+    """intake_state.py's logic, the package's shipmill.state.intake (S-148-6): imported on first
+    use, as the script was loaded, and never from a file"""
+    return importlib.import_module("shipmill.state.intake")
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,9 +104,9 @@ class Comment:
 @dataclass(frozen=True, slots=True)
 class Item:
     number: int
-    pull: bool
+    kind: ItemKind  # S-153-2
     open: bool
-    labels: frozenset[str]
+    labels: model.Labels
     body: str
     created_at: str
     comments: tuple[Comment, ...]
@@ -239,7 +229,7 @@ def open_question(item: Item, bot_login: str) -> str | None:
 def answers(body: str) -> bool:
     """#1947: whether body is a relay with an answer line: its first line the `Decision by`
     header and, past it, an answer line as retro.py's parse_relay reads one (D-93)"""
-    ts = _triage()
+    ts = triage
     rt = ts.retro_module()
     if rt.DECISION_BY.match(ts.first_line(body)) is None:
         return False
@@ -248,7 +238,7 @@ def answers(body: str) -> bool:
 
 def relay_refused(body: str) -> str | None:
     """S-144-5: why retro.py's parse_relay refuses the relay body (D-93), or None"""
-    reason: str | None = _triage().retro_module().parse_relay(body).refused
+    reason: str | None = triage.retro_module().parse_relay(body).refused
     return reason
 
 
@@ -260,7 +250,7 @@ def unasked(body: str, comments: list[tuple[str, str, str]], bot_login: Callable
     (S-055-5). A veto relay (`own: veto ...`) answers only a decided marker by such an author
     (D-103): under a question alone it answers nothing, since `decision answer` writes that
     question's answer (S-143-8). bot_login is asked only when no person's comment settles it"""
-    ts = _triage()
+    ts = triage
     vetoing = ts.VETO.match(ts.retro_module().parse_relay(body).answer) is not None
     decided = [
         (author, association)
@@ -280,7 +270,7 @@ def unasked(body: str, comments: list[tuple[str, str, str]], bot_login: Callable
 
 def option_line(question: str, number: str) -> str:
     """`<k>. <the option's name as listed>`, for an option the question lists; refused otherwise"""
-    rt = _triage().retro_module()
+    rt = triage.retro_module()
     listed: dict[int, str] = {}
     for line in question.splitlines():
         found = rt.OPTION.match(line)
@@ -430,7 +420,7 @@ def _entity(item: Item, request: Request, question: str | None) -> Refusal | Non
             rule="S-107-3",
         )
     label = LABELS[request.kind]
-    if label <= item.labels:
+    if all(name in item.labels for name in label):
         return None
     names = " and ".join(f"`{name}`" for name in sorted(label))
     return Refusal(
@@ -511,7 +501,7 @@ def compose(
     # the label comes off only after an open question, as shipmill gh's label rule allows (#1312)
     composed = Composed(kind, body, question is not None and DECISION_LABEL in item.labels)
     read_back(item, composed, line, request, bot_login, maintainers)
-    if named is not None and _triage().retro_module().parse_relay(marked(body)).answers != named:
+    if named is not None and triage.retro_module().parse_relay(marked(body)).answers != named:
         raise refuse(
             Code.NOT_READ_BACK, f"#{item.number}'s relay doesn't name its question {named} (#2625); nothing was written"
         )
@@ -524,12 +514,12 @@ def read_back(
     """Refuse a comment its reader wouldn't read as the answer composed (spec 107)"""
     posted = Comment(bot_login, "NONE", marked(composed.body), _after(item))
     if composed.kind is Kind.QUESTION:  # #2737: a relay is read back with or without the label
-        ts = _triage()
+        ts = triage
         every = item.triage_comments([posted])
         comments = [every[i] for i in live_indexes(every, bot_login)]  # D-182: as open_asked reads it
         asked = _asked(comments, bot_login)
         relay = ts.relayed_after(comments, bot_login, asked) if asked is not None else None
-        if relay is None or relay[0] != len(comments) - 1:
+        if relay is None or asked is None or relay[0] != len(comments) - 1:  # relay is None whenever asked is
             raise refuse(
                 Code.NOT_READ_BACK,
                 f"#{item.number}'s label rule doesn't read the comment as a relay; nothing was written",

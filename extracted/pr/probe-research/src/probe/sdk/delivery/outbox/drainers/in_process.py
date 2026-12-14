@@ -226,7 +226,8 @@ class ThreadDrainer(Drainer):
     kind = DrainerKind.THREAD
 
     def __init__(self, client) -> None:
-        super().__init__(client.journal.dir, can_fork=client._default_transport)
+        # No service drains a queue this thread sends: an injected transport's, or a sandboxed job's (N1).
+        super().__init__(client.journal.dir, can_fork=False)
         self._client = weakref.ref(client)
 
     def wake(self) -> None:

@@ -9,7 +9,7 @@ import tempfile
 import timeit
 import unittest.mock
 import warnings
-from collections import namedtuple
+from collections import OrderedDict, namedtuple
 from io import StringIO
 from pathlib import Path
 from xml.etree import ElementTree
@@ -929,6 +929,21 @@ BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","J1939PG";
                                     encoded,
                                     scaling=False)
         self.assertEqual(decoded, decoded_message)
+
+    def test_dbc_dump_one_sided_signal_range(self):
+        """DBC has no one-sided range. The missing bound must come from the
+        raw value range, not be written as 0.
+
+        """
+
+        db = cantools.database.load_file('tests/files/kcd/signal_range.kcd')
+        db = cantools.database.load_string(db.as_dbc_string(), 'dbc')
+
+        signal = db.get_message_by_name('Message2').signals[0]
+        self.assertEqual((signal.minimum, signal.maximum), (1, 255))
+        signal = db.get_message_by_name('Message3').signals[0]
+        self.assertEqual((signal.minimum, signal.maximum), (0, 2))
+        db.encode_message('Message2', {'Signal1': 100}, strict=True)
 
     def test_encode_signal_strict(self):
         """Test signal out of range errors.
@@ -1951,6 +1966,33 @@ BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","J1939PG";
 
         self.assertEqual(db.messages[0].length, 8)
 
+    def test_kcd_fd_message(self):
+        """The fd attribute of a KCD message marks it as a CAN FD
+        message.
+
+        """
+
+        db = cantools.database.load_string(
+            '<NetworkDefinition '
+            'xmlns="http://kayak.2codeornot2code.org/1.0">'
+            '  <Bus name="Bus1">'
+            '    <Message id="0x1" name="Fd" length="64" fd="true"/>'
+            '    <Message id="0x2" name="FdOne" length="12" fd="1"/>'
+            '    <Message id="0x3" name="NotFd" length="8" fd="false"/>'
+            '    <Message id="0x4" name="Classic" length="8"/>'
+            '  </Bus>'
+            '</NetworkDefinition>',
+            database_format='kcd')
+
+        self.assertEqual({message.name: message.is_fd
+                          for message in db.messages},
+                         {
+                             'Fd': True,
+                             'FdOne': True,
+                             'NotFd': False,
+                             'Classic': False
+                         })
+
     def test_invalid_kcd(self):
         with self.assertRaises(UnsupportedDatabaseFormatError) as cm:
             cantools.database.load_string('<WrongRootElement/>',
@@ -1985,6 +2027,76 @@ BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","J1939PG";
         message = db.messages[0]
         self.assertEqual(message.comment, 'First lineSecond line')
         self.assertEqual(message.signals[0].comment, 'AlphaBeta')
+
+    def test_kcd_signal_in_several_mux_groups(self):
+        """A signal listed with the same definition in the MuxGroup of
+        each of its multiplexer ids is loaded as one signal with all of
+        these ids.
+
+        """
+
+        def load(mux_groups):
+            return cantools.database.load_string(
+                '<NetworkDefinition '
+                'xmlns="http://kayak.2codeornot2code.org/1.0">'
+                '  <Bus name="Bus1">'
+                '    <Message id="1" name="Message1" length="8">'
+                '      <Multiplex name="Mux" offset="0" length="8">'
+                + mux_groups +
+                '      </Multiplex>'
+                '    </Message>'
+                '  </Bus>'
+                '</NetworkDefinition>',
+                database_format='kcd',
+                strict=False).messages[0]
+
+        def ids(message, name):
+            return [signal.multiplexer_ids
+                    for signal in message.signals
+                    if signal.name == name]
+
+        # Same definition, written out and with KCD's defaults.
+        message = load(
+            '<MuxGroup count="1"><Signal name="X" offset="8"/></MuxGroup>'
+            '<MuxGroup count="2"><Signal name="Y" offset="16"/></MuxGroup>'
+            '<MuxGroup count="3">'
+            '  <Signal name="X" offset="8" length="1" endianess="little">'
+            '    <Value type="unsigned" slope="1" intercept="0"/>'
+            '  </Signal>'
+            '</MuxGroup>')
+        self.assertEqual(ids(message, 'X'), [[1, 3]])
+        self.assertEqual(ids(message, 'Y'), [[2]])
+        self.assertEqual(message.signal_tree,
+                         [{'Mux': {1: ['X'], 2: ['Y'], 3: ['X']}}])
+        self.assertEqual(message.decode(b'\x03\x01' + 6 * b'\x00'),
+                         {'Mux': 3, 'X': 1})
+
+        # Different definitions stay separate signals.
+        message = load(
+            '<MuxGroup count="1"><Signal name="X" offset="8"/></MuxGroup>'
+            '<MuxGroup count="2"><Signal name="X" offset="16"/></MuxGroup>')
+        self.assertEqual(ids(message, 'X'), [[1], [2]])
+
+        # So do all listings of a name if only some of them are equal.
+        message = load(
+            '<MuxGroup count="1"><Signal name="X" offset="8"/></MuxGroup>'
+            '<MuxGroup count="2">'
+            '  <Signal name="X" offset="8"><Value slope="2"/></Signal>'
+            '</MuxGroup>'
+            '<MuxGroup count="3"><Signal name="X" offset="8"/></MuxGroup>')
+        self.assertEqual(ids(message, 'X'), [[1], [2], [3]])
+
+        # And a name listed twice under the same id.
+        message = load(
+            '<MuxGroup count="1">'
+            '  <Signal name="X" offset="8"/>'
+            '  <Signal name="X" offset="8"/>'
+            '</MuxGroup>')
+        self.assertEqual(ids(message, 'X'), [[1], [1]])
+
+        db = cantools.database.load_file('tests/files/kcd/the_homer.kcd')
+        message = db.get_message_by_name('Radio')
+        self.assertEqual(ids(message, 'StationId7'), [[6, 7]])
 
     def test_jopp_5_0_sym(self):
         db = cantools.database.Database()
@@ -2257,6 +2369,23 @@ BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","J1939PG";
         self.assertEqual(reloaded_message.get_signal_by_name('Speed').comment,
                          'line one line two line three end')
 
+    def test_as_sym_string_quotes_in_unit_and_choices(self):
+        # The loader reads \" in a quoted string as a quote, so quotes in
+        # a unit or a choice have to be escaped or the file does not load.
+        choices = {0: '5" screen', 1: 'say "hi"'}
+        signal = Signal(name='Size', start=0, length=8, unit='"',
+                        conversion=BaseConversion.factory(choices=choices))
+        message = Message(frame_id=0x100, name='Msg', length=8,
+                          signals=[signal])
+        db = cantools.database.Database(messages=[message])
+
+        reloaded = cantools.database.load_string(db.as_sym_string(), 'sym')
+        reloaded_signal = reloaded.get_message_by_name('Msg').get_signal_by_name('Size')
+        self.assertEqual(reloaded_signal.unit, '"')
+        self.assertEqual({number: str(name)
+                          for number, name in reloaded_signal.choices.items()},
+                         choices)
+
     def test_as_sym_string_dbc_multiline_comment(self):
         db = cantools.database.load_file('tests/files/dbc/abs.dbc')
 
@@ -2420,6 +2549,19 @@ BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","J1939PG";
                 (reloaded_signal.scale, reloaded_signal.offset,
                  reloaded_signal.minimum, reloaded_signal.maximum),
                 (signal.scale, signal.offset, signal.minimum, signal.maximum))
+
+    def test_as_sym_string_long_signal_names_in_one_message(self):
+        # Both signal names are longer than 32 characters and only differ
+        # after that, so cutting them to 32 gives the same name.
+        db = cantools.database.load_file('tests/files/dbc/issue_784.dbc')
+
+        reloaded = cantools.database.load_string(db.as_sym_string(), 'sym')
+        message = reloaded.get_message_by_name(
+            'Message_1_12345678901234567890123456789012')
+        self.assertEqual(
+            [(signal.name, signal.start) for signal in message.signals],
+            [('signal_1_12345678901234567890123', 0),
+             ('signal_1_123456789012345678901_2', 8)])
 
     def test_signal_types_6_0_sym(self):
         db = cantools.database.load_file('tests/files/sym/signal-types-6.0.sym')
@@ -4168,6 +4310,27 @@ BA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","ExtendedCAN","J1939PG";
         self.assertEqual(sorted(decoded), ['S0', 'S1', 'S6', 'S7'])
         self.assertEqual(decoded['S1'], 1)
 
+    def test_multiplex_scaled_multiplexer_decode(self):
+        # The multiplexer ids are raw values, so a multiplexer with an
+        # offset must select the same signals whether or not the
+        # decoded values are scaled.
+        dbc = '''VERSION ""
+NS_ :
+BS_:
+BU_: Node
+BO_ 100 Msg: 8 Node
+ SG_ Mux M : 0|8@1+ (1,10) [10|265] "" Node
+ SG_ A m1 : 8|8@1+ (1,0) [0|255] "" Node
+ SG_ B m2 : 8|8@1+ (1,0) [0|255] "" Node
+'''
+        db = cantools.database.load_string(dbc, database_format='dbc')
+        message = db.messages[0]
+        data = b'\x01\x55\x00\x00\x00\x00\x00\x00'
+
+        self.assertEqual(message.decode(data, scaling=False),
+                         {'Mux': 1, 'A': 0x55})
+        self.assertEqual(message.decode(data), {'Mux': 11, 'A': 0x55})
+
     def test_multiplex_dump(self):
         db = cantools.database.load_file('tests/files/dbc/test_multiplex_dump.dbc')
         dumped_db = cantools.database.load_string(db.as_dbc_string())
@@ -5178,6 +5341,47 @@ BO_ 287 Message01: 1 Vector__XXX
                                             database_format='kcd')
         self.assertEqual(kcd.get_message_by_name('Msg1').senders,
                          ['ECU', 'Peripherals'])
+
+    def test_as_kcd_string_fd(self):
+        """CAN FD messages are written with fd="true" and stay CAN FD
+        in a KCD round trip.
+
+        """
+
+        db = cantools.database.load_file('tests/files/dbc/fd_test.dbc')
+        kcd_string = db.as_kcd_string()
+        kcd_db = cantools.database.load_string(kcd_string,
+                                               database_format='kcd')
+
+        for message in db.messages:
+            self.assertEqual(kcd_db.get_message_by_name(message.name).is_fd,
+                             message.is_fd,
+                             message.name)
+
+        self.assertNotIn('fd="false"', kcd_string)
+
+    def test_as_kcd_string_signal_in_several_mux_groups(self):
+        """A signal multiplexed under several ids is written to the
+        MuxGroup of each id and keeps all of them in a KCD round trip.
+
+        """
+
+        db = cantools.database.load_file('tests/files/dbc/bus_comment.dbc')
+        db = cantools.database.load_string(db.as_kcd_string(),
+                                           database_format='kcd')
+        message = db.get_message_by_name('Message1')
+        self.assertEqual([signal.name for signal in message.signals].count('BIT_J'),
+                         1)
+        self.assertEqual(message.get_signal_by_name('BIT_J').multiplexer_ids,
+                         [8, 16, 24])
+        self.assertEqual(message.decode(b'\x40\x00\x8c' + 5 * b'\x00'),
+                         {
+                             'Multiplexor': 16,
+                             'BIT_J': 1,
+                             'BIT_C': 1,
+                             'BIT_G': 1,
+                             'BIT_L': 0
+                         })
 
     def test_issue_62(self):
         """Test issue 62.
@@ -7703,6 +7907,278 @@ BO_ 287 Message01: 1 Vector__XXX
         self.assertEqual(signal_group.name, 'iNvAlId_SiGnaL_gRoUp_NaMe')
         self.assertEqual(signal_group.signal_names[0], '___Brackets___')
         self.assertEqual(signal_group.signal_names[1], '_13StartsWithNumber')
+
+    def test_dbc_remove_special_chars_special_chars_sym(self):
+        # S/ and S= both sanitize to S_; keep them distinct so the DBC loads back.
+        db = cantools.database.load_file('tests/files/sym/special-chars-6.0.sym')
+
+        for shorten in (True, False):
+            with self.subTest(shorten_long_names=shorten):
+                dbc_text = db.as_dbc_string(shorten_long_names=shorten)
+                self.assertNotIn('SystemSignalLongSymbol', dbc_text)
+
+                reloaded = cantools.database.load_string(dbc_text, 'dbc')
+                message = reloaded.get_message_by_name('A___')
+                self.assertEqual(
+                    [signal.name for signal in message.signals],
+                    ['A_B', 'S_', 'S__2', 'S_SEND_', 'a_b', 'Variable1'])
+
+                sig_slash = message.get_signal_by_name('S_')
+                self.assertEqual((sig_slash.offset, sig_slash.unit, sig_slash.comment),
+                                 (0, '/', '/'))
+                sig_eq = message.get_signal_by_name('S__2')
+                self.assertEqual((sig_eq.offset, sig_eq.unit, sig_eq.comment),
+                                 (-55, '=', '='))
+
+    def test_dbc_remove_special_chars_collisions(self):
+        can = cantools.database.can
+        long_prefix = 'S' * 32
+        db = cantools.database.Database(
+            messages=[
+                can.message.Message(
+                    frame_id=1,
+                    name='Msg/',
+                    length=8,
+                    signals=[
+                        can.signal.Signal(name='S/', start=0, length=8, receivers=['ECU-1']),
+                        can.signal.Signal(name='S=', start=8, length=8, receivers=['ECU_1']),
+                        can.signal.Signal(name='S_', start=16, length=8, receivers=['ECU.1']),
+                        can.signal.Signal(name='S__2', start=24, length=8),
+                    ],
+                    signal_groups=[
+                        can.signal_group.SignalGroup(name='Grp/', signal_names=['S/', 'S=']),
+                        can.signal_group.SignalGroup(name='Grp=', signal_names=['S_', 'S__2']),
+                    ],
+                    senders=['ECU-1']),
+                can.message.Message(
+                    frame_id=2,
+                    name='Msg=',
+                    length=8,
+                    signals=[
+                        can.signal.Signal(name=f'{long_prefix}/', start=0, length=8),
+                        can.signal.Signal(name=f'{long_prefix}=', start=8, length=8),
+                    ],
+                    senders=['ECU_1']),
+                can.message.Message(
+                    frame_id=3,
+                    name='Msg_',
+                    length=8,
+                    signals=[can.signal.Signal(name='Plain', start=0, length=8)],
+                    senders=['ECU.1']),
+            ],
+            nodes=[
+                can.node.Node('ECU-1', None),
+                can.node.Node('ECU_1', None),
+                can.node.Node('ECU.1', None),
+            ],
+            version='')
+
+        for shorten in (True, False):
+            with self.subTest(shorten_long_names=shorten):
+                reloaded = cantools.database.load_string(
+                    db.as_dbc_string(shorten_long_names=shorten), 'dbc')
+
+                self.assertEqual([node.name for node in reloaded.nodes],
+                                 ['ECU_1_2', 'ECU_1', 'ECU_1_3'])
+                self.assertEqual([msg.name for msg in reloaded.messages],
+                                 ['Msg__2', 'Msg__3', 'Msg_'])
+
+                msg1 = reloaded.get_message_by_name('Msg__2')
+                self.assertEqual(msg1.senders, ['ECU_1_2'])
+                self.assertEqual([sig.name for sig in msg1.signals],
+                                 ['S__3', 'S__4', 'S_', 'S__2'])
+                self.assertEqual(msg1.get_signal_by_name('S__3').receivers, ['ECU_1_2'])
+                self.assertEqual(msg1.get_signal_by_name('S__4').receivers, ['ECU_1'])
+                self.assertEqual(msg1.get_signal_by_name('S_').receivers, ['ECU_1_3'])
+                self.assertEqual([(sg.name, sg.signal_names) for sg in msg1.signal_groups],
+                                 [('Grp_', ['S__3', 'S__4']), ('Grp__2', ['S_', 'S__2'])])
+
+                msg2 = reloaded.get_message_by_name('Msg__3')
+                self.assertEqual(msg2.senders, ['ECU_1'])
+                self.assertEqual([sig.name for sig in msg2.signals],
+                                 [f'{long_prefix}_', f'{long_prefix}__2'])
+
+                msg3 = reloaded.get_message_by_name('Msg_')
+                self.assertEqual(msg3.senders, ['ECU_1_3'])
+
+    def test_dbc_remove_special_chars_multiplexer_signal(self):
+        can = cantools.database.can
+        db = cantools.database.Database(
+            messages=[
+                can.message.Message(
+                    frame_id=1,
+                    name='ExtMux',
+                    length=8,
+                    signals=[
+                        can.signal.Signal(name='Mux/', start=0, length=8, is_multiplexer=True),
+                        can.signal.Signal(name='Mux=', start=8, length=8,
+                                          is_multiplexer=True,
+                                          multiplexer_ids=[1],
+                                          multiplexer_signal='Mux/'),
+                        can.signal.Signal(name='Sig-1', start=16, length=8,
+                                          multiplexer_ids=[2],
+                                          multiplexer_signal='Mux='),
+                    ])
+            ],
+            version='')
+
+        reloaded = cantools.database.load_string(db.as_dbc_string(), 'dbc')
+        message = reloaded.get_message_by_name('ExtMux')
+        self.assertEqual(message.signal_tree, [{'Mux_': {1: [{'Mux__2': {2: ['Sig_1']}}]}}])
+
+    def test_dbc_remove_special_chars_non_ascii(self):
+        can = cantools.database.can
+        db = cantools.database.Database(
+            messages=[
+                can.message.Message(
+                    frame_id=1,
+                    name='Größe',
+                    length=8,
+                    signals=[can.signal.Signal(name='Höhe', start=0, length=8, receivers=['Nöde'])],
+                    senders=['Nöde'])
+            ],
+            nodes=[can.node.Node('Nöde', None)],
+            version='')
+
+        reloaded = cantools.database.load_string(db.as_dbc_string(), 'dbc')
+        self.assertEqual([node.name for node in reloaded.nodes], ['N_de'])
+        message = reloaded.get_message_by_name('Gr__e')
+        self.assertEqual(message.senders, ['N_de'])
+        self.assertEqual(message.signals[0].name, 'H_he')
+        self.assertEqual(message.signals[0].receivers, ['N_de'])
+
+    def test_dbc_remove_special_chars_empty_name(self):
+        can = cantools.database.can
+        db = cantools.database.Database(
+            messages=[
+                can.message.Message(
+                    frame_id=1,
+                    name='',
+                    length=8,
+                    signals=[
+                        can.signal.Signal(name='', start=0, length=8, receivers=['']),
+                        can.signal.Signal(name='_', start=8, length=8, receivers=['_']),
+                    ],
+                    senders=[''])
+            ],
+            nodes=[can.node.Node('', None), can.node.Node('_', None)],
+            version='')
+
+        reloaded = cantools.database.load_string(db.as_dbc_string(), 'dbc')
+        self.assertEqual([node.name for node in reloaded.nodes], ['__2', '_'])
+        message = reloaded.get_message_by_name('_')
+        self.assertEqual(message.senders, ['__2'])
+        self.assertEqual([sig.name for sig in message.signals], ['__2', '_'])
+        self.assertEqual(message.get_signal_by_name('__2').receivers, ['__2'])
+        self.assertEqual(message.get_signal_by_name('_').receivers, ['_'])
+
+    def test_dbc_remove_special_chars_relation_attributes_and_envvars(self):
+        can = cantools.database.can
+        dbc_fmt = can.formats.dbc
+        long_prefix = 'S' * 32
+        msg_rel_def = dbc_fmt.DbcAttributeDefinition(
+            name='MsgRelAttr',
+            default_value=0,
+            kind='BU_BO_REL_',
+            type_name='INT',
+            minimum=0,
+            maximum=100)
+        sig_rel_def = dbc_fmt.DbcAttributeDefinition(
+            name='SigRelAttr',
+            default_value=0,
+            kind='BU_SG_REL_',
+            type_name='INT',
+            minimum=0,
+            maximum=100)
+        relation_attributes = dbc_loader.DbcRelationAttributes(
+            node_message_relations=OrderedDict([
+                (1, OrderedDict([
+                    ('ECU-1', OrderedDict([('MsgRelAttr', dbc_fmt.DbcAttribute(11, msg_rel_def))])),
+                    ('ECU_1', OrderedDict([('MsgRelAttr', dbc_fmt.DbcAttribute(22, msg_rel_def))])),
+                    ('ECU.1', OrderedDict([('MsgRelAttr', dbc_fmt.DbcAttribute(33, msg_rel_def))])),
+                ])),
+            ]),
+            node_signal_relations=OrderedDict([
+                (1, OrderedDict([
+                    ('S/', OrderedDict([
+                        ('ECU-1', OrderedDict([('SigRelAttr', dbc_fmt.DbcAttribute(1, sig_rel_def))])),
+                    ])),
+                    ('S=', OrderedDict([
+                        ('ECU_1', OrderedDict([('SigRelAttr', dbc_fmt.DbcAttribute(2, sig_rel_def))])),
+                    ])),
+                    (f'{long_prefix}/', OrderedDict([
+                        ('ECU.1', OrderedDict([('SigRelAttr', dbc_fmt.DbcAttribute(3, sig_rel_def))])),
+                    ])),
+                    (f'{long_prefix}=', OrderedDict([
+                        ('ECU-1', OrderedDict([('SigRelAttr', dbc_fmt.DbcAttribute(4, sig_rel_def))])),
+                    ])),
+                ])),
+            ]))
+        envvar = dbc_fmt.DbcEnvironmentVariable(
+            name='EnvTest',
+            env_type=0,
+            minimum=0,
+            maximum=10,
+            unit='',
+            initial_value=0,
+            env_id=1,
+            access_type='DUMMY_NODE_VECTOR0',
+            access_nodes=['ECU-1', 'ECU_1', 'ECU.1'],
+            comment=None,
+            data_size=None,
+            dbc_specifics=dbc_fmt.DbcSpecifics())
+        dbc_specifics = dbc_fmt.DbcSpecifics(
+            environment_variables=OrderedDict([('EnvTest', envvar)]),
+            relation_attributes=relation_attributes,
+            relation_attribute_definitions=OrderedDict([
+                ('MsgRelAttr', msg_rel_def),
+                ('SigRelAttr', sig_rel_def),
+            ]))
+        db = cantools.database.Database(
+            messages=[
+                can.message.Message(
+                    frame_id=1,
+                    name='RelMsg',
+                    length=8,
+                    signals=[
+                        can.signal.Signal(name='S/', start=0, length=8, receivers=['ECU-1']),
+                        can.signal.Signal(name='S=', start=8, length=8, receivers=['ECU_1']),
+                        can.signal.Signal(name=f'{long_prefix}/', start=16, length=8, receivers=['ECU.1']),
+                        can.signal.Signal(name=f'{long_prefix}=', start=24, length=8, receivers=['ECU-1']),
+                    ],
+                    senders=['ECU-1']),
+            ],
+            nodes=[
+                can.node.Node('ECU-1', None),
+                can.node.Node('ECU_1', None),
+                can.node.Node('ECU.1', None),
+            ],
+            dbc_specifics=dbc_specifics,
+            version='')
+
+        for shorten in (True, False):
+            with self.subTest(shorten_long_names=shorten):
+                reloaded = cantools.database.load_string(
+                    db.as_dbc_string(shorten_long_names=shorten), 'dbc')
+
+                rel = reloaded.dbc.relation_attributes
+                self.assertIsNotNone(rel)
+                self.assertEqual(
+                    {node: attrs['MsgRelAttr'].value
+                     for node, attrs in rel.node_message_relations[1].items()},
+                    {'ECU_1_2': 11, 'ECU_1': 22, 'ECU_1_3': 33})
+                self.assertEqual(
+                    {sig: {node: attrs['SigRelAttr'].value for node, attrs in nodes.items()}
+                     for sig, nodes in rel.node_signal_relations[1].items()},
+                    {
+                        'S_': {'ECU_1_2': 1},
+                        'S__2': {'ECU_1': 2},
+                        f'{long_prefix}_': {'ECU_1_3': 3},
+                        f'{long_prefix}__2': {'ECU_1_2': 4},
+                    })
+                self.assertEqual(
+                    reloaded.dbc.environment_variables['EnvTest'].access_nodes,
+                    ['ECU_1_2', 'ECU_1', 'ECU_1_3'])
 
     def test_fd_frames_from_arxml_dump_to_dbc(self):
         # The ARXML database has no DBC "BusType" attribute, but its

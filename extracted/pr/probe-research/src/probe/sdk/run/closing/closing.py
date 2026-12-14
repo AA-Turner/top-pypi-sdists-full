@@ -53,7 +53,9 @@ class ClosingMixin:
         wait: bool = True,
     ):
         """Close the run, and (``wait``, the default) wait for the background worker to deliver
-        everything of it (D1, D2): the run row once it all landed; `DeliveryIncomplete`
+        everything of it (D1, D2): the run row once it all landed (when the read after delivery
+        missed, this process's row with the verdict it sent and ``"row_fresh": False``, warned once);
+        `DeliveryIncomplete`
         (`probe.sdk.delivery.outbox`) when some of it cannot be (refused, login refused, set
         aside after a stall, server unreachable for 10 minutes, no worker can run). Slowness
         never raises: while writes move it prints a progress line every ~5 s, and Ctrl-C stops

@@ -1,6 +1,6 @@
 [project]
 name = "late-sdk"
-version = "1.6.56"
+version = "1.6.123"
 description = "The official Python library for the Zernio API: marketing infrastructure for agents (posting, inbox, ads, analytics, SMS/WhatsApp/calls, conversions)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -160,6 +160,8 @@ ignore = [
 "src/late/mcp/chatgpt_server.py" = ["TC002"]
 "src/late/mcp/v2/chatgpt_shaped.py" = ["TC002"]
 "src/late/mcp/v2/help_tools.py" = ["TC002"]
+"src/late/mcp/apps/tools.py" = ["TC002"]
+"src/late/mcp/v2/apps.py" = ["TC002"]
 "src/zernio/v2/*.py" = ["F403"]
 
 [tool.ruff.lint.isort]

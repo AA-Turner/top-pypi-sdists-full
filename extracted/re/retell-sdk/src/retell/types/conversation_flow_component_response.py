@@ -1389,6 +1389,7 @@ class NodeConversationNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gpt-5.5",
         "gpt-5.6-terra",
         "gpt-5.6-luna",
+        "gpt-6.3-astra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
         "gpt-6-astra",
@@ -2163,6 +2164,7 @@ class NodeSubagentNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gpt-5.5",
         "gpt-5.6-terra",
         "gpt-5.6-luna",
+        "gpt-6.3-astra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
         "gpt-6-astra",
@@ -2579,10 +2581,7 @@ class NodeSubagentNodeToolTransferCallToolTransferOptionTransferOptionWarmTransf
     """
 
     opt_out_human_detection: Optional[bool] = None
-    """If set to true, will not perform human detection for the transfer.
-
-    Default to false.
-    """
+    """If true, skips human detection during the transfer. Defaults to false."""
 
     private_handoff_option: Optional[
         NodeSubagentNodeToolTransferCallToolTransferOptionTransferOptionWarmTransferPrivateHandoffOption
@@ -4098,6 +4097,7 @@ class NodeEndNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gpt-5.5",
         "gpt-5.6-terra",
         "gpt-5.6-luna",
+        "gpt-6.3-astra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
         "gpt-6-astra",
@@ -4610,6 +4610,7 @@ class NodeFunctionNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gpt-5.5",
         "gpt-5.6-terra",
         "gpt-5.6-luna",
+        "gpt-6.3-astra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
         "gpt-6-astra",
@@ -5146,6 +5147,7 @@ class NodeCodeNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gpt-5.5",
         "gpt-5.6-terra",
         "gpt-5.6-luna",
+        "gpt-6.3-astra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
         "gpt-6-astra",
@@ -5650,6 +5652,7 @@ class NodeEscalateChatNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gpt-5.5",
         "gpt-5.6-terra",
         "gpt-5.6-luna",
+        "gpt-6.3-astra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
         "gpt-6-astra",
@@ -5954,10 +5957,7 @@ class NodeTransferCallNodeTransferOptionTransferOptionWarmTransfer(BaseModel):
     """
 
     opt_out_human_detection: Optional[bool] = None
-    """If set to true, will not perform human detection for the transfer.
-
-    Default to false.
-    """
+    """If true, skips human detection during the transfer. Defaults to false."""
 
     private_handoff_option: Optional[
         NodeTransferCallNodeTransferOptionTransferOptionWarmTransferPrivateHandoffOption
@@ -6385,6 +6385,7 @@ class NodeTransferCallNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gpt-5.5",
         "gpt-5.6-terra",
         "gpt-5.6-luna",
+        "gpt-6.3-astra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
         "gpt-6-astra",
@@ -6901,6 +6902,7 @@ class NodePressDigitNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gpt-5.5",
         "gpt-5.6-terra",
         "gpt-5.6-luna",
+        "gpt-6.3-astra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
         "gpt-6-astra",
@@ -7396,6 +7398,7 @@ class NodeBranchNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gpt-5.5",
         "gpt-5.6-terra",
         "gpt-5.6-luna",
+        "gpt-6.3-astra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
         "gpt-6-astra",
@@ -7888,6 +7891,7 @@ class NodeSMSNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gpt-5.5",
         "gpt-5.6-terra",
         "gpt-5.6-luna",
+        "gpt-6.3-astra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
         "gpt-6-astra",
@@ -8552,6 +8556,7 @@ class NodeExtractDynamicVariablesNodeModelConfigNodeModelConfigPrimary(BaseModel
         "gpt-5.5",
         "gpt-5.6-terra",
         "gpt-5.6-luna",
+        "gpt-6.3-astra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
         "gpt-6-astra",
@@ -8977,6 +8982,7 @@ class NodeAgentSwapNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gpt-5.5",
         "gpt-5.6-terra",
         "gpt-5.6-luna",
+        "gpt-6.3-astra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
         "gpt-6-astra",
@@ -9519,6 +9525,7 @@ class NodeMcpNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gpt-5.5",
         "gpt-5.6-terra",
         "gpt-5.6-luna",
+        "gpt-6.3-astra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
         "gpt-6-astra",
@@ -10336,6 +10343,7 @@ class NodeBridgeTransferNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gpt-5.5",
         "gpt-5.6-terra",
         "gpt-5.6-luna",
+        "gpt-6.3-astra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
         "gpt-6-astra",
@@ -10692,6 +10700,7 @@ class NodeCancelTransferNodeModelConfigNodeModelConfigPrimary(BaseModel):
         "gpt-5.5",
         "gpt-5.6-terra",
         "gpt-5.6-luna",
+        "gpt-6.3-astra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
         "gpt-6-astra",

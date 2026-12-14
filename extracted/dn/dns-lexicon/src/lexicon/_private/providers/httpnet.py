@@ -20,7 +20,7 @@ class Provider(BaseProvider):
     """Provider class for httpnet"""
 
     @staticmethod
-    def get_nameservers() -> list[str]:
+    def get_ns_domains() -> list[str]:
         return ["routing.net"]
 
     @staticmethod
@@ -112,7 +112,7 @@ class Provider(BaseProvider):
 
         zone_config = self._get_zone_config()
         priority = self._get_lexicon_option("priority")
-        ttl = self._get_lexicon_option("ttl")
+        ttl = self._get_lexicon_ttl()
 
         record = {"name": self._full_name(name), "type": rtype, "content": content}
         if ttl:

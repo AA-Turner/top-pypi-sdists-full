@@ -195,7 +195,7 @@ def failed_line(body: str) -> tuple:
 SETUP_TURN, WALL = 'setup', 'wall'
 SETUP_FACT = 'What this start waited on is set up now. This is the start the owner asked for.'
 AGAIN_PRESS = 'The owner pressed Try again under your last turn, which stopped part-way.'
-RETRY_WAITS = (60, 120, 300, 600, 600, 600)
+RETRY_WAITS, NO_CLOCK = (60, 120, 300, 600, 600, 600), '9999-12-31 23:59:59'      # ...NO_CLOCK: its waits are over, only setup_ready makes it due
 DOWN = ('The AI is over its limit', 'The AI stopped before it answered', "The AI didn't answer", "The AI couldn't be reached")
 def provider_down(e) -> str:
     """The plain words for an AI that could not answer now - over its limit, not answering, stopped before its answer - else ''.
@@ -225,18 +225,24 @@ def waits_for_setup(e) -> str:
     return sandboxsetup.held(e) or next((str(x) for x in _chain(e) if isinstance(x, harness.NotReady)), '')
 def again(store, tid: int, actor: str = 'owner') -> str:
     "HIS PRESS THAT TRIES A STOPPED TURN AGAIN (Try again under it): told to its agent on the one road a press takes (to_agent). -> how it went, '' where nothing started."
-    return to_agent(store, tid, AGAIN_PRESS + ' ' + made_line(tid), actor, start=True)
+    return to_agent(store, tid, AGAIN_PRESS, actor, start=True)
 def queue_retry(store, tid: int, e, why: str, agent: str = 'assistant', turn: str = None) -> str:
     """A START HE ASKED FOR THAT WAITS ON HIS SETUP (waits_for_setup) - a coding session's, or a chat's `turn` (SETUP_TURN) - kept in the start
     queue with what it waits on (WaitsOn: an AI card's id, a CLI of his by name, WALL): tried again on the clock and at once when that is
-    there (setup_ready) -> the one line the chat holds. STORED, so a restart keeps it. `agent`: its role."""
+    there (setup_ready) -> the one line the chat holds, '' once said: SAID ONCE, every try after it its row's count (a chat line per try, for
+    hours). STORED, so a restart keeps it. `agent`: its role. AFTER ITS LAST WAIT THE CLOCK STOPS (NO_CLOCK): the row is kept, never dropped,
+    his Try again lit, and what it waits on coming up still runs it at once (setup_ready) - it was tried every ten minutes for good."""
     from datetime import datetime, timedelta
     from . import blackboard, harness, sandboxsetup
     q = store.get_dispatch(tid) or {}
-    n = min(1 if q.get('State') != 'retrying' else int(q.get('Attempts') or 0) + 1, len(RETRY_WAITS))
+    n = 1 if q.get('State') not in ('retrying', 'failed') else int(q.get('Attempts') or 0) + 1
     card = next((x for x in _chain(e) if isinstance(x, harness.NotReady)), None)
     on = card.cid if card else WALL if sandboxsetup.held(e) else None
     if on == WALL: sandboxsetup.WAITING.add(int(tid))     # ...this process's note of it, which the locked contract reads; the row is what a restart keeps
+    if n > len(RETRY_WAITS):
+        store._exec("UPDATE dispatchq SET Turn=COALESCE(?, Turn), Attempts=?, LastError=?, NextAt=?, State='retrying', WaitsOn=? WHERE TaskId=?",
+                    (turn, n, why, NO_CLOCK, json.dumps(on), tid))
+        return ''
     wait = RETRY_WAITS[n - 1]
     at = datetime.now() + timedelta(seconds=wait)
     store.enqueue_dispatch(tid, None, agent, why, turn=turn)
@@ -246,7 +252,7 @@ def queue_retry(store, tid: int, e, why: str, agent: str = 'assistant', turn: st
     if card and not q.get('WaitsOn'):
         from . import peers
         peers.stuck(store, tid)              # ...an agent that handed it work hears it is not done, and why
-    return retry_said(why, at)
+    return retry_said(why, at) if n == 1 else ''
 def waits_on(q) -> object:
     "What the queued start `q` waits on (queue_retry) - an AI card's id, a CLI's name, WALL - else None."
     try: return json.loads((q or {}).get('WaitsOn') or 'null')
@@ -274,7 +280,7 @@ def retry_turn(store, tid: int) -> bool:
     if at_work(store, tid): return False
     turnend.start(store, tid)
     def go():
-        try: start_session(store, tid, actor='router').send_prompt(' '.join(x for x in (SETUP_FACT, made_line(tid)) if x), as_owner=False)
+        try: start_session(store, tid, actor='router').send_prompt(SETUP_FACT, as_owner=False)
         except Exception as e:
             from . import blackboard
             blackboard.record_failure(store, tid, e, 'assistant')
@@ -1292,7 +1298,7 @@ def own_replies(store, tid: int, since: str = None) -> list:
     return [x for x in rows if not ours(x)]
 
 
-def mail_row(store, x: dict, n: int = 3000) -> dict:
+def mail_row(store, x: dict, n: int | None = 3000) -> dict:
     """One message that came in (a JOINED row), as the chat draws it - every chat alike, a coding task's too: who,
     channel, when, their own words, and `mid` with how many `files` rode on it, which the bubble draws under the words (the owner,
     2026-11-08: a screenshot and a voice note came in, and the chat showed only the words).
@@ -1778,11 +1784,17 @@ def on_goal(store, tid: int, told: str) -> str:
     from .store import goal_of
     from . import origin, workerstate
     t, flat = store.get_task(tid) or {}, lambda x: ' '.join(str(x).split())
-    g = goal_of(t) if told and not is_dock(t) and origin.of_task(store, tid)[0] != 'stranger' else ''
+    mine = told and not is_dock(t) and origin.of_task(store, tid)[0] != 'stranger'
+    g = goal_of(t) if mine else ''
+    # ...AND WHAT THE TASK HAS MADE, EVERY TURN (the blank-slate review, 2026-12-13): said only after a failure, an ordinary turn's agent said there
+    # was no mp4 with three in its folder. Once: a turn that carries it already is not told it again
+    made = m if mine and (m := made_line(tid)) and m not in told else ''
+    told = f'{told}\n\n{made}' if made else told
     # ...ONCE: words that carry the goal already - a session's seed as its first turn, his own line that is the goal - are not headed with it again
-    if not g or flat(g) in flat(told): return told
+    if not g: return told
     his = next((w for _, w in reversed(workerstate.his_lines(store, tid))), '')
     late = f'\nHis latest line: {his}' if his and flat(his) != flat(g) and flat(his) not in flat(told) else ''
+    if flat(g) in flat(told): return f'{told}{late}'
     return f'First asked: {g}{late}\n\n{told}'
 
 
@@ -2197,7 +2209,10 @@ def prompt_parts(store, tid: int, turn: bool = False, upto: int = None) -> tuple
     if len(src) > room:
         cut = f'[older source material trimmed - its first {len(src) - room + 300:,} characters; {READ_WHOLE}]\n\n'
         src = (cut + src[-(room - 300):]) if room > 700 else ''
-    return system, late, head + (f"SOURCE MATERIAL\n{src}\n\n" if src else '') + conv
+    # ...what the task has made, in this turn's own words, never the frozen context a later turn carries (Codex's review, 2026-12-13: frozen,
+    # it said a removed file and a new one twice - each later turn is told it afresh, on_goal)
+    made = '' if outsider else made_line(tid)
+    return system, late, head + (f"{made}\n\n" if made else '') + (f"SOURCE MATERIAL\n{src}\n\n" if src else '') + conv
 
 
 def _ctx_came(store, tid: int) -> str:
@@ -3150,7 +3165,8 @@ class GeneralSession(Session):
             # ...AN AI THAT COULD NOT ANSWER NOW says so once, in plain words, with Try again - Taskuary starts no turn by itself (locked rule 3);
             # one that waits on his setup (its wall, its card's harness) says that and is kept in the start queue (queue_retry)
             down = '' if quiet else provider_down(cause)
-            if down and waits_for_setup(cause): queue_retry(self.store, self.task_id, cause, down, turn=SETUP_TURN); said = down.rstrip('.') + '.'
+            again = down and waits_for_setup(cause) and not queue_retry(self.store, self.task_id, cause, down, turn=SETUP_TURN)     # ...said once already
+            if down and waits_for_setup(cause): said = down.rstrip('.') + '.'
             else:
                 let_go_retry(self.store, self.task_id)
                 # ...in its own words where Taskuary wrote them (llm.QuotaSpent: which model, and the way past it), else the plain kind
@@ -3187,7 +3203,7 @@ class GeneralSession(Session):
                 from . import funnel
                 try:
                     kept, why = [x for x in self.trace if x.get('type') != 'error'], said if down else funnel.failure(said[:4000], self.task_id)['sentence']
-                    say_failure(self.store, self.task_id, kept, why, bool(down), drawn=not waits); e.filed = True       # ...said: a door behind it says nothing more
+                    say_failure(self.store, self.task_id, kept, why, bool(down), drawn=not (waits or again)); e.filed = True       # ...said: a door behind it says nothing more
                 except Exception as skipped: logger.warning(f'task {self.task_id}: the failed turn was not filed - {skipped}')
             turnend.cut(self.store, self.task_id, self.sid, 'api', said, failed=not stopped, wire=self.wire())
             logger.warning(f'assistant turn failed on task {self.task_id}: {cause}' + (f' (the harness said: {e})' if cause is not e else ''))

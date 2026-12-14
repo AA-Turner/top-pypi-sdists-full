@@ -97,6 +97,18 @@
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
 
+__device__ __forceinline__ void tkv_pdl_wait() {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+  asm volatile("griddepcontrol.wait;" ::: "memory");
+#endif
+}
+
+__device__ __forceinline__ void tkv_pdl_launch_dependents() {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+  asm volatile("griddepcontrol.launch_dependents;" ::: "memory");
+#endif
+}
+
 #include <algorithm>
 #include <cstdint>
 #include <type_traits>
@@ -1576,8 +1588,13 @@ __global__ void ni8_quantize_q_kernel(const __nv_bfloat16* __restrict__ q, int8_
   }
 #endif
   const int row = blk * (blockDim.x / 32) + threadIdx.x / 32;
-  if (row >= rows) return;
+  if (row >= rows) {
+    tkv_pdl_launch_dependents();
+    return;
+  }
+  tkv_pdl_wait();
   quantize_q_row(q, q_i8, q_scale, row, scale_log2e);
+  tkv_pdl_launch_dependents();
 }
 
 // ---------------------------------------------------------------------------
@@ -2499,6 +2516,7 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
   constexpr bool use_tma = false;
   uint32_t full_ph = 0, empty_ph = 0;
 #endif
+  tkv_pdl_wait();
   for (int item = blockIdx.x + (blockIdx.y + blockIdx.z * gridDim.y) * gridDim.x; DYN || item < p.n_items;
        item += (DYN || !NI8_PERSIST) ? p.n_items : gridDim.x * gridDim.y * gridDim.z) {
   if constexpr (DYN) {
@@ -4633,6 +4651,7 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
   }  // m-tiles
 #undef O_F
   }  // work items
+  tkv_pdl_launch_dependents();
 }
 
 

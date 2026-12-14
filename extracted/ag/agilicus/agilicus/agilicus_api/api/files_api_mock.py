@@ -23,6 +23,15 @@ class FilesApiMock:
         self.mock_list_file_templates = MagicMock()
         self.mock_list_files = MagicMock()
         self.mock_list_public_file_org_links = MagicMock()
+        self.mock_patch_file = MagicMock()
+        self.mock_patch_file_merge = MagicMock()
+        self.mock_patch_file_json = MagicMock()
+        self.mock_patch_file_template = MagicMock()
+        self.mock_patch_file_template_merge = MagicMock()
+        self.mock_patch_file_template_json = MagicMock()
+        self.mock_patch_public_file_org_link = MagicMock()
+        self.mock_patch_public_file_org_link_merge = MagicMock()
+        self.mock_patch_public_file_org_link_json = MagicMock()
         self.mock_render_file_template = MagicMock()
         self.mock_replace_file = MagicMock()
         self.mock_replace_file_template = MagicMock()
@@ -148,6 +157,60 @@ class FilesApiMock:
         This method mocks the original api FilesApi.list_public_file_org_links with MagicMock.
         """
         return self.mock_list_public_file_org_links(self, *args, **kwargs)
+
+    def patch_file(self, *args, **kwargs):
+        """
+        This method mocks the original api FilesApi.patch_file with MagicMock.
+        """
+        return self.mock_patch_file(self, *args, **kwargs)
+
+    def patch_file_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api FilesApi.patch_file_merge with MagicMock.
+        """
+        return self.mock_patch_file_merge(self, *args, **kwargs)
+
+    def patch_file_json(self, *args, **kwargs):
+        """
+        This method mocks the original api FilesApi.patch_file_json with MagicMock.
+        """
+        return self.mock_patch_file_json(self, *args, **kwargs)
+
+    def patch_file_template(self, *args, **kwargs):
+        """
+        This method mocks the original api FilesApi.patch_file_template with MagicMock.
+        """
+        return self.mock_patch_file_template(self, *args, **kwargs)
+
+    def patch_file_template_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api FilesApi.patch_file_template_merge with MagicMock.
+        """
+        return self.mock_patch_file_template_merge(self, *args, **kwargs)
+
+    def patch_file_template_json(self, *args, **kwargs):
+        """
+        This method mocks the original api FilesApi.patch_file_template_json with MagicMock.
+        """
+        return self.mock_patch_file_template_json(self, *args, **kwargs)
+
+    def patch_public_file_org_link(self, *args, **kwargs):
+        """
+        This method mocks the original api FilesApi.patch_public_file_org_link with MagicMock.
+        """
+        return self.mock_patch_public_file_org_link(self, *args, **kwargs)
+
+    def patch_public_file_org_link_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api FilesApi.patch_public_file_org_link_merge with MagicMock.
+        """
+        return self.mock_patch_public_file_org_link_merge(self, *args, **kwargs)
+
+    def patch_public_file_org_link_json(self, *args, **kwargs):
+        """
+        This method mocks the original api FilesApi.patch_public_file_org_link_json with MagicMock.
+        """
+        return self.mock_patch_public_file_org_link_json(self, *args, **kwargs)
 
     def render_file_template(self, *args, **kwargs):
         """

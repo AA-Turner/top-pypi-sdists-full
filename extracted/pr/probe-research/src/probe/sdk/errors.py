@@ -80,6 +80,25 @@ class TransportError(RosError):
     offline: bool = False
 
 
+class InvalidEndpointError(RosError):
+    """The API address is not Probe's API (C3): a known non-API Probe host (refused before sending), a redirect, or a
+    web page where the API answers JSON. ``base_url`` is the address used; ``suggested_url`` the one to use, when known.
+    Not CRITICAL (D31): `probe.init()` warns and records offline, unless `require_recording=True`."""
+
+    def __init__(self, message: str, *, base_url: str, suggested_url: str | None = None, status: int | None = None):
+        super().__init__(message, status=status)
+        self.base_url = base_url
+        self.suggested_url = suggested_url
+
+    def __reduce__(self):
+        # Rebuilt from its own arguments (`args` holds only the message); `__dict__` keeps status and the stop mark.
+        return (_rebuild_invalid_endpoint, (str(self), self.base_url), self.__dict__)
+
+
+def _rebuild_invalid_endpoint(message: str, base_url: str) -> InvalidEndpointError:
+    return InvalidEndpointError(message, base_url=base_url)
+
+
 #: What a CLI says under an `unreachable` TransportError: a network failure, never an answer about the project.
 #: "This request", not "nothing": an earlier write of the same command may have landed.
 UNREACHABLE_HINT = ("could not reach the Probe server (network: DNS, connection, TLS or timeout): this says nothing "

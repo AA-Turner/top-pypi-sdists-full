@@ -41,7 +41,7 @@ class Provider(BaseProvider):
     """Provider class for a localzone"""
 
     @staticmethod
-    def get_nameservers() -> list[str]:
+    def get_ns_domains() -> list[str]:
         return []
 
     @staticmethod
@@ -50,7 +50,7 @@ class Provider(BaseProvider):
 
     def __init__(self, config):
         super().__init__(config)
-        self.ttl = self._get_lexicon_option("ttl")
+        self.ttl = self._get_lexicon_ttl()
         self.domain = self._get_lexicon_option("domain")
         self.origin = self.domain + "."
         self.filename = self._get_provider_option("filename")

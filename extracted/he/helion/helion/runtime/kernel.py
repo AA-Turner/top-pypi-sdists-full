@@ -66,11 +66,13 @@ from .._compiler.autotuner_heuristics import register_compiler_coverage_groups
 from .._compiler.backend_registry import get_backend
 from .._compiler.backend_registry import registry_generation
 from .._compiler.compile_environment import CUDA_TENSOR_DESCRIPTOR_MAX_BLOCK_SIZE
+from .._compiler.compile_environment import STORAGE_BASE_ALIGNMENT
 from .._compiler.compile_environment import CompileEnvironment
 from .._compiler.compile_environment import _concrete_tensor_satisfies_alignment_guard
 from .._compiler.compile_environment import _is_supported_tensor_input_source
 from .._compiler.compile_environment import _replay_tensor_input_source
 from .._compiler.compile_environment import _symint_free_symbols
+from .._compiler.compile_environment import namedtuple_fields
 from .._compiler.compile_environment import shape_env_var_hints
 from .._compiler.compile_environment import (
     tensor_descriptor_layout_signature_from_strides,
@@ -99,6 +101,8 @@ from .._utils import counters
 from .._utils import indexing_uses_tensor_descriptor
 from .._utils import next_power_of_2
 from ..autotuner.base_search import _AutotunableKernel
+from ..autotuner.base_search import _code_digest
+from ..autotuner.base_search import _code_text
 from ..autotuner.base_search import _normalize_spec_key_str
 from ..autotuner.benchmark_provider import _SEARCHING_CANDIDATES
 from ..autotuner.benchmark_provider import _baseline_failure_is_unrecoverable
@@ -1015,11 +1019,12 @@ class PreparedMetadataSpecializationExtractor:
 @dataclasses.dataclass(frozen=True, eq=False)
 class _TensorDescriptorAlignmentExtractor:
     """Whether a host-descriptor tensor's base pointer meets its alignment
-    guard.  Prepared metadata guards do not cover base pointers, so this runs
-    on every call."""
+    guard on the input ``source``.  Prepared metadata guards do not cover base
+    pointers, so this runs on every call."""
 
     extract_tensor: Callable[[Sequence[object]], Hashable]
     requires_zero_storage_offset: bool
+    source: Source
 
     def __call__(self, args: Sequence[object]) -> Hashable:
         tensor = self.extract_tensor(args)
@@ -1034,6 +1039,34 @@ class _TensorDescriptorAlignmentExtractor:
         return _concrete_tensor_satisfies_alignment_guard(
             tensor, self.requires_zero_storage_offset
         )
+
+
+@dataclasses.dataclass(frozen=True, eq=False)
+class _StorageBaseAlignmentExtractor:
+    """Whether the storage base of the input ``source`` is 16-byte aligned
+    (``STORAGE_BASE_ALIGNMENT``).  Runs on every call."""
+
+    extract_tensor: Callable[[Sequence[object]], Hashable]
+    source: Source
+
+    def __call__(self, args: Sequence[object]) -> Hashable:
+        tensor = self.extract_tensor(args)
+        tensor_type = type(tensor)
+        if tensor_type is torch.Tensor or tensor_type is torch.nn.Parameter:
+            storage = cast("torch.Tensor", tensor).untyped_storage()
+            return storage.data_ptr() % 16 == 0
+        return _concrete_tensor_satisfies_alignment_guard(
+            tensor, STORAGE_BASE_ALIGNMENT
+        )
+
+
+def _alignment_guard_key(extractor: object) -> tuple[Source, bool | str] | None:
+    """The ``tensor_descriptor_alignment_guards`` key an extractor checks."""
+    if isinstance(extractor, _TensorDescriptorAlignmentExtractor):
+        return extractor.source, extractor.requires_zero_storage_offset
+    if isinstance(extractor, _StorageBaseAlignmentExtractor):
+        return extractor.source, STORAGE_BASE_ALIGNMENT
+    return None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -2745,6 +2778,31 @@ class Kernel(Generic[_R]):
                     self._fast_dispatch_schemas = {}
             return holds
 
+    def _unpublished_specializations(
+        self, bound_kernel: BoundKernel, signature: tuple[Hashable, ...]
+    ) -> list[Callable[[Sequence[object]], Hashable]]:
+        """A new binding's extractors that the signature's published key
+        lacks: runtime input facts its trace discovered, and alignment guards,
+        which differ between bindings of one signature (the key does not tell
+        views of one tensor from separate allocations)."""
+        pending = bound_kernel._pending_runtime_specialization_keys
+        published = self._specialize_extra.get(signature)
+        guards: set[tuple[Source, bool | str] | None] = set()
+        if published is not None and signature == bound_kernel._base_spec_key:
+            guards = set(bound_kernel.env.tensor_descriptor_alignment_guards)
+            guards -= {_alignment_guard_key(extractor) for extractor in published}
+        if not pending and not guards:
+            return []
+        return [
+            extractor
+            for extractor in bound_kernel._specialize_extra()
+            if _alignment_guard_key(extractor) in guards
+            or (
+                isinstance(extractor, _RuntimeInputSpecializationExtractor)
+                and extractor.specialization_key in pending
+            )
+        ]
+
     def _publish_guard_facts(
         self,
         bound_kernel: BoundKernel,
@@ -3351,17 +3409,14 @@ class Kernel(Generic[_R]):
                     # No nonce or growing cache: opaque identity decisions get
                     # a fresh unmanaged binding for this exact invocation.
                     return bound_kernel
-                if created and bound_kernel._pending_runtime_specialization_keys:
-                    extensions: list[Callable[[Sequence[object]], Hashable]] = [
-                        extractor
-                        for extractor in bound_kernel._specialize_extra()
-                        if isinstance(extractor, _RuntimeInputSpecializationExtractor)
-                        and extractor.specialization_key
-                        in bound_kernel._pending_runtime_specialization_keys
-                    ]
+                if created and (
+                    extensions := self._unpublished_specializations(
+                        bound_kernel, signature
+                    )
+                ):
                     # Publish only after construction succeeds. The existing
                     # extension path invalidates cached/prepared schemas and
-                    # evicts earlier bindings whose new facts are unknown.
+                    # evicts the signature's other bindings.
                     self._extend_bound_kernel_specializations(
                         bound_kernel, signature, extensions, args, creating=True
                     )
@@ -4775,7 +4830,15 @@ class BoundKernel(_AutotunableKernel, Generic[_R]):
 
         Returns:
             str: The generated code as a string.
+
+        Raises:
+            RefEagerModeCodePrintError: The kernel is in reference mode
+                (``ref_mode=RefMode.EAGER`` or ``HELION_INTERPRET=1``), which
+                runs the kernel's Python and generates no code.
         """
+        if is_ref_mode_enabled(self.kernel.settings):
+            # ``__init__`` builds no host function in reference mode.
+            raise exc.RefEagerModeCodePrintError
         if config is None:
             config = self._require_implicit_config()
         with self.env, measure("BoundKernel.to_code"):
@@ -5023,15 +5086,19 @@ class BoundKernel(_AutotunableKernel, Generic[_R]):
             # The text is no name of the BoundKernel: two unequal keys can print
             # alike (identity-keyed defaults whose values print alike; defaults that
             # differ by a set's iteration order or by which of two equal holders a
-            # place comes back to, ``_default_text``).  Kernels whose code differs are
-            # kept apart by the generated source, which is part of the same
-            # PyCodeCache key.
+            # place comes back to, ``_default_text``; two code objects with one
+            # contents at two places, ``_persistent_key_text``, which names the
+            # module that the code cache writes to disk alike in every process).
+            # Kernels whose code differs are kept apart by the generated source,
+            # which is part of the same PyCodeCache key.
             cache_extra = ""
             if (
                 self.settings.static_shapes
                 and self.env.backend.requires_shape_specialized_module
             ):
-                cache_extra = repr(self._base_spec_key)
+                cache_extra = _persistent_key_text(
+                    repr(self._base_spec_key), self._base_spec_key
+                )
             if self.kernel.cute_structural_policy is not None:
                 cache_extra += self.extra_cache_key()
             with measure("BoundKernel.PyCodeCache.load"):
@@ -5822,15 +5889,15 @@ class BoundKernel(_AutotunableKernel, Generic[_R]):
                 PreparedMetadataSpecializationExtractor(td_layout_extractor)
             )
 
-        for (source, view), guard in sorted(
+        for (source, mode), guard in sorted(
             tensor_descriptor_alignment_guards.items(),
             key=lambda item: repr(item[0]),
         ):
             # Prepared metadata guards do not cover base pointers: key one when a
-            # candidate config reads the input (``view``: a view derived from
-            # it) through a descriptor, when the native packed MXFP8 lowering
-            # does whatever ``indexing`` says, or when a candidate config gives
-            # some prefetch the box form.
+            # candidate config reads the input (or a view derived from it, or
+            # one of a storage it shares) through a descriptor, when the
+            # native packed MXFP8 lowering does whatever ``indexing`` says, or
+            # when a candidate config gives some prefetch the box form.
             descriptor = (
                 bool(guard.memory_op_indices or guard.atomic_op_indices)
                 and guard_is_active(guard)
@@ -5844,7 +5911,11 @@ class BoundKernel(_AutotunableKernel, Generic[_R]):
             )
             if descriptor or prefetch:
                 extractors.append(
-                    _TensorDescriptorAlignmentExtractor(make_extractor(source), view)
+                    _StorageBaseAlignmentExtractor(make_extractor(source), source)
+                    if mode == STORAGE_BASE_ALIGNMENT
+                    else _TensorDescriptorAlignmentExtractor(
+                        make_extractor(source), mode, source
+                    )
                 )
 
         for key, specialization in sorted(
@@ -6860,6 +6931,14 @@ def _mapping_key(
     )
 
 
+def _namedtuple_key(fn: Kernel, obj: tuple[object, ...]) -> Hashable:
+    # Every binding asks for the key, also one that an equal key lets it
+    # reuse: a record that does not iterate its fields in order is refused
+    # here as well.
+    # pyrefly: ignore [bad-argument-type]
+    return _mapping_key(fn, namedtuple_fields(obj), type(obj))
+
+
 def _number_key(fn: Kernel, n: float | bool) -> object:
     return type(n)
 
@@ -7144,6 +7223,71 @@ class _SetItemsKey:
 _PRINTED_APART = (tuple, _SeenKey, _SetItemsKey)
 
 
+def _persistent_key_text(text: str, value: object) -> str:
+    """``text``, the repr or the str of ``value`` (a key or a part of one),
+    as what outlives the process hashes, writes and matches it
+    (``CacheKeyBase.stable_hash`` and ``CacheKeyBase.field_text``, a warm
+    start, the module that ``PyCodeCache`` writes for a binding): each
+    object in ``value`` whose repr has its address, but that another
+    process has as well, printed by what the two have in common.
+
+    - A code object (the key of a function argument, ``_function_key``, and
+      of a function that a default holds, ``_held_node``) by its name and
+      the digest of its contents (``_code_text``), which the key compares.
+    - A function (a Helion API function keys by itself; the repr of a
+      holder that a default is prints the functions in it) by its module,
+      its qualified name and the digest of its code. Where a holder prints
+      it, its cells and defaults are in the holder's node.
+    - A built-in method of a type (``torch.relu`` and the other functions
+      of the ``torch`` namespace, ``dict.fromkeys``) by its module and its
+      qualified name.
+
+    A value keyed by its identity (``_IdentityKey``), an instance of a
+    class of the user's and a built-in method of one keep their addresses:
+    no other process holds that object, so a key with one does not hit in
+    another process, as before. A text with none of these objects is
+    returned as it is, so such a key hashes as it did.
+    """
+    texts: dict[str, str] = {}
+    # Every object walked, by its id, kept alive until the walk ends: a
+    # field read anew can build a new object, and an object that died could
+    # pass its id to it.
+    walked: dict[int, object] = {}
+    pending: list[object] = [value]
+    while pending:
+        item = pending.pop()
+        if id(item) in walked:
+            continue
+        walked[id(item)] = item
+        kind = type(item)
+        if kind is types.CodeType:
+            texts[repr(item)] = _code_text(cast("types.CodeType", item))
+        elif kind is types.FunctionType:
+            function = cast("types.FunctionType", item)
+            name = f"{function.__module__}.{function.__qualname__}"
+            digest = _code_digest(function.__code__)
+            texts[repr(function)] = f"<function {name}, sha256 {digest}>"
+        elif kind is types.BuiltinFunctionType:
+            builtin = cast("types.BuiltinFunctionType", item)
+            printed = repr(builtin)
+            owner = builtin.__self__
+            if " at 0x" in printed and (owner is None or isinstance(owner, type)):
+                # ``__self__`` is None for a static method of a type
+                # (``METH_STATIC``: ``torch.relu``), which the repr names by
+                # the type's address; ``__qualname__`` names the type.
+                module = builtin.__module__ if owner is None else owner.__module__
+                texts[printed] = f"<built-in method {module}.{builtin.__qualname__}>"
+        elif kind is _EqualityKey:
+            pending.append(cast("_EqualityKey", item).value)
+        elif kind is not _IdentityKey:
+            pending.extend(_container_items(item))
+    if not texts:
+        return text
+    printed_forms = sorted(texts, key=len, reverse=True)
+    pattern = re.compile("|".join(map(re.escape, printed_forms)))
+    return pattern.sub(lambda match: texts[match.group()], text)
+
+
 class _DefaultNode(tuple[Hashable, ...]):
     """Node of a default that holds something (``_held_node``): the tuple of
     its own key and the nodes of what it holds, which is what the caches of
@@ -7176,15 +7320,18 @@ def _default_text(root: tuple[Hashable, ...]) -> str:
     before, did not always show it (a field with ``repr=False``; items
     that print alike). So the text has neither the order nor the count:
 
-    - A set's items print sorted by their text.
+    - A set's items print sorted by their text as it outlives the process
+      (``_persistent_key_text``: a code object's address is no order), and
+      by their text where those agree.
     - A holder or a function that something comes back to (``_SeenKey``)
       prints at each of its places, the first one too, as its own key or
       code object and a digest of its text; that text stands once behind
       the default's nodes, under the same digest. The digest is of the
-      text as a warm start matches it (``_normalize_spec_key_str``), so two
-      such texts that differ by a code object alone have one digest: the
-      second of them is numbered, at its places and behind the nodes, in
-      the order in which the print meets them.
+      text as a warm start matches it (``_persistent_key_text`` and
+      ``_normalize_spec_key_str``), so two such texts that differ by a
+      code object alone have one digest: the second of them is numbered,
+      at its places and behind the nodes, in the order in which the print
+      meets them.
     - One that the read was still inside (it holds itself) prints how many
       holders and functions up it stands.
 
@@ -7257,13 +7404,23 @@ def _default_text(root: tuple[Hashable, ...]) -> str:
         else:
             inside.pop()
             if type(about) is _SetItemsKey:
-                texts.sort(key=lambda item: (_normalize_spec_key_str(item), item))
+                # By their text as it outlives the process, where this text
+                # has the addresses of code objects and functions, and by
+                # this text where two items print alike in the other one.
+                ranked: list[tuple[str, str, str]] = []
+                for item_text, item in zip(texts, parts, strict=True):
+                    lasting = _persistent_key_text(item_text, item)
+                    ranked.append(
+                        (_normalize_spec_key_str(lasting), lasting, item_text)
+                    )
+                texts = [item_text for *_, item_text in sorted(ranked)]
             text = f"({', '.join(texts)}{',' if count == 1 else ''})"
             if type(about) is _SetItemsKey:
                 text = f"_SetItemsKey(nodes={text})"
             elif about is not None:
+                lasting = _persistent_key_text(text, parts)
                 digest = hashlib.sha256(
-                    _normalize_spec_key_str(text).encode("utf-8", "backslashreplace")
+                    _normalize_spec_key_str(lasting).encode("utf-8", "backslashreplace")
                 ).hexdigest()[:12]
                 alike = behind.setdefault(digest, [])
                 if text not in alike:
@@ -7887,8 +8044,7 @@ _specialization_extractors: dict[
     tuple: _sequence_key,
     # pyrefly: ignore [bad-argument-type]
     dict: lambda fn, x: _mapping_key(fn, x, type(x)),
-    # pyrefly: ignore [missing-attribute]
-    "namedtuple": lambda fn, x: _mapping_key(fn, x._asdict(), type(x)),
+    "namedtuple": _namedtuple_key,
     # pyrefly: ignore [no-matching-overload, bad-argument-type]
     "dataclass": lambda fn, x: _mapping_key(
         fn,

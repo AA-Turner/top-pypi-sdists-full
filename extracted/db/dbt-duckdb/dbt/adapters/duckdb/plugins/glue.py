@@ -1,9 +1,9 @@
-import re
 from typing import Any
 from typing import Dict
 from typing import List
 from typing import Optional
 from typing import Sequence
+from typing import Tuple
 
 import boto3
 from mypy_boto3_glue import GlueClient
@@ -15,6 +15,7 @@ from mypy_boto3_glue.type_defs import StorageDescriptorTypeDef
 from mypy_boto3_glue.type_defs import TableInputTypeDef
 
 from . import BasePlugin
+from ..utils import parse_type
 from ..utils import TargetConfig
 from dbt.adapters.base.column import Column
 from dbt.adapters.duckdb.secrets import Secret
@@ -32,8 +33,19 @@ class UndetectedType(Exception):
     """UndetectedType exception."""
 
 
-def _dbt2glue(dtype: str, ignore_null: bool = False) -> str:  # pragma: no cover
+def _dbt2glue(dtype: str, ignore_null: bool = False) -> str:
     """DuckDB to Glue data types conversion."""
+    # Let DuckDB parse the type, so list and array elements, map keys and values
+    # and struct fields (nested structs included) convert recursively
+    parsed = parse_type(dtype)
+    if parsed is not None and parsed.id in ("list", "array"):
+        return f"array<{_dbt2glue(str(parsed.children[0][1]))}>"
+    if parsed is not None and parsed.id == "map":
+        key, value = (str(child) for _, child in parsed.children)
+        return f"map<{_dbt2glue(key)},{_dbt2glue(value)}>"
+    if parsed is not None and parsed.id == "struct":
+        fields = [f"{name}:{_dbt2glue(str(child))}" for name, child in parsed.children]
+        return f"struct<{','.join(fields)}>"
     data_type = dtype.split("(")[0]
     if data_type.lower() in ["int1", "tinyint"]:
         return "tinyint"
@@ -49,8 +61,12 @@ def _dbt2glue(dtype: str, ignore_null: bool = False) -> str:  # pragma: no cover
         )
     if data_type.lower() in ["float4", "float", "real"]:
         return "float"
-    if data_type.lower() in ["float8", "numeric", "decimal", "double"]:
+    if data_type.lower() in ["float8", "double"]:
         return "double"
+    if data_type.lower() in ["numeric", "decimal"]:
+        # Spark cannot read a Parquet decimal column as a double, so keep the
+        # precision and scale
+        return "decimal" + dtype[len(data_type) :]
     if data_type.lower() in ["boolean", "bool", "logical"]:
         return "boolean"
     if data_type.lower() in ["varchar", "char", "bpchar", "text", "string", "uuid"]:
@@ -60,22 +76,15 @@ def _dbt2glue(dtype: str, ignore_null: bool = False) -> str:  # pragma: no cover
         "datetime",
         "timestamptz",
         "timestamp with time zone",
+        "timestamp_s",
+        "timestamp_ms",
+        "timestamp_ns",
     ]:
         return "timestamp"
     if data_type.lower() in ["date"]:
         return "date"
     if data_type.lower() in ["blob", "bytea", "binary", "varbinary"]:
         return "binary"
-    if data_type.lower() in ["struct"]:
-        struct_fields = re.findall(r"(\w+)\s+(\w+)", dtype[dtype.find("(") + 1 : dtype.rfind(")")])
-        glue_fields = []
-        for field_name, field_type in struct_fields:
-            glue_field_type = _dbt2glue(field_type)
-            glue_fields.append(f"{field_name}:{glue_field_type}")
-        struct_schema = f"struct<{','.join(glue_fields)}>"
-        if dtype.strip().endswith("[]"):
-            return f"array<{struct_schema}>"
-        return struct_schema
     if data_type is None:
         if ignore_null:
             return ""
@@ -111,13 +120,21 @@ def _get_parquet_table_def(
 
 
 def _get_csv_table_def(
-    table: str, s3_parent: str, columns: Sequence["ColumnTypeDef"], delimiter: str = ","
+    table: str,
+    s3_parent: str,
+    columns: Sequence["ColumnTypeDef"],
+    delimiter: str = ",",
+    header: bool = True,
 ) -> "TableInputTypeDef":
     """Create table definition for Glue table. See https://docs.aws.amazon.com/glue/latest/webapi/API_CreateTable.html#API_CreateTable_RequestSyntax"""
+    parameters = {"classification": "csv"}
+    if header:
+        # without this, Athena and other Hive readers return the header row as data
+        parameters["skip.header.line.count"] = "1"
     table_def = TableInputTypeDef(
         Name=table,
         TableType="EXTERNAL_TABLE",
-        Parameters={"classification": "csv"},
+        Parameters=parameters,
         StorageDescriptor=StorageDescriptorTypeDef(
             Columns=columns,
             Location=s3_parent,
@@ -225,12 +242,13 @@ def _add_partition_columns(
         partition_keys.append(partition_column)
     table_def["PartitionKeys"] = partition_keys
     # Remove columns from StorageDescriptor if they match with partition columns to avoid duplicate columns
-    for p_column in partition_columns:
-        table_def["StorageDescriptor"]["Columns"] = [
-            column  # type: ignore
-            for column in table_def["StorageDescriptor"]["Columns"]
-            if not (column["Name"] == p_column["Name"] and column["Type"] == p_column["Type"])
-        ]
+    partition_set = {(c["Name"], c["Type"]) for c in partition_columns}
+    columns: List[ColumnTypeDef] = [
+        ColumnTypeDef(Name=column["Name"], Type=column["Type"])
+        for column in table_def["StorageDescriptor"].get("Columns", [])
+        if (column["Name"], column["Type"]) not in partition_set
+    ]
+    table_def["StorageDescriptor"] = {**table_def["StorageDescriptor"], "Columns": columns}
     return table_def
 
 
@@ -260,6 +278,7 @@ def _get_table_def(
     columns: Sequence["ColumnTypeDef"],
     file_format: str,
     delimiter: str,
+    header: bool = True,
 ):
     if file_format == "csv":
         table_def = _get_csv_table_def(
@@ -267,6 +286,7 @@ def _get_table_def(
             s3_parent=s3_parent,
             columns=columns,
             delimiter=delimiter,
+            header=header,
         )
     elif file_format == "parquet":
         table_def = _get_parquet_table_def(table=table, s3_parent=s3_parent, columns=columns)
@@ -314,6 +334,7 @@ def create_or_update_table(
     file_format: str,
     delimiter: str,
     partition_columns: List[Dict[str, str]] = [],
+    header: bool = True,
 ) -> None:
     # Set s3 original path if partitioning is used, else use parent path
     if partition_columns != []:
@@ -330,6 +351,7 @@ def create_or_update_table(
         columns=columns,
         file_format=file_format,
         delimiter=delimiter,
+        header=header,
     )
     # Add partition columns
     if partition_columns != []:
@@ -354,20 +376,43 @@ def create_or_update_table(
         )
 
 
+def _unquote(value: Any) -> str:
+    value = str(value)
+    if len(value) >= 2 and value[0] == value[-1] == "'":
+        return value[1:-1].replace("''", "'")
+    return value
+
+
+def _csv_write_options(config: Any, default_delimiter: str) -> Tuple[str, bool]:
+    """The delimiter and header setting a CSV external model's files were written with."""
+    options = {str(k).lower(): v for k, v in (config.get("options") or {}).items()}
+    # the legacy top-level delimiter takes precedence over the options, as it does
+    # in the COPY statement
+    delimiter = config.get("delimiter")
+    if not delimiter:
+        delimiter = next(
+            (options[k] for k in ("delimiter", "delim", "sep") if options.get(k)),
+            default_delimiter,
+        )
+    header = _unquote(options.get("header", True)).strip().lower()
+    return _unquote(delimiter), header not in {"false", "0", "f", "no", "n"}
+
+
 class Plugin(BasePlugin):
-    def initialize(self, config: Dict[str, Any]):
+    def initialize(self, plugin_config: Dict[str, Any]):
         secrets: Optional[List[Dict[str, Any]]] = (
             self.creds.secrets if self.creds is not None else None
         )
-        self.client = _get_glue_client(config, secrets)
-        self.database = config.get("glue_database", "default")
-        self.delimiter = config.get("delimiter", ",")
+        self.client = _get_glue_client(plugin_config, secrets)
+        self.database = plugin_config.get("glue_database", "default")
+        self.delimiter = plugin_config.get("delimiter", ",")
 
     def store(self, target_config: TargetConfig):
         assert target_config.location is not None
         assert target_config.relation.identifier is not None
         table: str = target_config.relation.identifier
         partition_columns = target_config.config.get("partition_columns", [])
+        delimiter, header = _csv_write_options(target_config.config, self.delimiter)
 
         create_or_update_table(
             self.client,
@@ -376,6 +421,7 @@ class Plugin(BasePlugin):
             target_config.column_list,
             target_config.location.path,
             target_config.location.format,
-            self.delimiter,
+            delimiter,
             partition_columns,
+            header=header,
         )

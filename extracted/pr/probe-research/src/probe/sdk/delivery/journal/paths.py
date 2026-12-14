@@ -15,6 +15,7 @@ from ....foundation.process_rank import OPENMPI, SLURM, TORCH, read_env_text, re
 from ....foundation.outbox_root.outbox_root import (
     _get_uid,
     ensure_private_fallback_root,
+    get_fallback_bases,
     get_fallback_root,
     get_outbox_root,
     is_trusted_dir,
@@ -72,26 +73,21 @@ def fallback_dir() -> Path:
 
 
 def _fallback_roots(environ=None) -> list[Path]:
-    """Every fallback root of this user in ``$TMPDIR`` that is an `is_trusted_dir` one (the fixed name,
-    and any `mkdtemp` one a process had to take). ``environ``: another process's variables,
-    whose ``TMPDIR`` names the folder (this process's `tempfile` keeps its first answer)."""
-    import tempfile
-
-    tmpdir = environ.get("TMPDIR") if environ is not None else None
-    base = Path(tmpdir) if tmpdir else Path(tempfile.gettempdir())
+    """Every fallback root of this user that is an `is_trusted_dir` one (the fixed name, and any
+    `mkdtemp` one a process had to take), in each of `get_fallback_bases` ($TMPDIR, then the runtime
+    dir and /dev/shm). ``environ``: another process's variables, as `get_fallback_bases` takes them."""
     prefix = f"probe-outbox-{_uid()}"
     roots = []
-    try:
-        # Streamed, keeping only our names: a shared /tmp holds thousands of entries, and listing them
-        # all on each outbox look kept ~1.6 MB more in the Probe service for good (43k names, 2026-12-03).
-        with os.scandir(base) as entries:
-            names = sorted(entry.name for entry in entries if entry.name == prefix or entry.name.startswith(prefix + "-"))
-    except OSError:
-        return roots
-    for name in names:
-        path = base / name
-        if is_trusted_dir(path):
-            roots.append(path)
+    for base in get_fallback_bases(environ):
+        try:
+            # Streamed, keeping only our names: a shared /tmp holds thousands of entries, and listing them
+            # all on each outbox look kept ~1.6 MB more in the Probe service for good (43k names, 2026-12-03).
+            with os.scandir(base) as entries:
+                names = sorted(entry.name for entry in entries
+                               if entry.name == prefix or entry.name.startswith(prefix + "-"))
+        except OSError:
+            continue
+        roots += [base / name for name in names if is_trusted_dir(base / name)]
     return roots
 
 
@@ -230,7 +226,7 @@ class QueueDiscoveryMixin:
     """Part of Journal: its methods run with `self` the Journal; fold_parts() copies them into Journal."""
 
     # -- layout -------------------------------------------------------------
-    def usable(self) -> str | None:
+    def usable(self, *, should_check_lock_reach: bool = False) -> str | None:
         """None when this queue can take appends, else why it cannot (plan 1.5). Checked once,
         when a `Client` builds its journal, WITHOUT creating the queue (a read-only command must
         not leave an outbox behind): a file is created and `flock`-ed, then removed, in the
@@ -238,7 +234,9 @@ class QueueDiscoveryMixin:
         out of inodes, or a filesystem without `flock` (ENOSYS: Lustre without ``-o flock``, some
         overlays) dropped EVERY write, a warning apiece. The lock is a fresh file's, never the
         queue's own, so a busy queue (another process appending) cannot read as unusable (Codex,
-        round 2)."""
+        round 2). ``should_check_lock_reach`` (the default root, which every host sharing the home finds): also
+        unusable when its locks stop at this host (NFS ``nolock``, audit F13), so two hosts' senders could
+        drain it at once."""
         import tempfile
 
         probe_dir = self.ops_dir
@@ -254,6 +252,13 @@ class QueueDiscoveryMixin:
                         return f"{probe_dir} does not support file locks ({exc.strerror or exc})"
         except OSError as exc:
             return f"{probe_dir} is not writable ({exc.strerror or exc})"
+        if should_check_lock_reach:
+            from ....foundation.os_backend.filesystems import are_locks_host_local, get_mount
+
+            if are_locks_host_local(probe_dir):
+                mount = get_mount(probe_dir)
+                return (f"file locks on {probe_dir} ({mount.fstype if mount else 'network'} mount) do not reach "
+                        "the other machines sharing it")
         return None
 
     @staticmethod

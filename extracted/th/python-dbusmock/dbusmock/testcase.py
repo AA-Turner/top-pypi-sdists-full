@@ -99,7 +99,7 @@ class PrivateDBus:
         >>> with PrivateDBus(BusType.SESSION) as bus:
         >>>    do_something(bus)
 
-    Otherwise, `start()` and `stop()` manually.
+    Otherwise, :meth:`start` and :meth:`stop` manually.
     """
 
     def __init__(self, bustype: BusType):
@@ -119,7 +119,8 @@ class PrivateDBus:
       <type>{self.bustype.value}</type>
       <keep_umask/>
       <listen>unix:path={self._socket}</listen>
-      <!-- We do not add standard_{self.bustype.value}_servicedirs (i.e. we only have our private services directory). -->
+      <!-- We do not add standard_{self.bustype.value}_servicedirs
+           (i.e. we only have our private services directory). -->
       <servicedir>{self._servicedir}</servicedir>
       <policy context="default">
         <allow send_destination="*" eavesdrop="true"/>
@@ -374,7 +375,7 @@ class DBusTestCase(unittest.TestCase):
         This is a legacy method kept for backwards compatibility,
         use SpawnedMock.spawn_with_template() instead.
         """
-        if system_bus is not None:  # ruff: ignore[if-else-block-instead-of-if-exp]
+        if system_bus is not None:  # ruff: ignore[if-else-assignment-to-same-variable]
             bustype = BusType.SYSTEM if system_bus else BusType.SESSION
         else:
             bustype = None
@@ -544,10 +545,9 @@ class SpawnedMock:
 
         is_object_manager = module.IS_OBJECT_MANAGER if hasattr(module, "IS_OBJECT_MANAGER") else False
 
-        if is_object_manager and not hasattr(module, "MAIN_IFACE"):  # ruff: ignore[if-else-block-instead-of-if-exp]
-            interface_name = OBJECT_MANAGER_IFACE
-        else:
-            interface_name = module.MAIN_IFACE
+        interface_name = (
+            OBJECT_MANAGER_IFACE if is_object_manager and not hasattr(module, "MAIN_IFACE") else module.MAIN_IFACE
+        )
 
         if bustype is None:
             bustype = BusType.SYSTEM if module.SYSTEM_BUS else BusType.SESSION
@@ -558,4 +558,6 @@ class SpawnedMock:
         if not parameters:
             parameters = dbus.Dictionary({}, signature="sv")
         server.obj.AddTemplate(template, parameters, dbus_interface=MOCK_IFACE)
-        return server
+        # server.obj got introspected before the template was loaded; a new proxy knows the template's
+        # method signatures, so that dbus-python does not need to guess them from the arguments
+        return cls(process=server.process, obj=bustype.get_connection().get_object(module.BUS_NAME, module.MAIN_OBJ))

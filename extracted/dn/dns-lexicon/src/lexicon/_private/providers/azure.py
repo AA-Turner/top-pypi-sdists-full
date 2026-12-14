@@ -32,7 +32,7 @@ class Provider(BaseProvider):
     """Provider for Azure DNS"""
 
     @staticmethod
-    def get_nameservers() -> list[str]:
+    def get_ns_domains() -> list[str]:
         return [
             "azure-dns.com",
             "azure-dns.net",
@@ -137,7 +137,7 @@ class Provider(BaseProvider):
 
         properties = _build_recordset_from_values(rtype, values)
 
-        ttl = self._get_lexicon_option("ttl")
+        ttl = self._get_lexicon_ttl()
         if ttl:
             properties["TTL"] = ttl
 

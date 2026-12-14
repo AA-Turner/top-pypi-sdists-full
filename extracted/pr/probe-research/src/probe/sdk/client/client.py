@@ -300,7 +300,7 @@ class Client(
           block, and rebuilding it would retry the rejected credential (the
           zombie-uploader pitfall).
         """
-        if not self._default_transport:
+        if not self._drainer.can_fork:  # its own thread is its only sender (an injected transport, a sandbox)
             return
         self._drainer.close()
         self._kick_drainer(force=True)
@@ -563,6 +563,9 @@ class Client(
     #: you meant. 24h covers an overnight queue wait, which is the case this
     #: exists for.
     _REOPEN_MAX_AGE_SECONDS = 24 * 60 * 60
+    #: C4: the window for an EMPTY hand-off (`_get_reopen_window_seconds`), matching the server's
+    #: `run_queued_hold_seconds`: a job queued for days still rejoins, and a run with no data mixes no two jobs.
+    _REOPEN_UNATTACHED_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
 
     #: No "group" or "artifact": sweep groups and files stopped carrying notes
     #: (`notes.FILE_NOTES_REMOVED`).

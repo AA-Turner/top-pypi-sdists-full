@@ -403,16 +403,19 @@ class ChatPrompt(APIObject):
     llm_settings : dict or None
         The LLM settings for the LLM blueprint. The specific keys allowed and the
         constraints on the values are defined in the response from `LLMDefinition.list`,
-        but this typically has dict fields. Either:
-        - `system_prompt` - The system prompt that influences the LLM responses.
-        - `max_completion_length` - The maximum number of tokens in the completion.
-        - `temperature` - Controls the variability in the LLM response.
-        - `top_p` - Sets whether the model considers next tokens with `top_p` probability mass.
+        but this typically has dict fields.
+
+        Either:
+            * ``system_prompt`` - The system prompt that influences the LLM responses.
+            * ``max_completion_length`` - The maximum number of tokens in the completion.
+            * ``temperature`` - Controls the variability in the LLM response.
+            * ``top_p`` - Sets whether the model considers next tokens with `top_p` probability mass.
+
         Or:
-        - `system_prompt` - The system prompt that influences the LLM responses.
-        - `validation_id` - The ID of the external model LLM validation.
-        - `external_llm_context_size` - The context size of the external LLM, in tokens, for external model-based LLM
-        blueprints.
+            * ``system_prompt`` - The system prompt that influences the LLM responses.
+            * ``validation_id`` - The ID of the external model LLM validation.
+            * ``external_llm_context_size`` - The context size of the external LLM, in tokens, for external model-based LLM blueprints.
+
     creation_date : str
         The date the chat prompt was created.
     creation_user_id : str
@@ -441,24 +444,24 @@ class ChatPrompt(APIObject):
         The metadata filter to apply to the vector database.
 
         Supports:
-        - None or empty dict (no filters): Considers all documents
-        - Multiple field filters (implicit AND): {"a": 1, "b": "b"}
-        - Comparison operators: {"field": {"$gt": 5}}
-        - Logical operators: {"$and": [...], "$or": [...]}
-        - Nested combinations of the above
+            * None or empty dict (no filters): Considers all documents
+            * Multiple field filters (implicit AND): {"a": 1, "b": "b"}
+            * Comparison operators: {"field": {"$gt": 5}}
+            * Logical operators: {"$and": [...], "$or": [...]}
+            * Nested combinations of the above
 
         Comparison operators:
-        - $eq: equal to (string, int, float, bool)
-        - $ne: not equal to (string, int, float, bool)
-        - $gt: greater than (int, float)
-        - $gte: greater than or equal to (int, float)
-        - $lt: less than (int, float)
-        - $lte: less than or equal to (int, float)
-        - $in: a value is in list (string, int, float, bool)
-        - $nin: a value is not in list (string, int, float, bool)
-        - $contains: a string contains a value (string)
-        - $not_contains: a string does not contain a value (string)
-    """
+            * $eq: equal to (string, int, float, bool)
+            * $ne: not equal to (string, int, float, bool)
+            * $gt: greater than (int, float)
+            * $gte: greater than or equal to (int, float)
+            * $lt: less than (int, float)
+            * $lte: less than or equal to (int, float)
+            * $in: a value is in list (string, int, float, bool)
+            * $nin: a value is not in list (string, int, float, bool)
+            * $contains: a string contains a value (string)
+            * $not_contains: a string does not contain a value (string)
+    """  # noqa: E501
 
     _path = "api/v2/genai/chatPrompts"
 
@@ -547,15 +550,18 @@ class ChatPrompt(APIObject):
             The LLM to use for the chat prompt, either `LLMDefinition` or LLM blueprint ID.
         llm_settings: dict or None
             LLM settings to use for the chat prompt. The specific keys allowed and the
-            constraints on the values are defined in the response from `LLMDefinition.list`
-            but this typically has dict fields:
-            - `system_prompt` - The system prompt that tells the LLM how to behave.
-            - `max_completion_length` - The maximum number of tokens in the completion.
-            - `temperature` - Controls the variability in the LLM response.
-            - `top_p` - Whether the model considers next tokens with `top_p` probability mass.
+            constraints on the values are defined in the response from `LLMDefinition.list`.
+
+            Typically has dict fields:
+                * ``system_prompt`` - The system prompt that tells the LLM how to behave.
+                * ``max_completion_length`` - The maximum number of tokens in the completion.
+                * ``temperature`` - Controls the variability in the LLM response.
+                * ``top_p`` - Whether the model considers next tokens with `top_p` probability mass.
+
             Or:
-            - `system_prompt` - The system prompt that tells the LLM how to behave.
-            - `validation_id` - The ID of the custom model LLM validation for custom model LLM blueprints.
+                * ``system_prompt`` - The system prompt that tells the LLM how to behave.
+                * ``validation_id`` - The ID of the custom model LLM validation for custom model LLM blueprints.
+
         vector_database: VectorDatabase, str, or None, optional
             The vector database to use with this chat prompt submission, either
             `VectorDatabase` or vector database ID.
@@ -569,23 +575,23 @@ class ChatPrompt(APIObject):
             The metadata filter to apply to the vector database.
 
             Supports:
-            - None or empty dict (no filters): Considers all documents
-            - Multiple field filters (implicit AND): {"a": 1, "b": "b"}
-            - Comparison operators: {"field": {"$gt": 5}}
-            - Logical operators: {"$and": [...], "$or": [...]}
-            - Nested combinations of the above
+                * None or empty dict (no filters): Considers all documents
+                * Multiple field filters (implicit AND): {"a": 1, "b": "b"}
+                * Comparison operators: {"field": {"$gt": 5}}
+                * Logical operators: {"$and": [...], "$or": [...]}
+                * Nested combinations of the above
 
             Comparison operators:
-            - $eq: equal to (string, int, float, bool)
-            - $ne: not equal to (string, int, float, bool)
-            - $gt: greater than (int, float)
-            - $gte: greater than or equal to (int, float)
-            - $lt: less than (int, float)
-            - $lte: less than or equal to (int, float)
-            - $in: a value is in list (string, int, float, bool)
-            - $nin: a value is not in list (string, int, float, bool)
-            - $contains: a string contains a value (string)
-            - $not_contains: a string does not contain a value (string)
+                * $eq: equal to (string, int, float, bool)
+                * $ne: not equal to (string, int, float, bool)
+                * $gt: greater than (int, float)
+                * $gte: greater than or equal to (int, float)
+                * $lt: less than (int, float)
+                * $lte: less than or equal to (int, float)
+                * $in: a value is in list (string, int, float, bool)
+                * $nin: a value is not in list (string, int, float, bool)
+                * $contains: a string contains a value (string)
+                * $not_contains: a string does not contain a value (string)
 
         Returns
         -------

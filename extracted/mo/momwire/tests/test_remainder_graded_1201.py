@@ -60,15 +60,25 @@ REF_GRAZE = complex(67.97388951995458, -249.14251820284073)
 # #2298); the same recipe on the 10 % ladder reproduces the old REF_12,
 # 60.11669137863695 + 15.395928071490694j, to 4e-13. The ladder moved REF_12
 # by 6.3e-6 and REF_48 by 1.1e-6 (old: 37.87216549326275 + 5.691954288750884j).
+# The close-pair rule (momwire#2296: the hub's touching pairs, the mast's
+# collinear ones, and their images, on the graded rule) moved REF_12 by
+# 1.4e-3, from 60.11696764068939 + 15.395653571673623j: the same recipe with
+# that rule on (scratch/2296-close-parallel/refs1201.py, which reproduces the
+# old value to 1e-12 with it off). The new value is the converged one: the
+# rule-off fill at n_qp_pair = 128 reads 60.15480847 + 15.47478945j, 5.7e-7
+# from it (probe5_screen12.log).
 # The 12-radial surface screen (N6LF's vertical at h = 2a, momwire#1131):
-#   c = 4  : 60.11696256296524 + 15.395657183344497j
+#   c = 4  : 60.15478254278222 + 15.47475334852228j
 #   c = 8  : REF_12                     (c = 4..8 spread 1.0e-7 of |Z|)
-REF_12 = complex(60.11696764068939, 15.395653571673623)
+REF_12 = complex(60.15478760970994, 15.47474974867526)
 # The 48-radial surface screen, the deck #1201 was filed on:
-#   c = 4  : REF_48                     (1094 s; on the 10 % ladder the
+#   c = 4  : REF_48                     (3980 s; on the 10 % ladder the
 #            strict-guard c = 4, the issue's 37.87219022578941 +
 #            5.691938854687347j, was 5.9e-7 from its tolerant twin)
-REF_48 = complex(37.87220659092616, 5.691964927775975)
+# The close-pair rule moved it by 3.0e-4, from 37.87220659092616 +
+# 5.691964927775975j, by the same recipe as REF_12 with the rule on
+# (scratch/2296-close-parallel/refs1201_48_4.log).
+REF_48 = complex(37.88245315650753, 5.687150065968799)
 # The keyed rule as shipped in 0.63.0 (c = 1, cap 192) is 1.5e-3 from
 # REF_GRAZE, 3.3e-2 from REF_12 and 1.1e-2 from REF_48; the graded rule lands
 # within 1e-6 of all three.

@@ -939,19 +939,19 @@ class CatalogsClient(AsyncBaseCatalogsClient, AsyncCatalogsSearchClient):
 
     @staticmethod
     def _extract_pagination_tokens(links: list[dict]) -> tuple[str | None, str | None]:
-        """Extract next and prev tokens from search links."""
-        next_token = None
-        prev_token = None
+        """Extract next and prev tokens from search links.
+
+        pgstac writes them as `token=next:...` and `token=prev:...`; the prefix
+        is removed, since PagingLinks adds it back.
+        """
+        tokens: dict[str, str | None] = {"next": None, "prev": None}
         for link in links:
-            if link.get("rel") == "next" and "token=" in link.get("href", ""):
-                href = link.get("href", "")
-                if "token=" in href:
-                    next_token = href.split("token=")[1].split("&")[0]
-            elif link.get("rel") == "prev" and "token=" in link.get("href", ""):
-                href = link.get("href", "")
-                if "token=" in href:
-                    prev_token = href.split("token=")[1].split("&")[0]
-        return next_token, prev_token
+            rel = link.get("rel")
+            href = link.get("href", "")
+            if rel in tokens and "token=" in href:
+                token = href.split("token=")[1].split("&")[0]
+                tokens[rel] = token.removeprefix(f"{rel}:")
+        return tokens["next"], tokens["prev"]
 
     async def get_catalog_collection_items(
         self,
@@ -989,6 +989,11 @@ class CatalogsClient(AsyncBaseCatalogsClient, AsyncCatalogsSearchClient):
                 "numberMatched": 0,
                 "numberReturned": 0,
             }
+
+        # The scoped URL must resolve: catalog exists and collection is a member
+        await self.database.get_catalog_collection(
+            catalog_id=catalog_id, collection_id=collection_id, request=request
+        )
 
         # Check if limit is in query params
         if request and not limit:
@@ -1087,6 +1092,10 @@ class CatalogsClient(AsyncBaseCatalogsClient, AsyncCatalogsSearchClient):
         Returns:
             JSONResponse containing the item.
         """
+        # The scoped URL must resolve: catalog exists and collection is a member
+        await self.database.get_catalog_collection(
+            catalog_id=catalog_id, collection_id=collection_id, request=request
+        )
         item = await self.database.get_catalog_collection_item(
             catalog_id=catalog_id,
             collection_id=collection_id,

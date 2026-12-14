@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validat
 
 from muxtower.runtimes.models import APPROVABLE_STATES, AgentState, Option, PendingQuestion, Queue
 from muxtower.sessions.images import is_video, shown_images, shown_media
+from muxtower.sessions.name_rules import SessionName
 from muxtower.sessions.ports import SessionSource
 from muxtower.shared.models import SharedFile
 from muxtower.teams.heads import read_head
@@ -63,6 +64,11 @@ class PendingAction(BaseModel):
         "owner, no options; deny closes it (Esc), and what is typed waits until it closes",
     )
     sender: str | None = Field(default=None, description="peer_message: who sent it, as the dialog says")
+    note: str | None = Field(
+        default=None,
+        description="why muxtower did not answer it for the owner, where it could have (team trust: a folder of the "
+        "team's own repository, `teamtrust/`)",
+    )
     takes_text: bool | None = Field(default=None, description="the dialog has a focused text field")
     login: bool | None = Field(default=None, description="the dialog belongs to an authentication flow")
     request_id: str | None = Field(
@@ -115,6 +121,18 @@ class SessionRole(StrEnum):
     CONCIERGE = "concierge"  # the owner's assistant: talk to it, it talks to the others
 
 
+class FreshStartPhase(StrEnum):
+    CLEARING = "clearing"
+    HANDING_OVER = "handing_over"
+
+
+class FreshStartMessage(BaseModel):
+    """What a fresh start tells the session once its conversation is empty, as it will be sent."""
+
+    session_id: str
+    message: str
+
+
 class Capabilities(BaseModel):
     """What a client may offer for this session (sources differ)."""
 
@@ -137,9 +155,14 @@ class Capabilities(BaseModel):
     holds_dialog_input: bool = Field(
         default=False,
         description="a message sent while a choice dialog shows is held until it closes (input answers 202, "
-        "`held_inputs`)",
+        "`held_inputs`); for a runtime that sends text into its dialogs, true only while one that holds it shows",
     )
     bang_commands: bool = Field(default=False, description="its prompt runs a line starting with ! as a shell command")
+    shell_prefixes: list[str] = Field(
+        default_factory=list,
+        description="what its prompt runs as a shell command when input starts with it (`!`): muxtower refuses "
+        "such text from anyone but the owner",
+    )
     left_backgrounds: bool = Field(
         default=False, description="the Left key at its empty prompt moves the conversation to the background"
     )
@@ -154,6 +177,11 @@ class Capabilities(BaseModel):
     interrupt: bool = Field(
         default=False,
         description="what it is doing can be stopped (POST /interrupt): its source can, or its runtime says how",
+    )
+    fresh_start: bool = Field(
+        default=False,
+        description="it can start an empty conversation in place, told its role after (POST /fresh-start): its runtime "
+        "has a clear command, it runs in a pane with hooks; false from a daemon before this field",
     )
     linked_thread: bool = Field(
         default=False,
@@ -241,6 +269,11 @@ class Session(BaseModel):
         description="a display convenience: its runtime's label (RuntimeInfo.label, the source of truth), copied "
         "so a client needs no runtimes call; absent from an older daemon: show `runtime`",
     )
+    runtime_icon: str | None = Field(
+        default=None,
+        description="its runtime's mark (RuntimeInfo.icon), copied like runtime_label: GET /v1/runtimes/icons/{id} "
+        "on the daemon that listed it; none: a generic mark",
+    )
     cwd: str = Field(description="the working directory as reported by the agent or its source, used for operations")
     folder_cwd: str | None = Field(
         default=None, description="the folder spelling for display and grouping, otherwise cwd"
@@ -280,6 +313,11 @@ class Session(BaseModel):
     held_inputs: list[HeldInputView] = Field(default_factory=list, description="the owner's messages held for a dialog")
 
     login_input_notice_id: str | None = Field(default=None, description="identifies a login discard notice")
+    held_not_sent: int = Field(
+        default=0,
+        description="an archived session's: how many of the owner's held messages (`held_inputs`) were waiting when "
+        "it was archived, never sent (an archived session takes no input); 0 for one archived with none",
+    )
     unsent: UnsentInput | None = Field(
         default=None,
         description="the owner's last message sits in its agent's input box, typed but not sent (its Enter was not "
@@ -287,6 +325,11 @@ class Session(BaseModel):
     )
     unanswered: UnansweredPrompt | None = Field(
         default=None, description="its last turn ended with no reply to the owner's last message: that message"
+    )
+    fresh_start: FreshStartPhase | None = Field(
+        default=None,
+        description="a fresh start under way: its clear command typed, waiting for the new conversation (`clearing`), "
+        "then for it to be ready for the handover (`handing_over`). Meanwhile nothing else is typed into it",
     )
     context: SessionContext | None = Field(
         default=None,
@@ -346,6 +389,11 @@ class Session(BaseModel):
     )
     interrupted_at: datetime | None = Field(
         default=None, description="its machine restarted under it: kept to be resumed or removed (`/v1/recovery`)"
+    )
+    conversed_at: datetime | None = Field(
+        default=None,
+        description="when its own transcript first held a message to its agent, after it started: its agent got past "
+        "its trust dialog (set only for a runtime with one; null: not seen, or a daemon from before)",
     )
     team_role: str | None = Field(default=None, description="what it is for in its team (free text; `teams/`)")
     team_note: str | None = Field(default=None, description="one more line about its team role")
@@ -445,7 +493,7 @@ class CreateSession(BaseModel):
     cwd: str | None = Field(
         default=None, description="its folder; none: the machine's default ([sessions] default_cwd)"
     )
-    name: str | None = None
+    name: SessionName | None = None
     args: list[str] = Field(default_factory=list, description="extra arguments for the agent binary")
     prompt: str | None = Field(
         default=None, max_length=100_000,
@@ -483,7 +531,7 @@ class MarkRead(BaseModel):
 
 
 class UpdateSession(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=80)
+    name: SessionName | None = Field(default=None, min_length=1, max_length=80)
     auto_approve: bool | None = None
 
 

@@ -17,7 +17,7 @@ class Provider(BaseProvider):
     """Provider class for OnApp"""
 
     @staticmethod
-    def get_nameservers() -> list[str]:
+    def get_ns_domains() -> list[str]:
         return []
 
     @staticmethod
@@ -71,7 +71,7 @@ class Provider(BaseProvider):
             self._key_for_record_type(rtype): content,
         }
 
-        ttl = self._get_lexicon_option("ttl")
+        ttl = self._get_lexicon_ttl()
         if ttl:
             data["ttl"] = f"{ttl}"
 
@@ -124,7 +124,7 @@ class Provider(BaseProvider):
             existing = self._guess_record(rtype, name)
             identifier = existing["id"]
 
-        ttl = self._get_lexicon_option("ttl")
+        ttl = self._get_lexicon_ttl()
 
         if not name or not ttl:
             if not existing:

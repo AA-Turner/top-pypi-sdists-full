@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: agent-handler-sdk
-Version: 0.1.13
+Version: 0.1.14
 Summary: Agent Handler SDK for defining and invoking LLM tools
 Author: David Dalmaso
 Author-email: david.dalmaso@merge.dev
@@ -11,5 +11,6 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Requires-Dist: jsonschema (>=4.0,<5.0)
 Requires-Dist: pydantic (>=2.0,<3.0)

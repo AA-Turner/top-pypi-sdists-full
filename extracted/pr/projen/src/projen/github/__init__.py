@@ -5438,6 +5438,7 @@ class GithubCredentials(
         cls,
         *,
         app_id_secret: typing.Optional[builtins.str] = None,
+        client_id_secret: typing.Optional[builtins.str] = None,
         environment: typing.Optional[builtins.str] = None,
         owner: typing.Optional[builtins.str] = None,
         permissions: typing.Optional[typing.Union["_workflows_2b7f1587.AppPermissions", typing.Dict[builtins.str, typing.Any]]] = None,
@@ -5446,24 +5447,27 @@ class GithubCredentials(
     ) -> "GithubCredentials":
         '''(experimental) Provide API access through a GitHub App.
 
-        The GitHub App must be installed on the GitHub repo, its App ID and a
-        private key must be added as secrets to the repo. The name of the secrets
-        can be specified here.
+        The GitHub App must be installed on the GitHub repo, and its Client ID and
+        a private key must be added as secrets to the repo. Until the Client ID
+        secret is added, the App ID secret is used in its place. The name of the
+        secrets can be specified here.
 
-        :param app_id_secret: (experimental) The secret containing the GitHub App ID. Default: "PROJEN_APP_ID"
+        :param app_id_secret: (deprecated) The secret containing the GitHub App ID. When ``clientIdSecret`` is also set, this is used only as a fallback while that secret is empty. When only this is set, it is passed as ``client-id`` and the workflow logs a warning to set ``clientIdSecret``. Default: - "PROJEN_APP_ID", unless ``clientIdSecret`` is set
+        :param client_id_secret: (experimental) The secret containing the GitHub App's Client ID. The token step passes it as ``client-id``. The Client ID is shown on the App's settings page (e.g. ``Iv23li...``) and is a different value from the App ID. When neither this nor ``appIdSecret`` is set, the default secret names are used, and the App ID is passed in its place while the Client ID secret is empty, with a warning, so a repo switches to the Client ID as soon as the secret is added. When both are set, the same fallback applies to the names given. When only this is set, there is no fallback. Default: - "PROJEN_APP_CLIENT_ID", unless ``appIdSecret`` is set
         :param environment: (experimental) The GitHub Actions environment the secrets are added to. This can be used to add explicit approval steps to access the secrets. Default: - no environment used
         :param owner: (experimental) The owner of the GitHub App installation. Default: - if empty, defaults to the current repository owner
         :param permissions: (experimental) The permissions granted to the token. Default: - all permissions granted to the app
         :param private_key_secret: (experimental) The secret containing the GitHub App private key. Escaped newlines (\\n) will be automatically replaced with actual newlines. Default: "PROJEN_APP_PRIVATE_KEY"
         :param repositories: (experimental) List of repositories to grant access to. Default: - if owner is set and repositories is empty, access will be scoped to all repositories in the provided repository owner's installation. If owner and repositories are empty, access will be scoped to only the current repository.
 
-        :default: - app id stored in "PROJEN_APP_ID" and private key stored in "PROJEN_APP_PRIVATE_KEY" with all permissions attached to the app
+        :default: - client id stored in "PROJEN_APP_CLIENT_ID" (falling back to the app id stored in "PROJEN_APP_ID") and private key stored in "PROJEN_APP_PRIVATE_KEY" with all permissions attached to the app
 
         :see: https://projen.io/docs/integrations/github/#github-app
         :stability: experimental
         '''
         options = GithubCredentialsAppOptions(
             app_id_secret=app_id_secret,
+            client_id_secret=client_id_secret,
             environment=environment,
             owner=owner,
             permissions=permissions,
@@ -5536,6 +5540,7 @@ class GithubCredentials(
     jsii_struct_bases=[],
     name_mapping={
         "app_id_secret": "appIdSecret",
+        "client_id_secret": "clientIdSecret",
         "environment": "environment",
         "owner": "owner",
         "permissions": "permissions",
@@ -5548,6 +5553,7 @@ class GithubCredentialsAppOptions:
         self,
         *,
         app_id_secret: typing.Optional[builtins.str] = None,
+        client_id_secret: typing.Optional[builtins.str] = None,
         environment: typing.Optional[builtins.str] = None,
         owner: typing.Optional[builtins.str] = None,
         permissions: typing.Optional[typing.Union["_workflows_2b7f1587.AppPermissions", typing.Dict[builtins.str, typing.Any]]] = None,
@@ -5556,7 +5562,8 @@ class GithubCredentialsAppOptions:
     ) -> None:
         '''(experimental) Options for ``GithubCredentials.fromApp``.
 
-        :param app_id_secret: (experimental) The secret containing the GitHub App ID. Default: "PROJEN_APP_ID"
+        :param app_id_secret: (deprecated) The secret containing the GitHub App ID. When ``clientIdSecret`` is also set, this is used only as a fallback while that secret is empty. When only this is set, it is passed as ``client-id`` and the workflow logs a warning to set ``clientIdSecret``. Default: - "PROJEN_APP_ID", unless ``clientIdSecret`` is set
+        :param client_id_secret: (experimental) The secret containing the GitHub App's Client ID. The token step passes it as ``client-id``. The Client ID is shown on the App's settings page (e.g. ``Iv23li...``) and is a different value from the App ID. When neither this nor ``appIdSecret`` is set, the default secret names are used, and the App ID is passed in its place while the Client ID secret is empty, with a warning, so a repo switches to the Client ID as soon as the secret is added. When both are set, the same fallback applies to the names given. When only this is set, there is no fallback. Default: - "PROJEN_APP_CLIENT_ID", unless ``appIdSecret`` is set
         :param environment: (experimental) The GitHub Actions environment the secrets are added to. This can be used to add explicit approval steps to access the secrets. Default: - no environment used
         :param owner: (experimental) The owner of the GitHub App installation. Default: - if empty, defaults to the current repository owner
         :param permissions: (experimental) The permissions granted to the token. Default: - all permissions granted to the app
@@ -5570,6 +5577,7 @@ class GithubCredentialsAppOptions:
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__cfe552d6288d1f706792afe5f041e666db050b8d0d3bb7062899a3bdefe652a8)
             check_type(argname="argument app_id_secret", value=app_id_secret, expected_type=type_hints["app_id_secret"])
+            check_type(argname="argument client_id_secret", value=client_id_secret, expected_type=type_hints["client_id_secret"])
             check_type(argname="argument environment", value=environment, expected_type=type_hints["environment"])
             check_type(argname="argument owner", value=owner, expected_type=type_hints["owner"])
             check_type(argname="argument permissions", value=permissions, expected_type=type_hints["permissions"])
@@ -5578,6 +5586,8 @@ class GithubCredentialsAppOptions:
         self._values: typing.Dict[builtins.str, typing.Any] = {}
         if app_id_secret is not None:
             self._values["app_id_secret"] = app_id_secret
+        if client_id_secret is not None:
+            self._values["client_id_secret"] = client_id_secret
         if environment is not None:
             self._values["environment"] = environment
         if owner is not None:
@@ -5591,13 +5601,44 @@ class GithubCredentialsAppOptions:
 
     @builtins.property
     def app_id_secret(self) -> typing.Optional[builtins.str]:
-        '''(experimental) The secret containing the GitHub App ID.
+        '''(deprecated) The secret containing the GitHub App ID.
 
-        :default: "PROJEN_APP_ID"
+        When ``clientIdSecret`` is also set, this is used only as a fallback while
+        that secret is empty. When only this is set, it is passed as ``client-id``
+        and the workflow logs a warning to set ``clientIdSecret``.
+
+        :default: - "PROJEN_APP_ID", unless ``clientIdSecret`` is set
+
+        :deprecated:
+
+        ``actions/create-github-app-token`` has deprecated the App ID in
+        favor of the Client ID. Add the App's Client ID as a secret and use
+        ``clientIdSecret`` instead.
+
+        :stability: deprecated
+        '''
+        result = self._values.get("app_id_secret")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def client_id_secret(self) -> typing.Optional[builtins.str]:
+        '''(experimental) The secret containing the GitHub App's Client ID.
+
+        The token step passes it as ``client-id``. The Client ID is shown on the
+        App's settings page (e.g. ``Iv23li...``) and is a different value from the
+        App ID.
+
+        When neither this nor ``appIdSecret`` is set, the default secret names are
+        used, and the App ID is passed in its place while the Client ID secret is
+        empty, with a warning, so a repo switches to the Client ID as soon as the
+        secret is added. When both are set, the same fallback applies to the
+        names given. When only this is set, there is no fallback.
+
+        :default: - "PROJEN_APP_CLIENT_ID", unless ``appIdSecret`` is set
 
         :stability: experimental
         '''
-        result = self._values.get("app_id_secret")
+        result = self._values.get("client_id_secret")
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
@@ -12925,6 +12966,7 @@ def _typecheckingstub__f9975d58a3cca9992aa51d0da1572c207d374c146dec0474fc911a567
 def _typecheckingstub__cfe552d6288d1f706792afe5f041e666db050b8d0d3bb7062899a3bdefe652a8(
     *,
     app_id_secret: typing.Optional[builtins.str] = None,
+    client_id_secret: typing.Optional[builtins.str] = None,
     environment: typing.Optional[builtins.str] = None,
     owner: typing.Optional[builtins.str] = None,
     permissions: typing.Optional[typing.Union[_workflows_2b7f1587.AppPermissions, typing.Dict[builtins.str, typing.Any]]] = None,

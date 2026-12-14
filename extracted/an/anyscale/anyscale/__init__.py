@@ -54,6 +54,7 @@ from anyscale import (
     task as task,
     user as user,
     user_group as user_group,
+    warm_pool as warm_pool,
 )
 from anyscale._private.anyscale_client import AnyscaleClient, AnyscaleClientInterface
 from anyscale._private.sdk.base_sdk import Timer
@@ -92,6 +93,7 @@ from anyscale.skills import SkillsSDK
 from anyscale.task import TaskSDK
 from anyscale.user import UserSDK
 from anyscale.user_group import UserGroupSDK
+from anyscale.warm_pool import WarmPoolSDK
 from anyscale.workspace import WorkspaceSDK
 
 
@@ -169,7 +171,7 @@ class Anyscale:
 
         self._anyscale_client = AnyscaleClient(
             api_clients=(auth_block.anyscale_api_client, auth_block.api_client),
-            host=_host,
+            host=auth_block.host,
         )
         self._aggregated_instance_usage_sdk = AggregatedInstanceUsageSDK(
             client=self._anyscale_client
@@ -194,6 +196,7 @@ class Anyscale:
         self._project_sdk = ProjectSDK(client=self._anyscale_client)
         self._user_group_sdk = UserGroupSDK(client=self._anyscale_client)
         self._resource_quota_sdk = ResourceQuotaSDK(client=self._anyscale_client)
+        self._warm_pool_sdk = WarmPoolSDK(client=self._anyscale_client)
         self._role_sdk = RoleSDK(client=self._anyscale_client)
         self._role_binding_sdk = RoleBindingSDK(client=self._anyscale_client)
         self._service_account_sdk = ServiceAccountSDK(client=self._anyscale_client)
@@ -281,6 +284,9 @@ class Anyscale:
             client=client, logger=logger, timer=timer
         )
         obj._resource_quota_sdk = ResourceQuotaSDK(  # noqa: SLF001
+            client=client, logger=logger, timer=timer
+        )
+        obj._warm_pool_sdk = WarmPoolSDK(  # noqa: SLF001
             client=client, logger=logger, timer=timer
         )
         obj._workspace_sdk = WorkspaceSDK(  # noqa: SLF001
@@ -373,6 +379,10 @@ class Anyscale:
     @property
     def resource_quota(self) -> ResourceQuotaSDK:  # noqa: F811
         return self._resource_quota_sdk
+
+    @property
+    def warm_pool(self) -> WarmPoolSDK:  # noqa: F811
+        return self._warm_pool_sdk
 
     @property
     def role(self) -> RoleSDK:  # noqa: F811

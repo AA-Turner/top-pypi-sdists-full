@@ -9,6 +9,7 @@ from opentelemetry.trace import get_current_span
 
 from uncountable.integration.queue_runner import run_blocking_operation
 from uncountable.integration.queue_runner.datastore import Datastore
+from uncountable.integration.queue_runner.job_locks import JobLocks
 from uncountable.integration.queue_runner.job_process import (
     collect_cancelled_job_result,
     collect_exited_job_result,
@@ -23,6 +24,7 @@ from uncountable.integration.telemetry import Logger
 from uncountable.types import job_definition_t, queued_job_t
 
 REPEATED_START_ERROR_MIN_PREVIOUS_ATTEMPTS = 2
+JOB_LOCK_POLL_INTERVAL_SECS = 1
 
 
 def _collect_running_job_result(
@@ -56,6 +58,8 @@ class Worker:
         datastore: Datastore,
         running_jobs: dict[str, RunningJob],
         job_state_lock: asyncio.Lock,
+        shutdown_event: asyncio.Event,
+        job_locks: JobLocks,
     ) -> None:
         self.process_context = process_context
         self.process_slots = process_slots
@@ -65,12 +69,29 @@ class Worker:
         self.datastore = datastore
         self.running_jobs = running_jobs
         self.job_state_lock = job_state_lock
+        self.shutdown_event = shutdown_event
+        self.job_locks = job_locks
+
+    async def _wait_for_job_lock(self, *, queued_job_uuid: str) -> bool:
+        while not self.shutdown_event.is_set():
+            if await run_blocking_operation(
+                operation=partial(
+                    self.job_locks.try_acquire, queued_job_uuid=queued_job_uuid
+                )
+            ):
+                return True
+            await asyncio.sleep(JOB_LOCK_POLL_INTERVAL_SECS)
+        return False
 
     async def run_worker_loop(self) -> None:
         logger = Logger(get_current_span())
         while True:
             try:
                 queued_job = await self.listen_queue.get()
+                if not await self._wait_for_job_lock(
+                    queued_job_uuid=queued_job.queued_job_uuid
+                ):
+                    continue
                 async with self.process_slots:
                     async with self.job_state_lock:
                         stored_job = await run_blocking_operation(
@@ -79,7 +100,17 @@ class Worker:
                                 uuid=queued_job.queued_job_uuid,
                             )
                         )
-                        if stored_job is None:
+                        if (
+                            stored_job is None
+                            or stored_job.status != queued_job_t.JobStatus.QUEUED
+                            or self.shutdown_event.is_set()
+                        ):
+                            await run_blocking_operation(
+                                operation=partial(
+                                    self.job_locks.release,
+                                    queued_job_uuid=queued_job.queued_job_uuid,
+                                )
+                            )
                             continue
                         if (
                             queued_job.num_attempts

@@ -1,11 +1,13 @@
 //! Workspace graph and library-default analyzers backing the `untangle` rule pack.
 
 mod dependency_cycles;
+mod facade_bypass;
 mod go_graph;
 mod go_symbols;
 mod javascript_graph;
 mod javascript_symbols;
 mod module_graph;
+mod package_cycles;
 mod python_facts;
 mod redundancy;
 pub(crate) mod reexport;
@@ -37,6 +39,8 @@ pub(super) struct Finding {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum UntangleKind {
     ImportCycle,
+    PackageCycle,
+    BypassedPackageFacade,
     Unreferenced,
     DefaultArgument,
     OrphanedModule,
@@ -44,6 +48,11 @@ pub(super) enum UntangleKind {
     SingleUseWrapper,
     DuplicateDefinition,
     PrivateImportReexport,
+    IntraPackagePrivateImport,
+    CollidingExport,
+    UnreadInitParam,
+    DottedSymbolAlias,
+    ReexportCompatModule,
 }
 
 /// Whether `(callee_leaf, kw_name)` is exempt from `untangle/default-argument`.
@@ -250,12 +259,19 @@ fn findings_to_diagnostics(findings: Vec<Finding>) -> Vec<WorkspaceDiagnostic> {
             let rule = match finding.kind {
                 UntangleKind::Unreferenced => "unreferenced",
                 UntangleKind::ImportCycle => "import-cycle",
+                UntangleKind::PackageCycle => "package-cycle",
+                UntangleKind::BypassedPackageFacade => "bypassed-package-facade",
                 UntangleKind::DefaultArgument => "default-argument",
                 UntangleKind::OrphanedModule => "orphaned-module",
                 UntangleKind::SingleUseModule => "single-use-module",
                 UntangleKind::SingleUseWrapper => "single-use-wrapper",
                 UntangleKind::DuplicateDefinition => "duplicate-definition",
                 UntangleKind::PrivateImportReexport => "private-import-reexport",
+                UntangleKind::IntraPackagePrivateImport => "intra-package-private-import",
+                UntangleKind::CollidingExport => "colliding-export",
+                UntangleKind::UnreadInitParam => "unread-init-param",
+                UntangleKind::DottedSymbolAlias => "dotted-symbol-alias",
+                UntangleKind::ReexportCompatModule => "reexport-compat-module",
             };
             let places = finding
                 .places

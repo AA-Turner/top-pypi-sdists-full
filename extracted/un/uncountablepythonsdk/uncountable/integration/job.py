@@ -9,6 +9,7 @@ import simplejson
 
 from pkgs.argument_parser import CachedParser
 from pkgs.serialization_util import serialize_for_api
+from unc.serialization import SerialType
 from uncountable.core.async_batch import AsyncBatchProcessor
 from uncountable.core.client import Client
 from uncountable.core.file_upload import FileUpload
@@ -59,7 +60,7 @@ class Job[PT](ABC):
 
     @property
     @abstractmethod
-    def payload_type(self) -> type[PT]: ...
+    def payload_type(self) -> SerialType[PT]: ...
 
     @abstractmethod
     def run_outer(self, args: JobArguments) -> JobResult: ...

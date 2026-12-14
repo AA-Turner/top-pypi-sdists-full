@@ -2,24 +2,25 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for the shared OpenAI-compatible summary client."""
 
+import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 from sphinx.errors import ExtensionError
 
-from sphinx_llm.summary import SYSTEM_PROMPT, summarize_text
+from sphinx_llm.summary import (
+    SYSTEM_PROMPT,
+    MissingGenerationDependenciesError,
+    summarize_text,
+)
 
 
-def test_summarize_text_uses_openai_compatible_endpoint(monkeypatch):
+def test_summarize_text_uses_openai_compatible_endpoint(openai_response, monkeypatch):
     """Test model, endpoint, credentials, and prompt forwarding."""
     monkeypatch.setenv("TEST_API_KEY", "secret")
     monkeypatch.delenv("OPENAI_REASONING_EFFORT", raising=False)
-    response = SimpleNamespace(
-        choices=[
-            SimpleNamespace(message=SimpleNamespace(content=" Generated summary. "))
-        ]
-    )
+    response = openai_response(" Generated summary. ")
 
     with patch("openai.OpenAI") as mock_openai:
         mock_openai.return_value.chat.completions.create.return_value = response
@@ -55,13 +56,11 @@ def test_summarize_text_uses_openai_compatible_endpoint(monkeypatch):
     "base_url",
     ["", "http://localhost:8000/v1", "http://models.internal/v1"],
 )
-def test_summarize_text_allows_missing_api_key(monkeypatch, base_url):
+def test_summarize_text_allows_missing_api_key(openai_response, monkeypatch, base_url):
     """Test that any compatible endpoint can use a dummy credential."""
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-    response = SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content="Summary."))]
-    )
+    response = openai_response("Summary.")
 
     with patch("openai.OpenAI") as mock_openai:
         mock_openai.return_value.chat.completions.create.return_value = response
@@ -82,19 +81,22 @@ def test_summarize_text_requires_an_explicit_model(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "secret")
     monkeypatch.delenv("OPENAI_MODEL", raising=False)
 
-    with pytest.raises(ExtensionError, match="summary model"):
+    with pytest.raises(ExtensionError, match="summary model") as error:
         summarize_text("Page contents.")
+    assert "OPENAI_MODEL" in str(error.value)
+
+    with pytest.raises(ExtensionError, match="summary model") as error:
+        summarize_text("Page contents.", use_environment_defaults=False)
+    assert "OPENAI_MODEL" not in str(error.value)
 
 
-def test_summarize_text_uses_environment_configuration(monkeypatch):
+def test_summarize_text_uses_environment_configuration(openai_response, monkeypatch):
     """Test model, endpoint, credential, and reasoning environment variables."""
     monkeypatch.setenv("OPENAI_MODEL", "env-model")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://models.example.com/v1")
     monkeypatch.setenv("OPENAI_API_KEY", "secret")
     monkeypatch.setenv("OPENAI_REASONING_EFFORT", "low")
-    response = SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content="Summary."))]
-    )
+    response = openai_response("Summary.")
 
     with patch("openai.OpenAI") as mock_openai:
         mock_openai.return_value.chat.completions.create.return_value = response
@@ -112,13 +114,11 @@ def test_summarize_text_uses_environment_configuration(monkeypatch):
     ] == {"reasoning_effort": "low"}
 
 
-def test_summarize_text_can_omit_reasoning_effort(monkeypatch):
+def test_summarize_text_can_omit_reasoning_effort(openai_response, monkeypatch):
     """Test endpoints without reasoning support can omit the setting."""
     monkeypatch.setenv("OPENAI_API_KEY", "secret")
     monkeypatch.setenv("OPENAI_REASONING_EFFORT", "high")
-    response = SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content="Summary."))]
-    )
+    response = openai_response("Summary.")
 
     with patch("openai.OpenAI") as mock_openai:
         mock_openai.return_value.chat.completions.create.return_value = response
@@ -130,13 +130,31 @@ def test_summarize_text_can_omit_reasoning_effort(monkeypatch):
     )
 
 
-def test_summarize_text_can_disable_environment_defaults(monkeypatch):
+def test_summarize_text_merges_extra_body_over_built_in_fields(
+    openai_response, monkeypatch
+):
+    """Extra body fields are forwarded and override built-in request fields."""
+    monkeypatch.setenv("OPENAI_API_KEY", "secret")
+    response = openai_response("Summary.")
+
+    with patch("openai.OpenAI") as mock_openai:
+        mock_openai.return_value.chat.completions.create.return_value = response
+        summarize_text(
+            "Page contents.",
+            "test-model",
+            reasoning_effort="none",
+            extra_body={"reasoning_effort": "high", "temperature": 0.5},
+        )
+
+    kwargs = mock_openai.return_value.chat.completions.create.call_args.kwargs
+    assert kwargs["extra_body"] == {"reasoning_effort": "high", "temperature": 0.5}
+
+
+def test_summarize_text_can_disable_environment_defaults(openai_response, monkeypatch):
     """Dedicated adapters can isolate themselves from ambient OPENAI settings."""
     monkeypatch.setenv("OPENAI_BASE_URL", "https://ambient.example/v1")
     monkeypatch.setenv("OPENAI_REASONING_EFFORT", "high")
-    response = SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content="Summary."))]
-    )
+    response = openai_response("Summary.")
     with patch("openai.OpenAI") as mock_openai:
         mock_openai.return_value.chat.completions.create.return_value = response
         summarize_text(
@@ -167,12 +185,12 @@ def test_summarize_text_rejects_key_over_remote_plain_http(monkeypatch):
     assert "top-secret" not in str(error.value)
 
 
-def test_summarize_text_can_allow_key_over_remote_plain_http(monkeypatch):
+def test_summarize_text_can_allow_key_over_remote_plain_http(
+    openai_response, monkeypatch
+):
     """An explicit override permits authentication on a trusted HTTP network."""
     monkeypatch.setenv("TEST_API_KEY", "secret")
-    response = SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content="Summary."))]
-    )
+    response = openai_response("Summary.")
     with patch("openai.OpenAI") as mock_openai:
         mock_openai.return_value.chat.completions.create.return_value = response
         summarize_text(
@@ -196,12 +214,12 @@ def test_summarize_text_can_allow_key_over_remote_plain_http(monkeypatch):
         "http://[::1]:8000/v1",
     ],
 )
-def test_summarize_text_allows_key_over_loopback_http(monkeypatch, base_url):
+def test_summarize_text_allows_key_over_loopback_http(
+    openai_response, monkeypatch, base_url
+):
     """Authenticated local development endpoints remain supported."""
     monkeypatch.setenv("TEST_API_KEY", "secret")
-    response = SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content="Summary."))]
-    )
+    response = openai_response("Summary.")
     with patch("openai.OpenAI") as mock_openai:
         mock_openai.return_value.chat.completions.create.return_value = response
         summarize_text(
@@ -236,3 +254,33 @@ def test_summarize_text_rejects_malformed_or_empty_responses(monkeypatch, respon
         mock_openai.return_value.chat.completions.create.return_value = response
         with pytest.raises(ExtensionError, match="malformed or empty summary"):
             summarize_text("Page contents.", "test-model")
+
+
+@pytest.mark.parametrize(
+    ("timeout", "expected_options"),
+    [
+        (12.5, {"api_key": "not-used", "timeout": 12.5}),
+        (None, {"api_key": "not-used"}),
+    ],
+)
+def test_summarize_text_forwards_timeout_to_client(
+    clear_summary_environment, openai_response, timeout, expected_options
+):
+    """A configured timeout reaches the client; None leaves the SDK default."""
+    response = openai_response("Summary.")
+    with patch("openai.OpenAI") as mock_openai:
+        mock_openai.return_value.chat.completions.create.return_value = response
+        summarize_text("Page contents.", "test-model", timeout=timeout)
+    mock_openai.assert_called_once_with(**expected_options)
+
+
+def test_summarize_text_reports_missing_generation_dependencies(monkeypatch):
+    """Test that a missing openai package points users at the gen extra."""
+    monkeypatch.setitem(sys.modules, "openai", None)
+
+    with pytest.raises(
+        MissingGenerationDependenciesError, match=r"pip install sphinx-llm\[gen\]"
+    ) as excinfo:
+        summarize_text("Page contents.", "test-model")
+
+    assert isinstance(excinfo.value.__cause__, ImportError)

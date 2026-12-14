@@ -67,6 +67,8 @@ pub struct ControlConfig {
     pub sync_at_least_every_seconds: Option<u64>,
     /// Seconds `sqb location serve` waits after a failed warehouse read before its first retry; later retries wait twice as long.
     pub sync_retry_after_seconds: Option<u64>,
+    /// How many plans `sqb location serve` runs at once, each in its own interpreter.
+    pub plan_slots: Option<u32>,
 }
 
 /// Each declared pool's limit, and its limit on each target in `[targets]`, overrides applied.
@@ -91,6 +93,15 @@ pub struct ChangesConfig {
     pub counts: Option<Vec<String>>,
     /// One of `CHANGE_REACHES`.
     pub reach: Option<String>,
+}
+
+/// `[git]` of `sqlbuild_project.toml`: what `--since` compares with and extracts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GitConfig {
+    /// The ref `--since @base` names.
+    pub base_ref: Option<String>,
+    /// Repository-relative paths, with `/` separators, extracted with the base revision.
+    pub since_include: Vec<String>,
 }
 
 /// `[dynamic]` of `sqlbuild_project.toml`: when a build may take over paused dynamic models.

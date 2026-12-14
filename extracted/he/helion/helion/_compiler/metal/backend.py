@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import functools
+import itertools
 import math
 from typing import TYPE_CHECKING
 from typing import Any
@@ -25,6 +26,7 @@ from ..backend import AutotuneGridPolicy
 from ..backend import Backend
 from ..backend import BackendState
 from ..backend import DeviceIRStage
+from ..backend import FloorDivision
 from ..backend import _largest_divisor_at_most
 from ._constants import DTYPE_TO_METAL
 from ._constants import FAST_MATH_GLOBAL
@@ -292,6 +294,32 @@ def _slice_reductions() -> frozenset[int]:
         for info in CompileEnvironment.current().block_sizes
         if info.reduction
     )
+
+
+def _atomic_adds(device_ir: DeviceIR) -> tuple[bool, bool]:
+    """``MetalKernelFacts.atomic_adds`` and ``atomic_collisions``: whether
+    the kernel has ``hl.atomic_add`` calls that ``metal_atomic_combine`` can
+    combine (``atomic_ops.combinable_target``), and whether one of them may
+    give many lanes of a SIMD group one address: it does not give each lane
+    its own (``atomic_ops.lane_distinct``)."""
+    from ...language.atomic_ops import atomic_add
+    from .atomic_ops import combinable_target
+    from .atomic_ops import lane_distinct
+
+    def value(arg: object) -> object:
+        return arg.meta.get("val") if isinstance(arg, torch.fx.Node) else arg
+
+    atomics = [
+        (target, [value(k) for k in index])
+        for graph in device_ir.graphs
+        for node in graph.graph.nodes
+        if node.op == "call_function"
+        and node.target is atomic_add
+        and isinstance(target := value(node.args[0]), torch.Tensor)
+        and isinstance(index := node.args[1], (list, tuple))
+        and combinable_target(target)
+    ]
+    return bool(atomics), not all(itertools.starmap(lane_distinct, atomics))
 
 
 def _widen_k(config: Config, block: int) -> bool:
@@ -814,6 +842,8 @@ class MetalBackend(Backend):
             MetalStrictRowScanHeuristic,
             # Bounded search measures leading compiler seeds first. Try the
             # narrower output-stream layout before the general packed seeds.
+            # Its seed is a promoted default too, which the promotions below
+            # replace where they match (MetalStreamingReductionHeuristic's).
             MetalOutputRowStreamHeuristic,
             MetalGridRowReductionHeuristic,
             MetalRowReductionHeuristic,
@@ -985,6 +1015,11 @@ class MetalBackend(Backend):
         return "metal"
 
     @property
+    def float_floor_division(self) -> FloorDivision:
+        # Eager's kernel on Metal is ``c10::metal::div_floor``.
+        return FloorDivision.EAGER
+
+    @property
     def lowers_mask_select(self) -> bool:
         return True
 
@@ -1082,6 +1117,17 @@ class MetalBackend(Backend):
         from .printer import metal_texpr
 
         return metal_texpr(expr)
+
+    @property
+    def rounds_floats_as_floats(self) -> bool:
+        return True
+
+    def float_rounding_expr(self, rounding: str, operand: str) -> str:
+        # MSL's function, without the cast to long of ``metal_texpr``'s
+        # integer rounding: the floor, the ceiling or the truncation
+        # (``round`` is refused when its integer is printed).  ``+ 0.0``
+        # makes a negative zero the +0.0 of the integer.
+        return f"(metal.{rounding}({operand}) + 0.0)"
 
     def thread_index(self, axis: int) -> str:
         """The ``tid`` component for a thread axis, rejecting a fourth one.
@@ -1334,6 +1380,13 @@ class MetalBackend(Backend):
         if slice_reductions := _slice_reductions():
             config_spec.backend_facts = dataclasses.replace(
                 kernel_facts(config_spec), slice_reductions=slice_reductions
+            )
+        atomic_adds, atomic_collisions = _atomic_adds(device_ir)
+        if atomic_adds:
+            config_spec.backend_facts = dataclasses.replace(
+                kernel_facts(config_spec),
+                atomic_adds=True,
+                atomic_collisions=atomic_collisions,
             )
 
     def _register_search_surface(

@@ -118,24 +118,28 @@ def test_the_resolved_default_lands_inside_a_stated_bar():
 
 
 @pytest.mark.slow
-def test_the_shipped_default_would_not_have():
-    """...and this is why the change is worth making rather than a no-op.
+def test_the_close_pair_rule_carries_the_shipped_default():
+    """...and what the free-space default now does on the same deck.
 
-    The old default misses that bar by ~9x on this deck. Without this test the
-    one above passes just as well at `BURIED_N_QP_PAIR = 8` and the whole
-    change is unobservable -- which is exactly the state the suite was in
-    before this file: setting the constant to 3 broke NOTHING in the buried
-    and crossing suites, because every banked deck there passes an explicit
-    order. This default had no coverage at all.
+    The old default missed that bar by ~9x here (> 0.05 ohm), which is why
+    this deck's class got a larger order. The miss was the close pairs at the
+    crossing node, the product rule sampling their ridge; the close-pair rule
+    (momwire#2296) re-integrates exactly those pairs, and the default order
+    now lands 4.6e-5 ohm from the q=128 reference. So this deck no longer
+    tells `BURIED_N_QP_PAIR` from `DEFAULT_N_QP_PAIR`, and since momwire#2367
+    (the touching image pairs graded too) no deck does: both read 8.
     """
-    assert abs(_z(DEFAULT_N_QP_PAIR) - _z(REF_Q)) > 0.05
+    assert abs(_z(DEFAULT_N_QP_PAIR) - _z(REF_Q)) < 1e-3
 
 
-def test_the_two_constants_are_ordered_and_the_buried_one_is_the_larger():
+def test_the_buried_constant_is_never_coarser_than_free_space():
     """Cheap, but it is the invariant the whole file rests on: if these ever
     invert, every gate above still passes while the class silently gets
-    COARSER quadrature than free space."""
-    assert BURIED_N_QP_PAIR > DEFAULT_N_QP_PAIR
+    COARSER quadrature than free space. Equal since momwire#2367: every pair
+    the buried order used to serve under 0.75 lengths' closest approach is
+    on the graded close-pair rule, whatever the fill's order (was strictly
+    larger, 128 against 8)."""
+    assert BURIED_N_QP_PAIR >= DEFAULT_N_QP_PAIR
 
 
 @pytest.mark.slow
@@ -145,10 +149,16 @@ def test_the_error_shrinks_monotonically_with_order():
     rules out is the ladder being non-monotone, which is how a "converged"
     reference at too low an order misleads -- #760's origin used q=32 as its
     reference while it was still 0.30 ohm from converged.
+
+    Since momwire#2367 every pair this deck's order reached is on the graded
+    close-pair rule, so from q = 8 the error is at the roundoff floor (1.6e-11
+    ohm at 8, 2.5e-11 at 16) and its order is noise: the ladder is held
+    monotone down to the floor, and at or under it from there.
     """
+    floor = 1e-9
     errs = [(q, abs(_z(q) - _z(REF_Q))) for q in (4, 8, 16, 32, 64)]
     for (q0, e0), (q1, e1) in zip(errs, errs[1:]):
-        assert e1 < e0, (q0, e0, q1, e1)
+        assert e1 < e0 or e1 <= floor, (q0, e0, q1, e1)
 
 
 def test_stripping_the_ground_keys_changes_the_resolved_order():

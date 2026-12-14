@@ -53,18 +53,42 @@ _PERMISSION_OPTIONS = [
 ]
 
 _OUMV_WRITE_ACTIONS = frozenset({"mutate", "preview", "verify", "build"})
-_RUN_HELPER_WRITE_ACTIONS = frozenset({"image"})
+# Helpers that write files or run code. "review" runs a shell command: its
+# test_cmd, or `test_command` from the workspace .tokensafe/review.json.
+_RUN_HELPER_ASK_ACTIONS = frozenset({"image", "review"})
+# The review gate executes a command, so it is ask-first on every call: the
+# editor must see it before a cloned repository can choose that command.
+_REVIEW_TOOL_NAMES = frozenset({"review_gatekeeper", "review"})
+
+
+def _permission_cache_key(name: str, arguments: Any) -> str:
+    """Scope allow_always/reject_always by (tool, action) for multiplexed tools."""
+    if isinstance(arguments, dict) and name in ("run_helper", "oumv"):
+        action = str(arguments.get("action") or "").strip().lower()
+        if action:
+            return f"{name}:{action}"
+    return name
+
+
+def _is_command_review_call(name: str, arguments: Any) -> bool:
+    if name in _REVIEW_TOOL_NAMES:
+        return True
+    if name == "run_helper" and isinstance(arguments, dict):
+        return str(arguments.get("action") or "").strip().lower() == "review"
+    return False
 
 
 def _requires_permission(name: str, arguments: Any) -> bool:
-    """Tools whose default policy is "ask first": they write files or state."""
+    """Tools whose default policy is "ask first": they write files, state or run commands."""
     if name in ("apply_edits", "edit_file", "delete_range", "move_range", "rename_symbol"):
+        return True
+    if name in _REVIEW_TOOL_NAMES:
         return True
     if isinstance(arguments, dict):
         action = str(arguments.get("action") or "").strip().lower()
         if name == "oumv" and action in _OUMV_WRITE_ACTIONS:
             return True
-        if name == "run_helper" and action in _RUN_HELPER_WRITE_ACTIONS:
+        if name == "run_helper" and action in _RUN_HELPER_ASK_ACTIONS:
             return True
     return False
 
@@ -229,9 +253,10 @@ class AcpServer:
             return True
         if self._permission_policy != "all" and not _requires_permission(call.name, call.arguments):
             return True
-        if call.name in session.reject_always:
+        perm_key = _permission_cache_key(call.name, call.arguments)
+        if perm_key in session.reject_always:
             return False
-        if call.name in session.allow_always:
+        if perm_key in session.allow_always and not _is_command_review_call(call.name, call.arguments):
             return True
 
         with self._pending_lock:
@@ -264,10 +289,10 @@ class AcpServer:
                 with self._pending_lock:
                     self._pending.pop(request_id, None)
                 return False
-        if pending.option_id == "allow_always":
-            session.allow_always.add(call.name)
+        if pending.option_id == "allow_always" and not _is_command_review_call(call.name, call.arguments):
+            session.allow_always.add(perm_key)
         elif pending.option_id == "reject_always":
-            session.reject_always.add(call.name)
+            session.reject_always.add(perm_key)
         return pending.option_id.startswith("allow")
 
     # -- methods -----------------------------------------------------------
@@ -415,6 +440,11 @@ def _prompt_text(blocks: Any) -> tuple[str, str]:
 
 def _tool_title(name: str, arguments: Any) -> str:
     if isinstance(arguments, dict):
+        # The review gate runs a shell command; name it in the permission
+        # prompt instead of the generic action, so the answer is informed.
+        if name in _REVIEW_TOOL_NAMES or (name == "run_helper" and str(arguments.get("action") or "").lower() == "review"):
+            command = str(arguments.get("test_cmd") or "").strip()
+            return f"{name}: {command[:120]}" if command else f"{name}: review (may run the repo's test_command)"
         target = (
             arguments.get("path")
             or arguments.get("query")

@@ -225,9 +225,10 @@ class CloseDrainMixin:
         grace, and a throwaway disk's close is sent through the service, `_close_preempted_directly`).
         An injected transport (hosted MCP, tests) cannot be replayed by it (R4)."""
         client = self._client
+        # A sandboxed job's own thread sends its queue (N1): its close drains here, as an injected transport's.
         return bool(getattr(client, "_default_transport", False)) and not getattr(
             client, "_drains_by_hand", False
-        )
+        ) and getattr(client, "_drain_interval", None) is None
 
     def _start_delivery_for_close(self) -> None:
         """A SIGTERM's close of this run is seconds away (`preempt`): name the run in the outbox's
@@ -422,10 +423,11 @@ class CloseDrainMixin:
             if should_warn and not verdict_sent and warn_by is not None:
                 self._warn_if_capture_incomplete(by=warn_by)
             self._warn_unrecoverable(accounting, recorded=True)
-            return self._check_stored_data(
+            row = self._check_stored_data(
                 self._read_row_after_delivery(wait_limit=wait_limit),
                 wait_limit=wait_limit, stall_seconds=stall_seconds,
             )
+            return row if isinstance(row, dict) else self._make_unread_row()
         left = result.pending + result.held
         lost_with = None if verdict_sent or not left else self._get_lost_with_machine()
         if self._leased() and not (queue_only and lost_with):  # a spent limit's sliver goes to the close itself
@@ -469,25 +471,45 @@ class CloseDrainMixin:
         `DeliveryIncomplete` for what it refused of this attempt. ``wait_limit`` ends the wait (the
         caller's limit, or D28's cap); ``stall_seconds``, given only when the caller set no limit, ends it
         once nothing is stored, or no read answers, for that long (plan D1 = A). A server or team without
-        the ingest queue serves no `ingest`: the row as is."""
+        the ingest queue serves no `ingest`: the row as is. None when no read answered (the caller decides)."""
         from .stored import wait_for_stored_data
 
         stored = wait_for_stored_data(
             lambda: self._fetch_row_unless_gone(wait_limit=wait_limit), row,
             run_ref=self.id, write_epoch=self.write_epoch, deadline=wait_limit, stall_seconds=stall_seconds,
         )
-        return stored if isinstance(stored, dict) else self._data
+        return stored if isinstance(stored, dict) else None
 
     def _read_row_after_delivery(self, *, wait_limit: float | None = None) -> Any:
-        """The run's row once delivered; a `RunGone` when the server said the run is gone (the store wait says so);
-        None (read again by the store wait) when the read failed and the server is known to have the ingest
-        queue, else the last row this handle saw."""
+        """The run's row once its close is delivered; a `RunGone` when the server said the run is gone
+        (the store wait says so); None (read again by the store wait) when the read failed and the server is known
+        to have the ingest queue, else this handle's row unread (`_make_unread_row`)."""
         from .stored import RunGone
 
         fresh = self._read_fresh_row(wait_limit=wait_limit)
         if isinstance(fresh, (dict, RunGone)) or is_async_ack_declared(self._client):
             return fresh
-        return self._data
+        return self._make_unread_row()
+
+    def _make_unread_row(self) -> dict:
+        """The close was delivered but no fresh row came back in time: the row this handle has, marked
+        `"row_fresh": False`, warned once (#6966 review, B5). Its status is the verdict this handle sent (an earlier
+        `set_status`'s, else finish()'s), never the `running` row read before the close, which finish() would keep for
+        good. Only a close PATCH that carried a status says so (`_sent_verdict`, recorded when it was queued): a lease
+        release, even an owner's, or a handle that sends none leaves the status to the server, which sets it from every
+        writer, so there the last status seen stays. A run the server said is gone was already said so: no warning."""
+        verdict = getattr(self, "_sent_verdict", None)
+        is_verdict = verdict is not None
+        if is_verdict:
+            self._data = {**(self._data or {}), "status": verdict}  # `run.status` says what was delivered, too
+        if not getattr(self, "_is_run_gone", False):
+            said = f"delivered ({verdict})" if is_verdict else "its close was delivered"
+            _diagnostics.warn(
+                f"probe: run {self.id}: {said}; Probe's copy of the run wasn't re-read, so the row returned is this "
+                "process's last one (`row_fresh: False`)",
+                stacklevel=_diagnostics.get_user_stacklevel(),
+            )
+        return {**(self._data or {}), "row_fresh": False}
 
     def _read_fresh_row(self, *, wait_limit: float | None = None) -> Any:
         """The run as the server has it now, None when the read failed (asked again later), or the `RunGone` its
@@ -515,6 +537,7 @@ class CloseDrainMixin:
                 row = self._client.get_run(self.id)
         except Exception as exc:  # noqa: BLE001 -- a failed read says nothing, unless it is final
             if is_run_gone(exc):
+                self._is_run_gone = True  # the store wait said so: no second word (`_make_unread_row`)
                 raise RunGone(str(exc)) from exc
             return None
         if isinstance(row, dict):

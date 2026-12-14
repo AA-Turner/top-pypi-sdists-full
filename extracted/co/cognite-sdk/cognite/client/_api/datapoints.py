@@ -50,8 +50,11 @@ from cognite.client.data_classes.datapoint_aggregates import Aggregate
 from cognite.client.utils._auxiliary import (
     find_duplicates,
     is_positive_int,
+    no_op,
     split_into_chunks,
+    unpack_items_in_payload,
 )
+from cognite.client.utils._concurrency import AsyncSDKTask, execute_async_tasks
 from cognite.client.utils._experimental import FeaturePreviewWarning
 from cognite.client.utils._identifier import Identifier
 from cognite.client.utils._importing import local_import
@@ -87,6 +90,7 @@ class DatapointsAPI(APIClient):
         self._DPS_INSERT_LIMIT = 100_000
         self._RETRIEVE_LATEST_LIMIT = 100
         self._POST_DPS_OBJECTS_LIMIT = 10_000
+        self._DELETE_RANGES_LIMIT = 10_000
 
         self.query_validator = _DpsQueryValidator(dps_limit_raw=self._DPS_LIMIT_RAW, dps_limit_agg=self._DPS_LIMIT_AGG)
         self._insert_states_warning = FeaturePreviewWarning(
@@ -2053,18 +2057,32 @@ class DatapointsAPI(APIClient):
         await self._delete_datapoints_ranges(valid_ranges)
 
     async def _delete_datapoints_ranges(self, delete_range_objects: list[dict]) -> None:
-        await self._post(
-            url_path=self._RESOURCE_PATH + "/delete",
-            json={"items": delete_range_objects},
-            semaphore=self._get_semaphore("delete"),
+        tasks = [
+            AsyncSDKTask(
+                self._post,
+                url_path=self._RESOURCE_PATH + "/delete",
+                json={"items": chunk},
+                semaphore=self._get_semaphore("delete"),
+            )
+            for chunk in split_into_chunks(delete_range_objects, self._DELETE_RANGES_LIMIT)
+        ]
+        summary = await execute_async_tasks(tasks)
+        summary.raise_compound_exception_if_failed_tasks(
+            task_unwrap_fn=unpack_items_in_payload,
+            task_list_element_unwrap_fn=no_op,
         )
 
     async def insert_dataframe(self, df: pd.DataFrame, dropna: bool = True) -> None:
         """Insert a dataframe containing datapoints to one or more time series.
 
-        The index of the dataframe must contain the timestamps (pd.DatetimeIndex). The column identifiers
+        The index of the dataframe must contain the timestamps (pd.DatetimeIndex), and should be timezone-aware. The column identifiers
         must contain the IDs (``int``), external IDs (``str``) or instance IDs (``NodeId`` or 2-tuple (space, ext. ID))
         of the already existing time series to which the datapoints from that particular column will be written.
+
+        .. deprecated:: 8.28.0
+            A naive index is currently interpreted as UTC, but this is deprecated: in the next major version, a
+            timezone-naive index will raise an error. To future-proof your code, use ``df.tz_localize('UTC')``
+            (assuming the timestamps are in UTC).
 
         Note:
             The column identifiers must be unique.
@@ -2094,13 +2112,21 @@ class DatapointsAPI(APIClient):
                 ...         "foo": np.random.normal(0, 1, 100),
                 ...         node_id: np.random.normal(0, 1, 100),
                 ...     },
-                ...     index=pd.date_range(start="2018-01-01", periods=100, freq="1d"),
+                ...     index=pd.date_range(start="2018-01-01", periods=100, freq="1d", tz="UTC"),
                 ... )
                 >>> client.time_series.data.insert_dataframe(df)
         """
         np, pd = local_import("numpy", "pandas")
         if not isinstance(df.index, pd.DatetimeIndex):
             raise ValueError(f"DataFrame index must be `pd.DatetimeIndex`, got: {type(df.index)}")
+        if df.index.tz is None:
+            warnings.warn(
+                "Inserting a DataFrame with a timezone-naive index is deprecated: it is currently interpreted as UTC, "
+                "but in the next major version a timezone-aware index will be required. Make the index timezone-aware, "
+                "e.g. with `df.tz_localize('UTC')`.",
+                FutureWarning,
+                stacklevel=2,
+            )
         if df.columns.has_duplicates:
             raise ValueError(f"DataFrame columns must be unique. Duplicated cols: {find_duplicates(df.columns)}.")
         if np.isinf(df.select_dtypes(include="number")).any(axis=None):

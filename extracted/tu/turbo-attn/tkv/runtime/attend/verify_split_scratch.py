@@ -66,7 +66,7 @@ def scenario_bytes(
         int(batch) * pages_per_seq * 4 + (3 * int(batch) + 2) * 4,
     ]
     if shape.loader == LOADER_TKV:
-        parts += [slots * codec_bytes_per_token(shape), slots * shape.num_kv_heads * 2]
+        parts.append(slots * codec_bytes_per_token(shape, page_size))
         parts += ring_bytes(shape, int(batch))
     else:
         parts += [slots * shape.num_kv_heads * shape.head_dim * elem] * 2
@@ -90,15 +90,8 @@ def ring_bytes(shape: VerifyShape, batch: int) -> list[int]:
     ]
 
 
-def codec_bytes_per_token(shape: VerifyShape) -> int:
-    from tkv.kernels.cuda_compress_store import fused_cs_layout
-
-    k_pd = (shape.head_dim * shape.k_bw + 7) // 8
-    v_pd = (shape.head_dim * shape.v_bw + 7) // 8
-    layout = fused_cs_layout(
-        num_kv_heads=shape.num_kv_heads, k_packed_dim=k_pd, v_packed_dim=v_pd, page_size=1
-    )
-    return int(layout["total_bytes"])
+def codec_bytes_per_token(shape: VerifyShape, page_size: int) -> int:
+    return int(shape.codec_layout(page_size)["total_bytes"])
 
 
 class ScratchMeter:

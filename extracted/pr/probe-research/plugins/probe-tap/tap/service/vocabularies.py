@@ -73,6 +73,12 @@ class Cap:
     #: `api.call`, `files.hash` and `credentials.hold` (plan D10, D20, D21): a training
     #: process sends no HTTP and hashes nothing itself.
     SDK_RELAY = "sdk.relay.v1"
+    #: The 5 SDK methods (`handoff.FENCED_SDK_METHODS`) are served to a sandboxed caller (D31, N1): said only to a
+    #: hello with `drains_itself` (D-N1-4), and only while all 5 are (`policy`'s assert, D-N1-1). Decision 14.
+    SDK_FENCED = "sdk_fenced"
+    #: The drop folder carries `api.call` bodies and answers past 512 KiB as body files (N1-3, D-N1-13): a
+    #: sandboxed SDK that reaches this service only there is served (`sdk_fenced`) only beside it.
+    DROP_BODIES = "drop.bodies.v1"
     #: `api.call` with `stream: true` (the live events' SSE, rl-next W55): a held response whose
     #: body goes into a socket the caller passed, as it comes.
     SDK_RELAY_STREAM = "sdk.relay.stream.v1"
@@ -84,7 +90,8 @@ class Cap:
 
 CAPS = frozenset({
     Cap.ACTION_SANDBOX, Cap.HOOKS_PROXY, Cap.HOOKS_PROXY_V2, Cap.HOOKS_PROXY_SHIM2,
-    Cap.OUTBOX_JOURNAL, Cap.SDK_RELAY, Cap.SDK_RELAY_STREAM, Cap.MESSAGE_PARTIAL,
+    Cap.OUTBOX_JOURNAL, Cap.SDK_RELAY, Cap.SDK_RELAY_STREAM, Cap.MESSAGE_PARTIAL, Cap.SDK_FENCED,
+    Cap.DROP_BODIES,
 })
 #: What a delivery service (the SDK's own, `probe.sdk.delivery.service`) serves: the SDK's parts only.
 DELIVERY_CAPS = frozenset({Cap.OUTBOX_JOURNAL, Cap.SDK_RELAY, Cap.SDK_RELAY_STREAM})
@@ -315,6 +322,9 @@ class BackgroundRefusal:
     STOPPING = "stopping"  # this service is on its way out
     UNUSABLE = "unusable"  # the folder or interpreter named is not this user's to run
     UNKNOWN_ENDPOINT = "unknown_endpoint"  # PROBE_BASE_URL not an endpoint the config names (D10)
+    #: Not a failure: a sandboxed SDK sends its own queue from a thread of its own, through this service's relay
+    #: (N1, D-N1-10). The machine service reads and starts nothing for a sandbox's folder.
+    IN_PROCESS = "drain_in_process"
 
 
 BACKGROUND_REFUSALS = frozenset(
@@ -325,6 +335,7 @@ BACKGROUND_REFUSALS = frozenset(
         BackgroundRefusal.STOPPING,
         BackgroundRefusal.UNUSABLE,
         BackgroundRefusal.UNKNOWN_ENDPOINT,
+        BackgroundRefusal.IN_PROCESS,
     }
 )
 

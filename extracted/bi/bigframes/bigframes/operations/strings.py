@@ -14,11 +14,23 @@
 
 from __future__ import annotations
 
+import math
 import re
-from typing import Generic, Hashable, Literal, Optional, TypeVar, Union
+from typing import (
+    Any,
+    Generic,
+    Hashable,
+    Literal,
+    Optional,
+    TypeVar,
+    Union,
+)
 
 import bigframes_vendored.constants as constants
 import bigframes_vendored.pandas.core.strings.accessor as vendorstr
+import pandas
+import pyarrow
+from pandas.api import extensions as pd_ext
 
 import bigframes.core.col
 import bigframes.core.indexes.base as indices
@@ -160,16 +172,28 @@ class StringMethods(Generic[T]):
     def capitalize(self) -> T:
         return self._data._apply_unary_op(ops.capitalize_op)
 
-    def match(self, pat, case=True, flags=0) -> T:
+    def match(
+        self,
+        pat: str,
+        case: bool = True,
+        flags: int = 0,
+        na: bool | None = None,
+    ) -> T:
         # \A anchors start of entire string rather than start of any line in multiline mode
         adj_pat = rf"\A{pat}"
-        return self.contains(pat=adj_pat, case=case, flags=flags)
+        return self.contains(pat=adj_pat, case=case, flags=flags, na=na)
 
-    def fullmatch(self, pat, case=True, flags=0) -> T:
+    def fullmatch(
+        self,
+        pat: str,
+        case: bool = True,
+        flags: int = 0,
+        na: bool | None = None,
+    ) -> T:
         # \A anchors start of entire string rather than start of any line in multiline mode
         # \z likewise anchors to the end of the entire multiline string
         adj_pat = rf"\A{pat}\z"
-        return self.contains(pat=adj_pat, case=case, flags=flags)
+        return self.contains(pat=adj_pat, case=case, flags=flags, na=na)
 
     def get(self, i: int) -> T:
         return self._data._apply_unary_op(ops.GetItemOp(key=i))
@@ -192,17 +216,29 @@ class StringMethods(Generic[T]):
         )
 
     def contains(
-        self, pat, case: bool = True, flags: int = 0, *, regex: bool = True
+        self,
+        pat,
+        case: bool = True,
+        flags: int = 0,
+        na: bool | None = None,
+        regex: bool = True,
     ) -> T:
         if not case:
-            return self.contains(pat=pat, flags=flags | re.IGNORECASE, regex=True)
+            return self.contains(
+                pat=pat, flags=flags | re.IGNORECASE, na=na, regex=True
+            )
+        na_val = _normalize_na_bool(na)
         if regex:
             re2flags = _parse_flags(flags)
             if re2flags:
                 pat = re2flags + pat
-            return self._data._apply_unary_op(ops.StrContainsRegexOp(pat=pat))
+            result = self._data._apply_unary_op(ops.StrContainsRegexOp(pat=pat))
         else:
-            return self._data._apply_unary_op(ops.StrContainsOp(pat=pat))
+            result = self._data._apply_unary_op(ops.StrContainsOp(pat=pat))
+
+        if na_val is not None:
+            result = result._apply_binary_op(na_val, ops.fillna_op)
+        return result
 
     def extract(self, pat: str, flags: int = 0) -> df.DataFrame:
         re2flags = _parse_flags(flags)
@@ -261,18 +297,28 @@ class StringMethods(Generic[T]):
     def startswith(
         self,
         pat: Union[str, tuple[str, ...]],
+        na: bool | None = None,
     ) -> T:
+        na_val = _normalize_na_bool(na)
         if not isinstance(pat, tuple):
             pat = (pat,)
-        return self._data._apply_unary_op(ops.StartsWithOp(pat=pat))
+        result = self._data._apply_unary_op(ops.StartsWithOp(pat=pat))
+        if na_val is not None:
+            result = result._apply_binary_op(na_val, ops.fillna_op)
+        return result
 
     def endswith(
         self,
         pat: Union[str, tuple[str, ...]],
+        na: bool | None = None,
     ) -> T:
+        na_val = _normalize_na_bool(na)
         if not isinstance(pat, tuple):
             pat = (pat,)
-        return self._data._apply_unary_op(ops.EndsWithOp(pat=pat))
+        result = self._data._apply_unary_op(ops.EndsWithOp(pat=pat))
+        if na_val is not None:
+            result = result._apply_binary_op(na_val, ops.fillna_op)
+        return result
 
     def split(
         self,
@@ -330,3 +376,22 @@ def _parse_flags(flags: int) -> Optional[str]:
         return "(?" + "".join(re2flags) + ")"
     else:
         return None
+
+
+def _normalize_na_bool(na: Any) -> bool | None:
+    """Normalize `na` for boolean string predicates, returning None for null."""
+    if any(na is x for x in (None, pandas.NA, pd_ext.no_default)):
+        return None
+    if pandas.api.types.is_bool(na):
+        return bool(na)
+    if pandas.api.types.is_float(na) and math.isnan(na):
+        return None
+    if isinstance(na, pyarrow.Scalar):
+        if not na.is_valid:
+            return None
+        if pyarrow.types.is_boolean(na.type):
+            return bool(na.as_py())
+    raise ValueError(
+        "na must be None, pd.NA, np.nan, True, False, "
+        f"or a boolean/null pyarrow.Scalar; got {type(na).__name__}"
+    )

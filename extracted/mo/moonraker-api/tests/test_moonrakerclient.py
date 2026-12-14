@@ -7,8 +7,9 @@
 """Moonraker client API tests."""
 
 import asyncio
+from functools import partial
 from json import JSONDecodeError
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import pytest
 from aiohttp import ClientSession, ClientWebSocketResponse, web
@@ -210,8 +211,53 @@ async def test_api_send_error(aiohttp_server, moonraker):
     assert moonraker.state == WEBSOCKET_STATE_STOPPED
 
 
+@pytest.mark.parametrize(
+    ("recv_message", "send_message"),
+    [
+        pytest.param(None, None, id="both-close-normally"),
+        pytest.param(None, "send failed", id="receive-closes-send-fails"),
+        pytest.param("receive failed", "send failed", id="both-fail"),
+    ],
+)
+async def test_api_loops_finish_together(
+    aiohttp_server, moonraker, monkeypatch, recv_message, send_message
+):
+    await create_moonraker_service_looping(aiohttp_server)
+    finish = asyncio.Event()
+    recv_error = ClientConnectionError(recv_message) if recv_message else None
+    send_error = ClientConnectionError(send_message) if send_message else None
+    errors = tuple(error for error in (recv_error, send_error) if error is not None)
+
+    async def finish_loop(
+        error: ClientConnectionError | None, _websocket: ClientWebSocketResponse
+    ) -> None:
+        await finish.wait()
+        if error is not None:
+            raise error
+
+    monkeypatch.setattr(moonraker, "loop_recv", partial(finish_loop, recv_error))
+    monkeypatch.setattr(moonraker, "loop_send", partial(finish_loop, send_error))
+    await moonraker.connect()
+    session = moonraker.session
+
+    async with moonraker.request("printer.info") as pending:
+        finish.set()
+        expected = ClientConnectionError if errors else asyncio.CancelledError
+        with pytest.raises(expected) as failure:
+            await pending.get_result()
+
+    await moonraker.disconnect()
+    assert not errors or failure.value in errors
+    assert moonraker.listener.on_exception.await_args_list == (
+        [call(failure.value)] if errors else []
+    )
+    assert moonraker.state == WEBSOCKET_STATE_STOPPED
+    assert session.closed
+
+
 async def test_api_recv_error(aiohttp_server, moonraker):
     """A later reply succeeds even if the next frame fails an earlier request."""
+
     async def handler(request):
         ws = web.WebSocketResponse()
         await ws.prepare(request)
@@ -268,29 +314,45 @@ async def test_temperature_sensors_live_updates(aiohttp_server, moonraker):
         assert discovery["params"] == {
             "objects": {"heaters": ["available_sensors", "available_monitors"]},
         }
-        await ws.send_json({
-            "jsonrpc": "2.0",
-            "id": discovery["id"],
-            "result": {"status": {"heaters": {
-                "available_sensors": ["extruder", "heater_bed", chamber],
-                "available_monitors": [monitor, "extruder"],
-            }}},
-        })
+        await ws.send_json(
+            {
+                "jsonrpc": "2.0",
+                "id": discovery["id"],
+                "result": {
+                    "status": {
+                        "heaters": {
+                            "available_sensors": ["extruder", "heater_bed", chamber],
+                            "available_monitors": [monitor, "extruder"],
+                        }
+                    }
+                },
+            }
+        )
         subscription = await ws.receive_json()
         assert subscription["method"] == "printer.objects.subscribe"
-        assert subscription["params"] == {"objects": {
-            "print_stats": None,
-            "extruder": ["target", "temperature"],
-            "heater_bed": ["temperature"],
-            chamber: ["temperature"],
-            monitor: ["temperature"],
-        }}
-        await ws.send_json({
-            "jsonrpc": "2.0", "id": subscription["id"], "result": {"status": status},
-        })
-        await ws.send_json({
-            "jsonrpc": "2.0", "method": "notify_status_update", "params": delta,
-        })
+        assert subscription["params"] == {
+            "objects": {
+                "print_stats": None,
+                "extruder": ["target", "temperature"],
+                "heater_bed": ["temperature"],
+                chamber: ["temperature"],
+                monitor: ["temperature"],
+            }
+        }
+        await ws.send_json(
+            {
+                "jsonrpc": "2.0",
+                "id": subscription["id"],
+                "result": {"status": status},
+            }
+        )
+        await ws.send_json(
+            {
+                "jsonrpc": "2.0",
+                "method": "notify_status_update",
+                "params": delta,
+            }
+        )
         await ws.receive()  # Keep the connection open until the client disconnects.
         return ws
 
@@ -307,23 +369,40 @@ async def test_temperature_sensors_live_updates(aiohttp_server, moonraker):
         objects = {"print_stats": None, "extruder": ["target"]}
         for name in names:
             objects.setdefault(name, []).append("temperature")
-        response = await moonraker.call_method("printer.objects.subscribe", objects=objects)
+        response = await moonraker.call_method(
+            "printer.objects.subscribe", objects=objects
+        )
         assert {name: response["status"][name]["temperature"] for name in names} == {
-            "extruder": 209.5, "heater_bed": 60.0, chamber: 62.1, monitor: None,
+            "extruder": 209.5,
+            "heater_bed": 60.0,
+            chamber: 62.1,
+            monitor: None,
         }
         await asyncio.wait_for(notified.wait(), timeout=2)
-        moonraker.listener.on_notification.assert_awaited_once_with("notify_status_update", delta)
+        moonraker.listener.on_notification.assert_awaited_once_with(
+            "notify_status_update", delta
+        )
     finally:
         await moonraker.disconnect()
 
 
-@pytest.mark.parametrize(("response", "expected"), [
-    ({"status": {"heaters": {"available_sensors": ["extruder"]}}}, ["extruder"]),
-    ({"status": {"heaters": {"available_monitors": None}}}, []),
-    ({"status": {}}, []),
-    ({"status": {"heaters": {"available_sensors": [], "available_monitors": []}}}, []),
-    ({"error": {"code": -32601, "message": "Klipper unavailable"}}, None),
-])
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [
+        ({"status": {"heaters": {"available_sensors": ["extruder"]}}}, ["extruder"]),
+        ({"status": {"heaters": {"available_monitors": None}}}, []),
+        ({"status": {}}, []),
+        (
+            {
+                "status": {
+                    "heaters": {"available_sensors": [], "available_monitors": []}
+                }
+            },
+            [],
+        ),
+        ({"error": {"code": -32601, "message": "Klipper unavailable"}}, None),
+    ],
+)
 async def test_temperature_sensors_discovery_results(moonraker, response, expected):
     with patch.object(moonraker, "call_method", return_value=response):
         assert await moonraker.get_temperature_sensors() == expected

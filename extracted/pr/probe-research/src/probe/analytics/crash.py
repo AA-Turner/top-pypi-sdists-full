@@ -95,6 +95,7 @@ def report_crash(
     base_url: str | None = None,
     handled: bool = False,
     site: str | None = None,
+    is_stale_install: bool = False,
 ) -> None:
     """Emit one `$exception` from `report`, the caller's `diagnostics.build_report(exc)`. Never raises.
 
@@ -109,6 +110,8 @@ def report_crash(
     `base_url` must be the RESOLVED one, not the --base-url flag (None when not passed),
     or a self-hoster configured the ordinary way falls through to hosted and emits.
     `surface`: the program that crashed, the context's (S5), so no payload carries it.
+    `is_stale_install=True` (sent as `stale_install`): an import that failed because Probe was updated or reinstalled
+    mid-command; a property only, so the fingerprint and grouping stay what they were before the tag.
     """
     try:
         if base_url is None:
@@ -127,6 +130,7 @@ def report_crash(
             # The swallow LOCATION, the grouping key; once only a local throttle key, so
             # every swallow site arrived as one indistinguishable `surface="sdk"` report.
             site=site,
+            stale_install=True if is_stale_install else None,  # absent (not false) on every other crash
             probe_report=_contract_safe(report),
             **{
                 "$exception_list": [

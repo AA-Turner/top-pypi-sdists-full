@@ -748,7 +748,8 @@ __device__ __noinline__ void tq_single_split_finalize(
     int n_heads, int qo_head0, int batch_idx,
     TqIoDtype* __restrict__ o, int o_stride_n, int o_stride_h,
     TqSink attn_sink,
-    float* __restrict__ lse_out, int lse_stride_n)
+    float* __restrict__ lse_out, int lse_stride_n,
+    const TqIoDtype* __restrict__ out_gate = nullptr, int out_gate_stride = 0)
 {
     const int tx = threadIdx.x;
     const int nw = blockDim.y * blockDim.z;
@@ -772,9 +773,16 @@ __device__ __noinline__ void tq_single_split_finalize(
         #pragma unroll
         for (int i = 0; i < VEC_SIZE; ++i) {
             const int d = tx * VEC_SIZE + i;
-            if (TQ_FUSE_OSCAR_OUT || d < LOGICAL_HEAD_DIM)
+            if (TQ_FUSE_OSCAR_OUT || d < LOGICAL_HEAD_DIM) {
+                float val = o_m[i] * inv_d;
+                if (out_gate != nullptr) {
+                    const float g = tq_elem2float(
+                        out_gate[(long long)batch_idx * out_gate_stride + qo_head * LOGICAL_HEAD_DIM + d]);
+                    val /= (1.0f + __expf(-g));
+                }
                 o[batch_idx * o_stride_n + qo_head * o_stride_h + d] =
-                    tq_float2elem<TqIoDtype>(o_m[i] * inv_d);
+                    tq_float2elem<TqIoDtype>(val);
+            }
         }
         if (lse_out != nullptr && tx == 0)
             lse_out[batch_idx * lse_stride_n + qo_head] =
@@ -845,26 +853,37 @@ __device__ __forceinline__ void tq_merge_slots_in_reduce_order(
 // count to the chunk count resets it for the next launch and merges the
 // chunks, in the reduce's order (tq_merge_slots_in_reduce_order).
 __device__ __noinline__ void tq_plan_merge(
-    int4 it, int slot, int kvh, int* __restrict__ counter,
+    int seq, int slot0, int n, int kvh, int* __restrict__ counter,
     const float* partial_o, int o_stride_split, int o_stride_head,
     const float* partial_lse, int lse_stride_split, int lse_stride_head,
     TqIoDtype* __restrict__ o, int o_stride_n, int o_stride_h,
     TqSink attn_sink,
-    float* __restrict__ lse_out, int lse_stride_n)
+    float* __restrict__ lse_out, int lse_stride_n,
+    const TqIoDtype* __restrict__ out_gate = nullptr, int out_gate_stride = 0)
 {
     __shared__ int s_last;
-    const int seq = it.x & 0xffff, n = it.y, slot0 = slot - (it.x >> 16);
     const int tid = threadIdx.x + blockDim.x * (threadIdx.y + blockDim.y * threadIdx.z);
-    __threadfence();
     __syncthreads();
     if (tid == 0) {
-        const int last = atomicAdd(counter, 1) == n - 1;
+        int prev;
+#if __CUDA_ARCH__ >= 700
+        asm volatile("atom.acq_rel.gpu.global.add.s32 %0, [%1], 1;"
+                     : "=r"(prev)
+                     : "l"(counter)
+                     : "memory");
+#else
+        __threadfence();
+        prev = atomicAdd(counter, 1);
+#endif
+        const int last = (prev == n - 1);
         if (last) atomicExch(counter, 0);
         s_last = last;
     }
     __syncthreads();
     if (!s_last) return;
+#if __CUDA_ARCH__ < 700
     __threadfence();
+#endif
     const int tx = threadIdx.x;
     const int nw = blockDim.y * blockDim.z;
     for (int h = threadIdx.y + threadIdx.z * blockDim.y; h < BDY; h += nw) {
@@ -884,8 +903,15 @@ __device__ __noinline__ void tq_plan_merge(
         #pragma unroll
         for (int i = 0; i < VEC_SIZE; ++i) {
             const int dd = tx * VEC_SIZE + i;
-            if (TQ_FUSE_OSCAR_OUT || dd < LOGICAL_HEAD_DIM)
-                o[seq * o_stride_n + qo_head * o_stride_h + dd] = tq_float2elem<TqIoDtype>(o_m[i] * inv_d);
+            if (TQ_FUSE_OSCAR_OUT || dd < LOGICAL_HEAD_DIM) {
+                float val = o_m[i] * inv_d;
+                if (out_gate != nullptr) {
+                    const float g = tq_elem2float(
+                        out_gate[(long long)seq * out_gate_stride + qo_head * LOGICAL_HEAD_DIM + dd]);
+                    val /= (1.0f + __expf(-g));
+                }
+                o[seq * o_stride_n + qo_head * o_stride_h + dd] = tq_float2elem<TqIoDtype>(val);
+            }
         }
         if (lse_out != nullptr && tx == 0)
             lse_out[seq * lse_stride_n + qo_head] = (d_m > 0.0f) ? (m_m + __logf(d_m)) : -INFINITY;
@@ -909,6 +935,17 @@ __host__ __device__ constexpr bool tq_decode_single_split_final()
 // ════════════════════════════════════════════════════════════════════
 // Phase 1 unified split-K kernel (BLOCK_M=1; SingleToken OutputPolicy).
 // ════════════════════════════════════════════════════════════════════
+#ifndef TQ_PDL_ENTER_DEFINED
+#define TQ_PDL_ENTER_DEFINED
+__device__ __forceinline__ void tq_pdl_enter()
+{
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+    asm volatile("griddepcontrol.wait;" ::: "memory");
+    asm volatile("griddepcontrol.launch_dependents;" ::: "memory");
+#endif
+}
+#endif
+
 template <typename Loader, typename RangePolicy>
 __global__ void __launch_bounds__(tq_decode_block_size<Loader>(), tq_decode_min_blocks<Loader>())
 tq_decode_unified_splitk_kernel(
@@ -976,6 +1013,9 @@ tq_decode_unified_splitk_kernel(
     // The unplanned coordinates are computed whatever the launch, and a plan
     // overrides them: a branch around the unplanned path cost a one-sequence
     // launch 0.4-0.5 us/layer (4090, 1x2048 .. 1x8192).
+    // Pre-wait before tq_pdl_enter(): step metadata (plan, page_indptr,
+    // last_page_len) is independent of the preceding kernel (e.g. prepare)
+    // so its latency hides under the predecessor's tail on sm_90+.
     int split_idx = bx % num_splits;
     int kv_head_idx = (bx / num_splits) % num_kv_heads;
     int batch_idx = (bx / num_splits) / num_kv_heads;
@@ -990,13 +1030,22 @@ tq_decode_unified_splitk_kernel(
         plan_p_start = it.z;
         plan_len = it.w;
     }
+    int p_start = plan_p_start, seq_len = plan_len;
+    if (plan == nullptr) {
+        p_start = page_indptr[batch_idx];
+        const int p_end = page_indptr[batch_idx + 1];
+        const int lpl = last_page_len[batch_idx];
+        const int num_pages = p_end - p_start;
+        seq_len = (num_pages > 0) ? (num_pages - 1) * page_size + lpl : 0;
+    }
+    tq_pdl_enter();
     // Where this CTA's partial goes: (batch, split), or the plan's slot.
     const int slot_b = plan != nullptr ? 0 : batch_idx;
     const int slot_s = plan != nullptr ? bx / num_kv_heads : split_idx;
     const int qo_head0 = kv_head_idx * BDY + ty * kHpw;
-    // A one-split launch's output (tq_single_split_finalize), after the
-    // tensor-core body's partial stores. The CTA's coordinates are read again
-    // here (volatile, split 0 of 1), so none is live across the walk.
+    // A one-split launch's output (tq_single_split_finalize / tq_plan_merge),
+    // after the tensor-core body's partial stores. The CTA's coordinates are
+    // read again here (volatile, split 0 of 1), so none is live across the walk.
     auto finish = [&]() {
         if (final_o == nullptr) return;
         if (plan != nullptr) {
@@ -1008,14 +1057,16 @@ tq_decode_unified_splitk_kernel(
             const int w = (int)bp / num_kv_heads;
             const int4 it = plan[w];
             if (it.y != 1) {
-                if (plan_counter != nullptr)
-                    tq_plan_merge(it, w, (int)bp % num_kv_heads,
-                                  plan_counter + (it.x & 0xffff) * num_kv_heads
-                                      + (int)bp % num_kv_heads,
+                if (plan_counter != nullptr) {
+                    const int seq = it.x & 0xffff;
+                    const int slot0 = w - (it.x >> 16);
+                    tq_plan_merge(seq, slot0, it.y, (int)bp % num_kv_heads,
+                                  plan_counter + seq * num_kv_heads + (int)bp % num_kv_heads,
                                   partial_o, o_stride_split, o_stride_head, partial_lse,
                                   lse_stride_split, lse_stride_head, final_o, final_o_stride_n,
                                   final_o_stride_h, final_attn_sink, final_lse,
-                                  final_lse_stride_n);
+                                  final_lse_stride_n, fin.out_gate, fin.out_gate_stride);
+                }
                 return;
             }
             __syncthreads();
@@ -1024,7 +1075,8 @@ tq_decode_unified_splitk_kernel(
                 partial_o, w * o_stride_split + h0 * o_stride_head, o_stride_head,
                 partial_lse, w * lse_stride_split + h0 * lse_stride_head, lse_stride_head,
                 BDY, h0, it.x & 0xffff, final_o, final_o_stride_n, final_o_stride_h,
-                final_attn_sink, final_lse, final_lse_stride_n);
+                final_attn_sink, final_lse, final_lse_stride_n,
+                fin.out_gate, fin.out_gate_stride);
             return;
         }
         __syncthreads();
@@ -1036,7 +1088,8 @@ tq_decode_unified_splitk_kernel(
             partial_o, bi * o_stride_batch + h0 * o_stride_head, o_stride_head,
             partial_lse, bi * lse_stride_batch + h0 * lse_stride_head, lse_stride_head,
             BDY, h0, bi, final_o, final_o_stride_n, final_o_stride_h,
-            final_attn_sink, final_lse, final_lse_stride_n);
+            final_attn_sink, final_lse, final_lse_stride_n,
+            fin.out_gate, fin.out_gate_stride);
     };
 
     // The narrow tensor-core body stages the codec tables itself, after its
@@ -1057,15 +1110,6 @@ tq_decode_unified_splitk_kernel(
         tq_decode_mma_early_load<Loader>(
             early, q, batch_idx * q_stride_n + kv_head_idx * BDY * q_stride_h, q_stride_h,
             loader_tensors, ty * BDX + tx, kBlock);
-
-    int p_start = plan_p_start, seq_len = plan_len;
-    if (plan == nullptr) {
-        p_start = page_indptr[batch_idx];
-        const int p_end = page_indptr[batch_idx + 1];
-        const int lpl = last_page_len[batch_idx];
-        const int num_pages = p_end - p_start;
-        seq_len = (num_pages > 0) ? (num_pages - 1) * page_size + lpl : 0;
-    }
 
     const bool has_sliding = (sliding_window > 0);
     const int sliding_lo = has_sliding ? max(0, seq_len - sliding_window) : 0;
@@ -1928,7 +1972,7 @@ template <typename Loader>
 __host__ __device__ constexpr int tq_mtp_block_size()
 {
     if constexpr (tq_verify_mma_wide_on<Loader>()) return tq_verify_mma_wide_block_size<Loader>();
-    if constexpr (tq_verify_mma_on<Loader>()) return tq_verify_mma_block_size();
+    if constexpr (tq_verify_mma_on<Loader>()) return tq_verify_mma_block_size<Loader>();
     return BLOCK_SIZE;
 }
 // ... and for `Loader` at `OutputPolicy`'s rows: the latent tensor-core
@@ -1994,6 +2038,7 @@ tq_decode_unified_splitk_mtp_kernel(
     const TqScoreMod sm_base{nullptr, 0, nullptr, nullptr, 0, 0};
 #endif
 #if TQ_VEC_SIZE_R == 0
+    tq_pdl_enter();
     if constexpr (tq_verify_mma_wide_on<Loader>()) {
         tq_verify_mma_wide_cta<Loader, RangePolicy, OutputPolicy>(
             q, cache, loader_tensors, page_indices, page_indptr, last_page_len,
@@ -2023,6 +2068,9 @@ tq_decode_unified_splitk_mtp_kernel(
     const int bx = blockIdx.x;
     const int tx = threadIdx.x;
     const int ty = threadIdx.y;
+#if TQ_VEC_SIZE_R != 0
+    tq_pdl_enter();
+#endif
 
     // Row group is the FASTEST-varying grid axis: the groups sharing a
     // (batch, kv_head, split) rescan identical KV, so adjacent block ids
@@ -2503,10 +2551,9 @@ __global__ void tq_splitk_reduce_kernel_split(
     const int group_lse_stride_batch = 0, const int group_lse_stride_split = 0,
     const int group_lse_stride_head = 0,
     const int num_groups = 0,
-    // A planned launch's per-sequence {first slot, chunks} (the work list's
-    // tail): the block merges that sequence's slots. nullptr: splits
-    // 0 .. num_splits - 1 of each sequence.
-    const int4* __restrict__ plan_seq = nullptr)
+    const int4* __restrict__ plan_seq = nullptr,
+    const TqIoDtype* __restrict__ out_gate = nullptr,
+    const int out_gate_stride = 0)
 {
     constexpr bool EMIT_PARTIAL = STORE_MODE == true;
     static_assert(HEAD_DIM_OUT % 32 == 0,
@@ -2573,6 +2620,25 @@ __global__ void tq_splitk_reduce_kernel_split(
         split_lo = group * splits_per_group;
         split_hi = min(num_splits, split_lo + splits_per_group);
     }
+
+    // Pre-wait out_gate load + expf before tq_pdl_enter(): out_gate was
+    // written by qkv_proj prior to phase-1 decode, so its read and sigmoid
+    // denominator overlap with phase-1's tail on sm_90+.
+    float out_gate_denom[VEC];
+    if constexpr (!EMIT_PARTIAL) {
+        if (wy == 0 && out_gate != nullptr) {
+            #pragma unroll
+            for (int i = 0; i < VEC; ++i) {
+                const int d = tx * VEC_FULL + ch_off + i;
+                if (TQ_FUSE_OSCAR_OUT || d < LOGICAL_HEAD_DIM) {
+                    const float g = tq_elem2float(
+                        out_gate[(long long)batch_idx * out_gate_stride + qo_head_idx * LOGICAL_HEAD_DIM + d]);
+                    out_gate_denom[i] = 1.0f + __expf(-g);
+                }
+            }
+        }
+    }
+    tq_pdl_enter();
 
     // Per-warp accumulators (live in registers).
     float o_acc[VEC];
@@ -2707,7 +2773,11 @@ __global__ void tq_splitk_reduce_kernel_split(
                 const int d = tx * VEC_FULL + ch_off + i;
                 if (TQ_FUSE_OSCAR_OUT || d < LOGICAL_HEAD_DIM) {
                     const int offset = batch_idx * o_stride_n + qo_head_idx * o_stride_h + d;
-                    const auto rounded = tq_float2elem<TqIoDtype>(o_m[i] * inv_d);
+                    float val = o_m[i] * inv_d;
+                    if (out_gate != nullptr) {
+                        val /= out_gate_denom[i];
+                    }
+                    const auto rounded = tq_float2elem<TqIoDtype>(val);
                     if constexpr (STORE_MODE == kTqRoundedFloatStore)
                         reinterpret_cast<float*>(o)[offset] = tq_elem2float(rounded);
                     else
@@ -2930,7 +3000,9 @@ __global__ void tq_splitk_reduce_kernel_warp(
     // tq_splitk_reduce_kernel_split. A sequence of more than MAX_SPLITS
     // chunks (a long one in a launch tuned for few) is merged in the block
     // reduce's order too (tq_merge_slots_in_reduce_order).
-    const int4* __restrict__ plan_seq = nullptr)
+    const int4* __restrict__ plan_seq = nullptr,
+    const TqIoDtype* __restrict__ out_gate = nullptr,
+    const int out_gate_stride = 0)
 {
     static_assert(MAX_SPLITS <= 8, "one split per warp of the block reduce");
     constexpr int VEC_FULL = HEAD_DIM_OUT / 32;
@@ -2951,6 +3023,19 @@ __global__ void tq_splitk_reduce_kernel_warp(
     // equal-length slots in parallel with the sequence's row.
     int s0 = plan_seq != nullptr ? batch_idx * num_splits : 0, ns = num_splits;
     const int4 si = plan_seq != nullptr ? plan_seq[batch_idx] : make_int4(s0, ns, 0, 0);
+    float out_gate_denom[VEC];
+    if (out_gate != nullptr) {
+        #pragma unroll
+        for (int i = 0; i < VEC; ++i) {
+            const int d = tx * VEC_FULL + ch_off + i;
+            if (TQ_FUSE_OSCAR_OUT || d < LOGICAL_HEAD_DIM) {
+                const float g = tq_elem2float(
+                    out_gate[(long long)batch_idx * out_gate_stride + qo_head_idx * LOGICAL_HEAD_DIM + d]);
+                out_gate_denom[i] = 1.0f + __expf(-g);
+            }
+        }
+    }
+    tq_pdl_enter();
     float m_m = -1e30f, d_m = 0.0f, o_m[VEC];
     float pm[MAX_SPLITS], pd[MAX_SPLITS], po[MAX_SPLITS][VEC];
     auto load_slots = [&]() {
@@ -3004,9 +3089,14 @@ __global__ void tq_splitk_reduce_kernel_warp(
     #pragma unroll
     for (int i = 0; i < VEC; ++i) {
         const int d = tx * VEC_FULL + ch_off + i;
-        if (TQ_FUSE_OSCAR_OUT || d < LOGICAL_HEAD_DIM)
+        if (TQ_FUSE_OSCAR_OUT || d < LOGICAL_HEAD_DIM) {
+            float val = o_m[i] * inv_d;
+            if (out_gate != nullptr) {
+                val /= out_gate_denom[i];
+            }
             o[batch_idx * o_stride_n + qo_head_idx * o_stride_h + d] =
-                tq_float2elem<TqIoDtype>(o_m[i] * inv_d);
+                tq_float2elem<TqIoDtype>(val);
+        }
     }
     if constexpr (EMIT_LSE) {
         if (tx == 0 && chunk == 0)
@@ -3050,7 +3140,9 @@ __global__ void tq_splitk_reduce_kernel_split_mtp(
     const int o_stride_seq, const int o_stride_tok, const int o_stride_h,
     TqSink attn_sink,
     float*       __restrict__ lse_out,
-    const int lse_stride_seq, const int lse_stride_tok)
+    const int lse_stride_seq, const int lse_stride_tok,
+    const TqIoDtype* __restrict__ out_gate = nullptr,
+    const int out_gate_stride = 0)
 {
     static_assert(HEAD_DIM_OUT % 32 == 0,
                   "HEAD_DIM_OUT must be a multiple of 32");
@@ -3066,6 +3158,22 @@ __global__ void tq_splitk_reduce_kernel_split_mtp(
     t0 /= num_qo_heads;
     const int row = t0 % block_m;
     const int batch_idx = t0 / block_m;
+
+    // Pre-wait out_gate load + expf before tq_pdl_enter() so it overlaps with phase-1 verify tail on sm_90+.
+    float out_gate_denom[VEC];
+    if (wy == 0 && out_gate != nullptr) {
+        const long long g_row = (long long)(batch_idx * block_m + row) * out_gate_stride
+                              + (long long)qo_head_idx * LOGICAL_HEAD_DIM;
+        #pragma unroll
+        for (int i = 0; i < VEC; ++i) {
+            const int d = tx * VEC + i;
+            if (TQ_FUSE_OSCAR_OUT || d < LOGICAL_HEAD_DIM) {
+                const float g = tq_elem2float(out_gate[g_row + d]);
+                out_gate_denom[i] = 1.0f + __expf(-g);
+            }
+        }
+    }
+    tq_pdl_enter();
 
     // Per-warp accumulators (live in registers).
     float o_acc[VEC];
@@ -3153,9 +3261,13 @@ __global__ void tq_splitk_reduce_kernel_split_mtp(
         for (int i = 0; i < VEC; ++i) {
             const int d = tx * VEC + i;
             if (TQ_FUSE_OSCAR_OUT || d < LOGICAL_HEAD_DIM) {
+                float val = o_m[i] * inv_d;
+                if (out_gate != nullptr) {
+                    val /= out_gate_denom[i];
+                }
                 o[batch_idx * o_stride_seq + row * o_stride_tok
                   + qo_head_idx * o_stride_h + d] =
-                    tq_float2elem<TqIoDtype>(o_m[i] * inv_d);
+                    tq_float2elem<TqIoDtype>(val);
             }
         }
 
@@ -3422,7 +3534,8 @@ torch::Tensor tq_decode_unified_splitk_bypass(
     // Length-balanced work list, as `tq_decode_unified_splitk`'s `plan_opt`:
     // served by the tensor-core bodies only; any other build runs num_splits
     // per sequence.
-    c10::optional<torch::Tensor> plan_opt = c10::nullopt
+    c10::optional<torch::Tensor> plan_opt = c10::nullopt,
+    float q_scale = 1.0f
 #if TQ_ALIBI
     , c10::optional<torch::Tensor> alibi_slopes_opt = c10::nullopt
 #endif
@@ -3437,7 +3550,7 @@ torch::Tensor tq_decode_unified_splitk_bypass(
     return tq_host::decode_bypass(
         tq_decode_in_process_variant(), q, kv_cache, page_indices, page_indptr, last_page_len,
         num_kv_heads, page_size, k_off, v_off, num_splits, out_opt, sliding_window, lse_out_opt,
-        attn_sink_opt, q_prescale_opt, reduce_groups, plan_opt,
+        attn_sink_opt, q_prescale_opt, reduce_groups, plan_opt, q_scale,
 #if TQ_ALIBI
         alibi_slopes_opt, c10::nullopt, c10::nullopt
 #elif TQ_RELBIAS
@@ -3631,13 +3744,14 @@ torch::Tensor tq_decode_splitk_mtp_bypass(
     int sliding_window,
     c10::optional<torch::Tensor> lse_out_opt,
     c10::optional<torch::Tensor> attn_sink_opt,
-    c10::optional<torch::Tensor> q_prescale_opt
+    c10::optional<torch::Tensor> q_prescale_opt,
+    float q_scale = 1.0f
 #if TQ_ALIBI
-    , c10::optional<torch::Tensor> alibi_slopes_opt
+    , c10::optional<torch::Tensor> alibi_slopes_opt = c10::nullopt
 #endif
 #if TQ_RELBIAS
-    , c10::optional<torch::Tensor> rel_bias_r_opt,
-    c10::optional<torch::Tensor> rel_bias_p_opt,
+    , c10::optional<torch::Tensor> rel_bias_r_opt = c10::nullopt,
+    c10::optional<torch::Tensor> rel_bias_p_opt = c10::nullopt,
     c10::optional<torch::Tensor> rot_opt = c10::nullopt,
     c10::optional<torch::Tensor> gate_opt = c10::nullopt
 #endif
@@ -3646,7 +3760,7 @@ torch::Tensor tq_decode_splitk_mtp_bypass(
     return tq_host::decode_mtp_bypass(
         tq_decode_in_process_variant(), q, kv_cache, page_indices, page_indptr, last_page_len,
         num_kv_heads, page_size, k_off, v_off, num_splits, out_opt, sliding_window, lse_out_opt,
-        attn_sink_opt, q_prescale_opt,
+        attn_sink_opt, q_prescale_opt, q_scale,
 #if TQ_ALIBI
         alibi_slopes_opt, c10::nullopt, c10::nullopt
 #elif TQ_RELBIAS

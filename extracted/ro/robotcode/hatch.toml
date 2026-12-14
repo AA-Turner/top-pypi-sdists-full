@@ -19,6 +19,7 @@ dependencies = [
   "pytest-html",
   "pytest_asyncio>=0.23",
   "pytest-rerunfailures",
+  "pytest-xdist>=3.8",
   "pytest-cov",
   "pytest-mock",
   "mypy",
@@ -39,7 +40,7 @@ workspace.members = [
 [envs.default.scripts]
 cov = "pytest --cov-report=term-missing --cov-config=pyproject.toml --cov=robotcode --cov=tests {args}"
 no-cov = "cov --no-cov {args}"
-test = "pytest {args}"
+test = "pytest -n logical --dist loadfile {args}"
 test-reset = "pytest --regtest2-reset {args}"
 create-json-schema = "python ./scripts/create_robot_toml_json_schema.py"
 generate-tmlanguage = "python ./scripts/generate_tmlanguage.py"
@@ -203,6 +204,9 @@ get-release-version = ["python scripts/get_release_version.py"]
 bump = ["cz bump {args}"]
 install-bundled-editable = "python ./scripts/install_bundled_editable.py"
 sync-chat-plugin = ["python scripts/sync_chat_plugin.py {args}"]
+check-chat-plugin-release = ["python scripts/chat_plugin_release.py check {args}"]
+prepare-chat-plugin-release = ["python scripts/chat_plugin_release.py prepare {args}"]
+verify-chat-plugin-release = ["python scripts/chat_plugin_release.py verify-published {args}"]
 
 
 [envs.hatch-static-analysis]

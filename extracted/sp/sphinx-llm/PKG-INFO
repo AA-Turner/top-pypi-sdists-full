@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: sphinx-llm
-Version: 1.1.0
+Version: 1.2.0
 Project-URL: Documentation, https://github.com/NVIDIA/sphinx-llm#readme
 Project-URL: Issues, https://github.com/NVIDIA/sphinx-llm/issues
 Project-URL: Source, https://github.com/NVIDIA/sphinx-llm
@@ -219,11 +219,14 @@ Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 Requires-Python: >=3.9
-Requires-Dist: markdown-it-py>=3
+Requires-Dist: docutils>=0.14
+Requires-Dist: markdown-it-py>=2.2
 Requires-Dist: sphinx-markdown-builder>=0.6.8
-Requires-Dist: sphinx>=5
+Requires-Dist: sphinx>=5.1
+Provides-Extra: docs
+Requires-Dist: myst-parser>=1; extra == 'docs'
 Provides-Extra: gen
-Requires-Dist: openai>=1.0.0; extra == 'gen'
+Requires-Dist: openai>=1.55.3; extra == 'gen'
 Description-Content-Type: text/markdown
 
 # sphinx-llm
@@ -358,6 +361,46 @@ extension never guesses that an unselected file is stale or deletes it.
 > [!NOTE]
 > This extension only works with HTML builders (like `html` and `dirhtml`).
 
+#### Audience-specific content
+
+With `sphinx_llm.txt` in your `extensions`, use Sphinx's built-in
+[`only` directive](https://www.sphinx-doc.org/en/master/usage/restructuredtext/directives.html#directive-only)
+to tailor content to readers:
+
+```rst
+.. only:: human
+
+   Use the navigation menu to explore this documentation.
+
+.. only:: agent
+
+   Follow these instructions when using this project in an agent workflow.
+```
+
+The extension sets exactly one audience tag for each build:
+
+<!-- markdownlint-disable MD013 -->
+| Tag | Builds where it is set |
+| --- | --- |
+| `human` | Every other builder, including `html`, `dirhtml`, standalone `markdown`, and `text`. Equivalent to `not agent`. |
+| `agent` | Sphinx LLM's `llms-markdown` builder, used to generate per-page Markdown, custom `llms.txt` source content, and the optional `llms-full.txt`. |
+<!-- markdownlint-enable MD013 -->
+
+These tags do not replace Sphinx's existing builder/format tags. `html` still
+matches HTML output and `markdown` still matches both Sphinx LLM Markdown and
+standalone `sphinx-build -b markdown` output. Standalone Markdown is `human`;
+use `only:: markdown` for all Markdown output, or
+`only:: markdown and human` for standalone Markdown only.
+
+Normal Sphinx boolean expressions and nesting work, such as
+`only:: agent and not internal` and `only:: human or agent`. The audience tags
+are complementary: `human and agent` is always false, and `human or agent` is
+always true. At builder initialization, the extension normalizes explicit
+`-t human`, `-t agent`, and `conf.py` audience tags to match the actual builder;
+they cannot override its audience. This also applies when artifact generation
+is disabled. Unrelated custom tags set with `-t` or in `conf.py` are preserved
+and forwarded to the Markdown sub-build. Native builder/format tags are unchanged.
+
 #### HTML discovery metadata
 
 Each source-backed HTML page advertises both its canonical Markdown
@@ -390,33 +433,30 @@ Supported `conf.py` configuration options for `sphinx_llm.txt`.
 <!-- markdownlint-disable MD013 -->
 | **Name** | **Description** | **Type** | **Default** |
 | --- | --- | --- | --- |
-| `llms_txt_enabled` | Enable or disable all llms.txt artefact generation. Set to `False` to skip the entire extension without removing it from `conf.py`. Use `sphinx-build -D llms_txt_enabled=0` to skip on a per-build basis. | `bool` | `True` |
+| `llms_txt_enabled` | Enable or disable all llms.txt artefact generation without removing the extension from `conf.py`; audience tags remain available. Use `sphinx-build -D llms_txt_enabled=0` to skip generation on a per-build basis. | `bool` | `True` |
 | `llms_txt_nested_enabled` | Generate scoped nested `llms.txt` files and discover the most-specific index. Set to `False` for root-only generation and discovery. | `bool` | `True` |
 | `llms_txt_description` | Override the project description set in `llms.txt` | `str` | Uses the project description from `pyproject.toml` by default |
+| `llms_txt_details` | Add introductory Markdown [without headings](https://llmstxt.org/#format) after the project description blockquote and before copyright and page lists in generated root and nested `llms.txt` indexes. Empty or whitespace-only values are omitted. | `str` | Empty (no additional details) |
 | `llms_txt_build_parallel` | Build markdown files in parallel to the HTML files. | `bool` | `True` |
+| `llms_txt_reuse_doctrees` | Reuse the primary build's doctree cache for sequential Markdown builds. Set to `False` for builder-specific read transforms; Markdown then parses sources again in a separate temporary cache removed after the build, leaving the primary cache unchanged. Parallel builds always use a separate cache. Does not control generated page-summary caching. | `bool` | `True` |
+| `llms_txt_markdown_docinfo` | Include Sphinx project metadata, including the configured version, in generated Markdown. Set to `True` to opt in. | `bool` | `False` |
 | `llms_txt_suffix_mode` | Markdown output mode. `"append"` publishes `.html.md` and, for non-root `dirhtml` pages, the no-trailing-slash `.md` form. `"replace"` replaces `.html` with `.md`. `"auto"` publishes both and makes append canonical. Compatibility values remain supported: `"both"` equals `"auto"`; `"file-suffix"` publishes only `.html.md`; `"url-suffix"` publishes only the previous `dirhtml` no-trailing-slash form and behaves like `"file-suffix"` for `html`. | `str` | `"auto"` |
 | `llms_txt_full_build` | Generate the optional, non-standard `llms-full.txt` convenience file and list it in generated `llms.txt` output. Set to `True` to opt in. | `bool` | `False` |
 | `llms_txt_exclude` | A list of Sphinx wildcard patterns matched against document names (not regular expressions or source paths) to exclude from `llms.txt` and `llms-full.txt`. `*` does not cross `/`, while `**` does; for example, `"reference/generated/**"`. The individual markdown files for excluded documents are still generated. | `list[str]` | `[]` |
 | `llms_txt_override_source` | Advanced option that overrides the automatically generated `llms.txt` sitemap with the rendered contents of a custom Sphinx source document. Specify a docname or source path relative to the source directory, such as `"llms-txt"` or `"llms-txt.rst"`. | `str` | `""` |
-| `llms_txt_suppress_unknown_node_warnings` | Suppress Markdown-builder warnings for all unknown node types (`True`) or for an exact, case-sensitive sequence of node class names such as `["caption", "desc_inline"]`. This is a diagnostics-only escape hatch: matching node subtrees are still omitted from Markdown. | `bool \| Sequence[str]` | `False` |
+| `llms_txt_suppress_unknown_node_warnings` | Suppress Markdown-builder warnings for all unknown node types (`True`) or for an exact, case-sensitive sequence of node class names such as `["caption", "desc_inline"]`. This does not change whether unknown nodes are preserved. | `bool \| Sequence[str]` | `False` |
+| `llms_txt_preserve_unknown_nodes` | Include unknown nodes' source text in Markdown as inline code or fenced reStructuredText blocks instead of dropping them. Warnings remain enabled unless separately suppressed. | `bool` | `True` |
 | `llms_txt_summary_enabled` | Generate one-sentence page descriptions with an OpenAI-compatible provider. | `bool` | `False` |
 | `llms_txt_summary_provider` | Summary provider. The initial implementation supports `"openai-compatible"`. | `str` | `"openai-compatible"` |
 | `llms_txt_summary_model` | Model used for generated page descriptions. Required when generation is enabled. | `str` | `""` |
 | `llms_txt_summary_base_url` | Base URL of the OpenAI-compatible endpoint. An empty value uses the OpenAI client default. | `str` | `""` |
 | `llms_txt_summary_api_key_env` | Name of the environment variable containing the API key. Set to `""` only for an endpoint that deliberately requires no authentication. | `str` | `"OPENAI_API_KEY"` |
+| `llms_txt_summary_extra_body` | Fields merged into each chat-completions request body, overriding built-in fields such as `temperature`. A configured value replaces the default; `{}` sends no extra fields. The environment variable takes a JSON object; a blank value counts as unset. | `dict` | `{"reasoning_effort": "none"}` |
 | `llms_txt_summary_allow_insecure_auth` | Allow an API key to be sent to a non-loopback endpoint over plain HTTP. Use only for a trusted network where HTTPS is unavailable. | `bool` | `False` |
 | `llms_txt_summary_max_input_chars` | Maximum Markdown characters sent to the provider. The complete page is still hashed for cache invalidation. | `int` | `12000` |
 | `llms_txt_summary_timeout` | Provider request timeout in seconds. | `int` | `60` |
 | `llms_txt_summary_cache_path` | JSON cache path. Relative paths use the Sphinx configuration directory; an empty value stores the cache under `app.doctreedir`. | `str` | `""` |
 <!-- markdownlint-enable MD013 -->
-
-`llms_txt_suppress_unknown_node_warnings` does not add support for unknown
-nodes. Suppressed nodes and all of their child content remain absent from the
-generated Markdown. If you would like support for new node types, please make
-your request upstream to
-[sphinx-markdown-builder](https://github.com/liran-funaro/sphinx-markdown-builder).
-Names are unqualified Python class names with exact, case-sensitive spelling and
-no surrounding whitespace. An empty sequence is equivalent to `False`.
 
 Each page's entry in `llms.txt` includes a short description. If a page defines
 an `html_meta` description, that non-empty author-provided value always wins and
@@ -465,7 +505,7 @@ builds need different providers or models, or when you do not want to commit
 those settings to `conf.py`. The available variables are
 `SPHINX_LLM_SUMMARY_ENABLED`, `SPHINX_LLM_SUMMARY_PROVIDER`,
 `SPHINX_LLM_SUMMARY_MODEL`, `SPHINX_LLM_SUMMARY_BASE_URL`,
-`SPHINX_LLM_SUMMARY_API_KEY_ENV`,
+`SPHINX_LLM_SUMMARY_API_KEY_ENV`, `SPHINX_LLM_SUMMARY_EXTRA_BODY`,
 `SPHINX_LLM_SUMMARY_ALLOW_INSECURE_AUTH`,
 `SPHINX_LLM_SUMMARY_MAX_INPUT_CHARS`, `SPHINX_LLM_SUMMARY_TIMEOUT`, and
 `SPHINX_LLM_SUMMARY_CACHE_PATH`. Values resolve in this order: a
@@ -493,12 +533,32 @@ neither is possible on a trusted network, set
 API key without transport encryption and should not be used on untrusted
 networks.
 
+Request parameters such as a reasoning effort your model accepts, token limits,
+or provider-specific options go in `llms_txt_summary_extra_body`. Valid fields
+and values depend on the endpoint and model:
+
+```python
+llms_txt_summary_extra_body = {
+    "reasoning_effort": "low",
+    "max_completion_tokens": 512,
+}
+```
+
+On the command line, Sphinx sets individual keys with
+`-D llms_txt_summary_extra_body.reasoning_effort=low`. Sphinx treats these like
+`conf.py` values, so `SPHINX_LLM_SUMMARY_EXTRA_BODY` takes precedence over them.
+
+> [!WARNING]
+> `llms_txt_summary_extra_body` values are stored in plain text in the summary
+> cache and the Sphinx environment, which CI may restore between jobs. Do not put
+> credentials in it; use `llms_txt_summary_api_key_env` for the API key.
+
 The versioned JSON cache is stored in the doctree directory by default and is
 written atomically. Cache entries hash the complete generated Markdown plus the
 provider, endpoint, model, prompt version, input limit, timeout, insecure-auth
-setting, and credential environment-variable name. Only the configured Markdown
-prefix is sent to the provider, but a change anywhere in a page invalidates that
-page alone. Restore
+setting, credential environment-variable name, and extra request-body fields.
+Only the configured Markdown prefix is sent to the provider, but a change
+anywhere in a page invalidates that page alone. Restore
 the doctree directory or configured cache path in CI to reuse summaries across
 jobs.
 
@@ -609,10 +669,18 @@ wins.
 
 ## Building the docs
 
-Try it out yourself by building the example documentation.
+Build the primary documentation site with Python 3.10 or newer. Normal builds
+generate LLM-friendly output without calling a model.
 
 ```console
-uv run --dev sphinx-autobuild docs/source docs/build/html
+uv run --dev --group docs sphinx-autobuild docs/source docs/build/html
+```
+
+The integration-test corpus lives separately in
+`src/sphinx_llm/tests/fixtures/integration_docs/`. Build it without the site theme:
+
+```console
+uv run --dev sphinx-build -W src/sphinx_llm/tests/fixtures/integration_docs docs/build/fixtures
 ```
 
 ## Alternatives

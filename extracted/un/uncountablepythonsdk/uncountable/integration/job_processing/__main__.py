@@ -30,11 +30,11 @@ with hold_integration_ownership(
     engine=create_db_engine(IntegrationDBService.RUNNER),
     is_shutdown_requested=_is_shutdown_requested,
     advisory_lock_key=DEDICATED_JOB_PROCESSING_OWNERSHIP_LOCK_KEY,
-) as ownership_outcome:
-    match ownership_outcome:
+) as ownership:
+    match ownership.outcome:
         case OwnershipOutcome.ACQUIRED:
             start_dedicated_queue_runner()
         case OwnershipOutcome.SHUTDOWN_REQUESTED:
             pass
         case _:
-            assert_never(ownership_outcome)
+            assert_never(ownership.outcome)

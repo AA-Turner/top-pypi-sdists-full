@@ -49,7 +49,6 @@ from anyscale.connect_utils.start_interactive_session import (  # pylint:disable
     _get_interactive_shell_frame,
     start_interactive_session_block,
 )
-import anyscale.project_utils
 from anyscale.sdk.anyscale_client.sdk import AnyscaleSDK
 from anyscale.shared_anyscale_utils.util import slugify
 from anyscale.util import PROJECT_NAME_ENV_VAR
@@ -177,6 +176,7 @@ class ClientBuilder:
         self._credentials = None
         if auth_api_client is None:
             auth_api_client = get_auth_api_client()
+        self._host = auth_api_client.host
         if log:
             self._log = log
         else:
@@ -185,15 +185,10 @@ class ClientBuilder:
             self._anyscale_sdk = anyscale_sdk
         else:
             self._credentials = auth_api_client.credentials
-            self._log.debug(
-                "Using host {}".format(anyscale.shared_anyscale_utils.conf.ANYSCALE_HOST)
-            )
+            self._log.debug(f"Using host {self._host}")
             redacted_token = _redact_token(self._credentials)
             self._log.debug(f"Using credentials {redacted_token}")
-            self._anyscale_sdk = AnyscaleSDK(
-                self._credentials,
-                anyscale.shared_anyscale_utils.conf.ANYSCALE_HOST,
-            )
+            self._anyscale_sdk = AnyscaleSDK(self._credentials, self._host)
             configure_open_api_client_headers(self._anyscale_sdk.api_client, "connect")
         api_client = auth_api_client.api_client
 
@@ -1284,7 +1279,7 @@ class ClientBuilder:
             "docker",
             "run",
             "--env",
-            "ANYSCALE_HOST={}".format(anyscale.shared_anyscale_utils.conf.ANYSCALE_HOST),
+            f"ANYSCALE_HOST={self._host}",
             "--env",
             f"ANYSCALE_CLI_TOKEN={self._credentials}",
             "-v",

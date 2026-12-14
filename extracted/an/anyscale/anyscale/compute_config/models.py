@@ -1,6 +1,20 @@
 from collections import defaultdict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Any, ClassVar, DefaultDict, Dict, List, Optional, Union
+import re
+from typing import (
+    Any,
+    ClassVar,
+    DefaultDict,
+    Dict,
+    Iterator,
+    List,
+    Optional,
+    Sequence,
+    Tuple,
+    Union,
+)
 import warnings
 
 from anyscale._private.models import ModelBase, ModelEnum
@@ -25,6 +39,326 @@ REQUIRED_TPU_NODE_SELECTORS = [
 RAY_TPU_ACCELERATOR_LABEL = "ray.io/accelerator-type"
 RAY_TPU_TOPOLOGY_LABEL = "ray.io/tpu-topology"
 
+# The required label that limits the instance families a declarative node may use. Its grammar
+# and rules follow backend/tests/fixtures/instance_family_selector_cases.json, which the backend,
+# the cluster manager, and the console also replay. The CLI ships as its own wheel, so it keeps
+# its own copy of the parser. The grammar of this label and of ray.io/accelerator-type may widen
+# and never narrow, because the backend validates every stored config on read. A widening
+# deploys the admin zone first, the backend and console next, and the CLI last.
+INSTANCE_FAMILY_LABEL = "anyscale.com/instance-family"
+_MAX_INSTANCE_FAMILIES = 16
+_MAX_INSTANCE_FAMILY_NAME_LENGTH = 24
+_INSTANCE_FAMILY_NAME_PATTERN = re.compile(r"[a-z][a-z0-9]*(-[a-z0-9]+)*")
+_LABEL_SELECTOR_RESERVED_CHARACTERS = frozenset("(),! ")
+
+_GIB = 1024 * 1024 * 1024
+
+# The ray.io/accelerator-type required label names one accelerator model, such as L4, or a set of
+# models, such as in(A10G, L4), any one of which the node may use. Its grammar and rules follow
+# backend/tests/fixtures/accelerator_selector_cases.json, which the backend, the cluster manager,
+# and the console also replay. required_resources.accelerator and the same label in labels are
+# aliases that each name one model. The backend owns the limit on the models of a set, so this
+# wheel accepts a set of any size that a newer backend accepts.
+# A model name is a Ray label value: 1 to 63 characters that start and end with a letter or digit.
+_ACCELERATOR_NAME_PATTERN = re.compile(r"[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?")
+
+
+class _InstanceFamilySelectorError(ValueError):
+    """A refused instance family selector. ``code`` is an error code of the shared fixture."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+def _split_label_selector(value: str) -> Optional[Tuple[List[str], bool]]:
+    """The names a label selector value holds, as written, and whether it is negated.
+
+    It accepts ``name``, ``!name``, ``in(a, b)``, and ``!in(a, b)``, with at most one space after
+    a comma, and returns None for any other structure. It checks structure only.
+    """
+    negated = value.startswith("!")
+    if negated:
+        value = value[1:]
+    if not value:
+        return None
+    if not value.startswith("in("):
+        return ([value], negated) if _is_selector_name(value) else None
+    body = value[len("in(") :]
+    end = body.find(")")
+    if end < 0 or end != len(body) - 1:
+        return None
+    names = []
+    for i, part in enumerate(body[:end].split(",")):
+        name = part[1:] if i > 0 and part.startswith(" ") else part
+        if not _is_selector_name(name):
+            return None
+        names.append(name)
+    return names, negated
+
+
+def _is_selector_name(name: str) -> bool:
+    return bool(name) and not any(c in _LABEL_SELECTOR_RESERVED_CHARACTERS for c in name)
+
+
+def _parse_instance_family_selector(value: str) -> Tuple[Tuple[str, ...], bool]:
+    """The families an anyscale.com/instance-family value names, lowercased and sorted, and
+    whether the value excludes them. A refused value raises _InstanceFamilySelectorError. A value
+    holding any non-ASCII character is malformed, refused before case is folded, because Unicode
+    folding maps some non-ASCII letters to ASCII ones."""
+    malformed = _InstanceFamilySelectorError(
+        "malformed",
+        f"'{INSTANCE_FAMILY_LABEL}: {value}' must be one instance family, such as g6e, or a "
+        f"set of up to {_MAX_INSTANCE_FAMILIES} families, such as in(g6, gr6), with an "
+        "optional leading ! to exclude them. A family is lowercase letters and digits in "
+        "hyphen-separated parts, starts with a letter, and is at most "
+        f"{_MAX_INSTANCE_FAMILY_NAME_LENGTH} characters. In YAML, quote a value that starts "
+        'with !, such as "!in(g5, g6e)".',
+    )
+    if not value.isascii():
+        raise malformed
+    split = _split_label_selector(value.lower())
+    if split is None:
+        raise malformed
+    names, exclude = split
+    for name in names:
+        too_long = len(name) > _MAX_INSTANCE_FAMILY_NAME_LENGTH
+        if too_long or not _INSTANCE_FAMILY_NAME_PATTERN.fullmatch(name):
+            raise malformed
+    families = sorted(names)
+    for previous, name in zip(families, families[1:]):
+        if name == previous:
+            raise _InstanceFamilySelectorError(
+                "duplicate_name",
+                f"'{INSTANCE_FAMILY_LABEL}: {value}' names family {name} more than once.",
+            )
+    if len(families) > _MAX_INSTANCE_FAMILIES:
+        raise _InstanceFamilySelectorError(
+            "too_many_names",
+            f"'{INSTANCE_FAMILY_LABEL}: {value}' names {len(families)} families, and a "
+            f"selector names at most {_MAX_INSTANCE_FAMILIES}.",
+        )
+    return tuple(families), exclude
+
+
+def _validate_max_resources(
+    required_resources: "PhysicalResources", cpu: int, memory_bytes: int
+) -> None:
+    """Raises ValueError when a max is below its request. A max bounds the host from above.
+    Memory is compared in whole GiB, as the instance search reads it, so a max needs memory of
+    at least 1 GiB. The backend owns the cap on a max."""
+    max_cpu = required_resources.max_CPU
+    if max_cpu is not None and max_cpu < cpu:
+        raise ValueError(
+            f"'required_resources.max_CPU' ({max_cpu}) must be at least "
+            f"'required_resources.CPU' ({cpu})."
+        )
+    if required_resources.max_memory is None:
+        return
+    memory_gib = memory_bytes // _GIB
+    max_memory_gib = _parse_memory_string(required_resources.max_memory) // _GIB
+    if memory_gib < 1:
+        raise ValueError(
+            "'required_resources.max_memory' needs 'required_resources.memory' of at least 1Gi, "
+            f"but memory is {_format_bytes_to_memory_string(memory_bytes)}."
+        )
+    if max_memory_gib < memory_gib:
+        raise ValueError(
+            f"'required_resources.max_memory' ({max_memory_gib}Gi) must be at least "
+            f"'required_resources.memory' ({memory_gib}Gi), compared in whole GiB."
+        )
+
+
+# True while the models of a config the API served are built. See stored_config_context.
+_STORED_CONFIG: ContextVar[bool] = ContextVar("_STORED_CONFIG", default=False)
+
+
+@contextmanager
+def stored_config_context() -> Iterator[None]:
+    """Builds the node models inside it as a config the API served, not as user input.
+
+    The backend validates every stored config before it serves it. A node built inside this
+    context keeps its anyscale.com/instance-family and ray.io/accelerator-type values, and
+    required_resources.accelerator, as served. Neither the selector rules nor the GPU count rule
+    refuses them, so this wheel reads a value that a newer backend accepts. User input, from a
+    config file or the SDK, is built outside this context, and the parsers refuse what the
+    backend refuses. The context is set per thread and per task, and it resets on exit, an
+    exception included. It also works as a decorator, which enters it on every call.
+    """
+    token = _STORED_CONFIG.set(True)
+    try:
+        yield
+    finally:
+        _STORED_CONFIG.reset(token)
+
+
+def _validate_instance_family_label(required_labels: Optional[LabelDict]) -> None:
+    """Raises ValueError when user input holds an anyscale.com/instance-family value that the
+    parser refuses. Under stored_config_context it refuses no value and keeps the value as
+    served."""
+    if required_labels is None or INSTANCE_FAMILY_LABEL not in required_labels:
+        return
+    if _STORED_CONFIG.get():
+        return
+    _parse_instance_family_selector(required_labels[INSTANCE_FAMILY_LABEL])
+
+
+class _AcceleratorSelectorError(ValueError):
+    """A refused accelerator selector. ``code`` is an error code of the shared fixture."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+def _parse_accelerator_selector(value: str) -> Tuple[str, ...]:
+    """The models a ray.io/accelerator-type required-label value names, distinct and sorted by
+    byte.
+
+    The value is one model name, or ``in(`` then two or more distinct names separated by a comma
+    and at most one space, then ``)``. ``in(X)`` names X alone. A set may not name a TPU model,
+    which is any name that starts with TPU in any case. A refused value raises
+    _AcceleratorSelectorError.
+    """
+    if value.startswith("!"):
+        raise _AcceleratorSelectorError(
+            "negation",
+            f"'{RAY_TPU_ACCELERATOR_LABEL}: {value}': negation is not supported. List the "
+            "accelerators to accept, such as in(A10G, L4).",
+        )
+    split = _split_label_selector(value)
+    if split is None or not all(_ACCELERATOR_NAME_PATTERN.fullmatch(name) for name in split[0]):
+        raise _AcceleratorSelectorError(
+            "malformed",
+            f"'{RAY_TPU_ACCELERATOR_LABEL}: {value}' must be one accelerator name, such as L4, "
+            "or a set of names, such as in(A10G, L4). In YAML, quote a set, such as "
+            '"in(A10G, L4)".',
+        )
+    names = split[0]
+    if len(names) == 1:
+        return tuple(names)
+    models = sorted(names)
+    for previous, name in zip(models, models[1:]):
+        if name == previous:
+            raise _AcceleratorSelectorError(
+                "duplicate_name",
+                f"'{RAY_TPU_ACCELERATOR_LABEL}: {value}' names {name} more than once. Name each "
+                "accelerator once.",
+            )
+    for model in models:
+        if model.upper().startswith("TPU"):
+            raise _AcceleratorSelectorError(
+                "tpu_name",
+                f"'{RAY_TPU_ACCELERATOR_LABEL}: {value}' names TPU model {model}, and a set may "
+                "not name a TPU model. Name the TPU model alone.",
+            )
+    return tuple(models)
+
+
+def _format_accelerator_selector(models: Sequence[str]) -> str:
+    """The stored ray.io/accelerator-type value for models: the name itself for one model, and
+    ``in(`` then the names sorted and joined by a comma with no spaces, then ``)``, for more. An
+    empty string for no models."""
+    if not models:
+        return ""
+    if len(models) == 1:
+        return models[0]
+    return "in(" + ",".join(sorted(models)) + ")"
+
+
+def _check_single_accelerator_name(field_name: str, value: str) -> None:
+    """Raises _AcceleratorSelectorError when a value given where only one model name is accepted
+    is not one model name."""
+    if value.startswith("!"):
+        raise _AcceleratorSelectorError(
+            "negation",
+            f"'{field_name}: {value}': negation is not supported. Name one accelerator, such as "
+            "L4.",
+        )
+    if not _ACCELERATOR_NAME_PATTERN.fullmatch(value):
+        raise _AcceleratorSelectorError(
+            "malformed", f"'{field_name}: {value}' must be one accelerator name, such as L4."
+        )
+
+
+def _resolve_accelerator_selector(
+    required_label: Optional[str], accelerator: Optional[str], label: Optional[str]
+) -> Tuple[Tuple[str, ...], Optional[str], Optional[str]]:
+    """The models a node's accelerator inputs name, and the required label and accelerator the
+    backend stores for them, as ``(models, stored_required_label, stored_accelerator)``.
+
+    ``required_label`` is the ray.io/accelerator-type value in required_labels, ``accelerator`` is
+    required_resources.accelerator, and ``label`` is the ray.io/accelerator-type value in labels.
+    None means the key is absent, and a given empty string is malformed.
+
+    A set refuses both aliases beside it and stores no accelerator. Otherwise ``accelerator`` must
+    equal the single name in ``required_label``, or in ``label`` when ``required_label`` is
+    absent, and ``required_label`` takes precedence over a different ``label``. When several
+    refusals apply, the first check wins, in this order: ``required_label``, ``accelerator``,
+    ``label``, ``accelerator`` beside a set, ``label`` beside a set, then ``accelerator``
+    disagreeing with a single name. A refused input raises _AcceleratorSelectorError.
+    """
+    models: Tuple[str, ...] = ()
+    if required_label is not None:
+        models = _parse_accelerator_selector(required_label)
+    if accelerator is not None:
+        _check_single_accelerator_name("required_resources.accelerator", accelerator)
+    if label is not None:
+        if label.startswith("in("):
+            raise _AcceleratorSelectorError(
+                "set_in_labels",
+                f"'labels.{RAY_TPU_ACCELERATOR_LABEL}: {label}' is a set. Move it to "
+                "required_labels.",
+            )
+        _check_single_accelerator_name(f"labels.{RAY_TPU_ACCELERATOR_LABEL}", label)
+
+    if len(models) > 1:
+        if accelerator is not None:
+            raise _AcceleratorSelectorError(
+                "accelerator_beside_set",
+                f"'required_resources.accelerator: {accelerator}' may not be set beside the set "
+                f"'{required_label}' in required_labels. Remove required_resources.accelerator.",
+            )
+        if label is not None:
+            raise _AcceleratorSelectorError(
+                "label_in_labels_beside_set",
+                f"'labels.{RAY_TPU_ACCELERATOR_LABEL}: {label}' may not be set beside the set "
+                f"'{required_label}' in required_labels. Remove {RAY_TPU_ACCELERATOR_LABEL} "
+                "from labels.",
+            )
+        return models, _format_accelerator_selector(models), None
+
+    named: Optional[str] = None
+    stored_required_label: Optional[str] = None
+    if models:
+        named = models[0]
+        stored_required_label = named
+    elif label is not None:
+        named = label
+    if accelerator is not None:
+        if named is not None and accelerator != named:
+            raise _AcceleratorSelectorError(
+                "alias_conflict",
+                f"'required_resources.accelerator: {accelerator}' disagrees with "
+                f"'{RAY_TPU_ACCELERATOR_LABEL}: {named}'. Name the same accelerator in both, or "
+                "remove required_resources.accelerator.",
+            )
+        named = accelerator
+    return ((named,) if named is not None else ()), stored_required_label, accelerator
+
+
+def _accelerator_set(required_labels: Optional[LabelDict]) -> Tuple[str, ...]:
+    """The models of the set in required_labels, or an empty tuple when required_labels holds no
+    set or a value the parser refuses."""
+    value = (required_labels or {}).get(RAY_TPU_ACCELERATOR_LABEL)
+    if not value:
+        return ()
+    try:
+        models = _parse_accelerator_selector(value)
+    except _AcceleratorSelectorError:
+        return ()
+    return models if len(models) > 1 else ()
+
 
 def _extract_accelerator_from_labels(
     labels: Optional[LabelDict], required_labels: Optional[LabelDict]
@@ -34,6 +368,8 @@ def _extract_accelerator_from_labels(
     Checks for the ray.io/accelerator-type label in required_labels first,
     then falls back to labels. This allows users to specify GPU/TPU type
     via labels as an alternative to the accelerator field in required_resources.
+    For a value in required_labels that names a set it returns the set's first sorted model, and
+    for in(X) it returns X.
 
     Args:
         labels: Optional labels dictionary
@@ -42,11 +378,15 @@ def _extract_accelerator_from_labels(
     Returns:
         The accelerator type string if found, None otherwise.
     """
-    # Check required_labels first (takes precedence)
+    # Check required_labels first (takes precedence). A value the parser accepts gives its first
+    # sorted model, so in(L4) gives L4.
     if required_labels and RAY_TPU_ACCELERATOR_LABEL in required_labels:
         accel = required_labels[RAY_TPU_ACCELERATOR_LABEL]
         if accel:
-            return accel
+            try:
+                return _parse_accelerator_selector(accel)[0]
+            except _AcceleratorSelectorError:
+                return accel
 
     # Fall back to labels
     if labels and RAY_TPU_ACCELERATOR_LABEL in labels:
@@ -171,31 +511,87 @@ def _format_bytes_to_memory_string(memory_bytes: Union[int, str]) -> str:
     return str(memory_bytes)
 
 
+def _memory_output(
+    memory: Optional[Union[str, int]], *, for_api: bool
+) -> Optional[Union[str, int]]:
+    """Memory in bytes for the API, or as written for user output, where bytes print as a
+    human-readable string."""
+    if memory is None:
+        return None
+    if for_api:
+        return _parse_memory_string(memory)
+    return _format_bytes_to_memory_string(memory)
+
+
 @dataclass(frozen=True)
 class PhysicalResources(ModelBase):
     """Physical resources specification for compute nodes.
 
     Used for custom instance types (free pod shapes) to explicitly define
     CPU, memory, and GPU resources instead of deriving from instance type.
+
+    A node that needs GPUs sets `GPU` above zero and names the accelerator model in the node's
+    `required_labels` as `ray.io/accelerator-type`. The value is one model, such as `T4`, or on
+    VM cloud deployments a set of models, such as `"in(A10G, L4)"`, any one of which
+    the node may use. Quote a set in YAML. Cloud deployments on Kubernetes refuse a set.
+    `required_resources.accelerator` and `ray.io/accelerator-type` in `labels` are aliases that
+    each name one model, and neither may sit beside a set.
+
+    A node of a set gets the `ray.io/accelerator-type` label of the model it launched with, so a
+    task with `accelerator_type="L4"` or `label_selector={"ray.io/accelerator-type": "L4"}` runs
+    only on L4 nodes, and a task with `num_gpus=1` runs on any of them.
+
+    Every model of a set must have an instance type with at least `CPU` and `memory`, and below
+    twice each unless `max_CPU` and `max_memory` raise the bound. GPU models sit on hosts of
+    different sizes, so a set that spans them may need `max_CPU` or `max_memory`.
+
+    A set ranks its models by cost and recent failures, not in the order written. For an ordered
+    preference, give each model its own worker group and order the groups with the
+    `custom_group_order` ranker in `flags.instance_ranking_strategy`.
+
+    After `anyscale compute-config create`, the CLI prints the instance types each group of a
+    set can resolve to, in cost order, with the types excluded and why.
     """
 
     __doc_py_example__ = """
-from anyscale.compute_config.models import PhysicalResources
+from anyscale.compute_config.models import ComputeConfig, PhysicalResources, WorkerNodeGroupConfig
 
-required_resources = PhysicalResources(
-    CPU=4,
-    memory="8Gi",
-    GPU=1,
-    accelerator="T4",
+config = ComputeConfig(
+    worker_nodes=[
+        WorkerNodeGroupConfig(
+            name="t4-worker",
+            required_resources=PhysicalResources(CPU=4, memory="16Gi", GPU=1),
+            required_labels={"ray.io/accelerator-type": "T4"},
+        ),
+        WorkerNodeGroupConfig(
+            name="gpu-worker",
+            required_resources=PhysicalResources(CPU=4, memory="16Gi", GPU=1),
+            required_labels={"ray.io/accelerator-type": "in(A10G, L4)"},
+            min_nodes=0,
+            max_nodes=20,
+        ),
+    ],
 )
 """
 
     __doc_yaml_example__ = """
-required_resources:
-  CPU: 4
-  memory: 8Gi
-  GPU: 1
-  accelerator: T4
+worker_nodes:
+- name: t4-worker
+  required_resources:
+    CPU: 4
+    memory: 16Gi
+    GPU: 1
+  required_labels:
+    ray.io/accelerator-type: T4
+- name: gpu-worker
+  required_resources:
+    CPU: 4
+    memory: 16Gi
+    GPU: 1
+  required_labels:
+    ray.io/accelerator-type: "in(A10G, L4)"
+  min_nodes: 0
+  max_nodes: 20
 """
 
     CPU: Optional[int] = field(
@@ -245,7 +641,10 @@ required_resources:
         default=None,
         metadata={
             "docstring": "Type of accelerator (e.g., 'T4', 'L4', 'A100', 'H100', 'TPUv4'). "
-            "Use abbreviated names for readability in generated instance type names."
+            "Use abbreviated names for readability in generated instance type names. An alias "
+            "for one model in `ray.io/accelerator-type` of `required_labels`, which is the "
+            "preferred form. It must name the same model as that label, and may not sit beside "
+            "a set of models."
         },
     )
 
@@ -297,6 +696,41 @@ required_resources:
                     f"'cpu_architecture' must be one of {valid_values}, got '{cpu_architecture}'."
                 )
 
+    max_CPU: Optional[int] = field(
+        default=None,
+        metadata={
+            "docstring": "The most CPUs a host may have, inclusive. At least CPU. When unset, a "
+            "host has fewer than twice CPU. Supported on VM cloud deployments only."
+        },
+    )
+
+    def _validate_max_CPU(self, max_CPU: Optional[int]):
+        if max_CPU is not None:
+            if not isinstance(max_CPU, int):
+                raise TypeError("'max_CPU' must be an int.")
+            if max_CPU < 0:
+                raise ValueError("'max_CPU' must be >= 0.")
+
+    max_memory: Optional[Union[str, int]] = field(
+        default=None,
+        metadata={
+            "docstring": "The most memory a host may have, inclusive, compared in whole GiB. "
+            "At least memory. Takes the same forms as memory. When unset, a host has less than "
+            "twice memory. Supported on VM cloud deployments only."
+        },
+    )
+
+    def _validate_max_memory(self, max_memory: Optional[Union[str, int]]):
+        if max_memory is not None:
+            try:
+                parsed = _parse_memory_string(max_memory)
+                if parsed < 0:
+                    raise ValueError("'max_memory' must be >= 0.")
+            except TypeError:
+                raise
+            except ValueError as e:
+                raise ValueError(f"Invalid max_memory value: {e}")
+
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> "PhysicalResources":
         """Create PhysicalResources from dict, handling case variations.
@@ -307,6 +741,7 @@ required_resources:
         - tpu -> TPU
         - Memory -> memory
         - anyscale_tpu_hosts -> tpu_hosts
+        - max_cpu -> max_CPU
 
         Memory is preserved in its original representation (raw bytes as an
         ``int`` from the API model, or a Kubernetes quantity string). It is
@@ -323,6 +758,7 @@ required_resources:
             "tpu": "TPU",
             "Memory": "memory",
             "anyscale_tpu_hosts": "tpu_hosts",
+            "max_cpu": "max_CPU",
         }
 
         normalized = {}
@@ -355,17 +791,8 @@ required_resources:
         if self.CPU is not None or not exclude_none:
             result[cpu_key] = self.CPU
 
-        if self.memory is not None:
-            if for_api:
-                # Convert to bytes for API
-                result["memory"] = _parse_memory_string(self.memory)
-            # Keep human-readable format for user output
-            elif isinstance(self.memory, str):
-                result["memory"] = self.memory
-            else:
-                result["memory"] = _format_bytes_to_memory_string(self.memory)
-        elif not exclude_none:
-            result["memory"] = None
+        if self.memory is not None or not exclude_none:
+            result["memory"] = _memory_output(self.memory, for_api=for_api)
 
         if self.GPU is not None or not exclude_none:
             result[gpu_key] = self.GPU
@@ -381,6 +808,24 @@ required_resources:
 
         if self.cpu_architecture is not None or not exclude_none:
             result["cpu_architecture"] = self.cpu_architecture
+
+        if self.max_CPU is not None or not exclude_none:
+            result["max_cpu" if for_api else "max_CPU"] = self.max_CPU
+
+        if self.max_memory is not None or not exclude_none:
+            max_memory = _memory_output(self.max_memory, for_api=for_api)
+            # The exported max parses back to the stored byte count. A printed form that rounds
+            # gives way to whole MiB, else to the byte count.
+            if self.max_memory is not None and max_memory is not None:
+                max_memory_bytes = _parse_memory_string(self.max_memory)
+                if _parse_memory_string(max_memory) != max_memory_bytes:
+                    mib = 1024 * 1024
+                    max_memory = (
+                        f"{max_memory_bytes // mib}Mi"
+                        if max_memory_bytes % mib == 0
+                        else max_memory_bytes
+                    )
+            result["max_memory"] = max_memory
 
         return result
 
@@ -703,6 +1148,8 @@ class _NodeConfig(ModelBase):
                 f"No cloud instance type can satisfy this request."
             )
 
+        _validate_max_resources(required_resources, cpu, memory_bytes)
+
         return required_resources
 
     labels: Optional[LabelDict] = field(
@@ -720,55 +1167,64 @@ class _NodeConfig(ModelBase):
         default=None,
         repr=False,
         metadata={
-            "docstring": "Required labels that must be present on the node for scheduling purposes."
+            "docstring": "Required labels that must be present on the node for scheduling purposes. "
+            "On a node with `required_resources`, `anyscale.com/instance-family` limits the "
+            "instance families the node may use: one family, such as `g6e`, any one of a set, "
+            'such as `in(g6, gr6)`, or any family except these, such as `"!in(g5, g6e)"`. '
+            "Quote a value that starts with `!` in YAML. On AWS a family is the instance type "
+            "before the dot, and on GCP the machine series. Supported on VM cloud deployments "
+            "only. `ray.io/accelerator-type` names the accelerator model of a node with `GPU` "
+            'above zero: one model, such as `T4`, or any one of a set, such as `"in(A10G, L4)"`. '
+            "Quote a set in YAML. A set is supported on VM cloud deployments only and not on a "
+            "head node option."
         },
     )
 
     def _validate_required_labels(self, required_labels: Optional[LabelDict]):
         _validate_label_dict(required_labels)
+        _validate_instance_family_label(required_labels)
         # Cross-field validation: if accelerator-type is a GPU, GPU must be specified
         self._validate_gpu_accelerator_consistency(required_labels)
         # Cross-field validation: if accelerator-type is a TPU, TPU fields must be specified
         self._validate_tpu_accelerator_consistency(required_labels)
 
     def _validate_gpu_accelerator_consistency(self, required_labels: Optional[LabelDict]):
-        """Validate that GPU count is specified when a non-TPU accelerator type is requested.
+        """Validate the accelerator a node names and that a GPU count comes with it.
 
-        If ray.io/accelerator-type is specified and it's not a TPU type,
-        then GPU must be specified in required_resources.
+        The node names its accelerator in the required label ray.io/accelerator-type, as one model
+        or a set such as ``in(A10G, L4)``, or through one of two single-model aliases,
+        ``required_resources.accelerator`` and the same label in ``labels``. An empty value counts
+        as an absent key. The inputs must pass _resolve_accelerator_selector, and a model in
+        ``required_labels`` needs a GPU count above zero. A single TPU model is validated by
+        _validate_tpu_accelerator_consistency instead. The value is sent as written, and the
+        backend stores its canonical form. Under stored_config_context it checks nothing, and the
+        node keeps its accelerator values as served.
         """
-        if required_labels is None:
+        if _STORED_CONFIG.get():
             return
-
-        accelerator_type = required_labels.get(RAY_TPU_ACCELERATOR_LABEL)
-        if not accelerator_type:
-            return
-
-        # Skip if it's a TPU type (TPU validation is handled separately)
-        if accelerator_type.upper().startswith("TPU"):
-            return
-
-        # Non-TPU accelerator type specified - assume it's a GPU and require GPU count
-        # GPU accelerator type is specified, check if GPU count is provided
-        if self.required_resources is None:
-            raise ValueError(
-                f"When specifying an accelerator type '{accelerator_type}' in "
-                f"'required_labels', you must also specify 'GPU' count in 'required_resources'.\n"
-                f"Example:\n"
-                f"  required_resources:\n"
-                f"    CPU: 7\n"
-                f"    memory: 12Gi\n"
-                f"    GPU: 1  # Required when using accelerator type\n"
-                f"  required_labels:\n"
-                f"    ray.io/accelerator-type: {accelerator_type}"
-            )
-
+        required_label = (required_labels or {}).get(RAY_TPU_ACCELERATOR_LABEL) or None
+        label = (self.labels or {}).get(RAY_TPU_ACCELERATOR_LABEL) or None
         pr = self.required_resources
-        gpu_count = pr.get("GPU") or pr.get("gpu") or 0 if isinstance(pr, dict) else pr.GPU or 0
+        if isinstance(pr, dict):
+            gpu_count = pr.get("GPU") or pr.get("gpu") or 0
+            accelerator = pr.get("accelerator") or None
+        elif pr is not None:
+            gpu_count = pr.GPU or 0
+            accelerator = pr.accelerator or None
+        else:
+            gpu_count = 0
+            accelerator = None
 
-        if not gpu_count or gpu_count <= 0:
+        models, _, _ = _resolve_accelerator_selector(required_label, accelerator, label)
+        if len(models) == 1 and models[0].upper().startswith("TPU"):
+            return
+
+        if required_label and gpu_count <= 0:
+            example_value = (
+                f'"{required_label}"' if required_label.startswith("in(") else required_label
+            )
             raise ValueError(
-                f"When specifying an accelerator type '{accelerator_type}' in "
+                f"When specifying an accelerator type '{required_label}' in "
                 f"'required_labels', you must also specify 'GPU' count in 'required_resources'.\n"
                 f"Example:\n"
                 f"  required_resources:\n"
@@ -776,7 +1232,7 @@ class _NodeConfig(ModelBase):
                 f"    memory: 12Gi\n"
                 f"    GPU: 1  # Required when using accelerator type\n"
                 f"  required_labels:\n"
-                f"    ray.io/accelerator-type: {accelerator_type}"
+                f"    ray.io/accelerator-type: {example_value}"
             )
 
     def _validate_tpu_accelerator_consistency(self, required_labels: Optional[LabelDict]):
@@ -849,6 +1305,22 @@ class _NodeConfig(ModelBase):
             "customer_hosted_only": True,
         },
     )
+
+    warm_pool: Optional[str] = field(
+        default=None,
+        repr=False,
+        metadata={
+            "docstring": "Name of a warm pool in the cloud. The nodes start on the pool's host VMs, "
+            "which stay up between clusters. Set `instance_type` to the pool's instance type.",
+            "customer_hosted_only": True,
+        },
+    )
+
+    def _validate_warm_pool(self, warm_pool: Optional[str]):
+        if warm_pool is None:
+            return
+        if not isinstance(warm_pool, str) or not warm_pool:
+            raise ValueError("'warm_pool' must be a non-empty string.")
 
     def _validate_advanced_instance_config(
         self, advanced_instance_config: Optional[AdvancedInstanceConfigDict]
@@ -1151,6 +1623,19 @@ head_node_options:
 
     def _validate_required_labels(self, required_labels: Optional[LabelDict]):
         _validate_label_dict(required_labels)
+        _validate_instance_family_label(required_labels)
+        if (
+            required_labels is not None
+            and _accelerator_set(required_labels)
+            and not _STORED_CONFIG.get()
+        ):
+            raise ValueError(
+                f"Head node option '{self.name}' sets the accelerator set "
+                f"'{required_labels[RAY_TPU_ACCELERATOR_LABEL]}' in required_labels. A head "
+                f"option names one accelerator. Give each model its own head option with "
+                f"required_resources.accelerator, and remove {RAY_TPU_ACCELERATOR_LABEL} from "
+                f"required_labels."
+            )
         if self.required_resources is None:
             # An instance type option gets its accelerator from the instance type, so the accelerator
             # label shared with the free pod shape options doesn't apply to it.
@@ -1229,13 +1714,12 @@ worker_nodes:
             # from required resources to allow multiple custom worker groups
             if self.instance_type == "custom" and self.required_resources is not None:
                 pr = self.required_resources
-                # Get accelerator from required_resources, or fall back to
-                # required_labels/labels if not specified (ray.io/accelerator-type)
-                accelerator = pr.accelerator
-                if not accelerator:
-                    accelerator = _extract_accelerator_from_labels(
-                        self.labels, self.required_labels
-                    )
+                # The model that required_resources.accelerator names, else the one in
+                # required_labels or labels. A set gives its first sorted model, as the cluster
+                # manager names it.
+                accelerator = pr.accelerator or _extract_accelerator_from_labels(
+                    self.labels, self.required_labels
+                )
                 name = _generate_free_pod_shape_name(
                     cpu=pr.CPU,
                     memory=pr.memory,
@@ -1533,7 +2017,8 @@ advanced_instance_config: # (Optional) Defaults to no advanced configurations.
 
         if duplicate_names:
             raise ValueError(
-                f"'worker_nodes' names must be unique, but got duplicate names: {duplicate_names}"
+                f"'worker_nodes' names must be unique, but got duplicate names: {duplicate_names}. "
+                "Set 'name' on each worker group that shares a name."
             )
 
         return worker_node_models
@@ -1581,17 +2066,19 @@ advanced_instance_config: # (Optional) Defaults to no advanced configurations.
                 "'zones' must not be an empty list. Set `None` to default to all zones."
             )
 
-    enable_cross_zone_scaling: bool = field(
-        default=False,
+    enable_cross_zone_scaling: Optional[bool] = field(
+        default=None,
         repr=False,
         metadata={
-            "docstring": "Allow instances in the cluster to be run across multiple zones. This is recommended when running production services (for fault-tolerance in a zone failure scenario). It is not recommended for workloads that have a large amount of inter-zone communication due to the possibility of higher costs and degraded performance. When false, all instances with user workloads scheduled on them (e.g. all worker nodes in multi-node clusters) will run in the same zone to save cost.",
+            "docstring": "Allow instances in the cluster to be run across multiple zones. This is recommended when running production services (for fault-tolerance in a zone failure scenario). It is not recommended for workloads that have a large amount of inter-zone communication due to the possibility of higher costs and degraded performance. When false, all instances with user workloads scheduled on them (e.g. all worker nodes in multi-node clusters) will run in the same zone to save cost. When unset, the `allow-cross-zone-autoscaling` flag decides: this config's `flags` first, then the top-level `flags` of a multi-resource compute config. Defaults to false.",
             "customer_hosted_only": True,
         },
     )
 
-    def _validate_enable_cross_zone_scaling(self, enable_cross_zone_scaling: bool):
-        if not isinstance(enable_cross_zone_scaling, bool):
+    def _validate_enable_cross_zone_scaling(self, enable_cross_zone_scaling: Optional[bool]):
+        if enable_cross_zone_scaling is not None and not isinstance(
+            enable_cross_zone_scaling, bool
+        ):
             raise TypeError("'enable_cross_zone_scaling' must be a boolean")
 
     advanced_instance_config: Optional[AdvancedInstanceConfigDict] = field(
@@ -1678,13 +2165,17 @@ config = MultiResourceComputeConfig(
                     max_nodes=10,
                 ),
             ],
+            enable_cross_zone_scaling=False,
         )
-    ]
+    ],
+    flags={"allow-cross-zone-autoscaling": True},
 )
 """
 
     __doc_yaml_example__ = """
 cloud: my-cloud
+flags: # (Optional) Applies to every entry unless the entry overrides it.
+  allow-cross-zone-autoscaling: true
 configs:
 - cloud_resource: vm-aws-us-west-1
   head_node:
@@ -1700,6 +2191,7 @@ configs:
   - instance_type: m5.4xlarge
     min_nodes: 1
     max_nodes: 10
+  enable_cross_zone_scaling: false # (Optional) Overrides the top-level flag for this entry.
 """
     cloud: Optional[str] = field(
         default=None,
@@ -1755,7 +2247,7 @@ configs:
         default=None,
         repr=False,
         metadata={
-            "docstring": "Flags specifying advanced or experimental options that should be applied to all cloud resources. Flags specified in the individual compute configurations will override these flags.",
+            "docstring": "Flags specifying advanced or experimental options that should be applied to all cloud resources. Flags specified in the individual compute configurations will override these flags. For example, `allow-cross-zone-autoscaling: true` turns on cross-zone scaling for every entry that sets neither `enable_cross_zone_scaling` nor its own `allow-cross-zone-autoscaling` flag. A config exported from Anyscale (`anyscale compute-config get` or the console's YAML export) lists `enable_cross_zone_scaling` on every entry, and the console's export also lists `allow-cross-zone-autoscaling` in each entry's `flags`. Remove both from the entries that should follow this flag.",
         },
     )
 

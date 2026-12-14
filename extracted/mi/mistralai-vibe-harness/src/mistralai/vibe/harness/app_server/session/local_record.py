@@ -201,10 +201,10 @@ class LocalSessionEventCursorError(LocalSessionProcedureError):
 
 
 class LocalSessionEventCursorExpiredError(LocalSessionEventCursorError):
-    """An events read after a cursor whose events are no longer retained in memory.
+    """An events read after a cursor whose events are no longer retained.
 
-    The events before the last reopen or older than the retention window are no longer in
-    memory; the client reads the Session again and follows its events from the new cursor.
+    The events older than the retention window, or before a reopen that found them not saved,
+    are gone; the client reads the Session again and follows its events from the new cursor.
     """
 
     def __init__(self, cursor: str, session_id: str, owner: str | None = None) -> None:
@@ -371,8 +371,15 @@ class LocalSessionRecord:
     # completed history entries carry their final text. So the event numbers can have gaps.
     events: list[ClientEvent] = field(default_factory=list)
     max_retained_events: int = DEFAULT_LOCAL_SESSION_RESIDENCY_POLICY.max_retained_events
-    # Highest event number dropped by the retention cap; cursors below it must resync.
+    # Highest event number the record does not hold: one the retention cap dropped, or, after a
+    # reopen, one no saved file held. Cursors below it must resync, but see
+    # ``reads_on_through_event_number``.
     trimmed_through_event_number: int = 0
+    # The floor a reopen found when no saved file held the earlier process's events, on a storage
+    # that does not serve saved Sessions; else 0. While the floor stays there, a cursor below it
+    # reads on from the first event the record holds, as every cursor before a reopen did before
+    # events were saved.
+    reads_on_through_event_number: int = 0
     # Resolved callback IDs mapped to whether they closed unanswered, bounded by
     # ``max_retained_events`` so retried answers stay idempotent after event eviction.
     resolved_callbacks: dict[str, bool] = field(default_factory=dict)
@@ -419,10 +426,9 @@ class LocalSessionRecord:
     # The history entries a reopen left in the saved read model: ``state.history`` holds only the
     # newer ones. See ``cold_history``.
     cold: ColdHistory | None = None
-    # A client may hold a cursor from before this process reopened the Session, whose events
-    # are not in memory: refuse it rather than skip them. A cursor at the last saved event
-    # still reads on.
-    refuses_cursors_before_reopen: bool = False
+    # The durable events committed while the Session started, before it could save: its first
+    # save saves them, so the saved events miss none.
+    unsaved_events: list[ClientEvent] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         validate_max_retained_events(self.max_retained_events)
@@ -432,10 +438,18 @@ class LocalSessionRecord:
         cls,
         snapshot: LocalSessionSnapshot,
         *,
+        saved_events: Sequence[ClientEvent] = (),
+        refuses_cursors_before_saved_events: bool = False,
         subagent_policy: SubagentPolicy | None = None,
         max_retained_events: int = DEFAULT_LOCAL_SESSION_RESIDENCY_POLICY.max_retained_events,
     ) -> Self:
         """The record of a saved Session, in its place in its tree, with its saved read model.
+
+        It replays ``saved_events`` to a cursor that names an earlier process's event, and
+        refuses one older than the events the Session retained when it saved them. A cursor
+        before the events no file holds (an earlier build saved none, or they were lost) reads
+        on from the first event it holds, or, with ``refuses_cursors_before_saved_events``, is
+        refused: as each storage treated every cursor before a reopen before events were saved.
 
         A saved child was admitted: its root saved it as a child only once it ran.
         """
@@ -457,6 +471,21 @@ class LocalSessionRecord:
             receipts=snapshot.receipts.model_copy(deep=True),
             saved_snapshot=snapshot,
         )
+        record.events = list(saved_events)
+        no_file_held_before = (
+            _require_event_number(record.events[0].event_id) - 1
+            if record.events
+            else snapshot.event_count
+        )
+        record.trimmed_through_event_number = no_file_held_before
+        record._trim_retained_events()
+        # A cap raised since the save to at least the number of events the files hold trims
+        # none either, so its older cursors follow the same rule.
+        if (
+            record.trimmed_through_event_number == no_file_held_before
+            and not refuses_cursors_before_saved_events
+        ):
+            record.reads_on_through_event_number = no_file_held_before
         if lineage is not None:
             record.root_session_id = lineage.root_session_id
             record.parent_session_id = lineage.parent_session_id
@@ -812,7 +841,7 @@ class LocalSessionRecord:
         dedupe = dedupe and TRANSIENT_BATCH_MARKER not in batch_id
         if durable:
             await self._save(
-                state, accepted_batch_id=batch_id if dedupe else None, new_events=len(events)
+                state, accepted_batch_id=batch_id if dedupe else None, new_events=events
             )
         self.state = state
         self.events.extend(events)
@@ -906,16 +935,21 @@ class LocalSessionRecord:
         self.transient_event_ids.clear()
 
     async def _save(
-        self, state: SessionState, *, accepted_batch_id: str | None = None, new_events: int = 0
+        self,
+        state: SessionState,
+        *,
+        accepted_batch_id: str | None = None,
+        new_events: Sequence[ClientEvent] = (),
     ) -> None:
-        # A Session that is still starting has no configuration yet; its start saves it once.
-        if (
-            self.files is None
-            or self.definition is None
-            or self.agent_config is None
-            or self.start_params is None
-        ):
+        """Save the read model in ``state``, with ``new_events``, the durable events numbered
+        since the last save."""
+        if self.files is None:
             return
+        # A Session that is still starting has no configuration yet; its start saves it once.
+        if self.definition is None or self.agent_config is None or self.start_params is None:
+            self.unsaved_events.extend(new_events)
+            return
+        events = [*self.unsaved_events, *new_events]
         # A new process must fold a callback opening again: its restored Runtime opens a
         # still-pending callback with the same batch ID, after this process's close resolved it.
         accepted_batch_ids = sorted(
@@ -937,14 +971,12 @@ class LocalSessionRecord:
             agent_config=self.agent_config,
             start_params=self.start_params,
             accepted_batch_ids=accepted_batch_ids,
-            event_count=self.event_number_base + self.numbered_events + new_events,
+            event_count=self.event_number_base + self.numbered_events + len(new_events),
             receipts=self.receipts.model_copy(deep=True),
         )
         keep_unknown_fields(snapshot, saved)
-        if self.cold is None:
-            await self.files.save(snapshot)
-        else:
-            await self.files.save(snapshot, cold=self.cold)
+        await self.files.save(snapshot, cold=self.cold, events=events)
+        self.unsaved_events.clear()
         self.saved_snapshot = snapshot
 
     async def read_events(
@@ -963,14 +995,12 @@ class LocalSessionRecord:
             # Its event number can name an event of this Session too: read by it, the cursor
             # would skip or repeat events.
             raise LocalSessionEventCursorError(cursor, self.session_id, owner)
-        # An earlier process's events are folded into the restored state, so reading after one
-        # of them starts at this process's first event. A cursor without a Session id is one an
-        # older Harness gave: it is taken as this Session's.
+        # A reopen restores the events an earlier process saved, so a cursor of that process
+        # reads on as it would there, or is refused once its events are no longer retained. A
+        # cursor without a Session id is one an older Harness gave: it is taken as this Session's.
         if after is None or after > self.event_number_base + self.numbered_events:
             raise LocalSessionEventCursorError(cursor, self.session_id)
-        if self.refuses_cursors_before_reopen and after < self.event_number_base:
-            raise LocalSessionEventCursorExpiredError(cursor, self.session_id)
-        if after < self.trimmed_through_event_number:
+        if self._expired(after):
             raise LocalSessionEventCursorExpiredError(cursor, self.session_id)
         yield TransportStreamStarted()
         while True:
@@ -978,7 +1008,7 @@ class LocalSessionRecord:
                 # By number, not by position: an ended Turn's deltas leave ``events``.
                 while (
                     not attachment_closed()
-                    and after >= self.trimmed_through_event_number
+                    and not self._expired(after)
                     and self._first_event_after(after) >= len(self.events)
                     and self.failure is None
                     and not self.closed
@@ -988,7 +1018,7 @@ class LocalSessionRecord:
                 if attachment_closed():
                     latest_event_id = self._last_event_id
                     break
-                if after < self.trimmed_through_event_number:
+                if self._expired(after):
                     raise LocalSessionEventCursorExpiredError(
                         _event_id(self.session_id, after), self.session_id
                     )
@@ -1061,6 +1091,14 @@ class LocalSessionRecord:
     def _last_event_id(self) -> EventId:
         # A reopened Session continues the cursor of the process that saved it.
         return _event_id(self.session_id, self.event_number_base + self.numbered_events)
+
+    def _expired(self, number: int) -> bool:
+        """Whether a cursor at ``number`` must resync: the record no longer holds the events
+        after it."""
+        return (
+            number < self.trimmed_through_event_number
+            and self.trimmed_through_event_number > self.reads_on_through_event_number
+        )
 
     def _first_event_after(self, number: int) -> int:
         """The position in ``events`` of the first retained event numbered after ``number``."""

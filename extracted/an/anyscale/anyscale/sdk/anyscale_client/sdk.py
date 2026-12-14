@@ -1,6 +1,5 @@
 import asyncio
 import contextlib
-import os
 import logging
 import copy
 from time import sleep, time
@@ -28,6 +27,7 @@ from anyscale.sdk.anyscale_client.models.cluster import Cluster
 from anyscale.sdk.anyscale_client.models.cluster_environment_build import (
     ClusterEnvironmentBuild,
 )
+import anyscale.shared_anyscale_utils.conf as shared_anyscale_conf
 from anyscale.shared_anyscale_utils.headers import RequestHeaders
 from anyscale.cli_logger import BlockLogger, StringLogger, pad_string
 from anyscale.util import get_endpoint
@@ -119,9 +119,9 @@ class AnyscaleSDK(DefaultApi):  # type: ignore
         auth_token: Optional[str] = None,
         host: Optional[str] = None,
     ):
-        # Default host to production but respect the ANYSCALE_HOST environment variable.
+        # Default to production rather than the deploy-environment host the CLI would pick.
         if host is None:
-            host = os.environ.get("ANYSCALE_HOST", "https://api.anyscale.com")
+            host = shared_anyscale_conf.get_host(default="https://api.anyscale.com")
 
         # Automatically convert anyscale host to host for anyscale external api
         if host.startswith("https://console."):

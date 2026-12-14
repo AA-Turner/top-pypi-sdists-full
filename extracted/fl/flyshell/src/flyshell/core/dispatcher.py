@@ -34,7 +34,10 @@ def execute_single(raw_cmd: str) -> int:
         if cmd_name in COMMAND_REGISTRY:
             command = COMMAND_REGISTRY[cmd_name]
             if isinstance(command, ParentCmd):
-                code, message = command.execute(args)
+                result = command.execute(args)
+                if isinstance(result, int):
+                    return result
+                code, message = result
                 if message:
                     if code == 0:
                         stdout(message)
@@ -68,17 +71,33 @@ def execute_single(raw_cmd: str) -> int:
             return 1
         if cmd[0] != "history":
             log(raw_cmd)
+        header: str | None = None
+        footer: str | None = None
         try:
+            if not isinstance(command, ParentCmd):
+                header, footer = command.render_frame(args, is_tty=stdout.isatty())
+                if header is not None:
+                    stdout(header)
             result = command.execute(args)
         except Exception as e:
             stderr.err(f"Failed during execution of '{cmd_name}'.")
             stderr(f"Details: {e}\n")
             return 1
         ctx.session_cmd_count += 1
-        if isinstance(result, tuple):
+        if isinstance(result, int) and not isinstance(result, bool):
+            if footer is not None:
+                stdout(footer)
+            if result == -1:
+                sys.exit(0)
+            elif result == -2:
+                sys.exit(1)
+            return result
+        elif isinstance(result, tuple):
             code, message = result
             if message:
                 stdout(message)
+            if footer is not None:
+                stdout(footer)
             if code == -1:
                 sys.exit(0)
             elif code == -2:

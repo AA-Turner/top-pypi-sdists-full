@@ -155,14 +155,22 @@ class LineageViewsMixin:
         genealogy parent, both directions); `origin` (lineage plan 2, L18) is the
         one-line answer to "what did this run come from" -- its first parent,
         else what it built on, else its container.
+
+        The filtered genealogy edges are not dropped: `run_ancestry.links` lists
+        each one touching this run (its parents and its children) with its
+        `edge_id`, the only handle `probe edge remove` takes, so a wrong parent
+        can be removed and the right one added.
         """
         run_id = str(entity["id"])
-        edges = [
-            edge
-            for edge in self.source.run_edges(run_id)
-            if str(edge.get("relation") or "") not in _GENEALOGY_RELATIONS
-        ]
+        edges: list[dict] = []
+        genealogy_edges: list[dict] = []
+        for edge in self.source.run_edges(run_id):
+            if str(edge.get("relation") or "") in _GENEALOGY_RELATIONS:
+                genealogy_edges.append(edge)
+            else:
+                edges.append(edge)
         ancestry = dict(self.source.lineage(run_id))
+        genealogy = self._among_links(genealogy_edges, request.hidden())
         payload: dict[str, Any] = {}
         # Lineage plan 2 (L18): where the run came from, derived by the server
         # -- its first parent, else what it built on, else its group, its
@@ -170,6 +178,8 @@ class LineageViewsMixin:
         # so every lineage view answers "where did this come from" under one key.
         if "origin" in ancestry:
             payload["origin"] = ancestry.pop("origin")
+        if genealogy:
+            ancestry["links"] = genealogy
         payload["run_ancestry"] = ancestry
         payload["edges"] = edges
         # `view_options.depth` (1-5): the upstream walk -- what this run built

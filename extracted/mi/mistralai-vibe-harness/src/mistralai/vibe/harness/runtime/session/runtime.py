@@ -78,7 +78,12 @@ from ..capabilities.execution import (
     build_refreshed_tool_finished,
     with_hook_reason,
 )
-from ..capabilities.manager import CapabilityManager, PreparedCapabilities, RecoveredSources
+from ..capabilities.manager import (
+    CapabilityManager,
+    PreparedCapabilities,
+    RecoveredSources,
+    requests_same_capabilities,
+)
 from ..capabilities.models import (
     CapabilityConfiguration,
     CapabilityInvocationResult,
@@ -264,6 +269,7 @@ from .state import (
     InterruptedRuntimeTurn,
     PendingAction,
     PendingContextInput,
+    PendingCoreCommand,
     PendingHostAction,
     PendingNotificationInput,
     RuntimeSessionState,
@@ -304,6 +310,15 @@ _FAILED_SOURCE_PROBE_BUDGET_SECONDS = 5.0
 _FAILED_SOURCE_EAGER_PROBES = 2
 _FAILED_SOURCE_PROBE_GAP_CAP = 16
 _MESSAGE_TOO_LARGE_CODE = "message_too_large"
+_NOTICE_STEERED_RESULTS = (
+    core_protocol.ToolSucceededEvent,
+    core_protocol.ToolFailedEvent,
+    core_protocol.ToolResultEvent,
+    core_protocol.FilesystemSucceededEvent,
+    core_protocol.FilesystemFailedEvent,
+    core_protocol.HookCompletedEvent,
+    core_protocol.HookFailedEvent,
+)
 
 
 class _RuntimeLiveOutput(
@@ -697,6 +712,7 @@ class SessionRuntime(SessionCommandHandler):
         config: core_protocol.HarnessConfig,
         initial_history: list[core_protocol.Message],
         initial_history_entry_count: int = 0,
+        initial_preview: str = "",
         conversation: core_protocol.ConversationSeed | None = None,
         journal: SessionJournal,
         executor: ActionExecutor,
@@ -921,10 +937,11 @@ class SessionRuntime(SessionCommandHandler):
                     active = restored_state.capability_materializations[
                         restored_state.active_capability_revision
                     ]
-                    config_differs = (
-                        config_differs or capability_configuration != active.configuration
+                    capabilities_differ = not requests_same_capabilities(
+                        capability_configuration, active.configuration
                     )
-                    if not keep_saved_agent and capability_configuration != active.configuration:
+                    config_differs = config_differs or capabilities_differ
+                    if not keep_saved_agent and capabilities_differ:
                         raise ValueError(
                             "journal capability configuration does not match "
                             "requested configuration"
@@ -998,6 +1015,7 @@ class SessionRuntime(SessionCommandHandler):
                 effective_config=effective_config,
                 initial_history=initial_history,
                 initial_history_entry_count=initial_history_entry_count,
+                initial_preview=initial_preview,
                 conversation=conversation,
                 journal=journal,
                 created_at_unix_ms=created_at,
@@ -1409,7 +1427,8 @@ class SessionRuntime(SessionCommandHandler):
         never enters state.
 
         The Runtime then counts each command on arrival, delivers the coordinator's notice with
-        the next client Turn input, and runs its idle watcher while `serve()` runs.
+        the next client Turn input, or inside the running Turn when an Action raised it, and runs
+        its idle watcher while `serve()` runs.
         """
         self._sandbox_coordinator = coordinator
 
@@ -3580,6 +3599,31 @@ class SessionRuntime(SessionCommandHandler):
             settle=self._settle_child_hold,
         )
 
+    def _model_call_follows(self, pending: PendingCoreCommand) -> bool:
+        """Whether the running Turn calls its model after Core takes this result, so a sandbox
+        notice pending then, as one a lazy sandbox's first provisioning picked, is steered in
+        before Core takes it.
+
+        A model call's own result, or a hook after it, may end the Turn: a notice steered then
+        would skip the next Turn's input, so it stays pending for it. A tool result after which
+        Core ends the Turn at `max_iterations` still counts: Core keeps the steered notice in
+        that Turn's context, so the next Turn's model reads it, but its `pre_agent_turn` hook
+        does not.
+        """
+        if not isinstance(pending.command, _NOTICE_STEERED_RESULTS):
+            return False
+        action = next(
+            (
+                staged.action
+                for staged in self._transaction.committed_state.pending_actions
+                if staged.action.action_id == pending.action_id
+            ),
+            None,
+        )
+        return action is not None and not isinstance(
+            action, core_protocol.PostLlmCallHookAction | core_protocol.PostAgentTurnHookAction
+        )
+
     async def _steer_context_locked(self, context_messages: Sequence[ContextMessage]) -> None:
         """Steer context only, under the input lock: the running Turn's next model call reads
         it, or the next Turn's first when none runs. No Action starts here.
@@ -4027,6 +4071,23 @@ class SessionRuntime(SessionCommandHandler):
         return primary_error
 
     async def _apply_staged_action_result(self, *, start_new_actions: bool = True) -> bool:
+        pending = self._transaction.committed_state.pending_command
+        if pending is None:
+            return False
+        coordinator = self._sandbox_coordinator
+        if (
+            coordinator is not None
+            and self.inspection.active_turn_id is not None
+            and self._model_call_follows(pending)
+            and (context_messages := coordinator.context_messages())
+        ):
+            logger.info(
+                "sandbox_notice_steered",
+                session_id=self.state.session_id,
+                turn_id=self.inspection.active_turn_id,
+                action_id=pending.action_id,
+            )
+            await self._steer_context_locked(context_messages)
         pending = self._transaction.committed_state.pending_command
         if pending is None:
             return False

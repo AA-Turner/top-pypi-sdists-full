@@ -178,17 +178,19 @@ class AuthMixin:
     # -- per-run tokens (a remote job's credential, one run only) ------------
     def mint_run_token(self, run_id: str, *, ttl_seconds: int | None = None) -> dict:
         """``POST /v1/runs/{id}/tokens`` -- a ``probe_run_`` token that records this
-        run and nothing else, for a job on another machine. ``ttl_seconds`` is its
-        life (the server's default when None); minting again never shortens an
-        earlier token's. A 5xx or lost reply is sent again (A18: one failed mint left a Ray
-        launch's workers recording nothing); a token minted by a lost reply is seen by nobody.
+        run and nothing else, for a job on another machine. It lives while the run is
+        alive (30 days after its last beat, at most 365 days); ``ttl_seconds`` is sent
+        only when named and a current server ignores it. Minting again never shortens
+        an earlier token's. A 429, 502, 503, 504 or lost reply is sent again: a few quick times, or for
+        the whole budget inside `patience` (A18: one failed mint left a Ray launch's workers recording
+        nothing). Any other 5xx is not. A token minted by a lost reply is seen by nobody.
         Returns ``{token, run_id, expires_at, ttl_seconds, gen}``."""
         body = {} if ttl_seconds is None else {"ttl_seconds": int(ttl_seconds)}
         return self.transport.post(f"/v1/runs/{run_id}/tokens", json_body=body, idempotent=True)
 
     def extend_run_tokens(self, run_id: str, *, ttl_seconds: int) -> dict:
-        """``POST /v1/runs/{id}/tokens/extend`` -- every token of this run now
-        expires ``ttl_seconds`` from now. The running job keeps its token."""
+        """``POST /v1/runs/{id}/tokens/extend`` -- kept for old callers: a current server
+        changes nothing (a run's tokens live while it is alive) and answers their state."""
         return self.transport.post(
             f"/v1/runs/{run_id}/tokens/extend", json_body={"ttl_seconds": int(ttl_seconds)}
         )

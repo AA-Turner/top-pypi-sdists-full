@@ -115,6 +115,12 @@ def classify(exc: Exception) -> str:
         # so a login cannot fix it and parking stopped every write of the run. This upload
         # fails (recorded as failed); the rest goes on.
         return "permanent"
+    if isinstance(exc, errors.InvalidEndpointError):
+        # Not Probe's API (C3): no wait fixes the address, so a dead letter (`not_probes_api`, kept for the person),
+        # never a write queued as if Probe may have it. Only Probe's own API behind a brief page in front may pass.
+        from ...settings.hosted import is_hosted_api
+
+        return "transient" if exc.status is not None and is_hosted_api(exc.base_url) else "permanent"
     if isinstance(exc, (errors.AuthError, errors.ScopeError)):
         return "auth"
     if isinstance(exc, errors.WorkspaceLimitError):

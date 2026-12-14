@@ -28,6 +28,10 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Res
         response_200 = response.text
         return response_200
 
+    if response.status_code == 404:
+        response_404 = response.text
+        return response_404
+
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
     else:
@@ -50,9 +54,9 @@ def sync_detailed(
 ) -> Response[str]:
     """The unsubscribe link every cold outreach message carries (no login).
 
-     Adds the lead the signed token names to the sender's suppression list at once (no sequence of theirs
-    writes to that address again) and answers a small confirmation page in the sequence's language. A
-    token that does not verify gets the same page and changes nothing (no address oracle).
+     RFC 8058: a GET never unsubscribes (link scanners and previews fetch it). It answers a small page in
+    the sequence's language asking to confirm, whose button POSTs back to the same link. A token whose
+    signature does not verify is a 404 and changes nothing.
 
     Args:
         token (str):
@@ -83,9 +87,9 @@ def sync(
 ) -> str | None:
     """The unsubscribe link every cold outreach message carries (no login).
 
-     Adds the lead the signed token names to the sender's suppression list at once (no sequence of theirs
-    writes to that address again) and answers a small confirmation page in the sequence's language. A
-    token that does not verify gets the same page and changes nothing (no address oracle).
+     RFC 8058: a GET never unsubscribes (link scanners and previews fetch it). It answers a small page in
+    the sequence's language asking to confirm, whose button POSTs back to the same link. A token whose
+    signature does not verify is a 404 and changes nothing.
 
     Args:
         token (str):
@@ -111,9 +115,9 @@ async def asyncio_detailed(
 ) -> Response[str]:
     """The unsubscribe link every cold outreach message carries (no login).
 
-     Adds the lead the signed token names to the sender's suppression list at once (no sequence of theirs
-    writes to that address again) and answers a small confirmation page in the sequence's language. A
-    token that does not verify gets the same page and changes nothing (no address oracle).
+     RFC 8058: a GET never unsubscribes (link scanners and previews fetch it). It answers a small page in
+    the sequence's language asking to confirm, whose button POSTs back to the same link. A token whose
+    signature does not verify is a 404 and changes nothing.
 
     Args:
         token (str):
@@ -142,9 +146,9 @@ async def asyncio(
 ) -> str | None:
     """The unsubscribe link every cold outreach message carries (no login).
 
-     Adds the lead the signed token names to the sender's suppression list at once (no sequence of theirs
-    writes to that address again) and answers a small confirmation page in the sequence's language. A
-    token that does not verify gets the same page and changes nothing (no address oracle).
+     RFC 8058: a GET never unsubscribes (link scanners and previews fetch it). It answers a small page in
+    the sequence's language asking to confirm, whose button POSTs back to the same link. A token whose
+    signature does not verify is a 404 and changes nothing.
 
     Args:
         token (str):

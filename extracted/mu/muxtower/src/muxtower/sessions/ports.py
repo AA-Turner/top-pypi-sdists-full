@@ -4,6 +4,7 @@ is two Protocols. Who implements which is listed in `conformance.py`."""
 
 from __future__ import annotations
 
+import builtins
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
@@ -53,6 +54,9 @@ class SessionRecord:
     account: AccountBinding | None = None
     launch_home: str | None = None
     interrupted_at: datetime | None = None  # its machine restarted under it: kept to be resumed (`recovery/`)
+    # When its own transcript first held a message to its agent, written after it started: its agent got past its
+    # trust dialog (`teamtrust/conversed.py`). Written only by `note_conversed`.
+    conversed_at: datetime | None = None
 
 
 class SessionRepository(Protocol):
@@ -64,6 +68,10 @@ class SessionRepository(Protocol):
     def load_hook_state(self, session_id: str) -> str | None: ...
     def note_remote_ids(self, session_id: str, remote_ids: Iterable[str]) -> None: ...
     def remote_ids(self) -> dict[str, str]: ...
+    def note_agent_ids(self, session_id: str, agent_ids: Iterable[str]) -> None: ...
+    def note_conversed(self, session_id: str, at: datetime) -> None: ...
+    def agent_ids(self) -> dict[str, str]: ...
+    def agent_ids_of(self, session_id: str) -> builtins.list[str]: ...
 
 
 @dataclass(frozen=True)
@@ -213,6 +221,15 @@ class PaneInputSource(Protocol):
     def accept_suggestion(self, session_id: str, text: str) -> None: ...
     def send_now(self, session_id: str) -> None: ...
     def resolve_unsent(self, session_id: str, unsent_id: str, *, send: bool) -> None: ...
+
+
+@runtime_checkable
+class FreshStarting(Protocol):
+    """A source whose sessions start fresh where they run (a node's daemon: `sessions/fresh_start.py`)."""
+
+    def fresh_start(self, session_id: str, message: str, check_only: bool) -> str:
+        """The handover as it is (or would be) sent, `{role}` already filled in; Conflict when it cannot now."""
+        ...
 
 
 @runtime_checkable

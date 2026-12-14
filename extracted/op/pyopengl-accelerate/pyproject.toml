@@ -1,12 +1,14 @@
 [project]
 name="PyOpenGL-accelerate"
-dynamic=["version"]
+dynamic=["version", "dependencies"]
 description = "Cython-coded accelerators for PyOpenGL"
 authors = [
     {name="Mike C. Fletcher",email="mcfletch@vrplumber.com"},
 ]
 readme = {file="README.md", content-type = "text/markdown"}
-license={file="license.txt"}
+license = "BSD-3-Clause"
+license-files = ["license.txt"]
+requires-python = ">=3.9"
 keywords = [
     "Graphics",
     "3D",
@@ -21,9 +23,7 @@ keywords = [
     "PyOpenGL",
 ]
 classifiers = [
-    "License :: OSI Approved :: BSD License",
     "Programming Language :: Python",
-    "Programming Language :: Python :: 2",
     "Programming Language :: Python :: 3",
     "Topic :: Multimedia :: Graphics :: 3D Rendering",
     "Topic :: Software Development :: Libraries :: Python Modules",
@@ -36,14 +36,43 @@ Source = "https://github.com/mcfletch/pyopengl"
 Documentation = "https://mcfletch.github.io/pyopengl/documentation/index.html"
 
 [build-system]
-requires = [ "setuptools >= 42.0", "Cython >= 0.28", "numpy" ]
+# numpy 2.0+ produces wheels that are ABI-compatible with numpy >= 1.26 at runtime
+# via the PyDataType_* accessor backports. Mostly hit by cibuildwheel.
+requires = [
+    "setuptools >= 77.0",
+    "Cython >= 0.28",
+    "numpy >= 2.0",
+]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.dynamic]
 version = {attr = "OpenGL_accelerate.__version__"}
+# The dependency on PyOpenGL is an exact pin on this package's own version, so
+# setup.py builds it from the one number rather than a second copy living here
+# to drift -- see pyopengl_requirement().
 
 [tool.setuptools.packages.find]
 namespaces=false
 include=["OpenGL_accelerate"]
 exclude=["tests","src"]
 
+# uv decides whether its cached metadata for a source tree is still current
+# from pyproject.toml, setup.py and setup.cfg alone. This project's version
+# lives in OpenGL_accelerate/__init__.py, so name that file too: without it a
+# version bump leaves uv answering with the previous number, and a dependent
+# requiring the new one resolves against PyPI rather than this checkout.
+[tool.uv]
+# setup.py too: the dependency on PyOpenGL is built there, from the version
+# in OpenGL_accelerate/__init__.py, so both files decide this package's
+# metadata and a change to either has to invalidate the cached answer.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "setup.py" },
+    { file = "OpenGL_accelerate/__init__.py" },
+]
+
+[tool.openglcontext-checks]
+# The OGC rules (openglcontext-checks) this project is held to by the
+# workspace preflight: every rule there is, each named, so a rule added
+# later joins when the project is clean of it.
+select = ["OGC121", "OGC131", "OGC141", "OGC161", "OGC201", "OGC221", "OGC222", "OGC223"]

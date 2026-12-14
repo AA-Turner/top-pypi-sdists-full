@@ -34,6 +34,12 @@ class TokensApiMock:
         self.mock_list_authentication_documents = MagicMock()
         self.mock_list_sessions = MagicMock()
         self.mock_list_tokens = MagicMock()
+        self.mock_patch_api_key = MagicMock()
+        self.mock_patch_api_key_merge = MagicMock()
+        self.mock_patch_api_key_json = MagicMock()
+        self.mock_patch_session = MagicMock()
+        self.mock_patch_session_merge = MagicMock()
+        self.mock_patch_session_json = MagicMock()
         self.mock_refresh_token = MagicMock()
         self.mock_replace_api_key = MagicMock()
         self.mock_replace_session = MagicMock()
@@ -225,6 +231,42 @@ class TokensApiMock:
         This method mocks the original api TokensApi.list_tokens with MagicMock.
         """
         return self.mock_list_tokens(self, *args, **kwargs)
+
+    def patch_api_key(self, *args, **kwargs):
+        """
+        This method mocks the original api TokensApi.patch_api_key with MagicMock.
+        """
+        return self.mock_patch_api_key(self, *args, **kwargs)
+
+    def patch_api_key_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api TokensApi.patch_api_key_merge with MagicMock.
+        """
+        return self.mock_patch_api_key_merge(self, *args, **kwargs)
+
+    def patch_api_key_json(self, *args, **kwargs):
+        """
+        This method mocks the original api TokensApi.patch_api_key_json with MagicMock.
+        """
+        return self.mock_patch_api_key_json(self, *args, **kwargs)
+
+    def patch_session(self, *args, **kwargs):
+        """
+        This method mocks the original api TokensApi.patch_session with MagicMock.
+        """
+        return self.mock_patch_session(self, *args, **kwargs)
+
+    def patch_session_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api TokensApi.patch_session_merge with MagicMock.
+        """
+        return self.mock_patch_session_merge(self, *args, **kwargs)
+
+    def patch_session_json(self, *args, **kwargs):
+        """
+        This method mocks the original api TokensApi.patch_session_json with MagicMock.
+        """
+        return self.mock_patch_session_json(self, *args, **kwargs)
 
     def refresh_token(self, *args, **kwargs):
         """

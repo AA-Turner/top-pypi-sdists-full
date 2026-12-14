@@ -31,6 +31,8 @@ if typing.TYPE_CHECKING:
     from .me.client import AsyncMeClient, MeClient
     from .milestones.client import AsyncMilestonesClient, MilestonesClient
     from .projects.client import AsyncProjectsClient, ProjectsClient
+    from .qa.client import AsyncQaClient, QaClient
+    from .slas.client import AsyncSlasClient, SlasClient
     from .surveys.client import AsyncSurveysClient, SurveysClient
     from .tags.client import AsyncTagsClient, TagsClient
     from .task_statuses.client import AsyncTaskStatusesClient, TaskStatusesClient
@@ -148,6 +150,7 @@ class Pylon:
         self._me: typing.Optional[MeClient] = None
         self._milestones: typing.Optional[MilestonesClient] = None
         self._projects: typing.Optional[ProjectsClient] = None
+        self._slas: typing.Optional[SlasClient] = None
         self._surveys: typing.Optional[SurveysClient] = None
         self._tags: typing.Optional[TagsClient] = None
         self._task_statuses: typing.Optional[TaskStatusesClient] = None
@@ -158,6 +161,7 @@ class Pylon:
         self._user_roles: typing.Optional[UserRolesClient] = None
         self._user_statuses: typing.Optional[UserStatusesClient] = None
         self._users: typing.Optional[UsersClient] = None
+        self._qa: typing.Optional[QaClient] = None
 
     @property
     def accounts(self):
@@ -328,6 +332,14 @@ class Pylon:
         return self._projects
 
     @property
+    def slas(self):
+        if self._slas is None:
+            from .slas.client import SlasClient  # noqa: E402
+
+            self._slas = SlasClient(client_wrapper=self._client_wrapper)
+        return self._slas
+
+    @property
     def surveys(self):
         if self._surveys is None:
             from .surveys.client import SurveysClient  # noqa: E402
@@ -406,6 +418,14 @@ class Pylon:
 
             self._users = UsersClient(client_wrapper=self._client_wrapper)
         return self._users
+
+    @property
+    def qa(self):
+        if self._qa is None:
+            from .qa.client import QaClient  # noqa: E402
+
+            self._qa = QaClient(client_wrapper=self._client_wrapper)
+        return self._qa
 
 
 def _make_default_async_client(
@@ -534,6 +554,7 @@ class AsyncPylon:
         self._me: typing.Optional[AsyncMeClient] = None
         self._milestones: typing.Optional[AsyncMilestonesClient] = None
         self._projects: typing.Optional[AsyncProjectsClient] = None
+        self._slas: typing.Optional[AsyncSlasClient] = None
         self._surveys: typing.Optional[AsyncSurveysClient] = None
         self._tags: typing.Optional[AsyncTagsClient] = None
         self._task_statuses: typing.Optional[AsyncTaskStatusesClient] = None
@@ -544,6 +565,7 @@ class AsyncPylon:
         self._user_roles: typing.Optional[AsyncUserRolesClient] = None
         self._user_statuses: typing.Optional[AsyncUserStatusesClient] = None
         self._users: typing.Optional[AsyncUsersClient] = None
+        self._qa: typing.Optional[AsyncQaClient] = None
 
     @property
     def accounts(self):
@@ -714,6 +736,14 @@ class AsyncPylon:
         return self._projects
 
     @property
+    def slas(self):
+        if self._slas is None:
+            from .slas.client import AsyncSlasClient  # noqa: E402
+
+            self._slas = AsyncSlasClient(client_wrapper=self._client_wrapper)
+        return self._slas
+
+    @property
     def surveys(self):
         if self._surveys is None:
             from .surveys.client import AsyncSurveysClient  # noqa: E402
@@ -792,6 +822,14 @@ class AsyncPylon:
 
             self._users = AsyncUsersClient(client_wrapper=self._client_wrapper)
         return self._users
+
+    @property
+    def qa(self):
+        if self._qa is None:
+            from .qa.client import AsyncQaClient  # noqa: E402
+
+            self._qa = AsyncQaClient(client_wrapper=self._client_wrapper)
+        return self._qa
 
 
 def _get_base_url(*, base_url: typing.Optional[str] = None, environment: PylonEnvironment) -> str:

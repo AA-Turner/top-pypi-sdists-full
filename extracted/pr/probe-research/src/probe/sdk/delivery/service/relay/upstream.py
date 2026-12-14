@@ -21,7 +21,17 @@ def make_client(env: dict, limits):
     verify = ssl_context(env)
     mounts = {pattern: (None if proxy is None else httpx.HTTPTransport(proxy=proxy, verify=verify))
               for pattern, proxy in _get_proxy_mounts(env).items()}
-    return httpx.Client(verify=verify, mounts=mounts, trust_env=False, follow_redirects=False, limits=limits)
+    # No cookie jar: a client is shared by every caller with these settings, so a cookie one answer set would
+    # ride another caller's request past `KeyAccounts` (N1). Each call carries only the headers it sent.
+    return httpx.Client(verify=verify, mounts=mounts, trust_env=False, follow_redirects=False, limits=limits,
+                        cookies=_make_refusing_jar())
+
+
+def _make_refusing_jar():
+    """A cookie jar that keeps nothing."""
+    from http.cookiejar import CookieJar, DefaultCookiePolicy
+
+    return CookieJar(policy=DefaultCookiePolicy(allowed_domains=[]))
 
 
 def get_timeout_parts(parts: dict) -> dict:

@@ -121,7 +121,9 @@ class SandboxDurability(Protocol):
         ...
 
     def notice(self) -> str | None:
-        """Model context the next Start, Steer, or Send Message must carry."""
+        """Model context the next Start, Steer, or Send Message must carry, or the running Turn's
+        next model call when an Action raised it; pure and cheap, as the Runtime reads it before
+        each Action result."""
         ...
 
     def notice_delivered(self, notice: str) -> None: ...

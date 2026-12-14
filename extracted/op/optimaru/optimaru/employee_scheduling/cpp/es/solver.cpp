@@ -16,6 +16,8 @@
 
 #include "es/score/incremental_calculator.hpp"
 #include "es/score/score_calculator.hpp"
+#include "es/search/moves/eligible_employees.hpp"
+#include "es/search/moves/window_swap.hpp"
 #include "optimaru/solution/editor.hpp"
 #include "optimaru/solver.hpp"
 #include "optimaru/utils/random.hpp"
@@ -55,41 +57,11 @@ inline std::chrono::milliseconds localSearchLimit(const Solver::Config& config) 
     return std::chrono::milliseconds(ms);
 }
 
-using PenalizedGetter = std::function<const std::vector<int>&()>;
-using ShiftsOfGetter = std::function<const std::vector<int>&(int)>;
-
-// A pinned shift keeps its assignment fixed — moves must never pick one.
-inline bool pinnedShift(const EmployeeSchedule& schedule, int i) {
-    return i >= 0 && schedule.shifts[i].pinned;
-}
-
 // The engine's moves pass over a pinned shift only while another one is movable,
 // so with every shift pinned there must be no search at all.
 inline bool allShiftsPinned(const EmployeeSchedule& schedule) {
     return std::all_of(schedule.shifts.begin(), schedule.shifts.end(),
                        [](const Shift& shift) { return shift.pinned; });
-}
-
-int randomShiftFromHotEmployee(const EmployeeSchedule& schedule, const PenalizedGetter& penalized,
-                               const ShiftsOfGetter& shiftsOf, std::mt19937_64& rng,
-                               double probability) {
-    if (schedule.shifts.empty()) return -1;
-    const std::vector<int>& hot = penalized();
-    if (!hot.empty() && optimaru::random_unit(rng) < probability) {
-        const std::vector<int>& list = shiftsOf(hot[rng() % hot.size()]);
-        if (!list.empty()) {
-            const int s = list[rng() % list.size()];
-            if (!pinnedShift(schedule, s)) return s;
-        }
-    }
-    const int n = static_cast<int>(schedule.shifts.size());
-    for (int t = 0; t < 8; ++t) {
-        const int s = static_cast<int>(rng() % static_cast<std::uint64_t>(n));
-        if (!pinnedShift(schedule, s)) return s;
-    }
-    for (int s = 0; s < n; ++s)
-        if (!pinnedShift(schedule, s)) return s;
-    return -1;  // every shift is pinned
 }
 
 void addCandidate(std::vector<int>& candidates, int employee, int oldEmployee, int limit) {
@@ -190,91 +162,6 @@ private:
     std::vector<int> candidates_;
     int lastShift_ = -1;
     int lastOldEmployee_ = -1;
-};
-
-class EmployeeWindowSwapMove final : public optimaru::MoveOperator<EmployeeSchedule> {
-public:
-    EmployeeWindowSwapMove(const EmployeeSchedule& schedule, int maxDays, PenalizedGetter penalized,
-                           ShiftsOfGetter shiftsOf)
-        : maxDays_(std::max(1, maxDays)),
-          penalized_(std::move(penalized)),
-          shiftsOf_(std::move(shiftsOf)) {
-        int horizon = 0;
-        for (const Shift& shift : schedule.shifts) horizon = std::max(horizon, shift.startDay + 1);
-        shiftsByDay_.resize(horizon);
-        for (int i = 0; i < static_cast<int>(schedule.shifts.size()); ++i) {
-            const int day = schedule.shifts[i].startDay;
-            if (day >= 0) shiftsByDay_[day].push_back(i);
-        }
-    }
-
-    const char* name() const override { return "employeeWindowSwap"; }
-
-    bool apply(optimaru::OperatorContext<EmployeeSchedule>& ctx, std::mt19937_64& rng,
-               std::vector<int>& entities) override {
-        EmployeeSchedule& schedule = ctx.editor.solution();
-        const int employeeCount = static_cast<int>(schedule.employees.size());
-        const int shiftCount = static_cast<int>(schedule.shifts.size());
-        if (shiftCount == 0 || employeeCount < 2) return false;
-
-        lastChanged_.clear();
-        for (int attempt = 0; attempt < 16; ++attempt) {
-            const int seedShift =
-                    randomShiftFromHotEmployee(schedule, penalized_, shiftsOf_, rng, 0.60);
-            if (seedShift < 0) return false;
-            const int employeeA = schedule.shifts[seedShift].employeeIndex;
-            if (employeeA < 0) continue;
-            int employeeB = static_cast<int>(rng() % static_cast<std::uint64_t>(employeeCount - 1));
-            if (employeeB >= employeeA) ++employeeB;
-
-            const int windowLength =
-                    1 + static_cast<int>(rng() % static_cast<std::uint64_t>(maxDays_));
-            const int seedDay = schedule.shifts[seedShift].startDay;
-            const int startDay =
-                    seedDay - static_cast<int>(rng() % static_cast<std::uint64_t>(windowLength));
-            const int endDay = startDay + windowLength;
-
-            const int firstDay = std::max(0, startDay);
-            const int lastDay = std::min(endDay, static_cast<int>(shiftsByDay_.size()));
-            for (int day = firstDay; day < lastDay; ++day) {
-                for (int shift : shiftsByDay_[day]) {
-                    const Shift& s = schedule.shifts[shift];
-                    if (s.pinned) continue;  // never reassign a pinned shift
-                    const int employee = s.employeeIndex;
-                    if (employee == employeeA || employee == employeeB) {
-                        lastChanged_.push_back({shift, employee});
-                    }
-                }
-            }
-            std::sort(lastChanged_.begin(), lastChanged_.end());
-            if (lastChanged_.size() >= 2) {
-                ctx.editor.begin_batch();
-                for (auto [shift, employee] : lastChanged_) {
-                    ctx.editor.assign(shift, employee == employeeA ? employeeB : employeeA);
-                    entities.push_back(shift);
-                }
-                ctx.editor.end_batch();
-                return true;
-            }
-            lastChanged_.clear();
-        }
-        return false;
-    }
-
-    void undo_last(optimaru::OperatorContext<EmployeeSchedule>& ctx) override {
-        ctx.editor.begin_batch();
-        for (auto it = lastChanged_.rbegin(); it != lastChanged_.rend(); ++it) {
-            ctx.editor.assign(it->first, it->second);
-        }
-        ctx.editor.end_batch();
-    }
-
-private:
-    int maxDays_;
-    PenalizedGetter penalized_;
-    ShiftsOfGetter shiftsOf_;
-    std::vector<std::vector<int>> shiftsByDay_;
-    std::vector<std::pair<int, int>> lastChanged_;
 };
 
 // Sets a shift to unassigned (employeeIndex = -1). The generic change/swap
@@ -434,23 +321,6 @@ private:
     PenalizedGetter penalized_;
     ShiftsOfGetter shiftsOf_;
 };
-
-std::vector<std::vector<int>> buildEligibleEmployees(const EmployeeSchedule& schedule) {
-    const int shiftCount = static_cast<int>(schedule.shifts.size());
-    const int employeeCount = static_cast<int>(schedule.employees.size());
-    std::vector<std::vector<int>> eligible(shiftCount);
-    for (int i = 0; i < shiftCount; ++i) {
-        const Shift& sh = schedule.shifts[i];
-        for (int e = 0; e < employeeCount; ++e) {
-            const Employee& emp = schedule.employees[e];
-            if ((sh.requiredSkillBit == 0 || (emp.skillMask & sh.requiredSkillBit) != 0) &&
-                ScoreCalculator::overlapWithDates(sh, emp.unavailableDates) == 0) {
-                eligible[i].push_back(e);
-            }
-        }
-    }
-    return eligible;
-}
 
 void seedDayAwareInitialRoster(const Solver::Config& config, EmployeeSchedule& schedule) {
     if (!config.guided_moves || !config.employee_greedy_construction || schedule.shifts.empty() ||
@@ -842,15 +712,18 @@ void greedyHardRepair(const Solver::Config& config, EmployeeSchedule& schedule,
 // (core/optimaru/search/move_table.hpp). To add a move:
 // write it in search/moves/ and register it here, behind a switch of the Config.
 void registerMoves(optimaru::Solver<EmployeeSchedule>& engine, const Solver::Config& config,
-                   const EmployeeSchedule& schedule, const std::vector<std::vector<int>>& eligible,
+                   const EmployeeSchedule& schedule,
+                   const std::shared_ptr<const std::vector<std::vector<int>>>& eligible,
                    const PenalizedGetter& penalizedRef, const ShiftsOfGetter& shiftsOfRef) {
     if (config.guided_moves && config.smart_change_moves) {
         engine.add_move_operator(std::make_unique<SmartChangeMove>(
-                eligible, config.smart_change_candidate_count, penalizedRef, shiftsOfRef));
+                *eligible, config.smart_change_candidate_count, penalizedRef, shiftsOfRef));
     }
     if (config.guided_moves && config.employee_window_moves) {
         engine.add_move_operator(std::make_unique<EmployeeWindowSwapMove>(
-                schedule, config.employee_window_max_days, penalizedRef, shiftsOfRef));
+                schedule, config.employee_window_max_days, config.employee_window_partners,
+                config.employee_window_eligible_partners ? eligible : nullptr, penalizedRef,
+                shiftsOfRef));
     }
     if (config.guided_moves && config.employee_ruin_moves) {
         engine.add_ruin_operator(std::make_unique<EmployeeHotRuinOperator>(
@@ -892,11 +765,13 @@ void runEngine(const Solver::Config& config, EmployeeSchedule& schedule, Calcula
 
     // Guided move selection: the domain heuristics plugged into the engine's
     // recommender hooks (returning -1 falls back to uniform-random selection).
-    std::vector<std::vector<int>> eligible;
+    // Shared with the window move (when it draws eligible partners), which
+    // keeps it alive as long as the engine; read-only from here on.
+    auto eligible = std::make_shared<std::vector<std::vector<int>>>();
     if (config.guided_moves) {
         // Axis A precompute: for each shift, the employees that can work it
         // without a hard violation (required skill AND available on the days).
-        eligible = buildEligibleEmployees(schedule);
+        *eligible = buildEligibleEmployees(schedule);
 
         // Axis B: 70% of the time pick a shift belonging to an employee that
         // currently has a hard violation (the "hot spots"). Once feasible there
@@ -913,8 +788,8 @@ void runEngine(const Solver::Config& config, EmployeeSchedule& schedule, Calcula
 
         // Axis A: 85% from the skill-capable/available pool, 15% fully random
         // (to keep diversity and allow escaping local optima).
-        engineConfig.selection.value_hint = [&eligible](std::mt19937_64& rng, int s) -> int {
-            const std::vector<int>& pool = eligible[s];
+        engineConfig.selection.value_hint = [eligible](std::mt19937_64& rng, int s) -> int {
+            const std::vector<int>& pool = (*eligible)[s];
             if (pool.empty()) return -1;
             if (optimaru::random_unit(rng) >= 0.85) return -1;
             return pool[rng() % pool.size()];
@@ -965,12 +840,16 @@ void Solver::solve(EmployeeSchedule& schedule) {
     }
 
     ScoreCalculator::prepare(schedule);  // intern skills / precompute day indices
+    // The day-aware seed is this solver's own start, not a caller's: the
+    // construction portfolio (construct/construction_extension.hpp) may replace it.
+    Config own = config_;
+    own.construction_prebuilt = config_.construction_prebuilt || optimaru::nothing_placed(schedule);
     seedDayAwareInitialRoster(config_, schedule);
 
     // Independent parallel starts: each one is a single-start Solver of its
     // own, on a copy of the seeded roster.
     if (config_.parallel_solver_count > 1) {
-        optimaru::solve_parallel_starts(config_, schedule,
+        optimaru::solve_parallel_starts(own, schedule,
                                         [](const Config& config, EmployeeSchedule& candidate, int) {
                                             Solver worker(config);
                                             worker.solve(candidate);
@@ -980,7 +859,7 @@ void Solver::solve(EmployeeSchedule& schedule) {
 
     EmployeeSchedulingIncrementalScoreCalculator calculator;
     runEngine(
-            config_, schedule, calculator,
+            own, schedule, calculator,
             [&calculator]() -> const std::vector<int>& { return calculator.penalizedEmployees(); },
             [&calculator](int e) -> const std::vector<int>& {
                 return calculator.employeeShifts()[e];
@@ -997,6 +876,8 @@ void Solver::solve(EmployeeSchedule& schedule,
     const auto deadline = solveStart + config_.time_limit;
     ScoreCalculator::prepare(schedule);
     const auto tSeed = Clock::now();
+    Config own = config_;  // as in solve(schedule)
+    own.construction_prebuilt = config_.construction_prebuilt || optimaru::nothing_placed(schedule);
     seedDayAwareInitialRoster(config_, schedule);
     logPhase("seed", tSeed);
 
@@ -1005,7 +886,7 @@ void Solver::solve(EmployeeSchedule& schedule,
         // structural groups at reset and leaves all others on the generic path.
         const auto tEngine = Clock::now();
         runEngine(
-                config_, schedule, calculator,
+                own, schedule, calculator,
                 [&calculator]() -> const std::vector<int>& { return calculator.penalized_units(); },
                 [&calculator](int e) -> const std::vector<int>& {
                     return calculator.members_per_unit()[e];

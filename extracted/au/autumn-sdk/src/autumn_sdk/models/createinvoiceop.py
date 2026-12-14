@@ -198,6 +198,8 @@ class CreateInvoicePriceTierTypedDict(TypedDict):
     flat_amount: NotRequired[float]
     additional_currencies: NotRequired[List[CreateInvoiceAdditionalCurrencyTypedDict]]
     r"""Per-currency amounts for this tier. Tier boundaries ('to') are shared across all currencies."""
+    feature_amounts: NotRequired[Dict[str, float]]
+    r"""Credit systems only: a price per credit for credits used by a given feature, keyed by feature id, in the same units as `amount`. Features not listed pay `amount`. Thresholds count usage across every feature of the credit system."""
 
 
 class CreateInvoicePriceTier(BaseModel):
@@ -210,9 +212,14 @@ class CreateInvoicePriceTier(BaseModel):
     additional_currencies: Optional[List[CreateInvoiceAdditionalCurrency]] = None
     r"""Per-currency amounts for this tier. Tier boundaries ('to') are shared across all currencies."""
 
+    feature_amounts: Optional[Dict[str, float]] = None
+    r"""Credit systems only: a price per credit for credits used by a given feature, keyed by feature id, in the same units as `amount`. Features not listed pay `amount`. Thresholds count usage across every feature of the credit system."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["amount", "flat_amount", "additional_currencies"])
+        optional_fields = set(
+            ["amount", "flat_amount", "additional_currencies", "feature_amounts"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -424,6 +431,8 @@ class CreateInvoiceCreditSchema2TypedDict(TypedDict):
     r"""Credits consumed per billing-unit group."""
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
     dimensions: NotRequired[Dict[str, CreditDimensionInputUnionTypedDict]]
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
     multipliers: NotRequired[Dict[str, CreateInvoiceMultipliers2TypedDict]]
@@ -440,6 +449,9 @@ class CreateInvoiceCreditSchema2(BaseModel):
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
 
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
     dimensions: Optional[Dict[str, CreditDimensionInputUnion]] = None
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
 
@@ -448,7 +460,9 @@ class CreateInvoiceCreditSchema2(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_units", "dimensions", "multipliers"])
+        optional_fields = set(
+            ["billing_units", "starts_at", "dimensions", "multipliers"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -543,6 +557,8 @@ class CreateInvoiceCreditSchema1TypedDict(TypedDict):
     tiers: List[CreateInvoiceFeatureOverrideTierTypedDict]
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
     dimensions: NotRequired[Dict[str, CreditDimensionInputUnionTypedDict]]
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
     multipliers: NotRequired[Dict[str, CreateInvoiceMultipliers1TypedDict]]
@@ -559,6 +575,9 @@ class CreateInvoiceCreditSchema1(BaseModel):
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
 
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
     dimensions: Optional[Dict[str, CreditDimensionInputUnion]] = None
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
 
@@ -572,7 +591,9 @@ class CreateInvoiceCreditSchema1(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_units", "dimensions", "multipliers"])
+        optional_fields = set(
+            ["billing_units", "starts_at", "dimensions", "multipliers"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -963,6 +984,8 @@ class CreateInvoiceLicenseQuantityPriceTierTypedDict(TypedDict):
         List[CreateInvoiceLicenseQuantityAdditionalCurrencyTypedDict]
     ]
     r"""Per-currency amounts for this tier. Tier boundaries ('to') are shared across all currencies."""
+    feature_amounts: NotRequired[Dict[str, float]]
+    r"""Credit systems only: a price per credit for credits used by a given feature, keyed by feature id, in the same units as `amount`. Features not listed pay `amount`. Thresholds count usage across every feature of the credit system."""
 
 
 class CreateInvoiceLicenseQuantityPriceTier(BaseModel):
@@ -977,9 +1000,14 @@ class CreateInvoiceLicenseQuantityPriceTier(BaseModel):
     ] = None
     r"""Per-currency amounts for this tier. Tier boundaries ('to') are shared across all currencies."""
 
+    feature_amounts: Optional[Dict[str, float]] = None
+    r"""Credit systems only: a price per credit for credits used by a given feature, keyed by feature id, in the same units as `amount`. Features not listed pay `amount`. Thresholds count usage across every feature of the credit system."""
+
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["amount", "flat_amount", "additional_currencies"])
+        optional_fields = set(
+            ["amount", "flat_amount", "additional_currencies", "feature_amounts"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -1193,6 +1221,8 @@ class CreateInvoiceCreditSchemaLicenseQuantity2TypedDict(TypedDict):
     r"""Credits consumed per billing-unit group."""
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
     dimensions: NotRequired[Dict[str, CreditDimensionInputUnionTypedDict]]
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
     multipliers: NotRequired[
@@ -1211,6 +1241,9 @@ class CreateInvoiceCreditSchemaLicenseQuantity2(BaseModel):
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
 
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
     dimensions: Optional[Dict[str, CreditDimensionInputUnion]] = None
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
 
@@ -1219,7 +1252,9 @@ class CreateInvoiceCreditSchemaLicenseQuantity2(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_units", "dimensions", "multipliers"])
+        optional_fields = set(
+            ["billing_units", "starts_at", "dimensions", "multipliers"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -1318,6 +1353,8 @@ class CreateInvoiceCreditSchemaLicenseQuantity1TypedDict(TypedDict):
     tiers: List[CreateInvoiceLicenseQuantityFeatureOverrideTierTypedDict]
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
+    starts_at: NotRequired[int]
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
     dimensions: NotRequired[Dict[str, CreditDimensionInputUnionTypedDict]]
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
     multipliers: NotRequired[
@@ -1336,6 +1373,9 @@ class CreateInvoiceCreditSchemaLicenseQuantity1(BaseModel):
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
 
+    starts_at: Optional[int] = None
+    r"""Unix ms this row's rate applies from. In the past: usage since then is re-priced at this rate. In the future: the rate is scheduled. Omitted: from now. On a customer's plan it defaults to the plan's start. Write-only: responses never include it, so a row read and sent back with a new rate changes it from now."""
+
     dimensions: Optional[Dict[str, CreditDimensionInputUnion]] = None
     r"""Named rates chosen by event properties. The most specific match sets the rate; with no match the item's own rate applies."""
 
@@ -1349,7 +1389,9 @@ class CreateInvoiceCreditSchemaLicenseQuantity1(BaseModel):
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
-        optional_fields = set(["billing_units", "dimensions", "multipliers"])
+        optional_fields = set(
+            ["billing_units", "starts_at", "dimensions", "multipliers"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -1856,6 +1898,55 @@ class CreateInvoiceAttachDiscount(BaseModel):
         return m
 
 
+class CreateInvoiceAutomaticTaxTypedDict(TypedDict):
+    r"""Override the organization's automatic tax setting for this request. Can't be enabled together with rate_id or tax_rate_id."""
+
+    enabled: bool
+    r"""Whether to calculate tax automatically through Stripe for this request. Defaults to the organization's automatic tax setting."""
+
+
+class CreateInvoiceAutomaticTax(BaseModel):
+    r"""Override the organization's automatic tax setting for this request. Can't be enabled together with rate_id or tax_rate_id."""
+
+    enabled: bool
+    r"""Whether to calculate tax automatically through Stripe for this request. Defaults to the organization's automatic tax setting."""
+
+
+class CreateInvoiceTaxRequestTypedDict(TypedDict):
+    r"""Tax behavior for this invoice. Use automatic_tax to turn automatic tax on or off for this request, or rate_id to apply a fixed tax rate."""
+
+    automatic_tax: NotRequired[CreateInvoiceAutomaticTaxTypedDict]
+    r"""Override the organization's automatic tax setting for this request. Can't be enabled together with rate_id or tax_rate_id."""
+    rate_id: NotRequired[str]
+    r"""Stripe tax rate ID (txr_...) to apply instead of automatic tax. Takes precedence over the top-level tax_rate_id."""
+
+
+class CreateInvoiceTaxRequest(BaseModel):
+    r"""Tax behavior for this invoice. Use automatic_tax to turn automatic tax on or off for this request, or rate_id to apply a fixed tax rate."""
+
+    automatic_tax: Optional[CreateInvoiceAutomaticTax] = None
+    r"""Override the organization's automatic tax setting for this request. Can't be enabled together with rate_id or tax_rate_id."""
+
+    rate_id: Optional[str] = None
+    r"""Stripe tax rate ID (txr_...) to apply instead of automatic tax. Takes precedence over the top-level tax_rate_id."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["automatic_tax", "rate_id"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
 CreateInvoicePaymentMethodType = Literal[
     "card",
     "customer_balance",
@@ -1893,8 +1984,10 @@ class CreateInvoiceParamsTypedDict(TypedDict):
     r"""Date of issue printed on the invoice, in milliseconds. Defaults to now; cannot be in the future."""
     due_date: NotRequired[int]
     r"""When payment is due, in milliseconds. Must be in the future. Cannot be combined with net_terms_days."""
+    tax: NotRequired[CreateInvoiceTaxRequestTypedDict]
+    r"""Tax behavior for this invoice. Use automatic_tax to turn automatic tax on or off for this request, or rate_id to apply a fixed tax rate."""
     tax_rate_id: NotRequired[str]
-    r"""Stripe tax rate ID (txr_...) applied to every line."""
+    r"""Stripe tax rate ID (txr_...) applied to every line instead of automatic tax. tax.rate_id takes precedence when both are set."""
     payment_method_types: NotRequired[List[CreateInvoicePaymentMethodType]]
     r"""Payment method types the customer can pay the invoice with, e.g. card and us_bank_account. Defaults to the org's allowed payment methods."""
     period_start: NotRequired[int]
@@ -1934,8 +2027,11 @@ class CreateInvoiceParams(BaseModel):
     due_date: Optional[int] = None
     r"""When payment is due, in milliseconds. Must be in the future. Cannot be combined with net_terms_days."""
 
+    tax: Optional[CreateInvoiceTaxRequest] = None
+    r"""Tax behavior for this invoice. Use automatic_tax to turn automatic tax on or off for this request, or rate_id to apply a fixed tax rate."""
+
     tax_rate_id: Optional[str] = None
-    r"""Stripe tax rate ID (txr_...) applied to every line."""
+    r"""Stripe tax rate ID (txr_...) applied to every line instead of automatic tax. tax.rate_id takes precedence when both are set."""
 
     payment_method_types: Optional[List[CreateInvoicePaymentMethodType]] = None
     r"""Payment method types the customer can pay the invoice with, e.g. card and us_bank_account. Defaults to the org's allowed payment methods."""
@@ -1964,6 +2060,7 @@ class CreateInvoiceParams(BaseModel):
                 "net_terms_days",
                 "issue_date",
                 "due_date",
+                "tax",
                 "tax_rate_id",
                 "payment_method_types",
                 "period_start",
@@ -2978,14 +3075,14 @@ CreateInvoiceStatus = Union[
 ]
 
 
-class CreateInvoiceTaxTypedDict(TypedDict):
+class CreateInvoicePreviewTaxTypedDict(TypedDict):
     total: float
     amount_inclusive: float
     amount_exclusive: float
     status: CreateInvoiceStatus
 
 
-class CreateInvoiceTax(BaseModel):
+class CreateInvoicePreviewTax(BaseModel):
     total: float
 
     amount_inclusive: float
@@ -3051,7 +3148,7 @@ class CreateInvoicePreviewTypedDict(TypedDict):
     lines: List[CreateInvoiceLineTypedDict]
     subtotal: float
     discount_total: float
-    tax: Nullable[CreateInvoiceTaxTypedDict]
+    tax: Nullable[CreateInvoicePreviewTaxTypedDict]
     total: float
     amount_due: float
     r"""What the customer pays: the total less any credit applied."""
@@ -3072,7 +3169,7 @@ class CreateInvoicePreview(BaseModel):
 
     discount_total: float
 
-    tax: Nullable[CreateInvoiceTax]
+    tax: Nullable[CreateInvoicePreviewTax]
 
     total: float
 

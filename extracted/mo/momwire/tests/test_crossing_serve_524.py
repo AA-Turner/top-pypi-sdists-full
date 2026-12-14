@@ -221,9 +221,14 @@ def test_g524_1_touching_end_without_a_junction_is_no_crossing():
     assert s._wire_media() == (_medium_spec.BELOW,)
 
 
-def test_g524_1_detached_buried_screen_is_untouched():
-    """The momwire#553 serve class must not route through the crossing
-    fill: a detached buried wire has no crossing junction."""
+def test_g524_1_detached_buried_screen_takes_the_crossing_serve(monkeypatch):
+    """A detached buried wire has no crossing junction, and since momwire#2354
+    its deck takes the crossing serve all the same, with no node: the cross
+    block is the split fill's, filled once, and the transmitted grid the
+    field form read is never asked for. #524 phase 2 scoped the serve to
+    junction decks and this test pinned that scope until then."""
+    from momwire import _crossing_fill, _sommerfeld_transmitted
+
     build = crossing_deck()
     build["wires"] = [
         np.array([(0.0, 0.0, -0.5), (5.0, 0.0, -0.5)]),
@@ -234,6 +239,22 @@ def test_g524_1_detached_buried_screen_is_untouched():
     s = BSplineSolver(**build)
     assert s._wire_media() == (_medium_spec.BELOW, _medium_spec.ABOVE)
     assert s._crossing_junctions() == ()
+
+    split = _crossing_fill.cross_complete_block_split
+    calls = []
+
+    def counted(*a, **k):
+        calls.append(1)
+        return split(*a, **k)
+
+    def no_grid(*a, **k):
+        raise AssertionError("a detached deck asked for the transmitted grid")
+
+    monkeypatch.setattr(_crossing_fill, "cross_complete_block_split", counted)
+    monkeypatch.setattr(_sommerfeld_transmitted, "get_grid_below_above", no_grid)
+    z, _ = s.compute_impedance()
+    assert np.isfinite(complex(np.asarray(z).ravel()[0]))
+    assert calls == [1]
 
 
 # ----------------------------------------------------------------------
@@ -491,7 +512,14 @@ def test_g2209_two_node_eps1_collapse_at_the_floor(spelling):
     the one-node class floor — 2.024e-4 ohm at 8 m, 2.057e-4 at 0.25 m,
     1.895e-4 here (`scratch/2209-floor/`) — while Z12 moves by 480 ohm, so the
     cross-node corner is carried at the floor with nothing added. The bar is
-    1.1x the 8 m residual."""
+    1.1x the 8 m residual.
+
+    Both sides carry momwire#2296's close-pair rule: the free-space truth on
+    its direct fill, the buried deck on each medium's direct pairs (here at
+    eps~ = 1, where the images vanish). At 0.02 m the two lines' 0.05 m
+    segments are close pairs, and Z12 reads -455.98j on both, where the
+    8-point product rule read -492.28j. The residual moved 1.895e-4 ->
+    2.117e-4 with the rule (Haswell), inside the bar."""
     z, z_truth = _two_node_eps1(
         _below_interface.MIN_CROSSING_NODE_SEPARATION_M, spelling
     )
@@ -932,7 +960,13 @@ def test_g1133_the_residual_is_quadrature(record_property):
     shrinking 1.8e-7 -> 1.2e-8. Re-measured here the mesh ladder is not
     monotone (5.0e-4 -> 1.6e-3 -> 3.3e-7 over N = 20/40/80 at the buried
     order), so it is the quadrature axis that carries the argument cleanly,
-    not the mesh axis. Same verdict, different instrument."""
+    not the mesh axis. Same verdict, different instrument.
+
+    The close-pair rule (momwire#2296) re-integrates the node's close pairs
+    on a graded rule, which is that integration error removed at the source:
+    the gap is now 3.7e-8 ohm at n_qp_pair = 4 and 3.6e-8 at 32, the mesh's
+    floor at both. A missing term would still show here at every order, so
+    the gate is that the gap is gone at both, not that it falls."""
     gaps = {}
     for nqp in (4, 32):
         z_join, _ = BSplineSolver(**above_side_deck(n_qp_pair=nqp)).compute_impedance()
@@ -940,10 +974,10 @@ def test_g1133_the_residual_is_quadrature(record_property):
         gaps[nqp] = abs(z_join - z_one)
     record_property("gap_q4", f"{gaps[4]:.3e}")
     record_property("gap_q32", f"{gaps[32]:.3e}")
-    assert gaps[32] < gaps[4] / 3.0, (
+    assert max(gaps.values()) < 1e-6, (
         f"the above-side gap is {gaps[4]:.3e} ohm at n_qp_pair=4 and "
-        f"{gaps[32]:.3e} at 32 — it is not falling with quadrature order, so "
-        "it is not the integration error this refusal was lifted on"
+        f"{gaps[32]:.3e} at 32 — the close-pair rule removes the integration "
+        "error this refusal was lifted on, so what is left is not that error"
     )
 
 

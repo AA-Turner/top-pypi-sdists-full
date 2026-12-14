@@ -18,7 +18,7 @@ except ImportError:
 
 from ..typing import AsyncResult, Messages
 from .types import BaseProvider
-from .asyncio import to_sync_generator, to_async_iterator
+from .asyncio import run_async, to_sync_generator, to_async_iterator
 from .response import BaseConversation, AuthResult
 from ..cookies import get_cookies_dir
 from ..requests import raise_for_status
@@ -170,7 +170,7 @@ def get_provider_method(provider: type) -> Optional[callable]:
     if hasattr(provider, "create_async"):
 
         def wrapper(*args, **kwargs):
-            yield asyncio.run(provider.create_async(*args, **kwargs))
+            yield run_async(provider.create_async(*args, **kwargs))
 
         return wrapper
     raise NotImplementedError(f"{provider.__name__} does not implement a create method")
@@ -340,7 +340,7 @@ class AsyncGeneratorProvider(AbstractProvider):
     async def probe_health(cls, url: str, api_key: Optional[str] = None) -> dict:
         """GET a single health URL and report the outcome without raising."""
         if cls.quota_url:
-            return {"url": cls.quota_url, "status": 0, "ok": True, "quota": cls.get_quota(api_key)}
+            return {"url": cls.quota_url, "status": 0, "ok": True, "quota": await cls.get_quota(api_key)}
         try:
             async with ClientSession() as session:
                 async with session.get(url, headers={"Authorization": f"Bearer {api_key}"} if api_key else None) as response:
@@ -456,7 +456,7 @@ MODEL_CAPABILITY_TAGS = ("image", "vision", "audio", "video")
 def get_model_tags(
     provider,
     model_id: str,
-    model: dict = None,
+    model: str | dict | None = None,
     extra_tags: list[str] = None,
 ) -> list[str]:
     """

@@ -11,7 +11,7 @@ from unittest import mock
 import httpx
 import pytest
 
-from cmpnd.cli import build_parser, main
+from cmpnd.cli import build_parser, credentials, main
 
 DISABLED = "This Cmpnd does not accept feedback."
 PROBLEM_THANKS = "Thanks! We'll investigate and reach out."
@@ -37,10 +37,11 @@ def _run(
 
     monkeypatch.setattr(httpx, "Client", client)
     env = {"CMPND_API_KEY": "k", "CMPND_ENDPOINT": "http://serve.test"}
-    if admin:
-        env["CMPND_CLI_ADMIN"] = "1"
-    clean = {k: v for k, v in os.environ.items() if k not in ("CMPND_CLI_ADMIN", "CMPND_API_KEY", "CMPND_ENDPOINT")}
+    clean = {k: v for k, v in os.environ.items() if k not in ("CMPND_API_KEY", "CMPND_ENDPOINT")}
     with mock.patch("sys.argv", ["cmpnd", *argv]), mock.patch.dict(os.environ, {**clean, **env}, clear=True):
+        if admin:
+            # The operator commands are listed for a key `cmpnd login --admin` stored.
+            credentials.save("http://serve.test", "k", org_id="o_ops", admin=True)
         try:
             main()
         except SystemExit as exit_:

@@ -19,12 +19,15 @@ from anyscale.project.commands import (
     _GET_PROJECT_EXAMPLE,
     _LIST_PROJECTS_DOCSTRINGS,
     _LIST_PROJECTS_EXAMPLE,
+    _UPDATE_PROJECT_DOCSTRINGS,
+    _UPDATE_PROJECT_EXAMPLE,
     add_collaborators as add_collaborators,
     create as create,
     delete as delete,
     get as get,
     get_default as get_default,
     list as list,  # noqa: A004 - claude_comment("claude-opus-4-5", "SDK public API re-export")
+    update as update,
 )
 from anyscale.project.models import (
     CreateProjectCollaborator,
@@ -129,6 +132,14 @@ class ProjectSDK:
     def delete(self, project_id: str):  # noqa: F811
         """Delete a project."""
         self._private_sdk.delete(project_id)
+
+    @sdk_docs(
+        doc_py_example=_UPDATE_PROJECT_EXAMPLE,
+        arg_docstrings=_UPDATE_PROJECT_DOCSTRINGS,
+    )
+    def update(self, project_id: str, *, description: str) -> Project:  # noqa: F811
+        """Update a project's description and return the updated project."""
+        return self._private_sdk.update(project_id, description=description)
 
     @sdk_docs(
         doc_py_example=_GET_DEFAULT_PROJECT_EXAMPLE,

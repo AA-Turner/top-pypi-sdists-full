@@ -11,8 +11,8 @@ import pytest
 
 from shipmill.autonomy import Autonomy, AutonomyPolicy
 from shipmill.cli import main
-from shipmill.model import Holder, Item
-from shipmill.queue import items
+from shipmill.item_records import items
+from shipmill.model import Holder, Item, ItemRef
 from shipmill.status import Facts, Issue, Pull, Row
 from tests.test_status_item import NONE
 from tests.test_status_picture import REPO, VERSION_JSON, facts, host, repo_with_release
@@ -58,7 +58,7 @@ def test_an_idle_pull_request_with_a_marker_waits_on_its_item_and_who_holds_it()
     reasons = [c.reason for c in got.conditions]
     assert WROTE_NOTHING not in reasons
     assert f"waits on {REPO}#1664, as the agent's hold on it says" in reasons
-    assert f"{REPO}#1664" in got.waits_on
+    assert ItemRef(REPO, 1664) in got.waits_on
     assert (got.holder, got.via) == (Holder.MAINTAINER, 1664)
     assert got.why == "waits on the answer to its needs-decision question"
 
@@ -87,7 +87,7 @@ def test_a_marker_naming_another_repos_item_waits_elsewhere() -> None:
     other = Row("GATE_IDLE", "PRS_OPEN #1902", f"{WAITS} other/lib#2", False)
     rows = [r for r in ROWS if r.subject != "PRS_OPEN #1902"]
     got = records(facts(*rows, other, issues=ISSUES, pulls=PULLS, autonomy=ACT))[1902]
-    assert got.holder is Holder.ELSEWHERE and got.waits_on == ("other/lib#2",)
+    assert got.holder is Holder.ELSEWHERE and got.waits_on == (ItemRef("other/lib", 2),)
 
 
 def test_a_hand_handed_again_after_idle_days_still_waits_on_its_item() -> None:
@@ -102,7 +102,7 @@ def test_a_hand_handed_again_after_idle_days_still_waits_on_its_item() -> None:
     )
     rows = [r for r in ROWS if r.subject != "PRS_OPEN #1902"]
     got = records(facts(*rows, woken, issues=ISSUES, pulls=PULLS, autonomy=ACT))[1902]
-    assert got.holder is Holder.ELSEWHERE and got.waits_on == ("other/lib#2",)
+    assert got.holder is Holder.ELSEWHERE and got.waits_on == (ItemRef("other/lib", 2),)
 
 
 def row_json(r: Row) -> dict[str, object]:
@@ -152,16 +152,11 @@ class IdleFake(SummaryFake):
 
 
 @pytest.mark.parametrize("number", [1666, 1902, 1534, 1536])
-def test_queue_and_status_item_read_each_item_the_same(
+def test_status_item_reads_each_item_on_its_holder(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], number: int
 ) -> None:
     root = configured(repo_with_release(tmp_path / "repo"))
-    assert main(["--repo", str(root), "queue", "--json"], state=IdleFake(), login=host) == 0
-    queued = {i["number"]: i for i in json.loads(capsys.readouterr().out)["items"]}
     assert main(["--repo", str(root), "status", "--item", str(number), "--json"], state=IdleFake(), login=host) == 0
     item = json.loads(capsys.readouterr().out)
-    assert {k: item[k] for k in queued[number] if k != "number"} == {
-        k: v for k, v in queued[number].items() if k != "number"
-    }
     held = {1666: "maintainer", 1902: "attention", 1534: "maintainer", 1536: "maintainer"}
     assert item["holder"] == held[number]

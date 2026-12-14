@@ -1,12 +1,13 @@
-"""#2068: `queue` reads an opportunity accepted for a new goal as `status --item` does (#2009):
+"""#2068: spec 094's records (item_records) read an opportunity accepted for a new goal as `status --item` does (#2009):
 its goal proposal holds it, not the maintainer's accept or decline"""
 
+import json
 from types import ModuleType
 
 import pytest
 
-from shipmill.model import Holder
-from shipmill.queue import queue
+from shipmill.item_records import items
+from shipmill.model import Holder, ItemRef
 from shipmill.status import Facts, Issue, Row
 
 from .test_status_item import NONE
@@ -44,7 +45,7 @@ def open_items(ws: ModuleType, ist: ModuleType, ts: ModuleType) -> Facts:
     rows = [Row(r.state, r.subject, r.detail, bool(r.json()["agent"]), r.fix) for r in read]
     assert {r.state for r in rows} == {"PLANS", "OPPORTUNITY_STATE"}
     issues = [
-        Issue(1445, "TRIAGED", verdict="opportunity", proposal=True, parent=f"{REPO}#2043"),
+        Issue(1445, "TRIAGED", verdict="opportunity", proposal=True, parent=ItemRef(REPO, 2043)),
         Issue(1882, "TRIAGED", verdict="opportunity", proposal=True),
         Issue(2043, "TRIAGED", note=read_proposal(ts, proposed_goal(BOT, "NONE"))[1]),  # the App's (#2073)
         Issue(45, "TRIAGED", verdict="opportunity", proposal=True),
@@ -53,9 +54,8 @@ def open_items(ws: ModuleType, ist: ModuleType, ts: ModuleType) -> Facts:
 
 
 def records(found: Facts) -> dict[int, dict[str, object]]:
-    got = queue(found, lambda _: NONE, None).record()["items"]
-    assert isinstance(got, list)
-    return {r["number"]: r for r in got}
+    got = items(found, lambda _: NONE, None)
+    return {n: json.loads(json.dumps(r.record())) for n, r in got.items()}
 
 
 def test_2068_an_opportunity_whose_goal_proposal_is_open_waits_on_the_proposal(

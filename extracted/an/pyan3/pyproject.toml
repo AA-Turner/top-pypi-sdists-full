@@ -43,7 +43,7 @@ classifiers = [
 dependencies = [
     "jinja2",
 ]
-version = "2.9.0"
+version = "2.10.0"
 
 [project.readme]
 file = "README.md"

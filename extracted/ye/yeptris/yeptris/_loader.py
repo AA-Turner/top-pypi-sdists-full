@@ -307,13 +307,16 @@ def _cvalue(kind, tag, text: bytes, b: int, pay: int):
     """A columnar scalar's Python value — the same conversion layer
     _value applies, entered with the C-pre-converted payload where
     the fast paths allow it."""
-    if kind == _V_STR and tag == F.TAG_BINARY:
-        # PyYAML's constructor: !!binary -> base64-decoded bytes (the
-        # lenient decode tolerates folded-block whitespace)
-        import base64
-
-        return base64.b64decode(text)
     if kind == _V_STR:
+        if tag != F.TAG_STR:
+            # An explicitly tagged scalar: ONE constructor per tag for
+            # both walks. The engine leaves kind STR whenever the tag's
+            # own conversion did not run — a !!binary (decoded here), a
+            # beyond-int64 !!int, or a mis-shaped !!int/!!float the
+            # constructor must reject. _value IS the record walk's
+            # layer, so the two cannot drift (#237: this arm used to
+            # answer the raw text, silently, where that walk raised).
+            return _value(text, tag, F.EF_IMPLICIT if b == 1 else 0)
         s = text.decode("utf-8")
         if b == 1:  # implicit-plain: PyYAML's date-only timestamps
             ts = _to_timestamp(s)
@@ -416,7 +419,7 @@ def load_all_columns(yaml, schema: int = F.SCHEMA_11_COMPAT):
                         # PyYAML's construct_yaml_set builds the full
                         # mapping then updates the set with its KEYS —
                         # the values are constructed and discarded
-                        if key == "<<" and pending_tag[-1] == F.TAG_MERGE:
+                        if key == "<<" and pending_tag[-1] == TAG_MERGE:
                             if type(v) in (dict, list) and not v:
                                 merge_targets[id(v)] = parent
                             else:
@@ -435,7 +438,7 @@ def load_all_columns(yaml, schema: int = F.SCHEMA_11_COMPAT):
                         pending_tag[-1] = tag
                     else:
                         pending_key[-1] = _NO_KEY
-                        if key == "<<" and pending_tag[-1] == F.TAG_MERGE:
+                        if key == "<<" and pending_tag[-1] == TAG_MERGE:
                             if type(v) in (dict, list) and not v:
                                 merge_targets[id(v)] = parent
                             else:
@@ -445,59 +448,145 @@ def load_all_columns(yaml, schema: int = F.SCHEMA_11_COMPAT):
             else:
                 docs[-1] = v
 
-        i = 0
+        # An all-ASCII arena decodes ONCE: byte offsets are str indices
+        # there, so a scalar is one str slice instead of a bytes slice
+        # plus a decode.
+        sarena = arena.decode("utf-8") if arena.isascii() else None
+        to_timestamp, maybe_bigint, cvalue = _to_timestamp, _maybe_bigint, _cvalue
+        TAG_MERGE, TAG_STR = F.TAG_MERGE, F.TAG_STR
         n = len(kinds)
+        i = 0
         while i < n:
             kind = kinds[i]
             if (kind == _V_STR and is_keys[i] and i + 1 < n
-                    and kinds[i + 1] == _V_STR and not is_keys[i + 1]
-                    and pending_anchor is None and stack
-                    and type(stack[-1]) is dict):
-                # the dominant shape: a str:str pair in a map — place
-                # both directly (same conversions as the STR arm). The
-                # omap member count rides the close (len(members)),
-                # so this path stays byte-identical to pristine.
+                    and not is_keys[i + 1] and pending_anchor is None
+                    and stack and type(stack[-1]) is dict
+                    and _V_DOC < (k1 := kinds[i + 1]) < _V_SEQ):
+                # the dominant shape: a str key and a SCALAR value in a
+                # map — both placed directly, the same conversions as
+                # _cvalue's arms. The cheap reject gates of the date and
+                # big-int reshapes are inlined too: two calls per
+                # implicit-plain scalar were a measurable share of the
+                # walk. The omap member count rides the close
+                # (len(members)), so this path stays byte-identical to
+                # pristine. An UNTAGGED (or !!str) key keeps that inline
+                # route; a tagged key or value drops to the conversion
+                # layer instead of its raw text (#237).
                 o, l = offs[i], lens[i]
-                key = arena[o:o + l].decode("utf-8")
                 o2, l2 = offs[i + 1], lens[i + 1]
-                if tags[i + 1] == F.TAG_BINARY:
-                    # PyYAML's constructor: !!binary -> bytes (the pair
-                    # fast path otherwise bypasses _cvalue)
-                    import base64
-
-                    val = base64.b64decode(arena[o2:o2 + l2])
-                    stack[-1][key] = val
-                    i += 2
-                    continue
-                val = arena[o2:o2 + l2].decode("utf-8")
-                if key != "<<":
+                tag0 = tags[i]
+                if tag0 == TAG_STR:
+                    key = sarena[o:o + l] if sarena is not None else arena[o:o + l].decode("utf-8")
                     if bools[i] == 1:  # implicit-plain: date reshape, symbol scan
-                        ts = _to_timestamp(key)
-                        if ts is not None:
-                            key = ts
-                        else:
-                            big = _maybe_bigint(key)
+                        # the byte window is a superset of _to_timestamp's own
+                        # (8..40 characters): only non-ASCII digits tell the
+                        # two apart, and those re-check their length inside
+                        if 8 <= l <= 64 and ("-" in key or ":" in key):
+                            ts = to_timestamp(key)
+                            if ts is not None:
+                                key = ts
+                            elif l > 18:
+                                big = maybe_bigint(key)
+                                if big is not None:
+                                    key = big
+                        elif l > 18:
+                            big = maybe_bigint(key)
                             if big is not None:
                                 key = big
-                    if bools[i + 1] == 1:
-                        ts = _to_timestamp(val)
-                        if ts is not None:
-                            val = ts
+                else:
+                    # A TAGGED key takes the conversion layer, never the
+                    # raw slice. This step used to read the key's tag only
+                    # when the value was NOT a str, so `!!binary a2V5: v`
+                    # kept its base64 text (the record walk decodes) and a
+                    # mis-shaped `!!int xyz` answered a plain key (that walk
+                    # raises ConstructorError) — one input, two trees (#237).
+                    key = cvalue(_V_STR, tag0, arena[o:o + l], bools[i], pays[i])
+                if key != "<<":
+                    if k1 == _V_STR:
+                        if tags[i + 1] == TAG_STR:
+                            val = (sarena[o2:o2 + l2] if sarena is not None
+                                   else arena[o2:o2 + l2].decode("utf-8"))
+                            if bools[i + 1] == 1:
+                                if 8 <= l2 <= 64 and ("-" in val or ":" in val):
+                                    ts = to_timestamp(val)
+                                    if ts is not None:
+                                        val = ts
+                                    elif l2 > 18:
+                                        big = maybe_bigint(val)
+                                        if big is not None:
+                                            val = big
+                                elif l2 > 18:
+                                    big = maybe_bigint(val)
+                                    if big is not None:
+                                        val = big
                         else:
-                            big = _maybe_bigint(val)
-                            if big is not None:
-                                val = big
+                            # the VALUE's tag rides the same layer: a tagged
+                            # value used to reach this step as its raw text
+                            # (#237 — and this is also what keeps a
+                            # !!binary merge value on the merge gate below,
+                            # which the old binary shortcut used to bypass)
+                            val = cvalue(_V_STR, tags[i + 1],
+                                         arena[o2:o2 + l2] if l2 else b"",
+                                         bools[i + 1], pays[i + 1])
+                    elif k1 == _V_NULL:
+                        val = None
+                    elif k1 == _V_INT:
+                        text = arena[o2:o2 + l2] if l2 else b""
+                        body = text[1:] if text[:1] in (b"-", b"+") else text
+                        if body.isdigit() and (body[:1] != b"0" or len(body) == 1):
+                            val = pays[i + 1]  # the C conversion already ran
+                        else:
+                            val = cvalue(k1, tags[i + 1], text, bools[i + 1],
+                                         pays[i + 1])
+                    elif k1 == _V_BOOL:
+                        s = (sarena[o2:o2 + l2] if sarena is not None
+                             else arena[o2:o2 + l2].decode("utf-8"))
+                        if len(s) == 1:
+                            # single-char y/n resolve bool to the engine,
+                            # but are strings to PyYAML
+                            val = s
+                        else:
+                            lowered = s.lower()
+                            if lowered in _BOOL_TRUE:
+                                val = True
+                            elif lowered in _BOOL_FALSE:
+                                val = False
+                            else:
+                                raise F.ConstructorError(
+                                    "could not construct a bool from %r" % s)
+                    else:  # _V_FLOAT, _V_TS: the conversion layer
+                        val = cvalue(k1, tags[i + 1], arena[o2:o2 + l2] if l2 else b"",
+                                     bools[i + 1], pays[i + 1])
                     stack[-1][key] = val
                     i += 2
                     continue
             if kind == _V_STR:
                 o, l = offs[i], lens[i]
-                text = arena[o:o + l] if l else b""
-                v = _cvalue(kind, tags[i], text, bools[i], 0)
+                tag0 = tags[i]
+                if tag0 == TAG_STR:
+                    v = sarena[o:o + l] if sarena is not None else arena[o:o + l].decode("utf-8")
+                    if bools[i] == 1:
+                        if 8 <= l <= 64 and ("-" in v or ":" in v):
+                            ts = to_timestamp(v)
+                            if ts is not None:
+                                v = ts
+                            elif l > 18:
+                                big = maybe_bigint(v)
+                                if big is not None:
+                                    v = big
+                        elif l > 18:
+                            big = maybe_bigint(v)
+                            if big is not None:
+                                v = big
+                else:
+                    # a tagged scalar (key OR value): the conversion layer
+                    # decides — the same one the pair step above rides, so
+                    # the walk cannot disagree with itself (#237)
+                    v = cvalue(_V_STR, tag0, arena[o:o + l], bools[i], pays[i])
                 if pending_anchor is not None:
                     anchors[pending_anchor] = v
                     pending_anchor = None
-                _place(v, tags[i])
+                _place(v, tag0)
             elif kind == _V_MAP or kind == _V_SEQ:
                 # the engine surfaces the collection's explicit tag on
                 # the open's span (off/len; 0/0 when untagged — old
@@ -539,7 +628,7 @@ def load_all_columns(yaml, schema: int = F.SCHEMA_11_COMPAT):
                     anchors[pending_anchor] = fresh
                     pending_anchor = None
                 if not parent_is_omap:
-                    _place(fresh, F.TAG_STR)
+                    _place(fresh, TAG_STR)
                 stack.append(fresh)
                 modes.append("omap_member" if parent_is_omap else mode)
                 pending_key.append(_NO_KEY)
@@ -562,7 +651,7 @@ def load_all_columns(yaml, schema: int = F.SCHEMA_11_COMPAT):
                             "while constructing an ordered map: expected a "
                             "single mapping item, but found %d items"
                             % len(closed))
-                    if key_tag == F.TAG_MERGE:
+                    if key_tag == TAG_MERGE:
                         raise F.ConstructorError(
                             "could not determine a constructor for the tag "
                             "'tag:yaml.org,2002:merge'")
@@ -594,7 +683,7 @@ def load_all_columns(yaml, schema: int = F.SCHEMA_11_COMPAT):
                     raise F.ComposerError(
                         "found undefined alias '%s'"
                         % name.decode("utf-8", "replace"))
-                _place(anchors[name], F.TAG_STR)
+                _place(anchors[name], TAG_STR)
             elif kind == _V_ANCHOR:
                 pending_anchor = arena[offs[i]:offs[i] + lens[i]]
             else:
@@ -630,13 +719,56 @@ def load_all(yaml, schema: int = F.SCHEMA_11_COMPAT):
     # hot loop: C-level record iteration with the placement logic
     # inlined (this walk is the bulk of load time; a function call
     # per event is measurable in CPython)
+    # An all-ASCII arena decodes ONCE (byte offsets are str indices
+    # there), and the dominant scalar arms take their conversions
+    # inline -- _value stays the conversion layer for everything else.
+    sarena = arena.decode("utf-8") if arena.isascii() else None
+    EF_IMPLICIT, TAG_STR, TAG_INT, TAG_NULL = (F.EF_IMPLICIT, F.TAG_STR,
+                                               F.TAG_INT, F.TAG_NULL)
+    to_timestamp, maybe_bigint = _to_timestamp, _maybe_bigint
     for rec in _RECORD.iter_unpack(records):
         etype = rec[0]
         tag_id = rec[3]
         if etype == F.SCALAR:
             v_off, v_len = rec[8], rec[9]
-            value = arena[v_off:v_off + v_len] if v_len else b""
-            v = _value(value, tag_id, rec[2], rec[4], rec[5])
+            flags = rec[2]
+            if tag_id == TAG_STR:
+                if sarena is not None:
+                    v = sarena[v_off:v_off + v_len]
+                else:
+                    v = arena[v_off:v_off + v_len].decode("utf-8")
+                if flags & EF_IMPLICIT:
+                    # the cheap reject gates of the date / big-int
+                    # reshapes, inlined. The byte window is a superset of
+                    # _to_timestamp's own (8..40 characters): only
+                    # non-ASCII digits tell the two apart, and those
+                    # re-check their length inside.
+                    if 8 <= v_len <= 64 and ("-" in v or ":" in v):
+                        ts = to_timestamp(v)
+                        if ts is not None:
+                            v = ts
+                        elif v_len > 18:
+                            big = maybe_bigint(v)
+                            if big is not None:
+                                v = big
+                    elif v_len > 18:
+                        big = maybe_bigint(v)
+                        if big is not None:
+                            v = big
+            elif tag_id == TAG_NULL:
+                v = None
+            else:
+                value = arena[v_off:v_off + v_len] if v_len else b""
+                if tag_id == TAG_INT:
+                    # digits-only (with optional sign, no leading zero --
+                    # PyYAML reads those as octal) is the overwhelming shape
+                    body = value[1:] if value[:1] in (b"-", b"+") else value
+                    if body.isdigit() and (body[:1] != b"0" or len(body) == 1):
+                        v = int(value)
+                    else:
+                        v = _value(value, tag_id, flags, rec[4], rec[5])
+                else:
+                    v = _value(value, tag_id, flags, rec[4], rec[5])
             a_len = rec[11]
             if a_len:
                 anchors[arena[rec[10]:rec[10] + a_len]] = v

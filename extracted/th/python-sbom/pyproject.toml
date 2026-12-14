@@ -137,6 +137,7 @@ build = [
   "hatchling>=1.32.4",
   "installer>=1.1",
   "packageurl-python>=0.11.1",
+  "uv-build>=0.13,<0.14",
   "zipremove>=0.10",
 ]
 cibuildwheel = [ { include-group = "example" }, "cibuildwheel>=4.3.5" ]
@@ -162,15 +163,15 @@ pdm-backend = [ { include-group = "example" }, "pdm-backend>=2.4" ]
 pkg-meta = [ "check-wheel-contents>=0.6.3", "twine>=7", "uv>=0.12.22" ]
 poetry-core = [ { include-group = "example" }, "poetry-core>=2.5" ]
 release-news = [
-  "release-creator>=4.4",
+  "release-creator>=4.4.1",
   "towncrier>=26.9",
 ]
 release-notes = [
-  "release-creator>=4.4",
+  "release-creator>=4.4.1",
 ]
 release-prepare = [
   "prek>=0.5",
-  "release-creator>=4.4",
+  "release-creator>=4.4.1",
   "towncrier>=26.9",
 ]
 scikit-build-core = [ { include-group = "example" }, "cmake>=4.4.4", "ninja>=1.13.2", "scikit-build-core>=1.1" ]
@@ -180,6 +181,7 @@ zipapp = [ { include-group = "example" }, "hatchling>=1.28" ]
 
 [tool.hatch]
 version.source = "vcs"
+version.raw-options.scm.git.describe_command = "git describe --dirty --tags --long --abbrev=40 --match [0-9]*"
 metadata.hooks.fancy-pypi-readme.content-type = "text/markdown"
 metadata.hooks.fancy-pypi-readme.fragments = [ { path = "README.md" } ]
 # PyPI cannot resolve the README's relative image paths, so the logo comes from the default branch there
@@ -189,6 +191,7 @@ metadata.hooks.fancy-pypi-readme.substitutions = [
 build.hooks.vcs.version-file = "src/python_sbom/version.py"
 # writes python-sbom's own SBOM with the hook it ships, after the vcs hook writes the version
 build.hooks.custom.path = "hatch_build.py"
+build.targets.sdist.exclude = [ "/python-sbom-backend" ]
 
 [tool.uv]
 dependency-groups.release-news = { requires-python = ">=3.15" }
@@ -256,6 +259,7 @@ count = true
 max_supported_python = "3.15"
 
 [tool.ty]
+environment.extra-paths = [ "python-sbom-backend/src" ]
 environment.python-version = "3.15"
 
 [tool.pytest]
@@ -317,6 +321,8 @@ per-file-ignores."tests/_seeder/src/**/__init__.py" = [ "missing-final", "module
 mode = "universal"
 base-group = "project-runtime"
 uploaded-prior-to = "P7D"
+# expires 2026-12-29
+packages.release-creator.uploaded-prior-to = 2026-12-14T03:33:00Z
 decision-order = "stable"
 matrix.python = ">=3.15,<3.16"
 matrix.platforms = [ "linux_x86_64" ]

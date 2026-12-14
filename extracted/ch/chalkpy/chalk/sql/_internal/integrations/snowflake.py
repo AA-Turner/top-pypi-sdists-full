@@ -14,7 +14,7 @@ import typing
 import uuid
 from typing import TYPE_CHECKING, Any, Callable, Mapping, NewType, Optional, Sequence, cast
 
-import orjson
+import meteorjson
 import packaging.version
 import pyarrow
 import pyarrow as pa
@@ -519,7 +519,7 @@ class SnowflakeSourceImpl(BaseSQLSource):
             v, (str, bytes)
         ):
             # Need to json-decode these types
-            v = orjson.loads(v)
+            v = meteorjson.loads(v)
         return converter.from_rich_to_primitive(v, missing_value_strategy="default_or_allow")
 
     def _create_storage_client_from_bucket_url(self, bucket_url: str):

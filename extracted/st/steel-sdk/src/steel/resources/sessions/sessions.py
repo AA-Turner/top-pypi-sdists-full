@@ -82,6 +82,7 @@ from ...types.session_events_response import SessionEventsResponse
 from ...types.session_release_response import SessionReleaseResponse
 from ...types.session_commands_response import SessionCommandsResponse
 from ...types.session_computer_response import SessionComputerResponse
+from ...types.session_live_stream_response import SessionLiveStreamResponse
 from ...types.session_release_all_response import SessionReleaseAllResponse
 from ...types.session_agent_traces_response import SessionAgentTracesResponse
 from ...types.session_live_details_response import SessionLiveDetailsResponse
@@ -156,6 +157,7 @@ class SessionsResource(SyncAPIResource):
         session_context: session_create_params.SessionContext | Omit = omit,
         session_id: str | Omit = omit,
         solve_captcha: bool | Omit = omit,
+        stealth: session_create_params.Stealth | Omit = omit,
         stealth_config: session_create_params.StealthConfig | Omit = omit,
         api_timeout: int | Omit = omit,
         use_proxy: session_create_params.UseProxy | Omit = omit,
@@ -196,7 +198,9 @@ class SessionsResource(SyncAPIResource):
           experimental_features: Enable experimental features for the session.
 
           extension_ids: Array of extension IDs to install in the session. Use ['all_ext'] to install all
-              uploaded extensions.
+              uploaded extensions. With ['all_ext'], if several uploads share a name, only the
+              most recently uploaded one is installed. A session can load at most 5
+              extensions.
 
           fullscreen: Launch the browser in fullscreen mode, covering the full screen with no Chrome
               UI. Default is false.
@@ -239,9 +243,11 @@ class SessionsResource(SyncAPIResource):
           recording: Record the headful session for playback after it ends. Default is true.
               Disabling recording does not affect live WHEP viewing.
 
-          region: The desired region for the session. Available: us-east, us-west, us-central,
-              eu-west, eu-central, ap-northeast, ap-southeast, sa-east. Legacy codes (iad,
-              lax, ord) are also accepted.
+          region: The desired region for the session. Sessions are only scheduled in regions with
+              live capacity; any other region returns 400 listing the regions available right
+              now. Recognized codes: us-east, us-west, us-central, eu-west, eu-central,
+              ap-northeast, ap-southeast, sa-east. Legacy codes (iad, lax, ord) are also
+              accepted.
 
           session_context: Session context data to be used in the created session. Sessions will start with
               an empty context by default.
@@ -252,7 +258,16 @@ class SessionsResource(SyncAPIResource):
 
           solve_captcha: Enable automatic captcha solving. Default is false.
 
-          stealth_config: Stealth configuration for the session
+          stealth: Stealth for the session. `true` uses the Stealth browser with human-like input
+              and automatic CAPTCHA solving. `false` turns all three off and applies no
+              fingerprint. An object changes only the settings it names and keeps the rest of
+              `true`, e.g. `{ autoCaptchaSolving: false }`. When omitted, verified
+              organizations get `true`, except that a reused profile keeps the browser it was
+              saved with.
+
+          stealth_config: Deprecated. Use `stealth` instead; this stops working on 2027-03-09. Until then,
+              a request that sets any of these fields keeps the browser it got before and
+              `stealth` is ignored. `humanizeInteractions` is on unless set to false.
 
           api_timeout: Session timeout duration in milliseconds. Default is 300000 (5 minutes). On
               Launch and Scale, a value over the plan's maximum runs at the maximum; the
@@ -307,6 +322,7 @@ class SessionsResource(SyncAPIResource):
                     "session_context": session_context,
                     "session_id": session_id,
                     "solve_captcha": solve_captcha,
+                    "stealth": stealth,
                     "stealth_config": stealth_config,
                     "api_timeout": api_timeout,
                     "use_proxy": use_proxy,
@@ -999,7 +1015,9 @@ class SessionsResource(SyncAPIResource):
     ) -> SessionCostResponse:
         """
         Returns the finalized cost of a released session as an exact amount in US
-        dollars (e.g. 0.031905), suitable for precise billing passthrough.
+        dollars (e.g. 0.031905), suitable for precise billing passthrough. Returns 409
+        while the session is live, and 409 with code cost_not_finalized for a few
+        seconds after release until final usage is written; retry on that code.
 
         Args:
           extra_headers: Send extra headers
@@ -1138,6 +1156,44 @@ class SessionsResource(SyncAPIResource):
                 extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
             ),
             cast_to=SessionLiveDetailsResponse,
+        )
+
+    def live_stream(
+        self,
+        id: str,
+        *,
+        # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
+        # The extra values given here take precedence over values defined on the client or passed to this method.
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+    ) -> SessionLiveStreamResponse:
+        """
+        Returns read-only access to a running session's live video over WebRTC (WHEP).
+        Use it to show the browser in your own player. The token is view-only and
+        expires after 15 minutes. A connected stream keeps playing after that; call this
+        endpoint again for a new token when you start or restart a stream. Send input
+        over your own CDP connection. No ICE servers are returned, so bring your own
+        TURN server if your network needs one.
+
+        Args:
+          extra_headers: Send extra headers
+
+          extra_query: Add additional query parameters to the request
+
+          extra_body: Add additional JSON properties to the request
+
+          timeout: Override the client-level default timeout for this request, in seconds
+        """
+        if not id:
+            raise ValueError(f"Expected a non-empty value for `id` but received {id!r}")
+        return self._post(
+            path_template("/v1/sessions/{id}/live-stream", id=id),
+            options=make_request_options(
+                extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+            ),
+            cast_to=SessionLiveStreamResponse,
         )
 
     def logs(
@@ -1441,6 +1497,7 @@ class AsyncSessionsResource(AsyncAPIResource):
         session_context: session_create_params.SessionContext | Omit = omit,
         session_id: str | Omit = omit,
         solve_captcha: bool | Omit = omit,
+        stealth: session_create_params.Stealth | Omit = omit,
         stealth_config: session_create_params.StealthConfig | Omit = omit,
         api_timeout: int | Omit = omit,
         use_proxy: session_create_params.UseProxy | Omit = omit,
@@ -1481,7 +1538,9 @@ class AsyncSessionsResource(AsyncAPIResource):
           experimental_features: Enable experimental features for the session.
 
           extension_ids: Array of extension IDs to install in the session. Use ['all_ext'] to install all
-              uploaded extensions.
+              uploaded extensions. With ['all_ext'], if several uploads share a name, only the
+              most recently uploaded one is installed. A session can load at most 5
+              extensions.
 
           fullscreen: Launch the browser in fullscreen mode, covering the full screen with no Chrome
               UI. Default is false.
@@ -1524,9 +1583,11 @@ class AsyncSessionsResource(AsyncAPIResource):
           recording: Record the headful session for playback after it ends. Default is true.
               Disabling recording does not affect live WHEP viewing.
 
-          region: The desired region for the session. Available: us-east, us-west, us-central,
-              eu-west, eu-central, ap-northeast, ap-southeast, sa-east. Legacy codes (iad,
-              lax, ord) are also accepted.
+          region: The desired region for the session. Sessions are only scheduled in regions with
+              live capacity; any other region returns 400 listing the regions available right
+              now. Recognized codes: us-east, us-west, us-central, eu-west, eu-central,
+              ap-northeast, ap-southeast, sa-east. Legacy codes (iad, lax, ord) are also
+              accepted.
 
           session_context: Session context data to be used in the created session. Sessions will start with
               an empty context by default.
@@ -1537,7 +1598,16 @@ class AsyncSessionsResource(AsyncAPIResource):
 
           solve_captcha: Enable automatic captcha solving. Default is false.
 
-          stealth_config: Stealth configuration for the session
+          stealth: Stealth for the session. `true` uses the Stealth browser with human-like input
+              and automatic CAPTCHA solving. `false` turns all three off and applies no
+              fingerprint. An object changes only the settings it names and keeps the rest of
+              `true`, e.g. `{ autoCaptchaSolving: false }`. When omitted, verified
+              organizations get `true`, except that a reused profile keeps the browser it was
+              saved with.
+
+          stealth_config: Deprecated. Use `stealth` instead; this stops working on 2027-03-09. Until then,
+              a request that sets any of these fields keeps the browser it got before and
+              `stealth` is ignored. `humanizeInteractions` is on unless set to false.
 
           api_timeout: Session timeout duration in milliseconds. Default is 300000 (5 minutes). On
               Launch and Scale, a value over the plan's maximum runs at the maximum; the
@@ -1592,6 +1662,7 @@ class AsyncSessionsResource(AsyncAPIResource):
                     "session_context": session_context,
                     "session_id": session_id,
                     "solve_captcha": solve_captcha,
+                    "stealth": stealth,
                     "stealth_config": stealth_config,
                     "api_timeout": api_timeout,
                     "use_proxy": use_proxy,
@@ -2284,7 +2355,9 @@ class AsyncSessionsResource(AsyncAPIResource):
     ) -> SessionCostResponse:
         """
         Returns the finalized cost of a released session as an exact amount in US
-        dollars (e.g. 0.031905), suitable for precise billing passthrough.
+        dollars (e.g. 0.031905), suitable for precise billing passthrough. Returns 409
+        while the session is live, and 409 with code cost_not_finalized for a few
+        seconds after release until final usage is written; retry on that code.
 
         Args:
           extra_headers: Send extra headers
@@ -2423,6 +2496,44 @@ class AsyncSessionsResource(AsyncAPIResource):
                 extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
             ),
             cast_to=SessionLiveDetailsResponse,
+        )
+
+    async def live_stream(
+        self,
+        id: str,
+        *,
+        # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
+        # The extra values given here take precedence over values defined on the client or passed to this method.
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+    ) -> SessionLiveStreamResponse:
+        """
+        Returns read-only access to a running session's live video over WebRTC (WHEP).
+        Use it to show the browser in your own player. The token is view-only and
+        expires after 15 minutes. A connected stream keeps playing after that; call this
+        endpoint again for a new token when you start or restart a stream. Send input
+        over your own CDP connection. No ICE servers are returned, so bring your own
+        TURN server if your network needs one.
+
+        Args:
+          extra_headers: Send extra headers
+
+          extra_query: Add additional query parameters to the request
+
+          extra_body: Add additional JSON properties to the request
+
+          timeout: Override the client-level default timeout for this request, in seconds
+        """
+        if not id:
+            raise ValueError(f"Expected a non-empty value for `id` but received {id!r}")
+        return await self._post(
+            path_template("/v1/sessions/{id}/live-stream", id=id),
+            options=make_request_options(
+                extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
+            ),
+            cast_to=SessionLiveStreamResponse,
         )
 
     async def logs(
@@ -2706,6 +2817,9 @@ class SessionsResourceWithRawResponse:
         self.live_details = to_raw_response_wrapper(
             sessions.live_details,
         )
+        self.live_stream = to_raw_response_wrapper(
+            sessions.live_stream,
+        )
         self.logs = to_raw_response_wrapper(
             sessions.logs,
         )
@@ -2779,6 +2893,9 @@ class AsyncSessionsResourceWithRawResponse:
         )
         self.live_details = async_to_raw_response_wrapper(
             sessions.live_details,
+        )
+        self.live_stream = async_to_raw_response_wrapper(
+            sessions.live_stream,
         )
         self.logs = async_to_raw_response_wrapper(
             sessions.logs,
@@ -2854,6 +2971,9 @@ class SessionsResourceWithStreamingResponse:
         self.live_details = to_streamed_response_wrapper(
             sessions.live_details,
         )
+        self.live_stream = to_streamed_response_wrapper(
+            sessions.live_stream,
+        )
         self.logs = to_streamed_response_wrapper(
             sessions.logs,
         )
@@ -2927,6 +3047,9 @@ class AsyncSessionsResourceWithStreamingResponse:
         )
         self.live_details = async_to_streamed_response_wrapper(
             sessions.live_details,
+        )
+        self.live_stream = async_to_streamed_response_wrapper(
+            sessions.live_stream,
         )
         self.logs = async_to_streamed_response_wrapper(
             sessions.logs,

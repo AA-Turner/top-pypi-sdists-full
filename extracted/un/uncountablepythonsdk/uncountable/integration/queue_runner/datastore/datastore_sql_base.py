@@ -1,5 +1,6 @@
 import datetime as dt
 import uuid
+from collections.abc import Sequence
 from datetime import UTC
 from typing import assert_never, override
 
@@ -38,28 +39,52 @@ class DatastoreSqlBase(Datastore):
     def add_job_to_queue(
         self, job_payload: queued_job_t.QueuedJobPayload, job_ref_name: str
     ) -> queued_job_t.QueuedJob:
-        with self.session_maker() as session:
-            serialized_payload = serialize_for_storage(job_payload)
-            queued_job_uuid = str(uuid.uuid4())
-            num_attempts = 0
-            submitted_at = dt.datetime.now(UTC)
-            insert_stmt = insert(QueuedJob).values({
-                QueuedJob.id.key: queued_job_uuid,
-                QueuedJob.job_ref_name.key: job_ref_name,
-                QueuedJob.payload.key: serialized_payload,
-                QueuedJob.status.key: queued_job_t.JobStatus.QUEUED,
-                QueuedJob.num_attempts: num_attempts,
-                QueuedJob.submitted_at: submitted_at,
-            })
-            session.execute(insert_stmt)
-            return queued_job_t.QueuedJob(
-                queued_job_uuid=queued_job_uuid,
+        return self.add_jobs_to_queue(
+            job_payloads=(job_payload,), job_ref_name=job_ref_name
+        )[0]
+
+    @override
+    def add_jobs_to_queue(
+        self,
+        *,
+        job_payloads: Sequence[queued_job_t.QueuedJobPayload],
+        job_ref_name: str,
+    ) -> list[queued_job_t.QueuedJob]:
+        if not job_payloads:
+            return []
+
+        submitted_at = dt.datetime.now(UTC)
+        queued_jobs = [
+            queued_job_t.QueuedJob(
+                queued_job_uuid=str(uuid.uuid4()),
                 job_ref_name=job_ref_name,
                 payload=job_payload,
                 status=queued_job_t.JobStatus.QUEUED,
                 submitted_at=submitted_at,
-                num_attempts=num_attempts,
+                num_attempts=0,
             )
+            for job_payload in job_payloads
+        ]
+
+        with self.session_maker() as session:
+            insert_stmt = insert(QueuedJob)
+            session.execute(
+                insert_stmt,
+                [
+                    {
+                        QueuedJob.id.key: queued_job.queued_job_uuid,
+                        QueuedJob.job_ref_name.key: job_ref_name,
+                        QueuedJob.payload.key: serialize_for_storage(
+                            queued_job.payload
+                        ),
+                        QueuedJob.status.key: queued_job_t.JobStatus.QUEUED,
+                        QueuedJob.num_attempts.key: 0,
+                        QueuedJob.submitted_at.key: submitted_at,
+                    }
+                    for queued_job in queued_jobs
+                ],
+            )
+        return queued_jobs
 
     @override
     def retry_job(

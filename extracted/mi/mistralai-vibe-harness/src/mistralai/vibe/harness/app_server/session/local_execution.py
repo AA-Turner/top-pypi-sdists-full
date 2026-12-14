@@ -100,6 +100,7 @@ from ...runtime.session.intake import DEFAULT_SESSION_INTAKE_LIMITS, SessionInta
 from ...runtime.session.journal import SessionJournal
 from ...runtime.session.manual_compaction import ContextCompactionFailed
 from ...runtime.session.model_wait import DEFAULT_MODEL_WAIT_POLICY, ModelWaitPolicy
+from ...runtime.session.preview import first_prompt_preview
 from ...runtime.session.processes import (
     DEFAULT_BACKGROUND_NOTIFICATION_POLICY,
     DEFAULT_PROCESS_WATCHER_POLICY,
@@ -835,11 +836,13 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
             if seed is not None
             else _build_imported_history(params.history, created_at)
         )
+        preview = first_prompt_preview(public_history)
         self.record.state = SessionState(
             session=Session(
                 id=session_id,
                 root_session_id=self.record.root_session_id,
                 parent_session_id=self.record.parent_session_id,
+                preview=preview,
                 status="waiting",
                 created_at=created_at,
                 updated_at=created_at,
@@ -854,6 +857,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
                 registrations=self._registrations,
                 initial_history=core_history,
                 initial_history_entry_count=len(public_history),
+                initial_preview=preview,
                 conversation=(
                     seed.conversation if seed is not None else self._initial_conversation
                 ),
@@ -894,6 +898,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
             self.record.agent_config = None
             self.record.start_params = None
             self.record.events.clear()
+            self.record.unsaved_events.clear()
             self.record.trimmed_through_event_number = 0
             self.record.resolved_callbacks.clear()
             self.record.transient_event_ids.clear()

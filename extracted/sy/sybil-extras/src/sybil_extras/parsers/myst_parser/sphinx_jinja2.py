@@ -11,6 +11,7 @@ from myst_parser.config.main import MdParserConfig
 from myst_parser.parsers.mdit import create_md_parser
 from sybil import Document, Region
 from sybil.typing import Evaluator
+from unopt import unwrap
 
 from sybil_extras.parsers._line_offsets import line_offsets
 from sybil_extras.parsers.myst_parser._directive import parse_directive
@@ -36,7 +37,7 @@ class SphinxJinja2Parser:
         """
         self._evaluator = evaluator
 
-    def __call__(self, document: Document) -> Iterable[Region]:
+    def __call__(self, document: Document, /) -> Iterable[Region]:
         """Parse the document for sphinx-jinja2 blocks."""
         config = MdParserConfig()
         md = create_md_parser(config=config, renderer=RendererHTML)
@@ -61,10 +62,7 @@ class SphinxJinja2Parser:
             # The built-in fence rule sets map. Upstream proposes a token
             # class with a required map:
             # https://github.com/executablebooks/markdown-it-py/pull/431
-            if token.map is None:  # pragma: no cover
-                raise ValueError(token)
-
-            start_line, end_line = token.map
+            start_line, end_line = unwrap(obj=token.map)
 
             region_start = offsets[start_line]
             if end_line < len(offsets):
@@ -73,21 +71,19 @@ class SphinxJinja2Parser:
             else:
                 region_end = len(document.text)
 
-            options, body, _ = parse_directive(
-                content=token.content,
-            )
+            directive = parse_directive(content=token.content)
 
             lexemes: dict[str, str | dict[str, str]] = {
                 "directive": "jinja",
                 "arguments": arguments,
-                "source": body,
-                "options": options,
+                "source": directive.body,
+                "options": directive.options,
             }
 
             region = Region(
                 start=region_start,
                 end=region_end,
-                parsed=body,
+                parsed=directive.body,
                 evaluator=self._evaluator,
                 lexemes=lexemes,
             )

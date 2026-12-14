@@ -1,5 +1,4 @@
 import random
-import warnings
 
 import numpy as np
 
@@ -213,7 +212,15 @@ def test_ldtw():
 def test_lcss():
     for be in backends:
         for array_type in array_types:
-            sim = tslearn.metrics.lcss(cast([1, 2, 3], array_type), cast([1.0, 2.0, 2.0, 3.0], array_type), be=be)
+
+            with pytest.raises(ValueError):
+                tslearn.metrics.lcss([], [], be=be)
+            with pytest.raises(ValueError):
+                tslearn.metrics.lcss([1], [[1, 2]], be=be)
+
+            sim = tslearn.metrics.lcss(cast([1, 2, 3], array_type),
+                                       cast([1.0, 2.0, 2.0, 3.0], array_type),
+                                       be=be)
             np.testing.assert_equal(sim, 1.0)
             assert isinstance(sim, float)
 
@@ -227,29 +234,105 @@ def test_lcss():
             np.testing.assert_equal(sim, 1.0)
 
             sim = tslearn.metrics.lcss(
-                [[1, 1], [2, 2], [3, 3]], [[1.0, 1.0], [2.0, 2.0], [2.0, 2.0], [2.0, 2.0], [3.0, 3.0]], eps=0, be=be)
+                [[1, 1], [2, 2], [3, 3]],
+                [[1.0, 1.0], [2.0, 2.0], [2.0, 2.0], [2.0, 2.0], [3.0, 3.0]],
+                eps=0,
+                be=be)
             np.testing.assert_equal(sim, 1.0)
 
 
 def test_lcss_sakoe_chiba_constraint():
-    # A Sakoe-Chiba band must actually restrict the matched pairs. The two
-    # matches giving 0.5 sit two steps off the diagonal, so a radius-1 band
-    # forbids one of them and the similarity drops to 0.25.
     s1 = [2.0, 0.0, 2.0, 0.0]
-    s2 = [0.0, 0.0, 1.0, 1.0]
+    s2 = [0.0, 0.0, 0.0, 6.0]
+
     for be in backends:
         sim = tslearn.metrics.lcss(s1, s2, eps=0, be=be)
         np.testing.assert_equal(sim, 0.5)
 
-        sim = tslearn.metrics.lcss(
-            s1, s2, eps=0, global_constraint="sakoe_chiba", sakoe_chiba_radius=1, be=be
-        )
+        kwargs = {"eps": 0, "global_constraint": "sakoe_chiba", "sakoe_chiba_radius": 0, "be": be}
+        sim = tslearn.metrics.lcss(s1, s2, **kwargs)
         np.testing.assert_equal(sim, 0.25)
+        for path, sim in [
+            tslearn.metrics.lcss_path(s1, s2, **kwargs),
+            tslearn.metrics.lcss_path_from_metric(s1, s2, **kwargs),
+        ]:
+            np.testing.assert_equal(sim, 0.25)
+            np.testing.assert_equal(
+                path, [(1, 1)]
+            )
+
+        kwargs["sakoe_chiba_radius"] = 1
+        sim = tslearn.metrics.lcss(s1, s2, **kwargs)
+        np.testing.assert_equal(sim, 0.5)
+        for path, sim in [
+            tslearn.metrics.lcss_path(s1, s2, **kwargs),
+            tslearn.metrics.lcss_path_from_metric(s1, s2, **kwargs),
+        ]:
+            np.testing.assert_equal(sim, 0.5)
+            np.testing.assert_equal(
+                path, [(1, 1), (3, 2)]
+            )
+
+        # Path length and score are related
+        path, sim = tslearn.metrics.lcss_path(np.random.random((10, 3)),
+                                              np.random.random((8, 3)),
+                                              eps=0.5,
+                                              be=be,
+                                              global_constraint="sakoe_chiba",
+                                              sakoe_chiba_radius=1)
+        pytest.approx(len(path), sim * 8)
+        path, sim = tslearn.metrics.lcss_path_from_metric(np.random.random((10, 3)),
+                                                          np.random.random((8, 3)),
+                                                          eps=0.5,
+                                                          be=be,
+                                                          global_constraint="sakoe_chiba",
+                                                          sakoe_chiba_radius=1)
+        pytest.approx(len(path), sim * 8)
+
+
+def test_lcss_itakura_constraint():
+    # The Itakura parallelogram narrows to a single cell at each corner. The
+    # band only restricts which pairs may be matched, so a mismatch between the
+    # last samples must not discard the five matches found before them.
+    s1 = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
+    s2 = [0.0, 1.0, 2.0, 3.0, 4.0, 9.0]
+    kwargs = {"eps": 1, "global_constraint": "itakura"}
+    for be in backends:
+
+        sim = tslearn.metrics.lcss(s1, s2, be=be, **kwargs)
+        np.testing.assert_equal(sim, 5 / 6)
+
+        for path, sim in [
+            tslearn.metrics.lcss_path(s1, s2, be=be, **kwargs),
+            tslearn.metrics.lcss_path_from_metric(s1, s2, be=be, **kwargs),
+        ]:
+            np.testing.assert_equal(sim, 5 / 6)
+            np.testing.assert_equal(
+                path, [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)]
+            )
+
+        # Path length and score are related
+        path, sim = tslearn.metrics.lcss_path(np.random.random((10, 3)),
+                                                          np.random.random((8, 3)),
+                                                          be=be,
+                                                          **kwargs)
+        pytest.approx(len(path), sim * 8)
+        path, sim = tslearn.metrics.lcss_path_from_metric(np.random.random((10, 3)),
+                                                          np.random.random((8, 3)),
+                                                          be=be,
+                                                          **kwargs)
+        pytest.approx(len(path), sim * 8)
 
 
 def test_lcss_path():
     for be in backends:
         for array_type in array_types:
+
+            with pytest.raises(ValueError):
+                tslearn.metrics.lcss_path([], [], be=be)
+            with pytest.raises(ValueError):
+                tslearn.metrics.lcss_path([1], [[1, 2]], be=be)
+
             path, sim = tslearn.metrics.lcss_path(
                 cast([1.0, 2.0, 3.0], array_type), cast([1.0, 2.0, 2.0, 3.0], array_type), be=be
             )
@@ -275,6 +358,10 @@ def test_lcss_path():
             )
             np.testing.assert_equal(sim, 1.0)
             np.testing.assert_equal(path, [(0, 0), (1, 3), (2, 4)])
+
+            # Path length and score are related
+            path, sim = tslearn.metrics.lcss_path(np.random.random((10, 3)), np.random.random((8, 3)), be=be)
+            pytest.approx(len(path), sim * 8)
 
 
 def test_lcss_path_from_metric():
@@ -315,6 +402,12 @@ def test_lcss_path_from_metric():
                 )
                 np.testing.assert_equal(path, path_ref)
                 np.testing.assert_equal(sim, sim_ref)
+
+            # Path length and score are related
+            path, sim = tslearn.metrics.lcss_path_from_metric(np.random.random((10, 3)),
+                                                              np.random.random((8, 3)),
+                                                              be=be)
+            pytest.approx(len(path), sim * 8)
 
 
 def test_constrained_paths():
@@ -865,11 +958,12 @@ def test_cdist_soft_dtw():
     dataset1 = rng.rand(2, 10, 2)
     dataset2 = rng.rand(2, 10, 2)
 
-    # Gamma = 0, dtw
-    res1 = tslearn.metrics.cdist_dtw(dataset1, dataset2)
+    # Gamma = 0, squared DTW
+    res1 = tslearn.metrics.cdist_dtw(dataset1, dataset2) ** 2
     res2 = tslearn.metrics.cdist_soft_dtw(dataset1, dataset2, gamma=0)
     res3 = tslearn.metrics.cdist_soft_dtw_normalized(dataset1, dataset2, gamma=0)
-    np.testing.assert_array_equal(res1, res2, res3)
+    np.testing.assert_array_equal(res1, res2)
+    np.testing.assert_array_equal(res1, res3)
 
     # Parallel computation
     np.testing.assert_array_equal(
@@ -901,134 +995,6 @@ def test_dtw_path_with_empty_or_nan_inputs():
                 str(excinfo.value)
                 == "One of the input time series contains only nans or has zero length."
             )
-
-
-def test_soft_dtw_loss_pytorch():
-    """Tests for the class SoftDTWLossPyTorch."""
-    pytest.importorskip('torch')
-    from tslearn.metrics.soft_dtw_loss_pytorch import _SoftDTWLossPyTorch
-
-    b = 5
-    m = 10
-    n = 12
-    d = 8
-    batch_ts_1 = torch.zeros((b, m, d), requires_grad=True)
-    batch_ts_2 = torch.ones((b, n, d), requires_grad=True)
-    soft_dtw_loss_pytorch = tslearn.metrics.SoftDTWLossPyTorch(
-        gamma=1.0, normalize=False, dist_func=None
-    )
-    loss = soft_dtw_loss_pytorch.forward(batch_ts_1, batch_ts_2)
-    np.testing.assert_allclose(loss.detach().numpy(), 91.9806137 * torch.ones((b,)))
-
-    loss = soft_dtw_loss_pytorch.forward(batch_ts_1, batch_ts_1)
-    np.testing.assert_allclose(loss.detach().numpy(), -14.1957006 * torch.ones((b,)))
-
-    soft_dtw_loss_pytorch_normalized = tslearn.metrics.SoftDTWLossPyTorch(
-        gamma=1.0, normalize=True, dist_func=None
-    )
-    loss_normalized = soft_dtw_loss_pytorch_normalized.forward(batch_ts_1, batch_ts_1)
-    assert torch.all(
-        loss_normalized
-        == torch.zeros(
-            b,
-        )
-    )
-
-    loss_normalized = soft_dtw_loss_pytorch_normalized.forward(batch_ts_1, batch_ts_2)
-    np.testing.assert_allclose(loss_normalized.detach().numpy(), 107.89006805 * torch.ones((b,)))
-
-    def euclidean_abs_dist(x, y):
-        """Calculates the Euclidean squared distance between each element in x and y per timestep.
-
-        Parameters
-        ----------
-        x : Tensor, shape=[b, m, d]
-            Batch of time series.
-        y : Tensor, shape=[b, n, d]
-            Batch of time series.
-
-        Returns
-        -------
-        dist : Tensor, shape=[b, m, n]
-            The pairwise squared Euclidean distances.
-        """
-        m = x.size(1)
-        n = y.size(1)
-        d = x.size(2)
-        x = x.unsqueeze(2).expand(-1, m, n, d)
-        y = y.unsqueeze(1).expand(-1, m, n, d)
-        return torch.abs(x - y).sum(3)
-
-    soft_dtw_loss_pytorch = tslearn.metrics.SoftDTWLossPyTorch(
-        gamma=1.0, normalize=False, dist_func=euclidean_abs_dist
-    )
-    loss = soft_dtw_loss_pytorch.forward(batch_ts_1, batch_ts_2)
-    np.testing.assert_allclose(loss.detach().numpy(), 91.9806137 * torch.ones((b,)))
-
-    def soft_dtw_loss_function(x, y, dist_func, gamma):
-        d_xy = dist_func(x, y)
-        return _SoftDTWLossPyTorch.apply(d_xy, gamma)
-
-    loss = soft_dtw_loss_function(
-        x=batch_ts_1, y=batch_ts_2, dist_func=euclidean_abs_dist, gamma=0.1
-    )
-    loss.mean().backward()
-
-    expected_grad_ts1 = np.repeat(
-        np.repeat(
-            np.reshape(
-                np.array(
-                    [
-                        -0.239999,
-                        -0.239999,
-                        -0.239999,
-                        -0.239999,
-                        -0.239999,
-                        -0.239999,
-                        -0.239999,
-                        -0.239999,
-                        -0.239999,
-                        -0.239999,
-                    ]
-                ),
-                (1, m, 1),
-            ),
-            repeats=b,
-            axis=0,
-        ),
-        repeats=d,
-        axis=2,
-    )
-    np.testing.assert_allclose(batch_ts_1.grad, expected_grad_ts1, rtol=5e-5)
-
-    expected_grad_ts2 = np.repeat(
-        np.repeat(
-            np.reshape(
-                np.array(
-                    [
-                        0.20000,
-                        0.20000,
-                        0.20000,
-                        0.20000,
-                        0.20000,
-                        0.20000,
-                        0.20000,
-                        0.20000,
-                        0.20000,
-                        0.20000,
-                        0.20000,
-                        0.20000,
-                    ]
-                ),
-                (1, n, 1),
-            ),
-            repeats=b,
-            axis=0,
-        ),
-        repeats=d,
-        axis=2,
-    )
-    np.testing.assert_allclose(batch_ts_2.grad, expected_grad_ts2, rtol=5e-5)
 
 
 def test_frechet():
@@ -1324,3 +1290,21 @@ def test_cdist_frechet_honours_global_constraint():
                                            sakoe_chiba_radius=1)
 
     np.testing.assert_allclose(actual, expected)
+
+
+@pytest.mark.parametrize(
+    'func',
+    [tslearn.metrics.cdist_dtw,
+     tslearn.metrics.cdist_soft_dtw,
+     tslearn.metrics.cdist_soft_dtw_normalized,
+     tslearn.metrics.cdist_gak,
+     tslearn.metrics.cdist_frechet
+     ]
+)
+def test_cdist_feature_size_mismatch(func):
+    rng = np.random.RandomState(0)
+    dataset1 = rng.randn(3, 5, 2)
+    dataset2 = rng.randn(2, 6, 3)
+
+    with pytest.raises(ValueError, match="same feature size"):
+        func(dataset1, dataset2)

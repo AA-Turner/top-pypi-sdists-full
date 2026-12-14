@@ -1,6 +1,6 @@
 [project]
 name = "autoware-carla-scenario"
-version = "31.13.0"
+version = "31.13.1"
 description = "CARLA scenario testing framework for Autoware"
 readme = "README.md"
 license = "Apache-2.0"
@@ -68,9 +68,9 @@ sumo = [
     "libsumo>=1.23",
     "sumolib>=1.23",
     "traci>=1.23",
-    "roadgen>=0.45.0",
+    "roadgen>=0.47.2",
 ]
-map = ["roadgen>=0.45.0"]
+map = ["roadgen>=0.47.2"]
 ros2 = ["cyclonedds>=11.0.1; sys_platform == 'linux' and platform_machine == 'x86_64' and python_version < '3.14'"]
 rerun = [
     "autoware-carla-scenario-rerun>=0.3,<0.4",

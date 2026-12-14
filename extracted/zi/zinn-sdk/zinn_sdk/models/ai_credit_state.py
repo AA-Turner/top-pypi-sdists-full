@@ -35,6 +35,12 @@ class AiCreditState:
         buys_via_wallet (bool): ONE wallet (owner ruling 2026-12-06): true for a direct account, which buys a pack as a
             wallet top-up (`POST /v1/wallet/top-ups` with `ai_pack`); false for a reseller (its pool is this ledger) and a
             reseller's client, which buy through `POST /v1/extras/{code}/purchase`.
+        wallet_room_micros (int): ONE wallet: what the account's wallet can still pay for AI once the AI ledger and the
+            included allowance are used up (the same room the meter funds calls from). A direct account's credit pack lands
+            in the wallet, so `balance_micros` alone reads 0 right after a purchase. Always 0 for the platform org.
+        social_credits_remaining (int): What a Zinn® Social writer can spend right now, in Social credits (1 credit =
+            USD 0.01): the AI ledger (plan credits count on the Social surfaces) plus the included allowance plus
+            `wallet_room_micros`, divided by 10,000. Decided here, never by a client.
         last_pack_micros (int):
         typical_calls_remaining (int): How many assistant questions the current balance is worth, from the measured cost
             of one real question. An illustration — a long article costs several times more.
@@ -48,6 +54,8 @@ class AiCreditState:
     included_remaining_micros: int
     on_byo: bool
     buys_via_wallet: bool
+    wallet_room_micros: int
+    social_credits_remaining: int
     last_pack_micros: int
     typical_calls_remaining: int
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -69,6 +77,10 @@ class AiCreditState:
 
         buys_via_wallet = self.buys_via_wallet
 
+        wallet_room_micros = self.wallet_room_micros
+
+        social_credits_remaining = self.social_credits_remaining
+
         last_pack_micros = self.last_pack_micros
 
         typical_calls_remaining = self.typical_calls_remaining
@@ -85,6 +97,8 @@ class AiCreditState:
                 "included_remaining_micros": included_remaining_micros,
                 "on_byo": on_byo,
                 "buys_via_wallet": buys_via_wallet,
+                "wallet_room_micros": wallet_room_micros,
+                "social_credits_remaining": social_credits_remaining,
                 "last_pack_micros": last_pack_micros,
                 "typical_calls_remaining": typical_calls_remaining,
             }
@@ -111,6 +125,10 @@ class AiCreditState:
 
         buys_via_wallet = d.pop("buys_via_wallet")
 
+        wallet_room_micros = d.pop("wallet_room_micros")
+
+        social_credits_remaining = d.pop("social_credits_remaining")
+
         last_pack_micros = d.pop("last_pack_micros")
 
         typical_calls_remaining = d.pop("typical_calls_remaining")
@@ -124,6 +142,8 @@ class AiCreditState:
             included_remaining_micros=included_remaining_micros,
             on_byo=on_byo,
             buys_via_wallet=buys_via_wallet,
+            wallet_room_micros=wallet_room_micros,
+            social_credits_remaining=social_credits_remaining,
             last_pack_micros=last_pack_micros,
             typical_calls_remaining=typical_calls_remaining,
         )

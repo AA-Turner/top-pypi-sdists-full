@@ -143,6 +143,19 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+
+def _log_exception(exception: Exception) -> None:
+    """Log an exception, keeping rate limits out of the logging output.
+
+    RateLimitError is an expected provider outcome (HTTP 429), not a
+    server fault, so it goes to debug.error instead of logger.exception
+    with its traceback.
+    """
+    if isinstance(exception, RateLimitError):
+        debug.error(exception)
+    else:
+        logger.exception(exception)
+
 V1_LANDING_PAGE = """<!doctype html>
 <html lang="en">
 <head>
@@ -689,12 +702,18 @@ def create_app():
         "x-requested-with",
         "x-workspace-secret",
         "x-raw-blob",
+        # MCP Streamable HTTP transport (POST /mcp from browser clients).
+        "Mcp-Protocol-Version",
+        "Mcp-Session-Id",
+        "Last-Event-ID",
     ]
     _cors_expose_headers = [
         "Content-Length",
         "Content-Type",
         "Content-Disposition",
         "X-Request-ID",
+        # MCP clients read the session id the server assigns.
+        "Mcp-Session-Id",
     ]
 
     @app.middleware("http")
@@ -924,7 +943,7 @@ class ErrorResponse(Response):
         config: Union[ChatCompletionsConfig, ImageGenerationConfig] = None,
         status_code: int = HTTP_500_INTERNAL_SERVER_ERROR,
     ):
-        logger.exception(exception)
+        _log_exception(exception)
         return cls(format_exception(exception, config), status_code)
 
     @classmethod
@@ -1037,15 +1056,16 @@ class Api:
     def get_mcp_server(self):
         """Lazily create the shared MCP server used by the /mcp route.
 
-        Demo mode always enables safe mode. Otherwise safe mode is disabled
-        automatically inside a detected sandbox and enabled on a normal
-        host, unless ``G4F_MCP_SAFE_MODE`` overrides the decision.
+        Demo mode always enables safe mode. Otherwise ``--mcp-safe-mode``
+        (``AppConfig.mcp_safe_mode``) decides; when unset, safe mode is
+        disabled automatically inside a detected sandbox and enabled on a
+        normal host, unless ``G4F_MCP_SAFE_MODE`` overrides the decision.
         """
         if self._mcp_server is None:
             from g4f.mcp.server import MCPServer
 
             self._mcp_server = MCPServer(
-                safe_mode=True if AppConfig.demo else None,
+                safe_mode=True if AppConfig.demo else AppConfig.mcp_safe_mode,
                 github_token=os.environ.get("GITHUB_TOKEN"),
             )
         return self._mcp_server
@@ -1279,7 +1299,7 @@ class Api:
                     "MissingAuthError: Authentication required", HTTP_401_UNAUTHORIZED
                 )
             except Exception as e:
-                logger.exception(e)
+                _log_exception(e)
                 return ErrorResponse.from_message(
                     "Failed to retrieve provider quota", HTTP_500_INTERNAL_SERVER_ERROR
                 )
@@ -1315,7 +1335,7 @@ class Api:
                     "Health check not supported", HTTP_501_NOT_IMPLEMENTED
                 )
             except Exception as e:
-                logger.exception(e)
+                _log_exception(e)
                 return ErrorResponse.from_message(
                     "Failed to retrieve provider health", HTTP_500_INTERNAL_SERVER_ERROR
                 )
@@ -1391,8 +1411,16 @@ class Api:
             config.model, config.provider = resolve_model(config.model, config.provider)
             if config.provider is None:
                 config.provider = AppConfig.provider
+            if isinstance(config.provider, type):
+                # AppConfig.provider may hold a provider class; the config
+                # field is a str, so store its name (the class itself is
+                # passed to create_provider below via the local variable).
+                provider = config.provider
+                config.provider = provider.__name__
+            else:
+                provider = config.provider
             try:
-                provider = AbstractClientFactory.create_provider(None, config.provider)
+                provider = AbstractClientFactory.create_provider(None, provider)
             except ProviderNotFoundError:
                 return ErrorResponse.from_message(f"Provider not found: {config.provider}", 404)
             try:
@@ -1530,7 +1558,7 @@ class Api:
                         yield f"data: {format_exception(e, config)}\n\n"
                         return
                     except Exception as e:
-                        logger.exception(e)
+                        _log_exception(e)
                         trace.record_error(e)
                         yield f"data: {format_exception(e, config)}\n\n"
                         return
@@ -1558,12 +1586,12 @@ class Api:
                     streaming(), media_type="text/event-stream", headers=headers
                 )
             except (ModelNotFoundError, ProviderNotFoundError) as e:
-                logger.exception(e)
+                _log_exception(e)
                 trace.record_error(e)
                 trace.finish()
                 return ErrorResponse.from_exception(e, config, HTTP_404_NOT_FOUND)
             except (MissingAuthError, NoValidHarFileError) as e:
-                logger.exception(e)
+                _log_exception(e)
                 trace.record_error(e)
                 trace.finish()
                 return ErrorResponse.from_exception(e, config, HTTP_401_UNAUTHORIZED)
@@ -1574,7 +1602,7 @@ class Api:
                     e, config, HTTP_429_TOO_MANY_REQUESTS
                 )
             except Exception as e:
-                logger.exception(e)
+                _log_exception(e)
                 trace.record_error(e)
                 trace.finish()
                 return ErrorResponse.from_exception(
@@ -1636,13 +1664,13 @@ class Api:
                         image.url = f"{request.base_url}{image.url.lstrip('/')}"
                 return response
             except (ModelNotFoundError, ProviderNotFoundError) as e:
-                logger.exception(e)
+                _log_exception(e)
                 return ErrorResponse.from_exception(e, config, HTTP_404_NOT_FOUND)
             except MissingAuthError as e:
-                logger.exception(e)
+                _log_exception(e)
                 return ErrorResponse.from_exception(e, config, HTTP_401_UNAUTHORIZED)
             except Exception as e:
-                logger.exception(e)
+                _log_exception(e)
                 return ErrorResponse.from_exception(
                     e, config, HTTP_500_INTERNAL_SERVER_ERROR
                 )
@@ -1677,7 +1705,7 @@ class Api:
                     finally:
                         await session.close()
                 except Exception as e:
-                    logger.exception(e)
+                    _log_exception(e)
                     return ErrorResponse.from_exception(
                         e, None, HTTP_500_INTERNAL_SERVER_ERROR
                     )
@@ -2270,13 +2298,13 @@ class Api:
                     "provider": response.provider,
                 }
             except (ModelNotFoundError, ProviderNotFoundError) as e:
-                logger.exception(e)
+                _log_exception(e)
                 return ErrorResponse.from_exception(e, None, HTTP_404_NOT_FOUND)
             except MissingAuthError as e:
-                logger.exception(e)
+                _log_exception(e)
                 return ErrorResponse.from_exception(e, None, HTTP_401_UNAUTHORIZED)
             except Exception as e:
-                logger.exception(e)
+                _log_exception(e)
                 return ErrorResponse.from_exception(
                     e, None, HTTP_500_INTERNAL_SERVER_ERROR
                 )
@@ -2336,12 +2364,12 @@ class Api:
                     text = await text
                 return Response(text, media_type="text/plain")
             except ImportError as e:
-                logger.exception(e)
+                _log_exception(e)
                 return ErrorResponse.from_exception(
                     e, None, HTTP_500_INTERNAL_SERVER_ERROR
                 )
             except Exception as e:
-                logger.exception(e)
+                _log_exception(e)
                 return ErrorResponse.from_exception(
                     e, None, HTTP_500_INTERNAL_SERVER_ERROR
                 )
@@ -2393,12 +2421,12 @@ class Api:
                     {"text": text, "title": result.title, "url": url},
                 )
             except ImportError as e:
-                logger.exception(e)
+                _log_exception(e)
                 return ErrorResponse.from_exception(
                     e, None, HTTP_500_INTERNAL_SERVER_ERROR
                 )
             except Exception as e:
-                logger.exception(e)
+                _log_exception(e)
                 return ErrorResponse.from_exception(
                     e, None, HTTP_500_INTERNAL_SERVER_ERROR
                 )
@@ -2466,19 +2494,19 @@ class Api:
                         try:
                             os.remove(response)
                         except Exception as e:
-                            logger.exception(e)
+                            _log_exception(e)
 
                     return FileResponse(
                         response, background=BackgroundTask(delete_file)
                     )
             except (ModelNotFoundError, ProviderNotFoundError) as e:
-                logger.exception(e)
+                _log_exception(e)
                 return ErrorResponse.from_exception(e, None, HTTP_404_NOT_FOUND)
             except MissingAuthError as e:
-                logger.exception(e)
+                _log_exception(e)
                 return ErrorResponse.from_exception(e, None, HTTP_401_UNAUTHORIZED)
             except Exception as e:
-                logger.exception(e)
+                _log_exception(e)
                 return ErrorResponse.from_exception(
                     e, None, HTTP_500_INTERNAL_SERVER_ERROR
                 )
@@ -2640,7 +2668,7 @@ class Api:
                         process_image(image, save=thumbnail_path)
                         debug.log(f"Thumbnail created: {thumbnail_path}")
                 except Exception as e:
-                    logger.exception(e)
+                    _log_exception(e)
             if thumbnail and has_pillow and thumbnail_path and os.path.isfile(thumbnail_path):
                 result = thumbnail_path
             else:

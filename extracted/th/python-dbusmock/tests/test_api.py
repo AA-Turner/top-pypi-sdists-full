@@ -42,7 +42,9 @@ class TestAPI(dbusmock.DBusTestCase):
 
     def setUp(self):
         # pylint: disable=consider-using-with
-        self.mock_log = tempfile.NamedTemporaryFile()  # ruff: ignore[open-file-with-context-handler]
+        self.mock_log = tempfile.NamedTemporaryFile()  # ruff: ignore[open-file-without-context-manager]
+        # Avoid ResourceWarning (noisy, but decided by Python devs)
+        self.addCleanup(self.mock_log.close)
         self.p_mock = self.spawn_server(
             "org.freedesktop.Test", "/", "org.freedesktop.Test.Main", stdout=self.mock_log
         )
@@ -422,8 +424,8 @@ assert args[2] == 5
         os.write(pipe_write_fd, b"hello")
         self.assertEqual(os.read(fd, 10), b"hello")
 
-    def update_properties(self, changes):
-        """Call UpdateProperties() on the main interface, and return the changed properties of the signal"""
+    def properties_changed(self, method, *args):
+        """Call method(*args), and return the changed properties of the PropertiesChanged signal"""
 
         signals = []
         ml = GLib.MainLoop()
@@ -433,7 +435,7 @@ assert args[2] == 5
             ml.quit()
 
         match = self.dbus_con.add_signal_receiver(catch, "PropertiesChanged", dbus.PROPERTIES_IFACE, path="/")
-        self.dbus_mock.UpdateProperties("org.freedesktop.Test.Main", changes)
+        method(*args)
         timeout = GLib.timeout_add(3000, ml.quit)
         ml.run()
         GLib.source_remove(timeout)
@@ -456,11 +458,23 @@ assert args[2] == 5
 
         pipe2_r, pipe2_w = os.pipe()
         self.addCleanup(os.close, pipe2_w)
-        changed = self.update_properties({"fd": dbus.types.UnixFd(pipe2_r)})
+        changed = self.properties_changed(
+            self.dbus_mock.UpdateProperties, "org.freedesktop.Test.Main", {"fd": dbus.types.UnixFd(pipe2_r)}
+        )
         os.close(pipe2_r)
         self.assertEqual(list(changed), ["fd"])
         self.assertPipeFd(changed["fd"], pipe2_w)
         self.assertPipeFd(self.dbus_props.Get("org.freedesktop.Test.Main", "fd"), pipe2_w)
+
+        pipe3_r, pipe3_w = os.pipe()
+        self.addCleanup(os.close, pipe3_w)
+        changed = self.properties_changed(
+            self.dbus_props.Set, "org.freedesktop.Test.Main", "fd", dbus.types.UnixFd(pipe3_r)
+        )
+        os.close(pipe3_r)
+        self.assertEqual(list(changed), ["fd"])
+        self.assertPipeFd(changed["fd"], pipe3_w)
+        self.assertPipeFd(self.dbus_props.Get("org.freedesktop.Test.Main", "fd"), pipe3_w)
 
     def test_properties_nested_variant(self):
         """property with variant value"""
@@ -470,7 +484,9 @@ assert args[2] == 5
         self.assertEqual(nested, 1)
         self.assertEqual(nested.variant_level, 2)
 
-        changed = self.update_properties({"nested": dbus.Int32(2, variant_level=2)})
+        changed = self.properties_changed(
+            self.dbus_mock.UpdateProperties, "org.freedesktop.Test.Main", {"nested": dbus.Int32(2, variant_level=2)}
+        )
         self.assertEqual(changed, {"nested": 2})
         self.assertEqual(changed["nested"].variant_level, 2)
         nested = self.dbus_props.Get("org.freedesktop.Test.Main", "nested")
@@ -515,6 +531,8 @@ assert args[2] == 5
         self.dbus_mock.AddProperty("org.freedesktop.Test.Sub", "Names", dbus.Array(["a"], signature="s"))
         self.dbus_mock.AddProperty("org.freedesktop.Test.Sub", "Map", dbus.Dictionary({"a": 1}, signature="si"))
         self.dbus_mock.AddProperty("org.freedesktop.Test.Sub", "Any", dbus.Int32(1, variant_level=2))
+        self.dbus_props.Set("org.freedesktop.Test.Main", "Color", "blue")
+        self.assertEqual(self.dbus_props.Get("org.freedesktop.Test.Main", "Color"), "blue")
 
         xml = ET.fromstring(self.obj_test.Introspect())
 
@@ -780,7 +798,8 @@ MAIN_IFACE = 'universe.Ultimate'
 SYSTEM_BUS = False
 
 def load(mock, parameters):
-    mock.AddMethods(MAIN_IFACE, [('Answer', 's', 'i', 'ret = 42')])
+    mock.AddMethods(MAIN_IFACE, [('Answer', 's', 'i', 'ret = 42'),
+                                 ('Echo', 'a{sv}', 'a{sv}', 'ret = args[0]')])
 """)
             my_template.flush()
             p_mock, dbus_ultimate = self.spawn_server_template(my_template.name, stdout=subprocess.PIPE)
@@ -805,6 +824,11 @@ def load(mock, parameters):
 
         self.assertEqual(dbus_ultimate.Answer("foo"), 42)
         self.assertEqual(dbus_ultimate.Answer("bar"), 42)
+        # the proxy introspected the template methods' signatures, and does not guess them from the arguments
+        self.assertEqual(
+            dbus_ultimate.Echo({"b": True, "u": dbus.UInt32(3)}, dbus_interface="universe.Ultimate"),
+            {"b": True, "u": 3},
+        )
 
         # should appear in introspection
         xml = dbus_ultimate.Introspect()
@@ -1158,7 +1182,8 @@ class TestServiceAutostart(dbusmock.DBusTestCase):
             "[D-BUS Service]\n"
             "Name=org.TestSystem\n"
             'Exec=/usr/bin/python3 -c "import sys; from gi.repository import GLib, Gio; '
-            "     Gio.bus_own_name(Gio.BusType.SYSTEM, 'org.TestSystem', 0, None, None, lambda *args: sys.exit(0)); "
+            "     Gio.bus_own_name(Gio.BusType.SYSTEM, 'org.TestSystem', 0, None, None, "
+            "lambda *args: sys.exit(0)); "
             '     GLib.MainLoop().run()"\n'
             "User=root"
         )
@@ -1167,7 +1192,8 @@ class TestServiceAutostart(dbusmock.DBusTestCase):
             "[D-BUS Service]\n"
             "Name=org.TestSession\n"
             'Exec=/usr/bin/python3 -c "import sys; from gi.repository import GLib, Gio; '
-            "     Gio.bus_own_name(Gio.BusType.SESSION, 'org.TestSession', 0, None, None, lambda *args: sys.exit(0)); "
+            "     Gio.bus_own_name(Gio.BusType.SESSION, 'org.TestSession', 0, None, None, "
+            "lambda *args: sys.exit(0)); "
             '     GLib.MainLoop().run()"\n'
             "User=root"
         )

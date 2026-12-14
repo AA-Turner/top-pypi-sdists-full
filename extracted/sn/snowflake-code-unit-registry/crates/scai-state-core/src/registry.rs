@@ -88,6 +88,13 @@ pub struct WriteOptions {
     pub skip_flush: bool,
 }
 
+/// One unit of [`CodeUnitRegistry::upsert_batch_each`]: the code unit, and the checksum mode of its own files.
+#[derive(Debug, Clone, Default)]
+pub struct UnitWrite {
+    pub code_unit: CodeUnit,
+    pub checksum_mode: ChecksumMode,
+}
+
 /// Before-persist hook for registry write operations.
 ///
 /// Hooks are chained: each receives the previous hook's output. They may
@@ -1250,6 +1257,52 @@ impl CodeUnitRegistry {
                     }
                     Err(e) => {
                         let id = code_unit
+                            .id
+                            .clone()
+                            .unwrap_or_else(|| UNKNOWN_ID.to_string());
+                        result.failure(id, &e);
+                    }
+                }
+            }
+            Ok(changes)
+        })
+    }
+
+    /// Batch upsert in which each unit has its own checksum mode.
+    ///
+    /// One call can write units whose checksums must be computed again (for
+    /// example `ChecksumMode::CONVERTED`) and units that must keep the
+    /// checksums they have (`ChecksumMode::NONE`). A unit whose checksum cannot
+    /// be computed (its file is missing or does not read) is a failed row of
+    /// the result, and the other units are written. With
+    /// [`Self::upsert_batch`], one such unit fails the whole call.
+    ///
+    /// The returned `BatchResult` may include IDs beyond those in `batch`
+    /// when lifecycle hooks trigger side effects (e.g. dependency graph updates).
+    pub fn upsert_batch_each(&self, batch: &mut [UnitWrite]) -> Result<BatchResult> {
+        self.write_protected_batch(ChangeType::Upsert, None, |result| {
+            let mut changes = Vec::new();
+            for write in batch.iter_mut() {
+                let existing = match write.code_unit.id.as_deref() {
+                    Some(id) => self.load_optional(id)?,
+                    None => None,
+                };
+                let mode = write.checksum_mode;
+                let prepared = self
+                    .prepare_upsert(&mut write.code_unit, existing.as_ref())
+                    .and_then(|(id, mut merged)| {
+                        apply_checksums(&mut merged, &mode, &self.root)?;
+                        Ok((id, merged))
+                    });
+                match prepared {
+                    Ok((id, merged)) => changes.push(CodeUnitChange {
+                        id,
+                        before: existing,
+                        after: Some(merged),
+                    }),
+                    Err(e) => {
+                        let id = write
+                            .code_unit
                             .id
                             .clone()
                             .unwrap_or_else(|| UNKNOWN_ID.to_string());

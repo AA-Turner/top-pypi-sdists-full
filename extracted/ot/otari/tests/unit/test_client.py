@@ -9,7 +9,9 @@ streaming shim. Non-streaming calls are mocked at the generated transport
 
 from __future__ import annotations
 
+import json
 from typing import Any
+from uuid import UUID
 
 import httpx
 import pytest
@@ -92,6 +94,38 @@ IMAGE_RESPONSE: dict[str, Any] = {
 
 TRANSCRIPTION_RESPONSE: dict[str, Any] = {"text": "hello world"}
 
+FILE_OBJECT: dict[str, Any] = {
+    "id": "file-abc123",
+    "object": "file",
+    "bytes": 12,
+    "created_at": 1,
+    "expires_at": None,
+    "filename": "report.pdf",
+    "purpose": "user_data",
+}
+
+FILE_LIST_RESPONSE: dict[str, Any] = {
+    "object": "list",
+    "data": [FILE_OBJECT],
+    "first_id": "file-abc123",
+    "last_id": "file-abc123",
+    "has_more": False,
+}
+
+FILE_LIST_PAGE_WITH_MORE: dict[str, Any] = {
+    "object": "list",
+    "data": [FILE_OBJECT],
+    "first_id": "file-abc123",
+    "last_id": "file-abc123",
+    "has_more": True,
+}
+
+FILE_DELETE_RESPONSE: dict[str, Any] = {
+    "id": "file-abc123",
+    "object": "file",
+    "deleted": True,
+}
+
 
 def _sse(*events: str) -> bytes:
     """Build a ``text/event-stream`` body from JSON event strings + the DONE sentinel."""
@@ -106,7 +140,7 @@ def _sse(*events: str) -> bytes:
 
 class TestConstructor:
     def test_throws_when_api_base_missing(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        for name in ("GATEWAY_API_BASE", "OTARI_AI_TOKEN", "GATEWAY_PLATFORM_TOKEN"):
+        for name in ("OTARI_API_BASE", "OTARI_AI_TOKEN"):
             monkeypatch.delenv(name, raising=False)
         with pytest.raises(ValueError, match="api_base is required"):
             OtariClient()
@@ -129,7 +163,7 @@ class TestConstructor:
         assert client._base_url == "http://localhost:8000/api/v1"
 
     def test_falls_back_to_env_var(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("GATEWAY_API_BASE", "http://env-gateway:9000")
+        monkeypatch.setenv("OTARI_API_BASE", "http://env-gateway:9000")
         client = OtariClient()
         assert client._base_url == "http://env-gateway:9000/api/v1"
 
@@ -157,12 +191,12 @@ class TestAuthModes:
         assert client._api.default_headers["Otari-Key"] == "Bearer vk_123"
 
     def test_api_key_overrides_platform_token_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("GATEWAY_PLATFORM_TOKEN", "tk_env")
+        monkeypatch.setenv("OTARI_AI_TOKEN", "tk_env")
         client = OtariClient(api_base="http://localhost:8000", api_key="vk_123")
         assert client.platform_mode is False
 
     def test_hosted_default_base_in_platform_mode(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        for name in ("GATEWAY_API_BASE", "OTARI_AI_TOKEN", "GATEWAY_PLATFORM_TOKEN"):
+        for name in ("OTARI_API_BASE", "OTARI_AI_TOKEN"):
             monkeypatch.delenv(name, raising=False)
         client = OtariClient(platform_token="tk_x")  # noqa: S106
         assert client._base_url == "https://api.otari.ai/api/v1"
@@ -385,6 +419,36 @@ class TestErrorMapping:
 
 
 class TestErrorDetails:
+    @pytest.mark.parametrize(
+        "credentials", [{"platform_token": "tk_test"}, {"api_key": "vk"}], ids=["platform", "self-hosted"]
+    )
+    def test_message_error_unwraps_nested_envelope(self, mock_rest: Any, credentials: dict[str, str]) -> None:
+        mock_rest(
+            status=429,
+            body={"detail": {"type": "error", "error": {"type": "rate_limit_error", "message": "Rate limit exceeded"}}},
+            headers={"retry-after": "30"},
+        )
+        client = OtariClient(api_base="http://localhost:8000", **credentials)
+        with pytest.raises(RateLimitError) as exc_info:
+            client.message(model="m", messages=[{"role": "user", "content": "Hi"}], max_tokens=10)
+        assert exc_info.value.message == "Rate limit exceeded"
+        assert exc_info.value.retry_after == "30"
+
+    @pytest.mark.parametrize(
+        "credentials", [{"platform_token": "tk_test"}, {"api_key": "vk"}], ids=["platform", "self-hosted"]
+    )
+    def test_guardrail_error_preserves_diagnostics(self, mock_rest: Any, credentials: dict[str, str]) -> None:
+        detail = {
+            "message": "Request blocked by guardrail policy.",
+            "code": "guardrail_violation",
+            "guardrails": [{"profile": "safety", "explanation": "Request violates policy", "score": 0.95}],
+        }
+        mock_rest(status=403, body={"detail": detail})
+        client = OtariClient(api_base="http://localhost:8000", **credentials)
+        with pytest.raises(AuthenticationError) as exc_info:
+            client.completion(model="m", messages=[{"role": "user", "content": "Hi"}])
+        assert json.loads(exc_info.value.message) == detail
+
     def test_rate_limit_carries_retry_after(self, mock_rest: Any) -> None:
         mock_rest(status=429, body={"detail": "slow down"}, headers={"retry-after": "30"})
         client = OtariClient(api_base="http://localhost:8000", api_key="vk")
@@ -580,6 +644,147 @@ class TestAudio:
         )
         assert result.text == "hello"
         assert result.json is None
+
+
+class TestFiles:
+    @respx.mock
+    def test_upload_file_sends_multipart_bytes(self) -> None:
+        route = respx.post("http://localhost:8000/api/v1/files").mock(
+            return_value=httpx.Response(200, json=FILE_OBJECT)
+        )
+        client = OtariClient(api_base="http://localhost:8000", api_key="vk")
+
+        result = client.upload_file(
+            file=b"PDF-CONTENT",
+            filename="report.pdf",
+            content_type="application/pdf",
+            user="user-123",
+        )
+
+        assert result == FILE_OBJECT
+        request = route.calls.last.request
+        assert request.headers["otari-key"] == "Bearer vk"
+        assert request.headers["content-type"].startswith("multipart/form-data")
+        assert b'name="file"; filename="report.pdf"' in request.content
+        assert b"Content-Type: application/pdf" in request.content
+        assert b"PDF-CONTENT" in request.content
+        assert b'name="purpose"' in request.content
+        assert b"user_data" in request.content
+        assert b'name="user"' in request.content
+        assert b"user-123" in request.content
+
+    def test_list_files_returns_data_and_forwards_filters(self, mock_rest: Any) -> None:
+        mock = mock_rest(status=200, body=FILE_LIST_RESPONSE)
+        client = OtariClient(api_base="http://localhost:8000", api_key="vk")
+
+        result = client.list_files(
+            purpose="user_data",
+            user="user-123",
+            workspace_id=UUID("00000000-0000-0000-0000-000000000123"),
+        )
+
+        assert result == FILE_LIST_RESPONSE
+        assert mock.last.method == "GET"
+        assert mock.last.url.endswith(
+            "/api/v1/files?user=user-123&purpose=user_data&"
+            "workspace_id=00000000-0000-0000-0000-000000000123"
+        )
+
+    def test_list_files_exposes_pagination(self, mock_rest: Any) -> None:
+        mock = mock_rest(status=200, body=FILE_LIST_PAGE_WITH_MORE)
+        client = OtariClient(api_base="http://localhost:8000", api_key="vk")
+
+        page = client.list_files(limit=1, after="file-prev", order="asc")
+
+        assert page["has_more"] is True
+        assert page["last_id"] == "file-abc123"
+        assert page["data"] == [FILE_OBJECT]
+        assert mock.last.url.endswith("/api/v1/files?limit=1&after=file-prev&order=asc")
+
+    def test_retrieve_file_returns_metadata(self, mock_rest: Any) -> None:
+        mock = mock_rest(status=200, body=FILE_OBJECT)
+        client = OtariClient(api_base="http://localhost:8000", api_key="vk")
+
+        result = client.retrieve_file("file-abc123", user="user-123")
+
+        assert result == FILE_OBJECT
+        assert mock.last.url.endswith("/api/v1/files/file-abc123?user=user-123")
+
+    @respx.mock
+    def test_download_file_returns_raw_bytes(self) -> None:
+        route = respx.get("http://localhost:8000/api/v1/files/file-abc123/content").mock(
+            return_value=httpx.Response(
+                200,
+                headers={"content-type": "application/pdf"},
+                content=b"PDF-CONTENT",
+            )
+        )
+        client = OtariClient(api_base="http://localhost:8000", api_key="vk")
+
+        result = client.download_file("file-abc123", user="user-123")
+
+        assert result == b"PDF-CONTENT"
+        request = route.calls.last.request
+        assert request.headers["otari-key"] == "Bearer vk"
+        assert request.url.params["user"] == "user-123"
+
+    @respx.mock
+    def test_delete_file_returns_confirmation(self) -> None:
+        route = respx.delete("http://localhost:8000/api/v1/files/file-abc123").mock(
+            return_value=httpx.Response(200, json=FILE_DELETE_RESPONSE)
+        )
+        client = OtariClient(api_base="http://localhost:8000", api_key="vk")
+
+        result = client.delete_file("file-abc123", user="user-123")
+
+        assert result == FILE_DELETE_RESPONSE
+        request = route.calls.last.request
+        assert request.headers["otari-key"] == "Bearer vk"
+        assert request.url.params["user"] == "user-123"
+
+    @respx.mock
+    def test_delete_file_maps_errors(self) -> None:
+        respx.delete("http://localhost:8000/api/v1/files/missing").mock(
+            return_value=httpx.Response(404, json={"detail": "File not found"})
+        )
+        client = OtariClient(api_base="http://localhost:8000", api_key="vk")
+
+        with pytest.raises(ModelNotFoundError, match="File not found"):
+            client.delete_file("missing")
+
+    @respx.mock
+    def test_download_file_encodes_the_file_id_as_one_path_segment(self) -> None:
+        route = respx.get(
+            "http://localhost:8000/api/v1/files/file%2F..%2Fsecret/content"
+        ).mock(return_value=httpx.Response(200, content=b"FILE"))
+        client = OtariClient(api_base="http://localhost:8000", api_key="vk")
+
+        assert client.download_file("file/../secret") == b"FILE"
+        assert route.calls.last.request.url.raw_path == (
+            b"/api/v1/files/file%2F..%2Fsecret/content"
+        )
+
+    @respx.mock
+    def test_download_file_maps_errors(self) -> None:
+        respx.get("http://localhost:8000/api/v1/files/missing/content").mock(
+            return_value=httpx.Response(404, json={"detail": "File not found"})
+        )
+        client = OtariClient(api_base="http://localhost:8000", api_key="vk")
+
+        with pytest.raises(ModelNotFoundError, match="File not found"):
+            client.download_file("missing")
+
+    @respx.mock
+    def test_download_file_does_not_return_redirect_body(self) -> None:
+        respx.get("http://localhost:8000/api/v1/files/file-abc123/content").mock(
+            return_value=httpx.Response(
+                302, headers={"location": "https://elsewhere.example/x"}, content=b"moved"
+            )
+        )
+        client = OtariClient(api_base="http://localhost:8000", api_key="vk")
+
+        with pytest.raises(OtariError):
+            client.download_file("file-abc123")
 
 
 # ---------------------------------------------------------------------------

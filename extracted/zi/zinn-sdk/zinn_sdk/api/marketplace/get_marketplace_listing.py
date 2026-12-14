@@ -9,18 +9,27 @@ from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.error import Error
 from ...models.marketplace_listing import MarketplaceListing
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     listing_id: UUID,
+    *,
+    locale: str | Unset = UNSET,
 ) -> dict[str, Any]:
+
+    params: dict[str, Any] = {}
+
+    params["locale"] = locale
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "get",
         "url": "/v1/marketplace/listings/{listing_id}".format(
             listing_id=quote(str(listing_id), safe=""),
         ),
+        "params": params,
     }
 
     return _kwargs
@@ -65,6 +74,7 @@ def sync_detailed(
     listing_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    locale: str | Unset = UNSET,
 ) -> Response[Error | MarketplaceListing]:
     """One of this account's Zinn®s, with the schema it is authored against.
 
@@ -73,6 +83,7 @@ def sync_detailed(
 
     Args:
         listing_id (UUID):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -84,6 +95,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         listing_id=listing_id,
+        locale=locale,
     )
 
     response = client.get_httpx_client().request(
@@ -97,6 +109,7 @@ def sync(
     listing_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    locale: str | Unset = UNSET,
 ) -> Error | MarketplaceListing | None:
     """One of this account's Zinn®s, with the schema it is authored against.
 
@@ -105,6 +118,7 @@ def sync(
 
     Args:
         listing_id (UUID):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -117,6 +131,7 @@ def sync(
     return sync_detailed(
         listing_id=listing_id,
         client=client,
+        locale=locale,
     ).parsed
 
 
@@ -124,6 +139,7 @@ async def asyncio_detailed(
     listing_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    locale: str | Unset = UNSET,
 ) -> Response[Error | MarketplaceListing]:
     """One of this account's Zinn®s, with the schema it is authored against.
 
@@ -132,6 +148,7 @@ async def asyncio_detailed(
 
     Args:
         listing_id (UUID):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -143,6 +160,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         listing_id=listing_id,
+        locale=locale,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -154,6 +172,7 @@ async def asyncio(
     listing_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    locale: str | Unset = UNSET,
 ) -> Error | MarketplaceListing | None:
     """One of this account's Zinn®s, with the schema it is authored against.
 
@@ -162,6 +181,7 @@ async def asyncio(
 
     Args:
         listing_id (UUID):
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -175,5 +195,6 @@ async def asyncio(
         await asyncio_detailed(
             listing_id=listing_id,
             client=client,
+            locale=locale,
         )
     ).parsed

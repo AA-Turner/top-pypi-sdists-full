@@ -214,6 +214,22 @@ class LineageMixin:
         """
         return self.write("DELETE", f"/v1/edges/{edge_id}", None, strict=strict)
 
+    def remove_edge_by_ends(
+        self,
+        *,
+        source_type: str,
+        source_id: str,
+        relation: str,
+        target_type: str,
+        target_id: str,
+    ) -> None:
+        """DELETE /v1/edges?... -- the edge named as :meth:`add_edge` names it (ends by id), for an edge whose id
+        no read shows, such as a run's parent (F15). 404 when no such edge. Never queued, nor resent once it may
+        have reached Probe: a later send would remove whatever edge holds that name by then (D9: deletes never queue)."""
+        ends = {"source_type": source_type, "source_id": source_id, "relation": relation,
+                "target_type": target_type, "target_id": target_id}
+        self.transport.request("DELETE", "/v1/edges", params=ends, idempotent=False)
+
     # -- execution records (fold #7) ---------------------------------------
     def execution_record(
         self,

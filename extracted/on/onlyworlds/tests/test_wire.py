@@ -40,7 +40,8 @@ ID = "018f0000-0000-7000-8000-000000000001"
 # The fields keel keeps that the schema does not carry, read from the package itself, never a list kept
 # here: the read-only fields it strips before a write (a hand list missed `known_of` the
 # hour it went live), plus the ones keel ignores on write and the id.
-SERVER_MANAGED = (set(_http.READ_ONLY_FIELDS) - {"world"}) | {
+# `x_served_trimmed` is stripped from writes (READ_ONLY_FIELDS) but served only where a trim can happen: SERVED_ONLY.
+SERVER_MANAGED = (set(_http.READ_ONLY_FIELDS) - {"world", "x_served_trimmed"}) | {
     "id",
     "created_by",
     "changed_by",
@@ -50,8 +51,8 @@ SERVER_MANAGED = (set(_http.READ_ONLY_FIELDS) - {"world"}) | {
 }
 # The message and lens profiles' served-only mark, which keel serves on a Narrative (a message) and a
 # Construct (a lens): the package reads it (message.has_unseen_recipients, sender_status, and
-# resolve_lens's anchored lens), push never sends it (NOT_SENT), and the client leaves it in a body it
-# is handed, so keel's 422 served_trimmed_not_writable is the signal.
+# resolve_lens's anchored lens), push never sends it (NOT_SENT), and the typed element writes strip it
+# (READ_ONLY_FIELDS): keel answers a write that carries it 422 served_trimmed_not_writable.
 SERVED_ONLY = {"narrative": {"x_served_trimmed"}, "construct": {"x_served_trimmed"}}
 # The keys a tool keeps as served and sends back with a write (the left-out seal, served on every type
 # since 2026-12-10), read from the package: push carries the baseline's, the client sends what it is given.
@@ -455,14 +456,16 @@ def test_fields_and_kinds_equal_the_read_schemas_both_ways(doc: dict[str, Any]) 
     assert not problems, "\n".join(problems[:20])
 
 
-def test_the_served_trimmed_mark_is_left_to_keel_and_never_pushed(doc: dict[str, Any]) -> None:
+def test_the_served_trimmed_mark_is_served_only_and_never_sent(doc: dict[str, Any]) -> None:
     schemas = doc["components"]["schemas"]
     for ty, marks in SERVED_ONLY.items():
         for mark in marks:
             assert schemas[ty.capitalize()]["properties"][mark].get("readOnly") is True, (ty, mark)
             assert mark in NOT_SENT
-            assert mark not in _http.READ_ONLY_FIELDS
-            assert _http.sanitize_payload({"name": "x", mark: ["characters"]}) == {"name": "x", mark: ["characters"]}
+            assert mark in _http.READ_ONLY_FIELDS
+            body = {"name": "x", "characters": [], mark: ["characters"]}
+            assert _http.sanitize_payload(body) == {"name": "x", "characters": []}
+            assert _http.sanitize_payload(body, create=True) == {"name": "x", "characters": []}
 
 
 def test_a_write_never_carries_what_the_write_schema_refuses(doc: dict[str, Any]) -> None:

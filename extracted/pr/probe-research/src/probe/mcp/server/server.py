@@ -12,7 +12,7 @@ Runs two ways from one module:
 
 from __future__ import annotations
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import Annotated, Any, Literal
 from mcp.types import CallToolResult
 from ...foundation.mcp_sdk.mcp_sdk import HttpOptions, ToolError, TransportSecuritySettings
@@ -984,11 +984,12 @@ def main() -> None:
     try:
         create_server().run(transport="stdio")
     except Exception as exc:
-        from probe.sdk import diagnostics
+        with suppress(Exception):
+            from probe.sdk import diagnostics
 
-        from probe.analytics import ProductSurface
+            from probe.analytics import ProductSurface
 
-        diagnostics.report_crash(exc, surface=ProductSurface.MCP_STDIO)
+            diagnostics.report_crash(exc, surface=ProductSurface.MCP_STDIO)
         raise
 
 

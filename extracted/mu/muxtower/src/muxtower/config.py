@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 
 from muxtower.agents.account_models import AccountConfig
 from muxtower.attachments.models import DEFAULT_MAX_MB
+from muxtower.sessions.name_rules import SessionName, plain_name
 
 
 def _xdg(var: str, fallback: str) -> Path:
@@ -128,15 +129,21 @@ class TtsSettings(BaseModel):
 
 
 class ConciergeSettings(BaseModel):
-    """An assistant: a Claude Code session muxtower keeps running, which the owner talks to instead of
-    each session. It reaches the other sessions through muxtower's MCP tools (/v1/mcp)."""
+    """An assistant: a session muxtower keeps running, which the owner talks to instead of each session, on a
+    runtime that can host it (its TOML's `[concierge]`). It reaches the other sessions through muxtower's MCP
+    tools (/v1/mcp), and has no other tool."""
 
     enabled: bool = False
-    name: str = "Assistant"
-    model: str = "sonnet"
+    runtime: str = ""  # which runtime it runs on; empty: the first here that can host it
+    # Also its Remote Control title. "Assistant" until 0.1.331 (it collided with other voice assistants): one
+    # running under the old default is started again under this one, once (`concierge/lifecycle.py`).
+    name: SessionName = "Concierge"  # no control character: a session's name (`sessions/name_rules.py`)
+    model: str = ""  # empty: its runtime's `default_model` (none: the agent's own)
     cwd: Path = Path("~")
-    remote_control: bool = True  # also reachable from the Claude apps
-    args: list[str] = Field(default_factory=list)  # extra `claude` arguments, e.g. a permission mode
+    remote_control: bool = True  # also reachable from the agent's own apps, where its runtime offers that
+    # Extra arguments for its agent (e.g. `--effort=low`). Holding an option its runtime reserves (what confines
+    # it to muxtower's tools, or how they are allowed: `reserved_args`), they are left out whole, logged.
+    args: list[str] = Field(default_factory=list)
 
 
 class HubSettings(BaseModel):
@@ -300,6 +307,21 @@ class SessionSettings(BaseModel):
         return wanted if os.path.isdir(wanted) else home
 
 
+DEFAULT_FRESH_START_MESSAGE = """Your conversation was cleared to save cost.
+Your role: {role}.
+Call read_playbook and follow your team's playbook before carrying on.
+Your previous conversation is in {previous} (search it, don't read it whole), if you need detail."""
+
+
+class FreshStartSettings(BaseModel):
+    """`[fresh_start]`: what a session is told after Fresh start (`sessions/fresh_start.py`), one sentence a line:
+    `{role}` its role (a line holding it is left out when it has none), `{previous}` where its earlier conversation
+    is; a line naming read_playbook (or my_team) is left out for a session that cannot call muxtower's tools, and
+    one naming read_playbook where the hub knows its project has no playbook."""
+
+    message: str = Field(default=DEFAULT_FRESH_START_MESSAGE, min_length=1, max_length=4000)
+
+
 class WritesSettings(BaseModel):
     """`[writes]`: telling two sessions apart that write in one worktree at once (`writes/`)."""
 
@@ -407,6 +429,7 @@ class Settings(BaseModel):
     triggers: TriggerSettings = Field(default_factory=TriggerSettings)
     inbox: InboxSettings = Field(default_factory=InboxSettings)
     sessions: SessionSettings = Field(default_factory=SessionSettings)
+    fresh_start: FreshStartSettings = Field(default_factory=FreshStartSettings)
     hub: HubSettings = Field(default_factory=HubSettings)
     # What the config file, the environment or an override set (dotted keys): the settings page shows
     # those as set there, and does not change them.
@@ -487,9 +510,23 @@ def load_settings(
         if value is not None:
             _set_nested(data, tuple(dotted.split(".")), value)
 
+    _drop_bad_concierge_name(data)
     settings = Settings.model_validate(data)
     settings.set_by_file = set(_dotted(data))
     return settings
+
+
+def _drop_bad_concierge_name(data: dict[str, Any]) -> None:
+    """A `concierge.name` that is no session name (a control character) is left out, logged: its default applies,
+    and nothing else stops. The app refuses one (400); the config file and the environment are read here."""
+    concierge = data.get("concierge")
+    if not isinstance(concierge, dict) or "name" not in concierge:
+        return
+    try:
+        plain_name(str(concierge["name"]))
+    except ValueError as exc:
+        logger.warning("ignoring concierge.name: %s; the default applies", exc)
+        del concierge["name"]
 
 
 def _dotted(data: dict[str, Any], prefix: str = "") -> list[str]:

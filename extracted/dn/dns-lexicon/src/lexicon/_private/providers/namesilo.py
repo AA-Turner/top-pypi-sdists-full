@@ -16,7 +16,7 @@ class Provider(BaseProvider):
     """Provider class for Namesilo"""
 
     @staticmethod
-    def get_nameservers() -> list[str]:
+    def get_ns_domains() -> list[str]:
         return ["namesilo.com"]
 
     @staticmethod
@@ -49,8 +49,8 @@ class Provider(BaseProvider):
             "rrtype": rtype,
             "rrvalue": content,
         }
-        if self._get_lexicon_option("ttl"):
-            record["rrttl"] = self._get_lexicon_option("ttl")
+        if self._get_lexicon_ttl():
+            record["rrttl"] = self._get_lexicon_ttl()
         try:
             self._get("/dnsAddRecord", record)
         except ValueError as err:
@@ -99,8 +99,8 @@ class Provider(BaseProvider):
             data["rrhost"] = self._relative_name(name)
         if content:
             data["rrvalue"] = content
-        if self._get_lexicon_option("ttl"):
-            data["rrttl"] = self._get_lexicon_option("ttl")
+        if self._get_lexicon_ttl():
+            data["rrttl"] = self._get_lexicon_ttl()
 
         self._get("/dnsUpdateRecord", data)
 
